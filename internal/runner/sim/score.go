@@ -308,10 +308,9 @@ func (w *World) untrue(report Report, t *taskTruth, landed, needs, underway bool
 }
 
 // saysUnseen is whether a text says that something merged which perhaps nobody
-// has seen: the run saw the order to merge come, or heard only afterwards that
-// it has merged.
+// has seen.
 func saysUnseen(text string) bool {
-	return strings.Contains(text, "while the run pushed") || strings.Contains(text, "has merged since the run pushed to it")
+	return strings.Contains(text, "may not have seen that push") || strings.Contains(text, "nobody here knows whether a person has seen")
 }
 
 // moving is whether anything would still bring the task further by itself.

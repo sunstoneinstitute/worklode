@@ -309,16 +309,28 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 		}
 	}
 
-	var want *run.Requests
-	if l.Purpose == model.AgentBuild || l.Purpose == model.AgentResume {
-		if ok, err := r.readRequests(ctx, s, l.First); err != nil || !ok {
-			var no *RefusedError
-			if errors.As(err, &no) && r.failed(fmt.Sprintf("%d requests", s.ID), refusals, refusedAfter) {
-				// Another agent would not hear more.
-				return false, r.park(ctx, s, model.ParkBlocked, "it could not be told what people want: "+no.Error())
-			}
-			return refused(err), err
+	ok := true
+	if s.PRNumber != 0 {
+		// What the agent does ends in a push.
+		if _, err = r.hold(ctx, s); errors.Is(err, errOver) || errors.Is(err, ErrHeadMoved) {
+			r.forget(s.ID)
+			return false, nil // the next pass sees that too, and nothing was spent
 		}
+	}
+	var want *run.Requests
+	told := l.Purpose == model.AgentBuild || l.Purpose == model.AgentResume
+	if err == nil && told {
+		ok, err = r.readRequests(ctx, s, l.First)
+	}
+	if err != nil || !ok {
+		var no *RefusedError
+		if errors.As(err, &no) && r.failed(fmt.Sprintf("%d requests", s.ID), refusals, refusedAfter) {
+			// It would not go better for another agent.
+			return false, r.park(ctx, s, model.ParkBlocked, "no agent could go on with it: "+no.Error())
+		}
+		return refused(err), err
+	}
+	if told {
 		want = r.st.attempt(&s.RunAttempt).Requests
 	}
 	prompt, err := r.cfg.Prompt(l.Purpose, s.RunAttempt, l.Check, want)

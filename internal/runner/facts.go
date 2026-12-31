@@ -317,8 +317,7 @@ func (r *Runner) pullRequestFacts(ctx context.Context, s *seen) {
 // attempt and never told the server of, and does that now. Whose work is in it
 // nobody here knows, so the attempt does not go on with it.
 func (r *Runner) openedElsewhere(ctx context.Context, s *seen) bool {
-	gh, ok := r.cfg.GitHub.(Yeses)
-	if !ok || !noRecordOf(s, r.st.attempt(&s.RunAttempt)) {
+	if !noRecordOf(s, r.st.attempt(&s.RunAttempt)) {
 		return false
 	}
 	const unknown = "GitHub has not said whether its work is there"
@@ -327,7 +326,7 @@ func (r *Runner) openedElsewhere(ctx context.Context, s *seen) bool {
 		return false
 	}
 	sctx, cancel := r.step(ctx)
-	yes, err := gh.Yes(sctx, s.Branch, 0)
+	yes, err := r.cfg.GitHub.Yes(sctx, s.Branch, 0)
 	cancel()
 	r.askedGitHub(ctx, "look for a pull request of "+s.Task, err)
 	if err != nil {
@@ -346,6 +345,9 @@ func (r *Runner) openedElsewhere(ctx context.Context, s *seen) bool {
 	}
 	return true
 }
+
+// noRecord is why a person looks at the work of an agent whose runner is gone.
+const noRecord = "No record is left of what the agent said about this change."
 
 // noRecordOf is whether the attempt's last agent finished, and this runner has
 // saved nothing of it: another machine ran it.

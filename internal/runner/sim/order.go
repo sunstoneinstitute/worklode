@@ -126,6 +126,7 @@ func (w *World) addOrder(t *taskTruth, after string) bool {
 func (h *Hub) personMerges(pr *PullRequest) {
 	h.approve(pr)
 	h.w.logf("a person approves pull request %d", pr.number)
+	h.setDraft(pr, false)
 	h.arm(pr)
 }
 

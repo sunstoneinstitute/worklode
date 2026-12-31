@@ -27,6 +27,7 @@ type Shown struct {
 	Branch, Base         string
 	HeadSHA              string
 	Open, Merged, Queued bool
+	Draft, ReviewOpen    bool
 	Order                string // who has ordered its merge, if anybody has
 }
 
@@ -36,8 +37,8 @@ func (h *Hub) Look() (prs []Shown, landings []Landing) {
 	defer h.mu.Unlock()
 	h.play()
 	for _, p := range h.prs {
-		s := Shown{Number: p.Number, Branch: p.branch, Base: p.OtherBase, HeadSHA: p.HeadSHA, Open: p.Open, Merged: p.Merged, Queued: p.Queued}
-		if s.Order = p.yes.Armed; p.Queued {
+		s := Shown{Number: p.Number, Branch: p.branch, Base: p.OtherBase, HeadSHA: p.HeadSHA, Open: p.Open, Merged: p.Merged, Queued: p.Queued, Draft: p.Draft, ReviewOpen: p.ReviewOpen}
+		if s.Order = p.order; p.Queued {
 			s.Order = p.by
 		}
 		prs = append(prs, s)
@@ -51,7 +52,7 @@ func (h *Hub) Close(number int64) {
 	defer h.mu.Unlock()
 	h.play()
 	p := h.prs[number-1]
-	p.Open, p.UpdatedAt, p.yes.Armed = false, h.Clock.Now(), ""
+	p.Open, p.UpdatedAt, p.order = false, h.Clock.Now(), ""
 	if p.Queued {
 		p.Queued, p.Dequeued = false, true
 	}

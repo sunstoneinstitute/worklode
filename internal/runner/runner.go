@@ -41,10 +41,18 @@ type GitHub interface {
 	// ChecksDone means that every check there is has ended, a moment ago at
 	// least. It is also set when there is none at all: that is no pass.
 	PullRequest(ctx context.Context, branch string, number int64) (*run.PullRequest, error)
-	// OpenPullRequest opens one for branch, or updates the title and body of
-	// the open one. When own has had one that is not open any more, it changes
-	// nothing and returns that.
+	// OpenPullRequest opens one for branch, as a draft, or updates the title and
+	// body of the open one. When own has had one that is not open any more, it
+	// changes nothing and returns that.
 	OpenPullRequest(ctx context.Context, branch, title, body string, own Own) (*run.PullRequest, error)
+	// Yes says how pull request number stands for a merge, or when that is zero
+	// the newest one of branch, read now. Without one it is empty.
+	Yes(ctx context.Context, branch string, number int64) (Yes, error)
+	// SetDraft makes a pull request a draft, or ready, and fails when it is not
+	// open. A draft merges only from a merge queue that it is in already. Making
+	// it one takes back an order to merge it once its checks pass, also when it
+	// was one before.
+	SetDraft(ctx context.Context, number int64, draft bool) error
 	// RerunFailed repeats the failed jobs of a workflow run. It returns
 	// ErrRunBusy while others of its jobs are still under way.
 	RerunFailed(ctx context.Context, runID int64) error
@@ -115,6 +123,10 @@ type Repo interface {
 	// Diff is the change branch makes, for run.ReviewReason and the pull
 	// request.
 	Diff(ctx context.Context, branch string) (run.Diff, error)
+	// Same reports whether two commits of branch make the same change, each to
+	// the default branch as it was when it left that. An empty now is the work on
+	// branch. When it cannot tell, or was is not here, they do not.
+	Same(ctx context.Context, branch, was, now string) (bool, error)
 }
 
 // The refs a sandbox's bundle may carry beside refs/heads/<branch>. Any other

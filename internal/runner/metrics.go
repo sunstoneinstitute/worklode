@@ -19,11 +19,10 @@ const (
 
 const attemptLanded = "landed"
 
+// What came of a person's order to merge while the run still worked on it.
 const (
-	unseenKept     = "kept"     // it stayed off the pull request
-	unseenDisarmed = "disarmed" // it was pushed before the yes, which was taken back
-	unseenBack     = "put_back" // it was pushed before the yes, and taken off the pull request
-	unseenArmed    = "armed"    // it was pushed before the yes, which still stands
+	orderTaken  = "taken_back" // before the run pushed anything newer
+	orderMerged = "merged"     // with a push that nobody may have seen
 )
 
 const (
@@ -34,7 +33,7 @@ const (
 var (
 	actionKinds = []run.ActionKind{
 		run.ActNext, run.ActLaunch, run.ActKill, run.ActSettle, run.ActPublish, run.ActRebase, run.ActRerun,
-		run.ActRedeploy, run.ActMerge, run.ActUnqueue, run.ActState, run.ActPark, run.ActEnd,
+		run.ActRedeploy, run.ActReady, run.ActMerge, run.ActUnqueue, run.ActState, run.ActPark, run.ActEnd,
 	}
 	agentPurposes = []model.AgentPurpose{model.AgentBuild, model.AgentResume, model.AgentRepair, model.AgentRebase}
 	agentOutcomes = []model.AgentOutcome{
@@ -60,7 +59,7 @@ type Metrics struct {
 	down     *prometheus.GaugeVec   // worklode_runner_service_down{service}
 	sentBack prometheus.Counter     // worklode_runner_sent_back_total
 	copies   *prometheus.CounterVec // worklode_runner_saved_copies_total{outcome}
-	unseen   *prometheus.CounterVec // worklode_runner_unseen_changes_total{outcome}
+	early    *prometheus.CounterVec // worklode_runner_early_orders_total{outcome}
 }
 
 // NewMetrics registers the runner's instruments on reg. One Metrics may serve
@@ -92,10 +91,10 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		}),
 		copies: counters("saved_copies_total",
 			"Copies of unfinished work that were looked at after their task had landed, by outcome (deleted|kept).", "outcome"),
-		unseen: counters("unseen_changes_total",
-			"Changes that needed a person who had already said yes to an older version, by outcome: kept off the pull request, or pushed before the yes, which was taken back (disarmed), or else the push was (put_back), or neither (armed).", "outcome"),
+		early: counters("early_orders_total",
+			"Orders of people to merge a pull request that the run still pushed to, by outcome: taken_back, or merged before that with a push that nobody may have seen.", "outcome"),
 	}
-	reg.MustRegister(m.passes, m.lastPass, m.actions, m.started, m.ended, m.attempts, m.down, m.sentBack, m.copies, m.unseen)
+	reg.MustRegister(m.passes, m.lastPass, m.actions, m.started, m.ended, m.attempts, m.down, m.sentBack, m.copies, m.early)
 	// So that an alert sees a zero and not a gap.
 	for _, result := range []string{resultOK, resultError} {
 		m.passes.WithLabelValues(result)
@@ -119,8 +118,8 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	for _, o := range []string{copyDeleted, copyKept} {
 		m.copies.WithLabelValues(o)
 	}
-	for _, o := range []string{unseenKept, unseenDisarmed, unseenBack, unseenArmed} {
-		m.unseen.WithLabelValues(o)
+	for _, o := range []string{orderTaken, orderMerged} {
+		m.early.WithLabelValues(o)
 	}
 	return m
 }
@@ -199,9 +198,9 @@ func (m *Metrics) savedCopy(outcome string) {
 	}
 }
 
-// unseenCommits counts one change that a person's yes did not cover.
-func (m *Metrics) unseenCommits(outcome string) {
+// earlyOrder counts one order to merge what the run still pushed to.
+func (m *Metrics) earlyOrder(outcome string) {
 	if m != nil {
-		m.unseen.WithLabelValues(outcome).Inc()
+		m.early.WithLabelValues(outcome).Inc()
 	}
 }

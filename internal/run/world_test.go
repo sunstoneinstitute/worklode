@@ -854,7 +854,7 @@ func (w *world) do(f Facts, act Action) bool {
 	if !j.open() {
 		w.failf("%s: %s after it was %s", j.Task, short(act), j.State)
 	}
-	if w.down[ServiceGitHub] && slices.Contains([]ActionKind{ActPublish, ActRebase, ActRerun, ActRedeploy, ActMerge, ActUnqueue}, act.Kind) {
+	if w.down[ServiceGitHub] && slices.Contains([]ActionKind{ActPublish, ActRebase, ActRerun, ActRedeploy, ActReady, ActMerge, ActUnqueue}, act.Kind) {
 		w.failf("%s: %s while GitHub is down", j.Task, short(act))
 	}
 	if !w.quiet && w.chance(25) {
@@ -939,7 +939,7 @@ func (w *world) do(f Facts, act Action) bool {
 			w.say("     GitHub does not take it")
 			return false
 		}
-		j.PRNumber, j.Change.Pushed = j.PR.Number, true
+		j.PRNumber, j.Change.Pushed, j.PR.Draft = j.PR.Number, true, true
 		w.push(j)
 	case ActRebase:
 		if strings.HasPrefix(act.Outage, askedToUpdate) {
@@ -962,6 +962,7 @@ func (w *world) do(f Facts, act Action) bool {
 			j.Change.Pushed, j.pushes = false, 0
 			return false
 		}
+		j.PR.Draft = true
 		w.push(j)
 	case ActRerun:
 		if act.Check == nil || act.Check.Conclusion == "" {
@@ -991,7 +992,15 @@ func (w *world) do(f Facts, act Action) bool {
 		}
 		w.seen["deployed again"]++
 		j.Deploy, j.DeployRun, j.deployAt = DeployPending, nil, w.now.Add(3*time.Minute)
+	case ActReady:
+		if !j.PR.Draft || !j.PR.Open || !Passed(j.PR) {
+			w.failf("%s: made ready while draft is %v, open %v, passed %v", j.Task, j.PR.Draft, j.PR.Open, Passed(j.PR))
+		}
+		j.PR.Draft, j.PR.UpdatedAt = false, w.now
 	case ActMerge:
+		if j.PR.Draft {
+			w.failf("%s: a merge of a draft", j.Task)
+		}
 		w.mayMerge(j)
 		if !w.mayOrder(f, j) {
 			w.failf("%s: a merge without asking the server first", j.Task)

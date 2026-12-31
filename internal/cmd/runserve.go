@@ -149,7 +149,7 @@ process was started with.
 The GitHub App needs these permissions on the repository:
 
   Contents (read and write)         fetch it, and push the agents' branches
-  Pull requests (read and write)    open, update and merge theirs
+  Pull requests (read and write)    open and update theirs, make them ready or a draft, and merge them
   Actions (read and write)          read failed logs, repeat failed jobs and deploys
   Checks (read)                     see what passed
   Commit statuses (read)            the same, for older kinds of checks
@@ -166,8 +166,9 @@ says which permission is missing and starts nothing. It never needs Workflows:
 a change to .github/workflows is left to a person.
 
 Not confirmed: whether these are enough for a merge queue. The runner puts pull
-requests in the queue and takes them out. When GitHub refuses that, the change
-is left to a person, and its note has GitHub's answer.
+requests in the queue and takes them out. When GitHub refuses that, or does not
+make a pull request ready or a draft, the change is left to a person, and its
+note has GitHub's answer.
 
 An agent reaches the model and the Worklode server through the runner, and
 nothing else. Its packages come from the runner too: those that the lock files
@@ -197,13 +198,20 @@ A repository that names no required checks gets the careful reading: a change
 merges once every check of its newest commit has passed and none has started
 for a minute. When no check appears within ten minutes, it is left to a person.
 
-A person may tell GitHub to merge a pull request while the run pushes to it. If
-that push needs a person's look, it does not merge on that order: the run takes
-the order back. Where GitHub does not let it, it puts the branch back to what the
-person saw, with a forced push, and keeps its own work in a copy. An order that
-came after the push is for the push, and stands. When GitHub does not say which
-came first, or the run cannot keep a copy, the branch stays as it is, and the
-report begins with that.
+A pull request of a run is a draft for as long as the run may still push to it,
+because GitHub merges no draft. The run makes it ready once its checks have
+passed. One that a person gets as a draft is not finished, and its note says why.
+So the checks have to run on drafts too. When none does, the change is left to a
+person after ten minutes, or after half an hour when the repository requires one.
+A repository that cannot have drafts gets no run.
+
+A person who makes such a draft ready, or tells GitHub to merge it, does not stop
+the run: before its next push it takes the pull request out of the merge queue,
+takes the order back and makes it a draft again. The note says whose order that
+was, for which commit, and whether the change is still the same. A pull request
+that the run cannot make a draft gets no push. The work is then kept in a copy.
+If somebody orders the merge in the seconds of a push, and GitHub merges before
+the run can take that back, the report begins with that.
 
 Without a merge queue, nothing tests a change together with what landed after
 its checks. The runner then rebases it and waits for its checks again, unless

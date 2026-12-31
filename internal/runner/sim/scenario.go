@@ -153,7 +153,6 @@ type Params struct {
 	After         *string  `json:"after,omitempty"`
 	During        *string  `json:"during,omitempty"` // see people.go, as for Then
 	Then          *string  `json:"then,omitempty"`
-	Disarm        *bool    `json:"disarm,omitempty"`
 }
 
 // The kinds of fault.
@@ -204,7 +203,7 @@ var faultKinds = map[string]faultKind{
 	SecondController: {},
 	BadDeploy:        {needsTask: true, optional: []string{"cause", "calls", "minutes"}}, // see deployFault
 	StopNight:        {},
-	PersonMerges:     {needsTask: true, optional: []string{"during", "then", "down_min", "disarm"}},
+	PersonMerges:     {needsTask: true, optional: []string{"during", "then", "down_min"}},
 	MergesNow:        {needsTask: true, optional: []string{"during"}},
 	PersonAsks:       {needsTask: true},
 	BaseChanged:      {needsTask: true},
@@ -496,7 +495,6 @@ func (p Params) given() []string {
 	add(p.After != nil, "after")
 	add(p.During != nil, "during")
 	add(p.Then != nil, "then")
-	add(p.Disarm != nil, "disarm")
 	return out
 }
 

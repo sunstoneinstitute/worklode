@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/run"
 	"github.com/sunstoneinstitute/worklode/internal/runner"
@@ -114,8 +113,6 @@ func bundle(dir string, w io.Writer) error {
 // Origin is the repository on GitHub, as Hub needs it.
 type Origin interface {
 	Head(branch string) string // empty when there is no such branch
-	// Arrived is when a commit came to a branch, the last time that it did.
-	Arrived(branch, sha string) time.Time
 	Main() string
 	Behind(sha string) bool
 	// Since are the files that changed on the default branch since sha left it.
@@ -134,22 +131,19 @@ type Origin interface {
 // Remote is an Origin for the pretend git.
 type Remote struct {
 	NoDelete bool // GitHub refuses to delete a branch
-	NoBack   bool // GitHub refuses to put a branch back to an older commit
-	Now      func() time.Time
 
 	mu       sync.Mutex
 	main     []Commit
 	branches map[string]Work
 	known    map[string]Work
 	pushes   []string
-	arrived  map[string]time.Time // by branch and commit
 }
 
 var _ Origin = (*Remote)(nil)
 
 // NewRemote returns a repository with one commit.
 func NewRemote() *Remote {
-	return &Remote{main: []Commit{{Msg: "Start"}}, branches: map[string]Work{}, known: map[string]Work{}, arrived: map[string]time.Time{}, Now: time.Now}
+	return &Remote{main: []Commit{{Msg: "Start"}}, branches: map[string]Work{}, known: map[string]Work{}}
 }
 
 // Land puts somebody else's commit on the default branch.
@@ -171,14 +165,6 @@ func (r *Remote) PushAs(branch string, c Commit) {
 func (r *Remote) put(branch string, w Work) {
 	r.branches[branch], r.known[w.sha()] = w, w
 	r.pushes = append(r.pushes, branch+" "+w.sha())
-	r.arrived[branch+" "+w.sha()] = r.Now()
-}
-
-// Arrived is for Origin.
-func (r *Remote) Arrived(branch, sha string) time.Time {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.arrived[branch+" "+sha]
 }
 
 // Pushes returns every change of a branch, as "branch commit".
@@ -342,11 +328,7 @@ type Repo struct {
 	lines  map[string][]string
 }
 
-var (
-	_ runner.Repo       = (*Repo)(nil)
-	_ runner.Unseen     = (*Repo)(nil)
-	_ runner.PutterBack = (*Repo)(nil)
-)
+var _ runner.Repo = (*Repo)(nil)
 
 // NewRepo returns an empty repository of the runner's own.
 func NewRepo(calls *Calls, remote *Remote) *Repo {
@@ -496,29 +478,6 @@ func (r *Repo) Push(_ context.Context, branch string) (sha string, err error) {
 		return nil
 	})
 	return sha, err
-}
-
-// PutBack is for runner.PutterBack.
-func (r *Repo) PutBack(_ context.Context, branch, sha string) error {
-	return r.do("repo.PutBack", func() error {
-		there := r.Remote.Head(branch)
-		r.Remote.mu.Lock()
-		defer r.Remote.mu.Unlock()
-		w, ok := r.Remote.known[sha]
-		switch {
-		case !ok:
-			return &runner.RefusedError{What: "put the branch back", Err: errors.New("the commit is not here")}
-		case there == sha:
-		case there != r.pushed[branch]:
-			return runner.ErrHeadMoved
-		case r.Remote.NoBack:
-			return &runner.RefusedError{What: "push " + branch, Err: errors.New("[remote rejected] (protected branch hook declined)")}
-		default:
-			r.Remote.put(branch, w)
-		}
-		r.pushed[branch] = sha
-		return nil
-	})
 }
 
 // whole is the work on a branch with what was not committed.
@@ -676,42 +635,29 @@ func (r *Repo) Diff(_ context.Context, branch string) (d run.Diff, err error) {
 		if !ok {
 			return errors.New("nothing was saved")
 		}
-		d = diffOf(w)
+		files := w.files()
+		for _, name := range slices.Sorted(maps.Keys(files)) {
+			d.Files = append(d.Files, run.DiffFile{Path: name, Status: "A", Added: strings.Split(files[name], "\n"), New: files[name], Whole: true})
+		}
 		return nil
 	})
 	return d, err
 }
 
-// Since is for runner.Unseen.
-func (r *Repo) Since(_ context.Context, branch, shown, at string) (was, now, fresh run.Diff, err error) {
-	err = r.do("repo.Since", func() error {
-		w, ok := r.work[branch]
-		if !ok {
-			return errors.New("nothing was saved")
-		}
+// Same is for runner.Repo.
+func (r *Repo) Same(_ context.Context, branch, was, now string) (same bool, err error) {
+	err = r.do("repo.Same", func() error {
 		r.Remote.mu.Lock()
-		old := r.Remote.known[shown]
-		if at != "" {
-			w = r.Remote.known[at]
+		defer r.Remote.mu.Unlock()
+		old, ok := r.Remote.known[was]
+		w := r.work[branch]
+		if now != "" {
+			w = r.Remote.known[now]
 		}
-		r.Remote.mu.Unlock()
-		was, now = diffOf(old), diffOf(w)
-		for _, f := range now.Files {
-			if text, ok := old.files()[f.Path]; !ok || text != f.New {
-				fresh.Files = append(fresh.Files, f)
-			}
-		}
+		same = ok && maps.Equal(old.files(), w.files())
 		return nil
 	})
-	return was, now, fresh, err
-}
-
-func diffOf(w Work) (d run.Diff) {
-	files := w.files()
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		d.Files = append(d.Files, run.DiffFile{Path: name, Status: "A", Added: strings.Split(files[name], "\n"), New: files[name], Whole: true})
-	}
-	return d
+	return same, err
 }
 
 func (w Work) String() string { return fmt.Sprintf("%d+%v+%v", w.Base, w.Commits, w.Loose) }

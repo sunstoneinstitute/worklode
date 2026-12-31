@@ -106,11 +106,12 @@ func (g *GitHubREST) writer(ctx context.Context, p person) (writer, error) {
 }
 
 type review struct {
-	ID    int64     `json:"id"`
-	State string    `json:"state"`
-	Body  string    `json:"body"`
-	User  person    `json:"user"`
-	At    time.Time `json:"submitted_at"`
+	ID     int64     `json:"id"`
+	State  string    `json:"state"`
+	Body   string    `json:"body"`
+	User   person    `json:"user"`
+	At     time.Time `json:"submitted_at"`
+	Commit string    `json:"commit_id"`
 }
 
 // reviews returns those of a pull request that were sent, oldest first.

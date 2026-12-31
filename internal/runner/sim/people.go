@@ -146,6 +146,7 @@ func (h *Hub) mergeNow(pr *PullRequest, head string) {
 		return
 	}
 	h.approve(pr)
+	h.setDraft(pr, false)
 	h.w.logf("a person merges pull request %d at %.8s", pr.number, pr.head)
 	h.land(pr, &suite{sha: sha})
 }
@@ -244,7 +245,8 @@ func People(seed int64) *Scenario {
 		}
 		switch g.between(0, 6) {
 		case 0, 1:
-			p := Params{During: new(duringPush), Then: new(pick(g, []string{thenPush, thenOpen, thenServer, thenLook})), Disarm: new(g.chance(0.7))}
+			p := Params{During: new(duringPush), Then: new(pick(g, []string{thenPush, thenOpen, thenServer, thenLook}))}
+			_ = g.chance(0.7) // which keeps the rest of a night as it was
 			if g.chance(0.4) {
 				p.DownMin = new(float64(pick(g, []int{0, 1, 5, 20})))
 			}

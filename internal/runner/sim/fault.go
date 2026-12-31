@@ -147,7 +147,7 @@ func (w *World) strike(f *firing) bool {
 	case PersonMerges:
 		return w.hub.acts(t, p, func(pr *PullRequest) {
 			seen := value(p.During, "") == duringOpen
-			pr.raced, pr.disarms = p.During != nil && !seen, value(p.Disarm, false)
+			pr.raced = p.During != nil && !seen
 			w.hub.personMerges(pr)
 			if seen {
 				pr.ordered = w.now.Add(time.Second) // GitHub's times are whole seconds, and nobody reads faster

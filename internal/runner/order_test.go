@@ -152,6 +152,7 @@ func finishedBefore(t *testing.T) *night {
 	if _, err := n.hub.OpenPullRequest(t.Context(), branch, "Do WL-7", "", runner.Own{}); err != nil {
 		t.Fatal(err)
 	}
+	n.hub.SetDraftAs(1, false)
 	n.server.Finished = []model.RunPullRequest{{Task: "WL-7", Repo: "o/r", Number: 1, Branch: branch, HeadSHA: n.remote.Head(branch), Since: n.clock.Now().Add(-time.Hour)}}
 	return n
 }

@@ -12,6 +12,6 @@
   ],
   "others": [],
   "faults": [
-    {"when": {"task": "T1", "event": "started", "nth": 2, "delay_min": 0}, "kind": "person_merges", "params": {"during": "push", "then": "look", "down_min": 1, "disarm": true}, "task": "T1"}
+    {"when": {"task": "T1", "event": "started", "nth": 2, "delay_min": 0}, "kind": "person_merges", "params": {"during": "push", "then": "look", "down_min": 1}, "task": "T1"}
   ]
 }

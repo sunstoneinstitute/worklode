@@ -35,14 +35,12 @@ type Hub struct {
 	remote string // the URL controllers use: a link to bare, gone while GitHub cannot be reached
 	people string // a clone other people work in
 
-	heads map[string]string // branch: the commit it was at when last looked at
-	// arrived is when a commit came to a branch, the last time that it did.
-	arrived map[[2]string]time.Time
-	prs     []*PullRequest
-	queue   []*PullRequest
-	suites  map[int64]*suite
-	lastID  int64
-	main    []landing
+	heads  map[string]string // branch: the commit it was at when last looked at
+	prs    []*PullRequest
+	queue  []*PullRequest
+	suites map[int64]*suite
+	lastID int64
+	main   []landing
 	// devAway is until when no deploy to dev works, whatever is in it, and
 	// rolledBack counts the repeats that put an older commit on dev.
 	devAway    time.Time
@@ -66,6 +64,7 @@ type PullRequest struct {
 	body     string
 	head     string
 	state    string // open, closed or merged
+	draft    bool   // GitHub merges it only from the queue, if it is in there
 	armed    bool   // merges by itself once the checks pass
 	dequeued string // why the queue threw it out, since it was last queued
 	dequeues int    // how often that happened
@@ -80,7 +79,7 @@ type PullRequest struct {
 	said     []said    // reviews and comments, oldest first
 	raced    bool      // a person approved it while the runner was pushing
 	ordered  time.Time // when a person said yes to it last
-	disarms  bool      // GitHub lets the run take that order back
+	pushedAt time.Time // when its head arrived
 	base     string    // where a person has pointed it; empty for main
 	before   string    // the head before the newest push
 	stale    bool      // it has merged at before, and GitHub shows it as open once more
@@ -160,7 +159,7 @@ func newHub(w *World, dir string) (*Hub, error) {
 	}
 	sha, _ := h.rev(mainBranch)
 	h.main = []landing{{sha: sha, deploy: run.DeployConfirmed}}
-	h.heads, h.arrived = h.branches(), map[[2]string]time.Time{}
+	h.heads = h.branches()
 	return h, nil
 }
 
@@ -336,7 +335,6 @@ func (h *Hub) pushed(byPerson bool) {
 		if name == mainBranch || old[name] == now[name] {
 			continue
 		}
-		h.arrived[[2]string{name, now[name]}] = h.w.now
 		t := h.taskOf(name)
 		for _, pr := range h.prs {
 			if pr.state == "open" && pr.branch == name {
@@ -350,7 +348,7 @@ func (h *Hub) pushed(byPerson bool) {
 }
 
 func (h *Hub) newHead(pr *PullRequest, sha string) {
-	pr.before, pr.head, pr.updated = pr.head, sha, h.w.now
+	pr.before, pr.head, pr.updated, pr.pushedAt = pr.head, sha, h.w.now, h.w.now
 	if slices.Contains(h.queue, pr) {
 		h.leaveQueue(pr, "a new commit was pushed")
 	}
@@ -359,7 +357,7 @@ func (h *Hub) newHead(pr *PullRequest, sha string) {
 }
 
 // openPR opens a pull request for a branch, or updates the open one.
-func (h *Hub) openPR(branch, title, body string) (*PullRequest, error) {
+func (h *Hub) openPR(branch, title, body string, draft bool) (*PullRequest, error) {
 	sha, ok := h.rev("refs/heads/" + branch)
 	if !ok {
 		return nil, fmt.Errorf("no branch %s on GitHub", branch)
@@ -371,7 +369,7 @@ func (h *Hub) openPR(branch, title, body string) (*PullRequest, error) {
 	if h.isOnMain(sha) {
 		return nil, fmt.Errorf("no commits between main and %s", branch)
 	}
-	pr := &PullRequest{number: int64(len(h.prs) + 1), task: h.taskOf(branch), branch: branch, title: title, body: body, head: sha, state: "open", opened: h.w.now, updated: h.w.now}
+	pr := &PullRequest{number: int64(len(h.prs) + 1), task: h.taskOf(branch), branch: branch, title: title, body: body, head: sha, state: "open", draft: draft, opened: h.w.now, updated: h.w.now, pushedAt: h.w.now}
 	h.prs = append(h.prs, pr)
 	h.webhookPR(pr, "opened")
 	if pr.task != nil {
@@ -609,6 +607,8 @@ func (h *Hub) enqueue(pr *PullRequest) error {
 		return nil
 	case pr.state != "open":
 		return fmt.Errorf("pull request %d is %s", pr.number, pr.state)
+	case pr.draft:
+		return fmt.Errorf("pull request %d is still a draft", pr.number)
 	case !pr.green():
 		return fmt.Errorf("pull request %d: required checks have not passed", pr.number)
 	case h.conflicts(pr.head):
@@ -882,10 +882,23 @@ func (h *Hub) keepingBoth(dir string, fn func()) {
 	fn()
 }
 
+// setDraft makes a pull request a draft, or ready. A draft is not armed any
+// more, also once it is ready again, and it stays in the queue.
+func (h *Hub) setDraft(pr *PullRequest, draft bool) {
+	if pr.state != "open" || pr.draft == draft {
+		return
+	}
+	action := "ready_for_review"
+	if pr.draft, pr.updated = draft, h.w.now; draft {
+		pr.armed, action = false, "converted_to_draft"
+	}
+	h.webhookPR(pr, action)
+}
+
 // arm is `gh pr merge --auto --squash`: into the queue as soon as the checks
 // have passed.
 func (h *Hub) arm(pr *PullRequest) {
-	if pr.state != "open" {
+	if pr.state != "open" || pr.draft {
 		return
 	}
 	pr.armed = true

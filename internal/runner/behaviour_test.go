@@ -783,8 +783,11 @@ func TestFirstWordsOfARunThatEnded(t *testing.T) {
 		for _, fault := range []runnertest.Fault{runnertest.None, runnertest.Kill, runnertest.LoseReply, runnertest.Fail} {
 			ended, broke := false, false
 			var n *night
-			n = armedInPush(t, true, true, func(_ int, name string) runnertest.Fault {
-				if name == "github.OpenPullRequest" && !ended {
+			n = orderedInPush(t, false, func(_ int, name string) runnertest.Fault {
+				if name == "github.Yes" && !ended {
+					if len(n.hub.Merges()) == 0 {
+						return runnertest.Fail // until it has merged
+					}
 					ended = true
 					end(n)
 				}
@@ -794,9 +797,8 @@ func TestFirstWordsOfARunThatEnded(t *testing.T) {
 				}
 				return runnertest.None
 			})
-			n.remote.NoBack = true
 			n.play()
-			if note := n.server.Record().EndNote; !n.told() || strings.Count(note, "GitHub does not let the run take the order back") != 1 {
+			if note := n.server.Record().EndNote; !n.told() || strings.Count(note, "may not have seen that push") != 1 {
 				t.Errorf("%s, fault %d: the run's note is %q\n%s", what, fault, note, n.story())
 			}
 		}

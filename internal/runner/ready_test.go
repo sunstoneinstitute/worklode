@@ -13,6 +13,8 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/runner/runnertest"
 )
 
+const draftsAllowed = `{"data":{"repository":{"planFeatures":{"draftPullRequests":true}}}}`
+
 // readyHub answers everything Ready asks for.
 func readyHub(t *testing.T) *hub {
 	h := newHub(t)
@@ -21,6 +23,7 @@ func readyHub(t *testing.T) *hub {
 	h.reply["GET "+repoPath+"/commits/"+mainSHA+"/check-suites"] = `{"check_suites":[]}`
 	h.reply["GET "+repoPath+"/actions/runs"] = `{"workflow_runs":[]}`
 	h.reply["GET "+repoPath+"/deployments"] = `[]`
+	h.reply["POST /graphql"] = draftsAllowed
 	return h
 }
 
@@ -66,6 +69,21 @@ func TestReadyNamesTheMissingPermission(t *testing.T) {
 	h.srv.Close()
 	if err := h.client("").Ready(t.Context()); err == nil || isRefused(err) {
 		t.Errorf("without GitHub: %v", err)
+	}
+}
+
+// TestReadyWantsDrafts refuses a repository where nothing would keep a half-done
+// change from being merged.
+func TestReadyWantsDrafts(t *testing.T) {
+	for what, answer := range map[string]string{
+		"allows no draft pull requests": strings.Replace(draftsAllowed, "true", "false", 1),
+		"not accessible":                `{"errors":[{"message":"Resource not accessible by integration"}]}`,
+	} {
+		h := readyHub(t)
+		h.reply["POST /graphql"] = answer
+		if err := h.client("").Ready(t.Context()); !isRefused(err) || !strings.Contains(err.Error(), what) || !strings.Contains(err.Error(), "draft") {
+			t.Errorf("%s: %v", what, err)
+		}
 	}
 }
 

@@ -151,18 +151,21 @@ type attemptState struct {
 	// Shown is what the pull request showed before a push that nobody has
 	// looked behind yet (Runner.lookBehind). It is written before the push.
 	Shown string `json:"shown,omitempty"`
+	// Agreed is the last yes of a person that the run took back, or has pushed
+	// something newer after. Ordered is the commit that the run last asked GitHub
+	// to merge, written before that: any other order is a person's.
+	Agreed  *agreed `json:"agreed,omitempty"`
+	Ordered string  `json:"ordered,omitempty"`
+	// ReadyHead is the commit with which the pull request was made ready, until
+	// the run makes it a draft again. When it is one then, a person did that.
+	ReadyHead string `json:"ready_head,omitempty"`
 	// Behind is whether an agent had finished on another machine when this runner
 	// took over, and what the server says of the attempt does not tell whether
 	// its work was published.
 	Behind bool `json:"behind,omitempty"`
-	// Disarmed says that a person's order to merge it was taken back. Unseen
-	// says that it merged with a push that a person may not have seen, or
+	// Unseen says that it merged with a push that a person may not have seen, or
 	// without work that this runner cannot find.
-	Disarmed string `json:"disarmed,omitempty"`
-	Unseen   string `json:"unseen,omitempty"`
-	// Back is the last push of the run while it has to go off the pull request
-	// again (Runner.takeBack), and once it has gone.
-	Back *retreat `json:"back,omitempty"`
+	Unseen string `json:"unseen,omitempty"`
 	// Dropped is set when Place is needed no more, and the server may not have
 	// been told yet.
 	Dropped bool `json:"dropped,omitempty"`
@@ -226,10 +229,7 @@ func (st attemptState) doubt() string {
 // lost before that.
 func (st attemptState) mergedNote(number int64, head string) string {
 	out := st.Unseen
-	if out == "" && st.Shown != "" {
-		out = fmt.Sprintf("#%d has merged, and nobody knows whether a person has seen the last push of the run. Look at what landed.", number)
-	}
-	if s := st.Save; s != nil && s.Agent != 0 && st.Back == nil && (s.Changed && s.SHA != head && !slices.Contains(s.Was, head) || s.Snapshot != "" || s.Other > 0) {
+	if s := st.Save; s != nil && s.Agent != 0 && (s.Changed && s.SHA != head && !slices.Contains(s.Was, head) || s.Snapshot != "" || s.Other > 0) {
 		out = sentence(out, fmt.Sprintf("#%d has merged, and not all that the last agent did is in it: the rest is on the machine that ran it, %s.", number, hostname()))
 	}
 	return out
@@ -281,13 +281,7 @@ func (s *save) key() string { return fmt.Sprintf("%s+%s+%d", s.SHA, s.Snapshot, 
 // published is whether the newest commit is on the pull request, as far as the
 // runner knows.
 func (st *attemptState) published(a *model.RunAttempt) bool {
-	return st.Save != nil && st.Save.Changed && st.Save.SHA == a.HeadSHA && a.PRNumber != 0 && st.Back == nil
-}
-
-// kept is whether all that this runner saved of the attempt is in a place of its
-// own: a copy on GitHub, or files on this machine.
-func (st *attemptState) kept() bool {
-	return st.Save != nil && st.Place != "" && st.PlaceOf == st.Save.key()
+	return st.Save != nil && st.Save.Changed && st.Save.SHA == a.HeadSHA && a.PRNumber != 0
 }
 
 // places names everything of the attempt that is kept off its pull request, or
@@ -527,24 +521,25 @@ func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 		if a.HeadSHA != "" {
 			st.Heads = []string{a.HeadSHA}
 			st.Save = &save{Saved: Saved{SHA: a.HeadSHA, Changed: true}}
-			st.Shown = shownUnknown
 			if n := len(a.Agents); n > 0 && a.State == model.AttemptWorking {
 				st.Behind = a.Agents[n-1].Outcome == model.AgentDone
 			}
-			if a.State == model.AttemptMerged {
-				// That runner has looked, and this is its mergedNote.
-				st.Shown, st.Unseen = "", a.Note
-				if a.Note != "" {
-					s.First = append(s.First, a.Task+": "+a.Note)
-				}
+			switch {
+			case a.State == model.AttemptMerging, a.Earlier != nil && a.Earlier.HeadSHA == a.HeadSHA:
+				// That runner has looked, or never pushed.
+			case a.State != model.AttemptMerged:
+				st.Shown = shownUnknown
+			case a.Note != "": // its mergedNote
+				st.Unseen = a.Note
+				s.First = append(s.First, a.Task+": "+a.Note)
 			}
 		}
-		if strings.Contains(a.Note, movedNote) {
-			st.Unseen = a.Note
-		}
 		st.Before = lostWorkspace.FindAllString(a.SavedAt, -1)
+		if finished(a) {
+			st.ReadyHead = a.HeadSHA // that run left it ready
+		}
 		if a.State == model.AttemptMerging {
-			st.QueuedHead = a.HeadSHA
+			st.QueuedHead, st.ReadyHead = a.HeadSHA, a.HeadSHA
 		}
 		s.Attempts[a.ID] = st
 	}

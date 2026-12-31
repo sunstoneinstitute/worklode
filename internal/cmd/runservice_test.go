@@ -169,6 +169,8 @@ func (n *serveRuns) github(w http.ResponseWriter, r *http.Request) {
 		reply = `{"commit":{"sha":"1111111111111111111111111111111111111111"}}`
 	case strings.HasSuffix(path, "/check-runs"), strings.HasSuffix(path, "/check-suites"), path == "/actions/runs":
 		reply = "{}"
+	case path == "/graphql":
+		reply = `{"data":{"repository":{"planFeatures":{"draftPullRequests":true}}}}`
 	}
 	_, _ = io.WriteString(w, reply)
 }

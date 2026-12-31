@@ -19,13 +19,13 @@ import (
 // PolicyVersion names this set of rules. It is recorded on every run
 // (WL-REQ-1343); change it whenever Decide, Classify or ReviewReason changes
 // behaviour.
-const PolicyVersion = "8"
+const PolicyVersion = "9"
 
 // policyDigest stands for what may merge without a person: the lists of
 // DefaultPolicy and the patterns beside them. It starts with the PolicyVersion
 // it was made for. TestPolicyDigest fails when they change and the version does
 // not, and says what to write here.
-const policyDigest = "8 daf02173aa5c"
+const policyDigest = "9 daf02173aa5c"
 
 // Facts is everything Decide may consult. A field the runner cannot fill stays
 // at its zero value, which is always the careful reading.
@@ -141,6 +141,7 @@ type PullRequest struct {
 	Number      int64
 	HeadSHA     string
 	Open        bool
+	Draft       bool // GitHub merges none, but for one that is in the merge queue already
 	Merged      bool
 	MergeSHA    string
 	Queued      bool
@@ -245,6 +246,8 @@ const (
 	// ActRedeploy repeats the failed jobs of Check, the workflow run that
 	// deployed the attempt's merge.
 	ActRedeploy ActionKind = "redeploy"
+	// ActReady makes the pull request, a draft until then, ready to merge.
+	ActReady ActionKind = "ready"
 	// ActMerge queues the pull request, or merges it where there is no queue,
 	// only if its head is still HeadSHA.
 	ActMerge ActionKind = "merge"

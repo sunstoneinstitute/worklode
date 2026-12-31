@@ -28,6 +28,7 @@ func leftBefore(t testing.TB, why string, script func(runner.Spec) runnertest.Sc
 	if _, err := n.hub.OpenPullRequest(t.Context(), branch, "Do WL-7", oldBody, runner.Own{}); err != nil {
 		t.Fatal(err)
 	}
+	n.hub.SetDraftAs(1, false)
 	n.server.Left = map[string]model.RunPullRequest{why: {
 		Task: "WL-7", Repo: "o/r", Number: 1, Branch: branch, HeadSHA: n.remote.Head(branch), Since: n.clock.Now(),
 	}}

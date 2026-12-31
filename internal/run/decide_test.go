@@ -84,6 +84,18 @@ func pushed(f *Facts, a *Attempt) {
 		{Name: "test", RunID: 70, Attempt: 1, Conclusion: "success", FinishedAt: ago(3)}}}
 }
 
+// draft is one that GitHub does not merge yet.
+var draft = set(func(a *Attempt) { a.PR.Draft = true })
+
+// skipped are the checks that did not run on it.
+func skipped(which ...int) edit {
+	return set(func(a *Attempt) {
+		for _, i := range which {
+			a.PR.Checks[i].Conclusion = "skipped"
+		}
+	})
+}
+
 const (
 	ownLog = "--- FAIL: TestTotals (0.01s)\n    orders_test.go:40: total = 3, want 4\nFAIL\tgithub.com/acme/shop/internal/orders\t2.0s\n"
 	oddLog = "--- FAIL: TestOdd (0.01s)\n    odd_test.go:4: odd\nFAIL\tgithub.com/acme/shop/internal/odd\t2.0s\n"
@@ -444,6 +456,28 @@ func TestDecide(t *testing.T) {
 		})}, ""},
 		{"there are none", []edit{pushed, set(func(a *Attempt) { a.PR.Checks = nil })}, ""},
 		{"there are none for 10 minutes", []edit{pushed, set(func(a *Attempt) { a.PR.Checks, a.UpdatedAt = nil, ago(10) })}, "park review"},
+		{"a required one never begins on the draft", []edit{pushed, draft, set(func(a *Attempt) {
+			a.PR.ChecksDone, a.PR.Checks, a.UpdatedAt = false, []Check{{Name: "test"}}, ago(29)
+		})}, ""},
+		{"the same, for 30 minutes", []edit{pushed, draft, set(func(a *Attempt) {
+			a.PR.ChecksDone, a.PR.Checks, a.UpdatedAt = false, []Check{{Name: "test"}}, ago(30)
+		})}, "park review"},
+		{"a required one waits for a machine", []edit{pushed, draft, set(func(a *Attempt) {
+			a.PR.ChecksDone, a.PR.Checks, a.UpdatedAt = false, []Check{{Name: "test", RunID: 70, Attempt: 1}}, ago(30)
+		})}, ""},
+		{"the draft skips them all", []edit{pushed, draft, skipped(0, 1), set(func(a *Attempt) { a.UpdatedAt = ago(9) })}, ""},
+		{"the draft has skipped them all for 10 minutes", []edit{pushed, draft, skipped(0, 1), set(func(a *Attempt) { a.UpdatedAt = ago(10) })}, "park review"},
+		{"a draft skips one", []edit{pushed, draft, skipped(1)}, "ready"},
+		{"it was made ready just now, and had skipped one", []edit{pushed, skipped(1), set(func(a *Attempt) { a.PR.UpdatedAt = ago(0.5) })}, ""},
+		{"it was made ready a minute ago, and had skipped one", []edit{pushed, skipped(1), set(func(a *Attempt) { a.PR.UpdatedAt = ago(1) })}, "state merging, merge"},
+		{"a green draft", []edit{pushed, draft}, "ready"},
+		{"a green draft that needs a review", []edit{pushed, draft, review}, "park review"},
+		{"a green draft, and the run may not merge", []edit{pushed, draft, forRun(func(f *Facts) { f.Run.Limits.MayMerge = false })}, "park merge-off"},
+		{"a green draft, and a deploy failed", []edit{pushed, draft, failedDeploy}, ""},
+		{"a green draft that is behind", []edit{pushed, draft, behind}, "rebase"},
+		{"a green draft, the time is up", []edit{pushed, draft, expired(0)}, "park stopped"},
+		{"somebody made it a draft when it was about to merge", []edit{pushed, draft, set(func(a *Attempt) { a.State, a.UpdatedAt = "merging", ago(0.5) })}, "ready"},
+		{"a draft in the queue", []edit{pushed, draft, queued, set(func(a *Attempt) { a.State, a.UpdatedAt = "merging", ago(1) })}, ""},
 		{"green", []edit{pushed}, "state merging, merge"},
 		{"green, a second before the time is up", []edit{pushed, expired(-1.0 / 60)}, "state merging, merge"},
 		{"green, the time is up", []edit{pushed, expired(0)}, "park stopped"},
