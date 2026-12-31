@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -104,9 +105,9 @@ func morningBriefProject(ev store.Event, keyToProject, repoToProject map[string]
 // fetched. Events are ascending by id, all above Boundary, and only those the
 // actor may read. Through is the last event id the fetch examined, at or
 // above the last of Events; Truncated means more events follow it. Order is
-// the project-id display order (the Home cards' order); Awaiting and Assigned
-// are the tier-1 open state, keyed by project id, and are independent of
-// Events.
+// the project-id display order (the Home cards' order); Awaiting and Assigned,
+// keyed by project id, and FailedDeploys are the tier-1 open state, and are
+// independent of Events.
 type morningBriefInputs struct {
 	Events        []store.Event
 	Truncated     bool
@@ -116,6 +117,7 @@ type morningBriefInputs struct {
 	Projects      map[string]store.Project // by id, for Name and FocusNote
 	Awaiting      map[string]int           // ApprovalsAwaiting counts
 	Assigned      map[string][]store.OwnedWork
+	FailedDeploys []store.FailedDeploy
 	KeyToProject  map[string]string
 	RepoToProject map[string]string
 }
@@ -124,11 +126,18 @@ type morningBriefInputs struct {
 // no tier-1 state anywhere and no events past the boundary — the section
 // then does not render. Groups appear in Order; a project with neither
 // tier-1 state nor attributed events gets no group. Within a group: tier 1
-// from Awaiting/Assigned, tiers 2 and 3 from events in id order, tier 4 as
+// from FailedDeploys/Awaiting/Assigned, tiers 2 and 3 from events in id order, tier 4 as
 // a count. Cutoff is the highest event id examined, shown or withheld
 // (Boundary when none was); CanReview is Cutoff > Boundary.
 func assembleMorningBrief(in morningBriefInputs) *ui.MorningBriefView {
-	hasState := false
+	// Of a change that a person merged, GitHub tells that person.
+	failed := map[string][]store.FailedDeploy{}
+	for _, d := range in.FailedDeploys {
+		if d.Ours && slices.Contains(in.Order, d.Project) {
+			failed[d.Project] = append(failed[d.Project], d)
+		}
+	}
+	hasState := len(failed) > 0
 	for _, n := range in.Awaiting {
 		if n > 0 {
 			hasState = true
@@ -168,6 +177,9 @@ func assembleMorningBrief(in morningBriefInputs) *ui.MorningBriefView {
 	}
 
 	for _, pid := range in.Order {
+		for _, d := range failed[pid] {
+			group(pid).NeedsYou = append(group(pid).NeedsYou, morningBriefFailedDeploy(d))
+		}
 		if n := in.Awaiting[pid]; n > 0 {
 			group(pid).NeedsYou = append(group(pid).NeedsYou, ui.MorningBriefItem{
 				Text: morningBriefAwaitingText(n),
@@ -217,6 +229,16 @@ func assembleMorningBrief(in morningBriefInputs) *ui.MorningBriefView {
 		view.Groups = append(view.Groups, *g)
 	}
 	return view
+}
+
+// morningBriefFailedDeploy says of a change that Worklode landed that it is not
+// deployed (WL-REQ-1777): nobody else hears of it.
+func morningBriefFailedDeploy(d store.FailedDeploy) ui.MorningBriefItem {
+	what, href := d.Task, "/tasks/"+d.Task
+	if d.Task == "" {
+		what, href = fmt.Sprintf("%s#%d", d.Repo, d.Number), fmt.Sprintf("https://github.com/%s/pull/%d", d.Repo, d.Number)
+	}
+	return ui.MorningBriefItem{Text: what + " merged, its deploy to " + d.Environment + " failed", Href: href}
 }
 
 // morningBriefAwaitingText spells the tier-1 approvals-awaiting item, using

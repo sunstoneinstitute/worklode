@@ -501,7 +501,7 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 			back = back || strings.Contains(advice, sendBack)
 			Fprintf(w, "  %s  %s\n", i.Task, fitTitle(w, i))
 			fmt.Fprintf(w, "      %s\n", wrapAt(w, advice, 6))
-			if said := gateSays(i.Gate); said != "" {
+			if said := gateSaysOf(i); said != "" {
 				used++
 				fmt.Fprintf(w, "      %s\n", wrapAt(w, said, 6))
 			}
@@ -616,6 +616,17 @@ func gateSays(g *model.RunGate) string {
 		return "Review: " + says + "."
 	}
 	return fmt.Sprintf("Review: %s (lode review show %d).", says, g.Review)
+}
+
+// gateSaysOf is gateSays for a change of the report, which can have merged by now.
+func gateSaysOf(i model.RunReportItem) string {
+	switch g := i.Gate; {
+	case i.Reason != model.ParkDeploy:
+		return gateSays(g)
+	case g != nil && g.Mode == "advisory" && g.State == "rejected" && g.HeadSHA != "":
+		return fmt.Sprintf("The reviewer asked for changes (review %d), and it merged all the same: the review gate is only advisory.", g.Review)
+	}
+	return ""
 }
 
 // leftToYou reports whether a reviewer agent asks for changes that no run makes: the
@@ -995,6 +1006,9 @@ func parkedAdvice(i model.RunReportItem) string {
 	switch i.Reason {
 	case model.ParkDeploy:
 		lead, do = "It merged, and the deploy to dev failed", either("Look at the deploy of "+pr+" first.", "Look at the deploy to dev first.")
+		if len(i.DeployFailed) > 0 {
+			lead = "Merged, its deploy to " + strings.Join(i.DeployFailed, " and ") + " failed"
+		}
 	case model.ParkReview:
 		lead, note, do = "It needs your review", goesOn, publish
 		if pr != "" && !partly {

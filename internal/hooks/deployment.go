@@ -10,13 +10,15 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
-// applyDeploymentStatus records a successful GitHub deployment as the
-// gh-side watermark for the normalized environment, then advances every
-// task covered by the new confirmed frontier.
+// applyDeploymentStatus records how a GitHub deployment ended. A success is the
+// gh-side watermark for the normalized environment, and advances every task covered
+// by the new confirmed frontier. A failure moves nothing: it is kept for the people
+// who read what became of the change (WL-REQ-1768), and named on the event.
 func (a *applier) applyDeploymentStatus(tx *sql.Tx, eventID int64, repo string, body []byte) error {
 	var p struct {
 		DeploymentStatus struct {
-			State string `json:"state"`
+			State     string    `json:"state"`
+			CreatedAt time.Time `json:"created_at"`
 		} `json:"deployment_status"`
 		Deployment struct {
 			Environment string `json:"environment"`
@@ -26,29 +28,55 @@ func (a *applier) applyDeploymentStatus(tx *sql.Tx, eventID int64, repo string, 
 	if err := json.Unmarshal(body, &p); err != nil {
 		return fmt.Errorf("parse deployment_status payload: %w", err)
 	}
-	if p.DeploymentStatus.State != "success" {
+	failed := p.DeploymentStatus.State == "failure" || p.DeploymentStatus.State == "error"
+	if !failed && p.DeploymentStatus.State != "success" {
 		return nil
 	}
 	env := model.NormalizeEnvironment(p.Deployment.Environment)
 	if env == "" {
 		return nil
 	}
+	now := a.st.Now()
 	mainID, err := store.MainIDForSHA(tx, repo, p.Deployment.SHA)
 	if err != nil {
 		return err
 	}
+	sha := p.Deployment.SHA
+	if mainID != nil { // a deploy branch has commits of its own
+		if sha, err = store.MainSHAForID(tx, *mainID); err != nil {
+			return err
+		}
+	}
+	at := p.DeploymentStatus.CreatedAt
+	if at.IsZero() {
+		at = now
+	}
+	if err := store.RecordDeployResult(tx, store.DeployResult{Repo: repo, Environment: env, SHA: sha, Failed: failed, At: at}); err != nil {
+		return err
+	}
+	a.metrics.deployment(env, failed)
+	if failed {
+		tasks, err := store.TaskIDsForSHA(tx, repo, sha)
+		if err != nil {
+			return err
+		}
+		fields := map[string]any{"deploy_failed": env}
+		if len(tasks) > 0 {
+			fields["tasks"] = tasks
+		}
+		return store.MergeEventPayload(tx, eventID, fields)
+	}
 	if mainID == nil {
-		// The deployed sha has no main commit to anchor the watermark to, so
-		// v1 drops this fact rather than queueing it. It self-heals: the next
-		// deploy of this repo carries a sha we have seen and re-establishes
-		// the frontier, which covers this one too. Logged because a repo that
-		// drops every deploy is otherwise indistinguishable from one that
-		// never deploys.
-		a.log.Info("deployment_status dropped: unknown sha",
+		// The deployed sha has no main commit to anchor the watermark to. If its
+		// push was lost, the result counts once the merge is taken for one
+		// (applyLostPush). Otherwise it self-heals: the next deploy of this repo
+		// carries a sha we have seen and re-establishes the frontier, which covers
+		// this one too. Logged because a repo that drops every deploy is otherwise
+		// indistinguishable from one that never deploys.
+		a.log.Info("deployment_status moves nothing: unknown sha",
 			"repo", repo, "environment", env, "sha", p.Deployment.SHA)
 		return nil
 	}
-	now := a.st.Now()
 	if err := store.BumpEnvDeployGH(tx, now, repo, env, *mainID); err != nil {
 		return err
 	}
@@ -58,42 +86,30 @@ func (a *applier) applyDeploymentStatus(tx *sql.Tx, eventID int64, repo string, 
 // resolveFrontier re-reads the confirmed frontier for repo/env and resolves
 // every task at or below it. Shared with the Flux handler.
 func resolveFrontier(tx *sql.Tx, now time.Time, repo, env string, eventID int64) error {
-	frontier, err := store.ConfirmedFrontier(tx, repo, env)
+	tasks, err := tasksDeployed(tx, repo, env)
 	if err != nil {
 		return err
 	}
-	if frontier == nil {
-		return nil
+	return resolveTasks(tx, now, repo, eventID, tasks)
+}
+
+// tasksDeployed lists the tasks at or below the confirmed frontier for repo/env whose
+// state can still advance.
+func tasksDeployed(tx *sql.Tx, repo, env string) ([]string, error) {
+	frontier, err := store.ConfirmedFrontier(tx, repo, env)
+	if err != nil || frontier == nil {
+		return nil, err
 	}
-	return resolveTasksBelow(tx, now, repo, *frontier, eventID)
+	return store.TasksBelowFrontier(tx, repo, *frontier)
 }
 
 // resolveTasksBelow resolves the delivery state of every task whose work is
 // at or below frontier in repo. The release handler calls it with the
-// release's own frontier; resolveFrontier calls it with the confirmed
-// deploy frontier.
-//
-// The tasks it moved are recorded on the deploy event: the transitions write
-// only a state_log row attributed to that event, so nothing else names the
-// set, and the Progress page reads it to redraw one cell per landed task
-// (WL-REQ-1339).
+// release's own frontier.
 func resolveTasksBelow(tx *sql.Tx, now time.Time, repo string, frontier, eventID int64) error {
 	tasks, err := store.TasksBelowFrontier(tx, repo, frontier)
 	if err != nil {
 		return err
 	}
-	var movedIDs []string
-	for _, taskID := range tasks {
-		moved, err := store.ResolveDelivery(tx, now, taskID, repo, eventID)
-		if err != nil {
-			return err
-		}
-		if moved {
-			movedIDs = append(movedIDs, taskID)
-		}
-	}
-	if len(movedIDs) > 0 {
-		return store.MergeEventPayload(tx, eventID, map[string]any{"tasks": movedIDs})
-	}
-	return nil
+	return resolveTasks(tx, now, repo, eventID, tasks)
 }

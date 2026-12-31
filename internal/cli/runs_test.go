@@ -503,14 +503,35 @@ func TestReportSaysWhatWasAskedFor(t *testing.T) {
 	landed[0].Gate, landed[1].Gate = gate("advisory", "it changes the CI settings"), gate("enforce")
 	open[0].Gate, open[1].Gate = gate("advisory"), gate("advisory", "it changes the CI settings")
 	open[2].Gate, open[2].WaitsFor = gate("enforce"), []model.MergeWait{{Task: "WL-90", State: "ready", Needs: model.NeedsMerge}}
+	broke := reportItems(8, model.ParkDeploy)[7:]
+	broke[0].Gate, broke[0].DeployFailed = gate("advisory", "it changes the CI settings"), []string{"dev"}
 	got := renderRun(func(w io.Writer) {
-		RunReportRender(w, model.RunReport{Run: testRun(), Landed: landed, NeedsYou: open})
+		RunReportRender(w, model.RunReport{Run: testRun(), Landed: landed, NeedsYou: append(broke, open...)})
 	})
+	if strings.Contains(got, "Review: ") {
+		t.Errorf("it speaks of the review of a change that has merged:\n%s", got)
+	}
 	wantAll(t, got,
+		"Look at the deploy of #107 first.\n      The reviewer asked for changes (review 31), and it merged all the same: the review gate is only advisory.\n",
 		"\n  The reviewer asked for changes to WL-1 (review 31), which merged all the same: the review gate is only advisory.\n",
 		"The next run goes on by itself with 3 tasks: WL-4, WL-5, WL-7.\n"+
 			"The reviewer asked for changes to WL-4 (review 31), WL-6 (review 31): the next run makes them.\n"+
 			"The reviewer asked for changes to WL-5 (review 31), and no run makes them until a person asks as well.\n")
+}
+
+// TestReportSaysWhatIsNotDeployed: a change that merged and did not get deployed
+// needs the person, whoever merged it.
+func TestReportSaysWhatIsNotDeployed(t *testing.T) {
+	t.Parallel()
+	items := reportItems(3, model.ParkDeploy)
+	items[0].Note, items[0].DeployFailed = "", []string{"dev"}
+	items[1].Note, items[1].DeployFailed = "", []string{"dev", "prod"}
+	items[2].Note, items[2].DeployFailed = "the deploy job failed: no pod came up", []string{"dev"}
+	got := renderRun(func(w io.Writer) { RunReportRender(w, model.RunReport{Run: testRun(), NeedsYou: items}) })
+	wantAll(t, got, "0 landed, 3 need you, $",
+		"      Merged, its deploy to dev failed. Look at the deploy of #100 first.\n",
+		"      Merged, its deploy to dev and prod failed. Look at the deploy of #101 first.\n",
+		"      The deploy job failed: no pod came up. Look at the deploy of #102 first.\n")
 }
 
 // TestReportSaysWhereTheRestIs: a note that was cut is still to be found.

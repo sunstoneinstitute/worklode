@@ -56,6 +56,10 @@ func (s *Store) RunReport(ctx context.Context, runID int64) (*model.RunReport, e
 	if err != nil {
 		return nil, err
 	}
+	failed, err := s.failedDeploysByPull(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	rep := &model.RunReport{NeedsYou: []model.RunReportItem{}, Landed: []model.RunReportItem{}, Underway: []model.RunReportItem{}}
 	for _, a := range run.Attempts {
@@ -63,11 +67,17 @@ func (s *Store) RunReport(ctx context.Context, runID int64) (*model.RunReport, e
 			Task: a.Task, Title: a.TaskTitle, State: a.State, Reason: a.ParkReason, Note: a.Note,
 			PRNumber: a.PRNumber, Repo: a.Repo, Branch: a.Branch, SavedAt: a.SavedAt, SpentMicros: a.SpentMicros,
 			UnconfirmedMicros: a.UnconfirmedMicros, WaitsFor: a.MergeOrder.WaitsFor, Gate: a.Gate,
+			DeployFailed: failed[prKey{a.Repo, a.PRNumber}],
 		}
 		if g := anyway[prKey{a.Repo, a.PRNumber}]; g != nil {
 			item.Gate = g
 		}
-		switch where := reportList(a, states[a.Task]); where {
+		where := reportList(a, states[a.Task])
+		if len(item.DeployFailed) > 0 && a.ParkReason != model.ParkDeploy && (where == "landed" || where == "needs-you") {
+			// Its note is about what it waited for before it merged.
+			where, item.Reason, item.Note = "deploy-failed", model.ParkDeploy, ""
+		}
+		switch where {
 		case "landed":
 			if a.State == model.AttemptParked && a.ParkReason != model.ParkDeploy {
 				item.Note = "" // it says what to do about a change that has not merged
@@ -77,7 +87,7 @@ func (s *Store) RunReport(ctx context.Context, runID int64) (*model.RunReport, e
 			}
 			item.State, item.Reason = model.AttemptLanded, ""
 			rep.Landed = append(rep.Landed, item)
-		case "needs-you":
+		case "needs-you", "deploy-failed":
 			rep.NeedsYou = append(rep.NeedsYou, item)
 		case "underway":
 			rep.Underway = append(rep.Underway, item)
@@ -95,7 +105,7 @@ func (s *Store) RunReport(ctx context.Context, runID int64) (*model.RunReport, e
 	if rep.NotTaken, err = s.namedNotTaken(ctx, run); err != nil {
 		return nil, err
 	}
-	if rep.StillOpen, err = s.leftBefore(ctx, run); err != nil {
+	if rep.StillOpen, err = s.leftBefore(ctx, run, failed); err != nil {
 		return nil, err
 	}
 	run.Attempts = nil
@@ -154,10 +164,10 @@ func (s *Store) namedNotTaken(ctx context.Context, run *model.Run) ([]model.RunL
 // projects, as long as nobody has seen to it: nobody has claimed or been given
 // the task, no later run has tried it, and it is not done. A review that asks for
 // changes is not somebody seeing to it. What the next run goes on with unasked is
-// not a person's.
-func (s *Store) leftBefore(ctx context.Context, run *model.Run) ([]model.RunLeftBefore, error) {
+// not a person's. A change whose deployment failed is not done.
+func (s *Store) leftBefore(ctx context.Context, run *model.Run, failed map[prKey][]string) ([]model.RunLeftBefore, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT a.run_id, a.task_id, a.state, a.park_reason, t.state
+		`SELECT a.run_id, a.task_id, a.state, a.park_reason, t.state, a.repo, a.pr_number
 		   FROM run_attempts a JOIN tasks t ON t.id = a.task_id
 		  WHERE a.run_id < $1 AND a.state = 'parked' AND t.project_id = ANY ($2) AND t.deleted_at IS NULL
 		    AND NOT (a.park_reason IN (`+nextRunGoesOn+`) AND a.pr_number = 0)
@@ -174,7 +184,7 @@ func (s *Store) leftBefore(ctx context.Context, run *model.Run) ([]model.RunLeft
 		state   string
 	}
 	found, err := collectRows(rows, "tasks earlier runs left", func(r rowScanner) (l leftTask, err error) {
-		err = r.Scan(&l.Run, &l.Task, &l.attempt.State, &l.attempt.ParkReason, &l.state)
+		err = r.Scan(&l.Run, &l.Task, &l.attempt.State, &l.attempt.ParkReason, &l.state, &l.attempt.Repo, &l.attempt.PRNumber)
 		return l, err
 	})
 	if err != nil {
@@ -182,7 +192,8 @@ func (s *Store) leftBefore(ctx context.Context, run *model.Run) ([]model.RunLeft
 	}
 	out := []model.RunLeftBefore{}
 	for _, l := range found {
-		if reportList(l.attempt, l.state) == "needs-you" {
+		where := reportList(l.attempt, l.state)
+		if where == "needs-you" || where == "landed" && len(failed[prKey{l.attempt.Repo, l.attempt.PRNumber}]) > 0 {
 			out = append(out, l.RunLeftBefore)
 		}
 	}

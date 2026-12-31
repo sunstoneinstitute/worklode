@@ -147,6 +147,31 @@ func (n *gateNight) merge(c *change) {
 	n.update(c, model.UpdateAttemptInput{State: new(model.AttemptLanded)})
 }
 
+// deployed has GitHub say how the deployment of a merged change to dev went.
+func (n *gateNight) deployed(c *change, state string) {
+	n.hub.mu.Lock()
+	defer n.hub.mu.Unlock()
+	n.hub.touch(c.pr)
+	n.hub.send("deployment_status", c.pr.repo, map[string]any{"action": "created",
+		"deployment":        map[string]any{"environment": "dev", "sha": n.hub.object(c.pr)["merge_commit_sha"]},
+		"deployment_status": map[string]any{"state": state, "created_at": c.pr.updated}})
+}
+
+// reported is what the report of the run says became of a change.
+func (n *gateNight) reported(c *change) string {
+	n.t.Helper()
+	rep, _, err := n.as["kim"].RunReport(n.ctx, n.run.ID)
+	n.must(err)
+	is := func(i model.RunReportItem) bool { return i.Task == c.attempt.Task }
+	if i := slices.IndexFunc(rep.NeedsYou, is); i >= 0 {
+		return fmt.Sprintf("needs you: %s %v", rep.NeedsYou[i].Reason, rep.NeedsYou[i].DeployFailed)
+	}
+	if slices.ContainsFunc(rep.Landed, is) {
+		return "landed"
+	}
+	return "not there"
+}
+
 // TestNightWithTheReviewGate plays a night against every state of the gate, under
 // each mode, in repositories that require the review status and one that does not
 // (WL-REQ-1777). Nothing merges without its approval under enforce, Worklode keeps
@@ -303,6 +328,10 @@ func (n *gateNight) play() {
 	n.decide("kim", n.review(unread.pr), "changes_requested")
 	if n.enforced {
 		hub.wantMerged(t, theirs.pr)
+		n.deployed(theirs, "failure")
+		waitFor(t, "a report of the failed deployment", func() bool { return n.reported(theirs) == "needs you: deploy [dev]" }, func() any { return n.reported(theirs) })
+		n.deployed(theirs, "success")
+		waitFor(t, "a report of the deployment", func() bool { return n.reported(theirs) == "landed" }, func() any { return n.reported(theirs) })
 		waitFor(t, "the task sent back", func() bool { return n.taskState(unread.attempt.Task) == "in_progress" }, func() any { return n.taskState(unread.attempt.Task) })
 	} else {
 		n.passes()

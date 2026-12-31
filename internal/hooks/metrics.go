@@ -13,6 +13,8 @@ type Metrics struct {
 	replay           *prometheus.CounterVec
 	approvals        *prometheus.CounterVec
 	artifactEvidence *prometheus.CounterVec
+	lostPushes       *prometheus.CounterVec
+	deployments      *prometheus.CounterVec
 }
 
 // NewMetrics registers the webhook counters and the reconcile replay counter
@@ -64,9 +66,21 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "worklode_artifact_evidence_total",
 			Help: "Evidence rows written by the artifact-evidence ingests, by source, artifact state, and the kind of entity that declared it.",
 		}, []string{"source", "state", "entity_kind"}),
+		// lostPushes counts merges into a default branch whose push did not come.
+		// outcome is "taken" or "error". Many mean that deliveries are lost.
+		lostPushes: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "worklode_lost_pushes_total",
+			Help: "Merges into a default branch that no push delivery brought, by what came of taking the merge for one.",
+		}, []string{"outcome"}),
+		// deployments counts GitHub deployments that ended. environment is dev or
+		// prod, and result success or failed.
+		deployments: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "worklode_deployments_ended_total",
+			Help: "GitHub deployments that ended, by environment and result.",
+		}, []string{"environment", "result"}),
 	}
 	reg.MustRegister(m.events, m.truncatedPush, m.branchResolve, m.replay,
-		m.approvals, m.artifactEvidence)
+		m.approvals, m.artifactEvidence, m.lostPushes, m.deployments)
 	return m
 }
 
@@ -98,6 +112,34 @@ func (m *Metrics) ApprovalsIngest() *prometheus.CounterVec {
 // ArtifactEvidence exposes the counter for test assertions.
 func (m *Metrics) ArtifactEvidence() *prometheus.CounterVec {
 	return m.artifactEvidence
+}
+
+// LostPushes exposes the counter for test assertions.
+func (m *Metrics) LostPushes() *prometheus.CounterVec {
+	return m.lostPushes
+}
+
+// Deployments exposes the counter for test assertions.
+func (m *Metrics) Deployments() *prometheus.CounterVec {
+	return m.deployments
+}
+
+func (m *Metrics) lostPush(outcome string) {
+	if m == nil {
+		return
+	}
+	m.lostPushes.WithLabelValues(outcome).Inc()
+}
+
+func (m *Metrics) deployment(environment string, failed bool) {
+	if m == nil {
+		return
+	}
+	result := "success"
+	if failed {
+		result = "failed"
+	}
+	m.deployments.WithLabelValues(environment, result).Inc()
 }
 
 func (m *Metrics) truncatedPushDelivery() {
