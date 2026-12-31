@@ -244,6 +244,79 @@ describe("the task form (WL-REQ-1892)", () => {
     await waitFor(() => expect(task().title).toBe("Ninth task"))
   })
 
+  test("a change undone on a page that is still open after its save is put back", async () => {
+    await renderApp("/projects/web/feature/9/edit")
+    const title = await screen.findByLabelText("Title")
+    await userEvent.type(title, "X")
+    await userEvent.click(screen.getByRole("button", { name: "Save" }))
+    await waitFor(() => expect(browser.assign).toHaveBeenCalledTimes(1))
+    expect(task().title).toBe("Ninth taskX")
+    await userEvent.type(title, "{Backspace}")
+    await userEvent.click(screen.getByRole("button", { name: "Save" }))
+    await waitFor(() => expect(browser.assign).toHaveBeenCalledTimes(2))
+    expect(task().title).toBe("Ninth task")
+  })
+
+  describe("undoing a change after the answer to its save got lost", () => {
+    const press = () => userEvent.click(screen.getByRole("button", { name: "Save" }))
+    const title = () => screen.getByLabelText("Title")
+
+    /** Changes the title and the due date and saves them, with no answer; `record` says what the server did before that */
+    async function saveUnanswered(record: Partial<ReturnType<typeof task>>) {
+      task().due = ""
+      const page = await renderApp("/projects/web/feature/9/edit")
+      await userEvent.type(await screen.findByLabelText("Title"), "X")
+      fireEvent.change(screen.getByLabelText("Due"), { target: { value: "2027-01-31" } })
+      server.use(
+        http.patch(
+          "/api/v1/tasks/:id",
+          () => {
+            Object.assign(task(), record)
+            return HttpResponse.error()
+          },
+          { once: true },
+        ),
+      )
+      await press()
+      expect(await screen.findByText(/Saving it again does no harm\./)).toBeInTheDocument()
+      return page
+    }
+
+    async function undo() {
+      await userEvent.type(title(), "{Backspace}")
+      fireEvent.change(screen.getByLabelText("Due"), { target: { value: "" } })
+    }
+
+    for (const { did, record } of [
+      { did: "recorded", record: { title: "Ninth taskX", due: "2027-01-31" } },
+      { did: "not recorded", record: {} },
+    ]) {
+      test(`${did}: the next save puts it back`, async () => {
+        await saveUnanswered(record)
+        await undo()
+        await press()
+        await waitFor(() => expect(browser.assign).toHaveBeenCalledWith("/projects/web/feature/9"))
+        expect(task()).toMatchObject({ title: "Ninth task", due: "", priority: "medium" })
+      })
+    }
+
+    test("leaving still asks, because the server may hold the change", async () => {
+      const { router } = await saveUnanswered({ title: "Ninth taskX", due: "2027-01-31" })
+      await undo()
+      act(() => void router.navigate({ to: "/projects" }))
+      expect(await screen.findByRole("dialog", { name: "You have unsaved changes." })).toBeInTheDocument()
+    })
+
+    test("someone else's title is still not replaced unseen", async () => {
+      await saveUnanswered({ title: "Ninth taskX" })
+      task().title = "Another title"
+      await undo()
+      await press()
+      expect(await screen.findByText(/^Nothing was saved, because someone changed the title to “Another title” after you read it\./)).toBeInTheDocument()
+      expect(task().title).toBe("Another title")
+    })
+  })
+
   test("when someone else holds the lock only the body is read-only, with the holder named", async () => {
     const sent = captureSaves()
     server.use(http.post("/api/v1/locks/:kind/:id", () => HttpResponse.json({ kind: "task", subject_id: "WEB-9", holder: "ada" }, { status: 409 })))

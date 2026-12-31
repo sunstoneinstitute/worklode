@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -188,10 +189,11 @@ func checkApprovalSeen(tx *sql.Tx, a *Approval, in DecideInput) error {
 }
 
 // CheckTitleSeen refuses to give task id another title unless the stored one is
-// read, the one its writer saw; nil asks for no check. A title that is stored
-// already passes, so a save sent again after a lost answer does.
-func CheckTitleSeen(tx *sql.Tx, id string, title *model.Markdown, read *string) error {
-	if title == nil || read == nil {
+// in known: the one its writer read, or their own from a save whose answer got
+// lost. An empty known asks for no check. A title that is stored already
+// passes, so a save sent again does.
+func CheckTitleSeen(tx *sql.Tx, id string, title *model.Markdown, known []string) error {
+	if title == nil || len(known) == 0 {
 		return nil
 	}
 	var stored string
@@ -202,7 +204,7 @@ func CheckTitleSeen(tx *sql.Tx, id string, title *model.Markdown, read *string) 
 	if err != nil {
 		return fmt.Errorf("lock task %s: %w", id, err)
 	}
-	if stored == *read || stored == string(*title) {
+	if slices.Contains(known, stored) || stored == string(*title) {
 		return nil
 	}
 	e := changed("saved", "the title")

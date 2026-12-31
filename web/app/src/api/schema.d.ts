@@ -12820,7 +12820,7 @@ export interface components {
             due?: null | string;
             human_only?: null | boolean;
             if_body_sha256?: string;
-            if_title?: null | string;
+            if_title?: string[];
             kind?: null | string;
             lock_session?: string;
             milestone?: null | string;
