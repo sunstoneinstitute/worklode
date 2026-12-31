@@ -286,11 +286,13 @@ func (g *GitRepo) secretFree(ctx context.Context, branch, sha string) error {
 	}
 	maps.DeleteFunc(found, func(p place, _ SecretError) bool { return !values[p.value] })
 	if pushed != "" && len(found) > 0 {
-		said, err := g.saidAnew(ctx, main, sha, pushed)
+		made, said, err := g.names(ctx, main, sha, pushed)
 		if err != nil {
 			return err
 		}
-		maps.DeleteFunc(found, func(p place, _ SecretError) bool { return p.where == inCommit && !said[p.value] })
+		maps.DeleteFunc(found, func(p place, _ SecretError) bool {
+			return p.where == inCommit && strings.Contains(made, p.value) && !said[p.value]
+		})
 	}
 	if len(found) == 0 {
 		return nil
@@ -327,10 +329,10 @@ func (g *GitRepo) newObjects(ctx context.Context, main, sha, pushed string) (str
 	return fresh.String(), nil
 }
 
-// saidAnew returns the credentials in the texts of the new commits, without the
-// names of those who have made commits that GitHub has on the branch: a rebase
-// makes a person's commit anew, and who made it is no news.
-func (g *GitRepo) saidAnew(ctx context.Context, main, sha, pushed string) (map[string]bool, error) {
+// names returns who made the commits that GitHub has on the branch, and what
+// the texts of the new commits hold of credentials apart from those names: a
+// rebase makes a person's commit anew, and who made it is no news.
+func (g *GitRepo) names(ctx context.Context, main, sha, pushed string) (made string, said map[string]bool, err error) {
 	who := func(line string) string {
 		key, val, _ := strings.Cut(line, " ")
 		if i := strings.LastIndex(val, ">"); i >= 0 && (key == "author" || key == "committer") {
@@ -341,7 +343,7 @@ func (g *GitRepo) saidAnew(ctx context.Context, main, sha, pushed string) (map[s
 	// In this format git moves the lines of a message to the right.
 	had, err := g.git(ctx, opt{}, "log", "--format=raw", pushed, "--not", main)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	known := map[string]bool{}
 	for l := range strings.Lines(had) {
@@ -351,7 +353,7 @@ func (g *GitRepo) saidAnew(ctx context.Context, main, sha, pushed string) (map[s
 	}
 	now, err := g.git(ctx, opt{}, "log", "--format=raw", sha, "--not", main, pushed)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	var rest bytes.Buffer
 	for l := range strings.Lines(now) {
@@ -359,9 +361,9 @@ func (g *GitRepo) saidAnew(ctx context.Context, main, sha, pushed string) (map[s
 			rest.WriteString(l)
 		}
 	}
-	said := map[string]bool{}
+	said = map[string]bool{}
 	g.cfg.Secrets.find(rest.Bytes(), func(_ string, from, to int) { said[string(rest.Bytes()[from:to])] = true })
-	return said, nil
+	return strings.Join(slices.Collect(maps.Keys(known)), "\n"), said, nil
 }
 
 // revoke is what a person does first about what was found, by what SecretError

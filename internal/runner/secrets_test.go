@@ -169,8 +169,9 @@ func TestWhatGitHubHasIsNoNews(t *testing.T) {
 
 	before := sh(t, o.url, "rev-parse", task)
 	for name, c := range map[string]struct{ text, msg, want string }{
-		"in a file":    {"by somebody@example.com\n", "Add e", `the file "e.txt" holds the address`},
-		"in a message": {"e\n", "Add e\n\nReviewed by somebody@example.com", "the text of a commit holds the address"},
+		"in a file":          {"by somebody@example.com\n", "Add e", `the file "e.txt" holds the address`},
+		"in a message":       {"e\n", "Add e\n\nReviewed by somebody@example.com", "the text of a commit holds the address"},
+		"a key in a message": {"e\n", "Add e\n\n-----BEGIN RSA PRIVATE KEY-----\n" + strings.Repeat("MIIEow", 9) + "\n" + strings.Repeat("IBAAKC", 9), "the text of a commit holds a private key"},
 	} {
 		if err := r.TakeUp(t.Context(), task, before); err != nil {
 			t.Fatal(err)
