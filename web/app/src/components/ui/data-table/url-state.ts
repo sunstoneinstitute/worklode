@@ -22,9 +22,9 @@ function isSortable<T>(column: DataTableColumn<T>) {
 }
 
 /**
- * TanStack Router parses `?q=123` as the number 123 and `?q=true` as a
- * boolean. Tables only deal in text, so turn those back into strings, and
- * drop anything that isn't a plain value.
+ * The plain values of a search, as text, which is all that tables deal in. The
+ * address gives text (`src/lib/search-params.ts`), a link in the app may give a
+ * number, and a parameter that stands twice gives a list, which is dropped.
  */
 export function coerceSearch(raw: Record<string, unknown>): Record<string, string> {
   const search: Record<string, string> = {}

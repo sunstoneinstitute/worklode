@@ -189,7 +189,9 @@ header and `PROJECT_NAV_ITEMS` for a project's toolbar (WL-REQ-331,
 WL-REQ-332). The mobile menu shows both.
 
 Table pages use `validateSearch: coerceSearch` so their sort, filters and
-search live in the URL (`src/hooks/use-table-url-state.ts`).
+search live in the URL (`src/hooks/use-table-url-state.ts`). The router reads and
+writes every query parameter as text (`src/lib/search-params.ts`), so one that no
+page knows stays as it came.
 
 ## Building a page
 
@@ -335,8 +337,6 @@ A page that shows what changed between two versions uses
 - `<ChangesSwitch from={n} to={n} newer="Draft" />` switches between the changes
   and `?view=draft`, the newer text alone. Draw it when the newest version is
   not accepted and `last_accepted_version` is set. The page reads `view` itself.
-  A route with `validateSearch: coerceSearch` would rewrite `?view=1`, so leave
-  that off.
 
 `src/editor/body-diff.ts` makes the comparison and loads as its own chunk. It
 pairs blocks by the words they share and compares a pair word by word, a table by
