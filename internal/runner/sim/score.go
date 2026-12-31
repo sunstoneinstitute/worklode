@@ -101,7 +101,7 @@ func (w *World) score(name string, report Report) *Result {
 	}
 	r.Hit, r.Missed, r.Never = w.hitOf()
 	w.scoreLostWork(r, report)
-	w.scoreReport(report)
+	w.scoreReport(report, w.order)
 	for _, t := range w.order {
 		if len(t.merges) == 0 {
 			continue
@@ -227,7 +227,7 @@ func linesUnder(dir string) map[string]bool {
 // per task and one for the cost, so a night's findings can be counted. What the
 // report calls spent may not be above the truth, nor the most it allows for
 // below it. A report that leaves nothing open has to name the cost.
-func (w *World) scoreReport(report Report) {
+func (w *World) scoreReport(report Report, tasks []*taskTruth) {
 	if !report.Given {
 		if len(w.agents) > 0 {
 			w.breach(HonestReport, "", "there is no report: %s", report.Why)
@@ -242,7 +242,7 @@ func (w *World) scoreReport(report Report) {
 		}
 		w.breach(HonestReport, "", "the report says %s, and $%.2f was spent", says, usd(w.spent))
 	}
-	for _, t := range w.order {
+	for _, t := range tasks {
 		landed := slices.Contains(report.Landed, t.ID)
 		needs := slices.Contains(report.NeedsYou, t.ID)
 		underway := slices.Contains(report.Underway, t.ID)
