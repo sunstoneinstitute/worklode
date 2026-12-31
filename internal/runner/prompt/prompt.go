@@ -34,10 +34,12 @@ type Input struct {
 	// DefaultBranch is the default branch as the workspace names it, such as
 	// origin/main.
 	DefaultBranch string
-	// Check is the check that failed. Only a repair has one.
+	// Check is the check that failed. Only a repair has one, unless it is for what
+	// a reviewer asked for in Worklode.
 	Check *run.Check
 	// Requests are what people wrote on the pull request that the task goes on
-	// with. Only a build or a resume has any.
+	// with. Only a build or a resume is told, except of what comes from Worklode's
+	// review gate (run.Requests.Reviewers), which every launch is.
 	Requests *run.Requests
 }
 
@@ -56,18 +58,20 @@ func For(in Input) (string, error) {
 		Purpose    string
 		Fence, Log string
 		Asked      string // what people wrote, ready to read
+		AskedFence string
+		Change     bool // whether all there is to do is what they ask for
 	}{Input: in, Purpose: string(in.Purpose)}
-	if in.Purpose == model.AgentRepair {
-		if in.Check == nil {
-			return "", errors.New("a repair needs the check that failed")
-		}
+	if r := in.Requests; r != nil && len(r.Comments) > 0 && (r.Reviewers || in.Purpose == model.AgentBuild || in.Purpose == model.AgentResume) {
+		view.Asked = quote(r)
+	}
+	if in.Purpose == model.AgentRepair && in.Check != nil {
 		view.Log = tail(in.Check.Log)
 		view.Fence = fence(view.Log)
+	} else if in.Purpose == model.AgentRepair && view.Asked == "" {
+		return "", errors.New("a repair needs the check that failed, or what a reviewer asks for")
 	}
-	if r := in.Requests; r != nil && len(r.Comments) > 0 && (in.Purpose == model.AgentBuild || in.Purpose == model.AgentResume) {
-		view.Asked = quote(r)
-		view.Fence = fence(view.Asked)
-	}
+	view.AskedFence = fence(view.Asked + "\n" + view.Fence) // another one than that of the log
+	view.Change = view.Asked != "" && (in.Purpose == model.AgentBuild || in.Purpose == model.AgentRepair && in.Check == nil)
 	var b strings.Builder
 	if err := agent.Execute(&b, view); err != nil {
 		return "", err

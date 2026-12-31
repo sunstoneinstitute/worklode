@@ -166,6 +166,7 @@ func (r *Runner) attemptFacts(ctx context.Context, w *view, s *seen) {
 	}
 	r.pullRequestFacts(ctx, s)
 	r.changeFacts(ctx, s, s.Sandbox.Agent == nil && !s.foreign)
+	r.gateFacts(ctx, s)
 }
 
 // isForeign reports whether a task is in a repository this runner cannot work.
@@ -542,7 +543,8 @@ func (r *Runner) takeUp(ctx context.Context, s *seen, look bool) (ok bool, err e
 // lookAt reads the saved change and asks the rules whether a person must see
 // it. Both are done once per commit.
 func (r *Runner) lookAt(ctx context.Context, s *seen, st attemptState) error {
-	sha, judged, why := s.Change.SHA, st.ReviewedSHA == s.Change.SHA, ""
+	sha, judged := s.Change.SHA, st.ReviewedSHA == s.Change.SHA
+	var why []string
 	var known *diffOf
 	r.set(func() { known = r.diffs[s.ID] })
 	if known == nil || known.sha != sha || !judged {
@@ -553,7 +555,7 @@ func (r *Runner) lookAt(ctx context.Context, s *seen, st attemptState) error {
 			return fmt.Errorf("read the change of %s: %w", s.Task, err)
 		}
 		if !judged {
-			why = r.cfg.Review(d)
+			why = append(why, r.cfg.Review(d))
 		}
 		// Only the verdict needs whole files, and they are many times larger
 		// than the rest. The rules must not take a missing one for an empty one.
@@ -574,18 +576,21 @@ func (r *Runner) lookAt(ctx context.Context, s *seen, st attemptState) error {
 	case st.Result == nil:
 		// The runner that heard the agent out is gone, and a doubt may be gone
 		// with it.
-		why = sentence(why, noRecord)
+		why = append(why, noRecord)
 	case len(st.Result.Doubts) > 0:
-		why = sentence(why, st.doubt())
+		why = append(why, st.doubt())
 	}
-	why = goesOnReview(&s.RunAttempt, st, why)
-	s.Change.Review = why
-	return r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Review, st.ReviewedSHA = why, sha })
+	why = goesOnReview(&s.RunAttempt, st, append([]string{st.unanswered(&s.RunAttempt)}, why...))
+	why = slices.DeleteFunc(why, func(w string) bool { return w == "" })
+	s.Change.Review = sentence(why...)
+	return r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) {
+		st.Review, st.Reasons, st.ReviewedSHA = s.Change.Review, why, sha
+	})
 }
 
 // sentence puts one sentence after the other.
 func sentence(parts ...string) string {
-	parts = slices.DeleteFunc(parts, func(p string) bool { return p == "" })
+	parts = slices.DeleteFunc(slices.Clone(parts), func(p string) bool { return p == "" })
 	for i := range max(0, len(parts)-1) {
 		if !strings.ContainsAny(parts[i][len(parts[i])-1:], ".!?:") {
 			parts[i] += "."

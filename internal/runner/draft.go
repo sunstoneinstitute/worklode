@@ -89,6 +89,8 @@ func (r *Runner) theirs(ctx context.Context, s *seen, yes Yes) (why string, err 
 		case !last.At.IsZero() && (!last.Us || last.Shared && turning != "draft" && !last.At.Equal(turned)):
 			by = last.By
 		case newer:
+			// The mark has done its work. No case is known in which leaving it would
+			// do harm: hold writes it anew before each draft, and undraft the other.
 			turned, turning = last.At, ""
 		}
 		if err == nil {
@@ -498,6 +500,9 @@ func (r *Runner) makeReady(ctx context.Context, s *seen) error {
 	}
 	if ok, err := r.mayStart(ctx, s.ID); err != nil || !ok {
 		return err
+	}
+	if err := r.tellReasons(ctx, s); err != nil {
+		return err // a reviewer looks at it as soon as it is ready
 	}
 	err := r.lookBehind(ctx, s)
 	if err == nil {

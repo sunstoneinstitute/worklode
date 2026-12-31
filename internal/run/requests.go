@@ -17,6 +17,9 @@ type Requests struct {
 	// did not fit.
 	Comments []Comment `json:"comments,omitempty"`
 	Left     int       `json:"left,omitempty"`
+	// Reviewers is whether some are from Worklode's review gate, where a reviewer
+	// can be an agent. Every agent is told of those, whatever it begins for.
+	Reviewers bool `json:"reviewers,omitempty"`
 }
 
 // Comment is what one person wrote at one place.
@@ -62,19 +65,25 @@ func (r *Requests) SetComments(all []Comment) {
 
 // Say names who wants something of the change, in a few words.
 func (r Requests) Say() string {
+	who := r.Who()
+	switch {
+	case r.By != "":
+		return r.By + " requested changes"
+	case who != "":
+		return who + " wrote on its pull request"
+	}
+	return ""
+}
+
+// Who names everybody who wrote.
+func (r Requests) Who() string {
 	var who []string
 	for _, c := range r.Comments {
 		if !slices.Contains(who, c.By) {
 			who = append(who, c.By)
 		}
 	}
-	switch {
-	case r.By != "":
-		return r.By + " requested changes"
-	case len(who) > 0:
-		return strings.Join(who, " and ") + " wrote on its pull request"
-	}
-	return ""
+	return strings.Join(who, " and ")
 }
 
 const noteHeader = "The agent's note for the reviewer:"

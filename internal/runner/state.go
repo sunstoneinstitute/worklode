@@ -73,6 +73,7 @@ type launch struct {
 	Attempt  int64              `json:"attempt"`
 	Purpose  model.AgentPurpose `json:"purpose"`
 	Check    *run.Check         `json:"check,omitempty"`
+	Since    time.Time          `json:"since,omitzero"` // like launchRequest.Since
 	Reserved int64              `json:"reserved,omitempty"`
 	Metered  bool               `json:"metered,omitempty"` // the meter may know it
 	Started  bool               `json:"started,omitempty"` // its sandbox exists or did
@@ -127,6 +128,15 @@ type attemptState struct {
 	// Review is why ReviewedSHA needs a person's review.
 	Review      string `json:"review,omitempty"`
 	ReviewedSHA string `json:"reviewed_sha,omitempty"`
+	// Reasons are the same, one by one. Told is what the review gate was told, and
+	// Asked the newest request there that an agent began on (reviewgate.go).
+	// Rejected is the commit that a reviewer wants changed, and Overruled is set
+	// once it has merged like that.
+	Reasons   []string `json:"reasons,omitempty"`
+	Told      *told    `json:"told,omitempty"`
+	Asked     *asked   `json:"asked,omitempty"`
+	Rejected  string   `json:"rejected,omitempty"`
+	Overruled bool     `json:"overruled,omitempty"`
 	// Stopped is what the meter said when it cut off the last agent.
 	Stopped *stopped `json:"stopped,omitempty"`
 	// Place is where work that is not on the pull request is kept, and PlaceOf
@@ -275,6 +285,9 @@ type launchRequest struct {
 	ID      string             `json:"id"`
 	Purpose model.AgentPurpose `json:"purpose"`
 	Check   *run.Check         `json:"check,omitempty"`
+	// Since is when the agent before it began. An agent for what somebody asks for
+	// in Worklode is for what came after that.
+	Since time.Time `json:"since,omitzero"`
 }
 
 // save is the last work taken out of a sandbox.

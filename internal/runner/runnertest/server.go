@@ -35,6 +35,12 @@ type Server struct {
 	NoGoingOn bool
 	// OldServer does not know that people merge them by hand.
 	OldServer bool
+	// Gate is the mode of the project's review gate, advisory or enforce, and
+	// empty when it is off. Hub has the pull requests it is about. Began is when
+	// the newest agent of the runs before was started, by task.
+	Gate  string
+	Hub   *Hub
+	Began map[string]time.Time
 
 	mu       sync.Mutex
 	run      model.Run
@@ -45,6 +51,7 @@ type Server struct {
 	lastID   int64
 	tokens   int
 	byHand   []model.MergedPullRequest
+	said     map[int64][]said // by pull request
 }
 
 // Task is one that is ready.
@@ -171,7 +178,9 @@ func call[T any](s *Server, name string, epoch int64, fn func() (T, error)) (T, 
 		if epoch >= 0 && epoch != s.run.Epoch {
 			return errNotRunner
 		}
+		s.gates()
 		got, err := fn()
+		s.gates()
 		if err != nil {
 			return err
 		}
@@ -313,7 +322,7 @@ func (s *Server) NextAttempt(_ context.Context, id int64, in model.NextAttemptIn
 		}
 		for _, b := range in.SentBack {
 			for why, p := range s.Left {
-				if b.Repo != p.Repo || b.Number != p.Number || b.HeadSHA != p.HeadSHA || b.By == "" || !b.At.After(p.Since) {
+				if b.Repo != p.Repo || b.Number != p.Number || b.HeadSHA != p.HeadSHA || b.By == "" || !b.At.After(p.Since) && !sentBack(b, p.Gate) {
 					continue
 				}
 				delete(s.Left, why)
@@ -509,6 +518,10 @@ func (s *Server) UpdateAttempt(_ context.Context, _, attemptID int64, in model.U
 		set(&a.PRNumber, in.PRNumber, &changed)
 		set(&a.MergeSHA, in.MergeSHA, &changed)
 		set(&a.Reruns, in.Reruns, &changed)
+		setNeeds(&a, was, in, &changed)
+		if in.State != nil && *in.State == model.AttemptMerging && s.refuses(a) {
+			return was, errConflict
+		}
 		if was.EndedAt != nil && changed {
 			return a, errConflict
 		}
@@ -530,8 +543,11 @@ func (s *Server) UpdateAttempt(_ context.Context, _, attemptID int64, in model.U
 		a.UpdatedAt = s.Clock.Now()
 		if final && a.EndedAt == nil {
 			a.EndedAt = &a.UpdatedAt
+			s.ended(a)
 		}
 		*p = a
+		s.gates()
+		a = *p
 		return a, nil
 	})
 }

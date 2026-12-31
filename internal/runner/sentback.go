@@ -13,11 +13,12 @@ import (
 )
 
 // A person answers a run on its pull request: with a review that requests
-// changes, the next run goes on with it. The server knows which pull requests
-// runs have opened and since when nothing was answered. The runner looks at
-// each of them on GitHub before it asks for a task, and names those that were
-// sent back. What the people wrote goes to the agent as their words and not as
-// the runner's.
+// changes, the next run goes on with it. So it does when somebody asks for
+// changes in Worklode, which the server says (askedAgain). The server knows which
+// pull requests runs have opened and since when nothing was answered. The runner
+// looks at each of them on GitHub before it asks for a task, and names those that
+// were sent back. What the people wrote goes to the agent as their words and not
+// as the runner's.
 
 // standingEvery is how old what is known of an earlier run's pull request may
 // get.
@@ -47,14 +48,22 @@ func (r *Runner) sentBack(ctx context.Context) ([]model.SentBack, error) {
 		if err != nil {
 			return nil, err
 		}
-		if got == nil || !got.Open || got.By == "" || !got.At.After(p.Since) {
+		if got == nil || !got.Open {
 			continue
+		}
+		by, at := got.By, got.At
+		if by == "" || !at.After(p.Since) {
+			q := askedAgain(p)
+			if q == nil {
+				continue
+			}
+			by, at = q.By, q.At
 		}
 		if why := got.notOurs(p.Branch, p.HeadSHA); why != "" {
-			r.sayErr(fmt.Sprintf("back %d", p.Number), fmt.Errorf("%s: %s requested changes on #%d, and it stays with a person: %s", p.Task, got.By, p.Number, why))
+			r.sayErr(fmt.Sprintf("back %d", p.Number), fmt.Errorf("%s: %s requested changes on #%d, and it stays with a person: %s", p.Task, by, p.Number, why))
 			continue
 		}
-		out = append(out, model.SentBack{Repo: p.Repo, Number: p.Number, HeadSHA: got.HeadSHA, By: got.By, At: got.At})
+		out = append(out, model.SentBack{Repo: p.Repo, Number: p.Number, HeadSHA: got.HeadSHA, By: by, At: at})
 	}
 	return out, nil
 }
@@ -226,14 +235,14 @@ const earlierReview = "An earlier run left it for a person's review: "
 // goesOnReview says why a change on an earlier run's pull request needs a
 // person, whatever the change itself looks like: somebody was asked to look at
 // it, and nobody has said that they did.
-func goesOnReview(a *model.RunAttempt, st attemptState, why string) string {
+func goesOnReview(a *model.RunAttempt, st attemptState, why []string) []string {
 	if !goesOn(a) {
 		return why
 	}
 	if st.Requests != nil && len(st.Requests.Comments) > 0 && !st.Answered {
-		why = sentence("No commit answers what people wrote on its pull request.", why)
+		why = append([]string{"No commit answers what people wrote on its pull request."}, why...)
 	}
-	if left := a.Earlier.Review; left != "" && why == "" {
+	if left := a.Earlier.Review; left != "" && sentence(why...) == "" {
 		if i := strings.LastIndex(left, earlierReview); i >= 0 {
 			left = left[i+len(earlierReview):]
 		}
@@ -241,7 +250,7 @@ func goesOnReview(a *model.RunAttempt, st attemptState, why string) string {
 		if len(text) > maxDoubt {
 			text = append(text[:maxDoubt], '…')
 		}
-		why = earlierReview + string(text)
+		why = []string{earlierReview + string(text)}
 	}
 	return why
 }

@@ -543,6 +543,29 @@ func TestOwnDraftListedLate(t *testing.T) {
 	}
 }
 
+// TestDraftAfterARefusal knows a person's draft under the login that they share
+// with the run, when GitHub has refused the run to make one just before. What the
+// run writes down before it asks must not stand after that.
+func TestDraftAfterARefusal(t *testing.T) {
+	n := one(t, nil, good)
+	n.hub.OneLogin, n.hub.UpToDate = true, true
+	n.untilReady(1)
+	n.hub.NoDraft = true
+	n.remote.Land(runnertest.Commit{Msg: "Theirs", Files: map[string]string{"theirs.txt": "x"}})
+	asked := n.calls.Count("github.SetDraft")
+	n.until(func() bool { return n.calls.Count("github.SetDraft") > asked })
+	head := n.attempt("WL-1").HeadSHA
+	n.hub.SetDraftAs(1, true)
+	n.hub.NoDraft = false
+	n.play2()
+	if a := n.attempt("WL-1"); a.ParkReason != model.ParkTaken || n.remote.Head(runnertest.Branch("WL-1")) != head || len(n.hub.Merges()) != 0 {
+		t.Errorf("it came to\n%s", n.story())
+	}
+	if yes, err := n.hub.Yes(t.Context(), "", 1); err != nil || !yes.Draft {
+		t.Errorf("it is not their draft any more (%v)", err)
+	}
+}
+
 // TestOpenedBySomebodyElse has GitHub fail to open the pull request that the run
 // asks for, once. A person sees its branch and opens one, which is theirs.
 func TestOpenedBySomebodyElse(t *testing.T) {

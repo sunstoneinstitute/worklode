@@ -67,8 +67,9 @@ type checked struct {
 	checks []run.Check
 	done   bool // whether they are all over
 	free   bool // none is required, so they are all there are
-	// order is what the deploy order status says: run.PullRequest.DeployOrder.
-	order string
+	// order and review are what the statuses of Worklode say:
+	// run.PullRequest.DeployOrder and ReviewStatus.
+	order, review string
 }
 
 // checks returns the checks that count on a commit: the required ones, or every
@@ -76,8 +77,9 @@ type checked struct {
 // skipped, come the failed jobs of the same workflow run. Logs are filled for
 // all that failed; one that nobody can read stays empty.
 //
-// The deploy order status is none of them. It is pending for as long as another
-// task takes, and no run of it could fail.
+// The statuses that Worklode posts are none of them. The one for the deploy order
+// is pending for as long as another task takes, the one for the review for as long
+// as a reviewer does, and no run of either could fail.
 func (g *GitHubREST) checks(ctx context.Context, sha string, required []requiredCheck) (got checked, err error) {
 	all, err := g.checkRuns(ctx, sha)
 	if err != nil {
@@ -87,17 +89,28 @@ func (g *GitHubREST) checks(ctx context.Context, sha string, required []required
 	if err != nil {
 		return got, err
 	}
-	isOrder := func(name string) bool { return name == githubauth.DeployOrderStatus }
-	if slices.ContainsFunc(required, func(want requiredCheck) bool { return isOrder(want.Context) }) {
-		got.order = "pending" // GitHub merges nothing before it is there
-		required = slices.DeleteFunc(slices.Clone(required), func(want requiredCheck) bool { return isOrder(want.Context) })
-	}
-	for _, c := range statuses {
-		if isOrder(c.Name) {
-			got.order = cmp.Or(c.Conclusion, "pending")
-			continue
+	required = slices.DeleteFunc(slices.Clone(required), func(want requiredCheck) bool {
+		switch want.Context {
+		case githubauth.DeployOrderStatus:
+			got.order = "pending" // GitHub merges nothing before it is there
+		case reviewStatus:
+			got.review = "pending"
+		default:
+			return false
 		}
-		all = append(all, c)
+		return true
+	})
+	for _, c := range statuses {
+		switch c.Name {
+		case githubauth.DeployOrderStatus:
+			got.order = cmp.Or(c.Conclusion, "pending")
+		case reviewStatus:
+			if got.review != "" { // else it holds nothing, and the gate itself says more
+				got.review = cmp.Or(c.Conclusion, "pending")
+			}
+		default:
+			all = append(all, c)
+		}
 	}
 
 	var out []run.Check

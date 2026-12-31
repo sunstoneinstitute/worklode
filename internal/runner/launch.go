@@ -107,7 +107,7 @@ func (r *Runner) launch(ctx context.Context, s *seen, purpose model.AgentPurpose
 	}
 	err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) {
 		if st.Request == nil {
-			st.Request = &launchRequest{ID: newID(), Purpose: purpose, Check: check}
+			st.Request = &launchRequest{ID: newID(), Purpose: purpose, Check: check, Since: run.AnsweredAt(s.RunAttempt)}
 		}
 	})
 	if err != nil {
@@ -146,7 +146,7 @@ func (r *Runner) askAgent(ctx context.Context, a *model.RunAttempt) (*model.RunA
 	err = r.st.update(func(s *state) {
 		s.forAttempt(a).Request = nil
 		if got.Agent != nil {
-			s.Launches[got.Agent.ID] = &launch{Request: req.ID, Attempt: a.ID, Purpose: req.Purpose, Check: req.Check, Reserved: got.Agent.ReservedMicros}
+			s.Launches[got.Agent.ID] = &launch{Request: req.ID, Attempt: a.ID, Purpose: req.Purpose, Check: req.Check, Since: req.Since, Reserved: got.Agent.ReservedMicros}
 		}
 	})
 	if err != nil {
@@ -336,6 +336,17 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 	if told {
 		want = r.st.attempt(&s.RunAttempt).Requests
 	}
+	asked, err := r.readAsked(ctx, s, l)
+	if err != nil {
+		if refused(err) && r.failed(fmt.Sprintf("%d asked", s.ID), refusals, refusedAfter) {
+			return false, r.park(ctx, s, model.ParkBlocked, "no agent could go on with it: "+err.Error())
+		}
+		return refused(err), err
+	}
+	want = both(want, asked)
+	if l.forAsked() && want == nil {
+		return false, r.nothingToDo(ctx, s)
+	}
 	prompt, err := r.cfg.Prompt(l.Purpose, s.RunAttempt, l.Check, want)
 	if err != nil {
 		return true, fmt.Errorf("write its prompt: %w", err)
@@ -396,6 +407,10 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 	}
 	r.room(s)
 	r.say(s.Task, fmt.Sprintf("started an agent (%s).", l.Purpose))
+	if asked != nil {
+		r.say(s.Task, "it is told what "+asked.Who()+" asked for in Worklode.")
+		r.cfg.Metrics.handedBack()
+	}
 	r.cfg.Metrics.agentStarted(l.Purpose)
 	return false, r.st.updateLaunch(agent.ID, func(l *launch) { l.Started = true })
 }
