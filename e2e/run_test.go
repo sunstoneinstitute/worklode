@@ -48,6 +48,7 @@ const (
 // required checks. In the middle of the agent's work the runner is killed, and
 // a new one goes on.
 func TestRunFromReadyToLanded(t *testing.T) {
+	t.Parallel()
 	n := newNightStory(t)
 	ctx, admin, person, hub, out, state := n.ctx, n.admin, n.person, n.hub, n.out, n.state
 	must := n.must
@@ -131,6 +132,7 @@ result {"outcome": "done", "title": "Say hello", "body": "It greets the world."}
 // the repository, and nothing of anybody else. The person who asked looks at it
 // again before it merges (WL-REQ-31).
 func TestRunGoesOnWithWhatWasSentBack(t *testing.T) {
+	t.Parallel()
 	n := newNightStory(t)
 	task := n.task("Say hello", "Greet the world.", `write docs/hello.txt hello\n
 sh cp ~/.standin docs/prompt.txt
@@ -195,6 +197,7 @@ result {"outcome": "done", "title": "Say hello", "body": "It greets the world."}
 // webhook tells the server. The next run sees it on GitHub, and merges the task
 // that a deployDependsOn edge held until then (WL-REQ-1901).
 func TestRunHearsOfAMergeByHand(t *testing.T) {
+	t.Parallel()
 	n := newNightStory(t)
 	script := func(file string) string {
 		return "write docs/" + file + ` hello\n

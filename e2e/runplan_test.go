@@ -42,6 +42,7 @@ func (n *nightStory) answers(plain, in, out int64) int64 {
 // agent works in its sandbox, which never sees the login, and what it says of
 // its own use there changes neither its money nor the report.
 func TestPlanLands(t *testing.T) {
+	t.Parallel()
 	n := newNightStory(t)
 	claude := signIn(n)
 	forged := `{"agent":"claude-code","session_id":"mine","usage":[{"day":"2026-01-02","model":"` + n.price.Model + `","speed":"standard","output_tokens":900000000}]}`
@@ -164,6 +165,7 @@ result {"outcome": "done", "title": "Say hello", "body": "It greets the world."}
 // TestPlanWaits reaches a limit of the plan in the middle of a task.
 // The agent waits in its sandbox and goes on once the limit resets.
 func TestPlanWaits(t *testing.T) {
+	t.Parallel()
 	n := newNightStory(t)
 	claude := signIn(n)
 	n.task("Count", "Count to three.", `append docs/count.txt 1\n
@@ -193,6 +195,7 @@ result {"outcome": "done", "title": "Count", "body": "It counts."}`)
 // TestPlanEnds ends a run whose plan has no room before its time is
 // up, and one whose answers could be billed. The first keeps the work.
 func TestPlanEnds(t *testing.T) {
+	t.Parallel()
 	n := newNightStory(t)
 	claude := signIn(n)
 	n.task("Count", "Count to three.", `append docs/count.txt 1\n
