@@ -110,8 +110,8 @@ func (s *server) briefEntries(ctx context.Context, in morningBriefInputs, attrs 
 		}
 		a := attrs[i]
 		if a.Kind == "" {
-			// An admin also reads events the store attributes to nothing, such as a
-			// deleted task's: it is still named by its id.
+			// An admin also reads events the store attributes to nothing. One that
+			// names a task the store does not know still names it by its id.
 			var payload struct{ Task string }
 			if _ = json.Unmarshal(ev.Payload, &payload); payload.Task != "" {
 				a = model.EventAttribution{Kind: model.EventEntityTask, ID: payload.Task, Project: pid}
