@@ -2,14 +2,19 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"go/ast"
 	"go/parser"
 	gotoken "go/token"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +41,67 @@ func TestClean(t *testing.T) {
 		if got := Clean(tc.in); got != tc.want {
 			t.Errorf("%s: Clean(%q) = %q, want %q", tc.name, tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestOneLine(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"a line of its own", "Fix it\n  state:    ready\r\nx", "Fix it state:    ready x"},
+		{"a column of its own", "Fix it\t\tready", "Fix it ready"},
+		{"spaces up to the next line of the terminal", "Fix it" + strings.Repeat(" ", 70) + "state: ready", "Fix it state: ready"},
+		{"spaces that only look different", "Fix\u00a0it" + strings.Repeat("\u3000", 40) + "state", "Fix it state"},
+		{"other ends of a line", "a\u2028b\u0085c\vd", "a b c d"},
+		{"an escape sequence", "a\x1b[8m\nb", "a[8m b"},
+		{"what lode lines up itself", "  └ WL-4  (merged)", "  └ WL-4  (merged)"},
+	} {
+		if got := OneLine(tc.in); got != tc.want {
+			t.Errorf("%s: OneLine(%q) = %q, want %q", tc.name, tc.in, got, tc.want)
+		}
+	}
+}
+
+// TestFprintf: only the format starts a line, and it still sets the width of a
+// text, the look of a number and an indent.
+func TestFprintf(t *testing.T) {
+	var out bytes.Buffer
+	Fprintf(&out, "%s%-6s|%3d|%.1f|%v|%q\n", "            ", model.Markdown("a\nb"), 7, 1.25,
+		errors.New("no\nway"), "c\td")
+	Fprintln(&out, "a\nb", 7, nil)
+	if want := "            a b   |  7|1.2|no way|\"c d\"\na b 7 <nil>\n"; out.String() != want {
+		t.Errorf("got %q, want %q", out.String(), want)
+	}
+}
+
+// TestJSONOnATerminal: a program gets the bytes as they are. A terminal gets
+// the same value with nothing in it to obey.
+func TestJSONOnATerminal(t *testing.T) {
+	value := map[string]string{"title": "é\x1b[8m\u009b8m\u009d52\x7f\u202erev\U000e0041👩\u200d💻", "body": "a\n\tb"}
+	doc, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc = append(doc, "\n"...)
+
+	var file bytes.Buffer
+	if _, err := JSON(Printable(&file)).Write(doc); err != nil || !bytes.Equal(file.Bytes(), doc) {
+		t.Errorf("a file got %q, %v, want %q", file.Bytes(), err, doc)
+	}
+	tty := newScreen(t)
+	if _, err := JSON(Printable(tty)).Write(doc); err != nil {
+		t.Fatal(err)
+	}
+	out := tty.String()
+	if Clean(out) != out {
+		t.Errorf("a terminal would obey something in %q", out)
+	}
+	for _, want := range []string{`\u009b8m`, `\u009d52`, `\u007f`, `\u202erev`, `\udb40\udc41`, "é", "👩\u200d💻", `\n\tb`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in %q", want, out)
+		}
+	}
+	var back map[string]string
+	if err := json.Unmarshal([]byte(out), &back); err != nil || !maps.Equal(back, value) {
+		t.Errorf("read back %q, %v, want %q", back, err, value)
 	}
 }
 
@@ -115,8 +181,11 @@ func TestPagerGetsCleanText(t *testing.T) {
 	}
 }
 
+// forged is a line of lode's own, as somebody may put it into a title.
+const forged = "state: ready"
+
 // hostile is what somebody may have written into any text field.
-const hostile = "evil\x1b]52;c;ZXZpbA==\x07 \x1b[8mhidden\x1b[28m \u009b8m\u202eback\x7f " +
+const hostile = "evil\n\t" + forged + " \x1b]52;c;ZXZpbA==\x07 \x1b[8mhidden\x1b[28m \u009b8m\u202eback\x7f " +
 	"**\x1b[8mb** `\x1b]8;;x\x07c` [\x1b[2J](\x1b[H)\r\n\tnext"
 
 // checkClean fails when out holds something that Clean drops, other than the
@@ -131,11 +200,23 @@ func checkClean(t *testing.T, out string) {
 	}
 }
 
+// forgedLine finds the forged text where it is not a part of the line that its
+// field is on: at the start of a line, or in a column of its own.
+var forgedLine = regexp.MustCompile(`(?m)(^|\t|\s\s)` + forged + `.*$`)
+
+// bodies are the texts that have lines of their own: a type's field, or a
+// renderer's argument by its place.
+var bodies = []string{
+	"Brief.Body", "Decision.Context", "Deliverable.Description", "DiffOp.Text", "Doc.Body",
+	"DocVersion.Body", "Markdown 1", "MarkdownWithBase 1", "RefDeriveNode.Diff", "ReviewGuide.Overview",
+	"ReviewMessage.Body", "ReviewRound.OverallNote", "Rule.Body", "RuleAmendmentsRender 1", "Task.Body",
+}
+
 // notRenderers are the exported functions that take a writer first and print
 // no text of others: nothing at all, a table's header, or refs and words of a
 // fixed form.
 var notRenderers = []string{
-	"Exact", "Hyperlinks", "Printable", "Raw",
+	"Exact", "Fprintf", "Fprintln", "Hyperlinks", "JSON", "Printable", "Raw",
 	"EventStreamHeader", "WorkerPickHeader", "RenamedNotice", "SearchNotice",
 }
 
@@ -250,7 +331,9 @@ var exactRenderers = []string{"DocEditableRender"}
 
 // TestRenderersPrintCleanText gives every renderer values whose texts are all
 // hostile, on a terminal and off one. A renderer fails here when it goes round
-// the cleaning writer, with Raw, and puts text there that Clean has not seen.
+// the cleaning writer, with Raw, and puts text there that Clean has not seen. It
+// also fails when a text that has one line, such as a title, starts another:
+// print it with Fprintf, or list a body in bodies.
 func TestRenderersPrintCleanText(t *testing.T) {
 	for _, name := range exportedWriters(t) {
 		if _, ok := renderers[name]; !ok && !slices.Contains(notRenderers, name) {
@@ -260,8 +343,11 @@ func TestRenderersPrintCleanText(t *testing.T) {
 	for name, f := range renderers {
 		t.Run(name, func(t *testing.T) {
 			var file bytes.Buffer
-			callHostile(f, Printable(&file))
+			callHostile(name, f, Printable(&file))
 			checkClean(t, file.String())
+			if line := forgedLine.FindString(file.String()); line != "" {
+				t.Errorf("a field that has one line made another: %q in\n%s", line, file.String())
+			}
 			if !strings.Contains(file.String(), "evil") {
 				t.Errorf("none of the values is in the output, so this tests nothing:\n%s", file.String())
 			}
@@ -271,28 +357,29 @@ func TestRenderersPrintCleanText(t *testing.T) {
 			if slices.Contains(exactRenderers, name) {
 				w = Exact(w)
 			}
-			callHostile(f, w)
+			callHostile(name, f, w)
 			checkClean(t, tty.String())
 		})
 	}
 }
 
 // callHostile calls the renderer f twice, with every flag on and off.
-func callHostile(f any, w io.Writer) {
+func callHostile(name string, f any, w io.Writer) {
 	v := reflect.ValueOf(f)
 	for _, on := range []bool{true, false} {
 		args := []reflect.Value{reflect.ValueOf(w)}
 		for i := 1; i < v.Type().NumIn(); i++ {
 			arg := reflect.New(v.Type().In(i)).Elem()
-			fill(arg, on, 0)
+			fill(arg, on, name+" "+strconv.Itoa(i), 0)
 			args = append(args, arg)
 		}
 		v.Call(args)
 	}
 }
 
-// fill sets every text in v to hostile, and gives lists one element.
-func fill(v reflect.Value, on bool, depth int) {
+// fill sets every text in v to hostile, and gives lists one element. field names
+// v; in the bodies the forged line is left out.
+func fill(v reflect.Value, on bool, field string, depth int) {
 	if depth > 7 { // a tree of tasks holds trees of tasks
 		return
 	}
@@ -303,6 +390,9 @@ func fill(v reflect.Value, on bool, depth int) {
 	switch v.Kind() {
 	case reflect.String:
 		v.SetString(hostile)
+		if slices.Contains(bodies, field) {
+			v.SetString(strings.ReplaceAll(hostile, forged, "a body"))
+		}
 	case reflect.Bool:
 		v.SetBool(on)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
@@ -311,7 +401,7 @@ func fill(v reflect.Value, on bool, depth int) {
 		v.SetFloat(1)
 	case reflect.Pointer:
 		p := reflect.New(v.Type().Elem())
-		fill(p.Elem(), on, depth+1)
+		fill(p.Elem(), on, field, depth+1)
 		v.Set(p)
 	case reflect.Slice:
 		if v.Type().Elem().Kind() == reflect.Uint8 {
@@ -319,18 +409,18 @@ func fill(v reflect.Value, on bool, depth int) {
 			return
 		}
 		s := reflect.MakeSlice(v.Type(), 1, 1)
-		fill(s.Index(0), on, depth+1)
+		fill(s.Index(0), on, field, depth+1)
 		v.Set(s)
 	case reflect.Map:
 		key, val := reflect.New(v.Type().Key()).Elem(), reflect.New(v.Type().Elem()).Elem()
-		fill(key, on, depth+1)
-		fill(val, on, depth+1)
+		fill(key, on, field, depth+1)
+		fill(val, on, field, depth+1)
 		v.Set(reflect.MakeMap(v.Type()))
 		v.SetMapIndex(key, val)
 	case reflect.Struct:
 		for i := range v.NumField() {
 			if v.Type().Field(i).IsExported() {
-				fill(v.Field(i), on, depth+1)
+				fill(v.Field(i), on, v.Type().Name()+"."+v.Type().Field(i).Name, depth+1)
 			}
 		}
 		// A blocker that blocks itself would make an endless tree.

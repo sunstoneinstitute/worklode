@@ -218,7 +218,7 @@ func printRaw(cmd *cobra.Command, raw []byte) {
 	if len(raw) == 0 {
 		return
 	}
-	out := cli.Raw(cmd.OutOrStdout())
+	out := cli.JSON(cmd.OutOrStdout())
 	out.Write(raw)
 	if raw[len(raw)-1] != '\n' {
 		fmt.Fprintln(out)

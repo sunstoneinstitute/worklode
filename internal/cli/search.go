@@ -55,12 +55,12 @@ func SearchTable(w io.Writer, hits []model.SearchHit, docRefs map[int64]string) 
 	tw := newTabwriter(w)
 	for _, h := range hits {
 		addr := searchAddress(h, docRefs)
-		fmt.Fprintf(tw, "%s\t%.3f", addr, h.Score)
+		Fprintf(tw, "%s\t%.3f", addr, h.Score)
 		// A skill's title is its qualified name, which is already the
 		// address: the cell is dropped rather than repeated, and dropping it
 		// rather than emptying it keeps the line free of trailing padding.
 		if h.Title != addr {
-			fmt.Fprintf(tw, "\t%s", h.Title)
+			Fprintf(tw, "\t%s", h.Title)
 		}
 		fmt.Fprintln(tw)
 	}
@@ -98,5 +98,5 @@ func SearchNotice(w io.Writer, resp model.SearchResponse) {
 	if resp.Provider != "none" {
 		return
 	}
-	fmt.Fprintf(w, "note: no embedding provider configured on this server; answered with the %s arm only\n", resp.Mode)
+	Fprintf(w, "note: no embedding provider configured on this server; answered with the %s arm only\n", resp.Mode)
 }

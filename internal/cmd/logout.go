@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"errors"
-	"fmt"
 
 	"github.com/spf13/cobra"
 
@@ -41,7 +40,7 @@ func newLogoutCmd() *cobra.Command {
 			if err := runLogout(cfg.ServerURL); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "logged out of %s\n", cfg.ServerURL)
+			cli.Fprintf(cmd.OutOrStdout(), "logged out of %s\n", cfg.ServerURL)
 			return nil
 		},
 	}

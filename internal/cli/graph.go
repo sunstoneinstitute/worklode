@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
@@ -38,9 +37,9 @@ func ProjectionFailureTable(w io.Writer, failures []model.ProjectionFailure) {
 	tw := newTabwriter(w)
 	fmt.Fprintln(tw, "PROJECT\tATTEMPTS\tSTUCK SINCE\tLAST FAILED\tRETRY\tERROR")
 	for _, f := range failures {
-		fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\t%s\n",
+		Fprintf(tw, "%s\t%d\t%s\t%s\t%s\t%s\n",
 			f.Project, f.Attempts, LocalTime(f.FirstFailedAt), LocalTime(f.LastFailedAt),
-			LocalTime(f.NextAttemptAt), strings.Join(strings.Fields(f.LastError), " "))
+			LocalTime(f.NextAttemptAt), f.LastError)
 	}
 	tw.Flush()
 }

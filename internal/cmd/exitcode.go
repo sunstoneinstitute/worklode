@@ -74,7 +74,7 @@ func report(c *cobra.Command, args []string, err error, ran bool, stderr io.Writ
 		b, _ := json.Marshal(map[string]any{"error": map[string]any{
 			"class": class, "status": status, "message": err.Error(),
 		}})
-		fmt.Fprintln(cli.Raw(stderr), string(b))
+		fmt.Fprintln(cli.JSON(stderr), string(b))
 	}
 	return class, code
 }

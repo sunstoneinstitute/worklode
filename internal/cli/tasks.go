@@ -449,12 +449,12 @@ func TaskTable(w io.Writer, tasks []model.Task) {
 // and assignee: the `lode task show --status` view, and the top of
 // TaskDetailRender.
 func TaskHeaderRender(w io.Writer, t model.TaskDetail) {
-	fmt.Fprintf(w, "%s  %s\n", t.ID, t.Title)
-	fmt.Fprintf(w, "  project:  %s\n", t.Project)
-	fmt.Fprintf(w, "  priority: %s\n", t.Priority)
-	fmt.Fprintf(w, "  kind:     %s\n", t.Kind)
-	fmt.Fprintf(w, "  state:    %s\n", t.State)
-	fmt.Fprintf(w, "  assignee: %s\n", dash(t.Assignee))
+	Fprintf(w, "%s  %s\n", t.ID, t.Title)
+	Fprintf(w, "  project:  %s\n", t.Project)
+	Fprintf(w, "  priority: %s\n", t.Priority)
+	Fprintf(w, "  kind:     %s\n", t.Kind)
+	Fprintf(w, "  state:    %s\n", t.State)
+	Fprintf(w, "  assignee: %s\n", dash(t.Assignee))
 }
 
 // TaskDetailRender prints one task with its edges, blocked status, and lease
@@ -465,48 +465,48 @@ func TaskHeaderRender(w io.Writer, t model.TaskDetail) {
 func TaskDetailRender(w io.Writer, t model.TaskDetail, server string) {
 	TaskHeaderRender(w, t)
 	if t.Hierarchy.Parent != nil {
-		fmt.Fprintf(w, "  parent:   %s  %s (%s)\n",
+		Fprintf(w, "  parent:   %s  %s (%s)\n",
 			t.Hierarchy.Parent.ID, t.Hierarchy.Parent.Title, t.Hierarchy.Parent.State)
 	}
 	if t.Hierarchy.Progress.Total > 0 {
-		fmt.Fprintf(w, "  progress: %d/%d children closed\n",
+		Fprintf(w, "  progress: %d/%d children closed\n",
 			t.Hierarchy.Progress.Closed, t.Hierarchy.Progress.Total)
 	}
 	if t.Concern != "" {
-		fmt.Fprintf(w, "  concern:  %s\n", t.Concern)
+		Fprintf(w, "  concern:  %s\n", t.Concern)
 	}
 	if t.Milestone != "" {
-		fmt.Fprintf(w, "  milestone: %s\n", t.Milestone)
+		Fprintf(w, "  milestone: %s\n", t.Milestone)
 	}
 	GovernanceRender(w, "  ", t.GovernedBy)
 	if len(t.Reviewers) > 0 {
-		fmt.Fprintf(w, "  reviewers: %s\n", strings.Join(t.Reviewers, ", "))
+		Fprintf(w, "  reviewers: %s\n", strings.Join(t.Reviewers, ", "))
 	}
 	if r := t.Review; r != nil {
-		fmt.Fprintf(w, "  review %d %s, opened by %s: %s\n", r.ID, r.State, r.OpenedBy, dash(r.Reason))
+		Fprintf(w, "  review %d %s, opened by %s: %s\n", r.ID, r.State, r.OpenedBy, dash(r.Reason))
 	}
 	if t.NeedsDecomposition {
-		fmt.Fprintf(w, "  needs decomposition: yes\n")
+		Fprintf(w, "  needs decomposition: yes\n")
 	}
 	if t.HumanOnly {
-		fmt.Fprintf(w, "  human only: yes (not offered by lode next; claim it by id)\n")
+		Fprintf(w, "  human only: yes (not offered by lode next; claim it by id)\n")
 	}
 	if t.Blocked {
-		fmt.Fprintf(w, "  blocked:  yes\n")
+		Fprintf(w, "  blocked:  yes\n")
 	}
 	for _, d := range t.DeployWarnings {
-		fmt.Fprintf(w, "  warning:  deploy order: on %s before %s  %s (%s)\n", d.Environment, d.ID, d.Title, d.State)
+		Fprintf(w, "  warning:  deploy order: on %s before %s  %s (%s)\n", d.Environment, d.ID, d.Title, d.State)
 	}
 	if t.Lease != nil {
-		fmt.Fprintf(w, "  held by:  %s (expires %s)\n", t.Lease.ActorID, LocalTime(t.Lease.ExpiresAt))
-		fmt.Fprintf(w, "  worktree: %s\n", t.Lease.Worktree)
+		Fprintf(w, "  held by:  %s (expires %s)\n", t.Lease.ActorID, LocalTime(t.Lease.ExpiresAt))
+		Fprintf(w, "  worktree: %s\n", t.Lease.Worktree)
 	}
 	if len(t.AgentSessions) > 0 {
 		fmt.Fprintln(w, "\n  sessions:")
 		tw := newTabwriter(w)
 		fmt.Fprintln(tw, "    AGENT\tSESSION\tSTARTED\tSTATUS\tTOKENS\tCOST")
 		for _, sess := range t.AgentSessions {
-			fmt.Fprintf(tw, "    %s\t%s\t%s\t%s\t%s\t%s\n",
+			Fprintf(tw, "    %s\t%s\t%s\t%s\t%s\t%s\n",
 				sess.Agent, sess.SessionID, LocalTime(sess.StartedAt),
 				sessionStatus(sess), sessionTokens(sess), sessionCost(sess))
 		}
@@ -519,18 +519,18 @@ func TaskDetailRender(w io.Writer, t model.TaskDetail, server string) {
 	if len(t.Edges.Out) > 0 || len(t.Edges.In) > 0 {
 		fmt.Fprintln(w, "\nedges:")
 		for _, e := range t.Edges.Out {
-			fmt.Fprintf(w, "  %s %s %s\n", t.ID, e.Type, e.To)
+			Fprintf(w, "  %s %s %s\n", t.ID, e.Type, e.To)
 		}
 		for _, e := range t.Edges.In {
-			fmt.Fprintf(w, "  %s %s %s\n", e.From, e.Type, t.ID)
+			Fprintf(w, "  %s %s %s\n", e.From, e.Type, t.ID)
 		}
 	}
 	if len(t.Generated) > 0 {
 		fmt.Fprintln(w, "\ngenerated:")
 		for _, g := range t.Generated {
-			fmt.Fprintf(w, "  %s  %s (%s)\n", g.Ref, g.Title, g.Status)
+			Fprintf(w, "  %s  %s (%s)\n", g.Ref, g.Title, g.Status)
 			for _, r := range g.Reviews {
-				fmt.Fprintf(w, "    review %s  %s (%s)\n", r.ID, r.Title, r.State)
+				Fprintf(w, "    review %s  %s (%s)\n", r.ID, r.Title, r.State)
 			}
 		}
 	}
@@ -547,7 +547,7 @@ func TaskDetailRender(w io.Writer, t model.TaskDetail, server string) {
 			if name == "" {
 				name = b.Hash[:12]
 			}
-			fmt.Fprintf(tw, "  %s\t%s\t%d\t%s\t%s\n",
+			Fprintf(tw, "  %s\t%s\t%d\t%s\t%s\n",
 				name, b.MediaType, b.Size, where, b.URL)
 		}
 		tw.Flush()
@@ -558,15 +558,15 @@ func TaskDetailRender(w io.Writer, t model.TaskDetail, server string) {
 // BriefRender prints a task's brief as a readable summary — the `lode task
 // brief` and `lode work next` view.
 func BriefRender(w io.Writer, b model.Brief) {
-	fmt.Fprintf(w, "%s: %s\n", b.Task.ID, b.Task.Title)
-	fmt.Fprintf(w, "state: %s   priority: %s\n", b.Task.State, b.Task.Priority)
-	fmt.Fprintf(w, "branch: %s\n", b.Branch)
+	Fprintf(w, "%s: %s\n", b.Task.ID, b.Task.Title)
+	Fprintf(w, "state: %s   priority: %s\n", b.Task.State, b.Task.Priority)
+	Fprintf(w, "branch: %s\n", b.Branch)
 	StalePlanWarning(w, b.StalePlan)
 	if len(b.Task.Secrets) > 0 {
-		fmt.Fprintf(w, "secrets: %s\n", strings.Join(b.Task.Secrets, ", "))
+		Fprintf(w, "secrets: %s\n", strings.Join(b.Task.Secrets, ", "))
 	}
 	if b.Lease != nil {
-		fmt.Fprintf(w, "lease: %s (expires %s)\n", b.Lease.Worktree, LocalTime(b.Lease.ExpiresAt))
+		Fprintf(w, "lease: %s (expires %s)\n", b.Lease.Worktree, LocalTime(b.Lease.ExpiresAt))
 	}
 	BlockersRender(w, b.OpenBlockers, b.BlockingPlans, b.MergeHeldBy)
 	GovernanceRender(w, "", b.GovernedBy)
@@ -575,7 +575,7 @@ func BriefRender(w io.Writer, b model.Brief) {
 		Markdown(w, b.Body)
 	}
 	if r := b.Review; r != nil {
-		fmt.Fprintf(w, "\nReview %d of %s:\n  work it with: lode review show %d --json\n", r.ID, r.Task, r.ID)
+		Fprintf(w, "\nReview %d of %s:\n  work it with: lode review show %d --json\n", r.ID, r.Task, r.ID)
 		if r.Guide == nil {
 			fmt.Fprintln(w, "  no guide")
 		} else {
@@ -588,13 +588,13 @@ func BriefRender(w io.Writer, b model.Brief) {
 	if len(b.Skills.Pinned) > 0 || len(b.Skills.Matches) > 0 || len(b.Skills.Warnings) > 0 {
 		fmt.Fprintln(w, "\nSkills:")
 		for _, p := range b.Skills.Pinned {
-			fmt.Fprintf(w, "  pinned  %s — %s (content in brief)\n", p.Name, p.Description)
+			Fprintf(w, "  pinned  %s — %s (content in brief)\n", p.Name, p.Description)
 		}
 		for _, m := range b.Skills.Matches {
-			fmt.Fprintf(w, "  %.4f  %s — %s\n", m.Score, m.Name, m.Description)
+			Fprintf(w, "  %.4f  %s — %s\n", m.Score, m.Name, m.Description)
 		}
 		for _, warn := range b.Skills.Warnings {
-			fmt.Fprintf(w, "  warning: %s\n", warn)
+			Fprintf(w, "  warning: %s\n", warn)
 		}
 	}
 }
@@ -605,7 +605,7 @@ func BriefRender(w io.Writer, b model.Brief) {
 func GovernanceRender(w io.Writer, indent string, gov []model.TaskGovernance) {
 	for _, g := range gov {
 		if g.Source == "invariant" {
-			fmt.Fprintf(w, "%sgoverned by: %s  %s (project invariant)\n", indent, g.Rule, g.Heading)
+			Fprintf(w, "%sgoverned by: %s  %s (project invariant)\n", indent, g.Rule, g.Heading)
 			continue
 		}
 		pin := ""
@@ -613,12 +613,12 @@ func GovernanceRender(w io.Writer, indent string, gov []model.TaskGovernance) {
 			pin = fmt.Sprintf(", pinned v%d", g.Pinned)
 		}
 		if g.Current != g.RuleVersion {
-			fmt.Fprintf(w, "%sgoverned by: %s  %s (v%d, rule now v%d%s)\n", indent, g.Rule, g.Heading, g.RuleVersion, g.Current, pin)
+			Fprintf(w, "%sgoverned by: %s  %s (v%d, rule now v%d%s)\n", indent, g.Rule, g.Heading, g.RuleVersion, g.Current, pin)
 		} else {
-			fmt.Fprintf(w, "%sgoverned by: %s  %s (v%d%s)\n", indent, g.Rule, g.Heading, g.RuleVersion, pin)
+			Fprintf(w, "%sgoverned by: %s  %s (v%d%s)\n", indent, g.Rule, g.Heading, g.RuleVersion, pin)
 		}
 		if len(g.ResolvesTo) > 0 {
-			fmt.Fprintf(w, "%s  -> %s\n", indent, strings.Join(g.ResolvesTo, ", "))
+			Fprintf(w, "%s  -> %s\n", indent, strings.Join(g.ResolvesTo, ", "))
 		}
 	}
 }
@@ -630,7 +630,7 @@ func StalePlanWarning(w io.Writer, ref string) {
 	if ref == "" {
 		return
 	}
-	fmt.Fprintf(w, "warning: plan %s is stale — task text may predate the amendment (WL-REQ-170)\n", ref)
+	Fprintf(w, "warning: plan %s is stale — task text may predate the amendment (WL-REQ-170)\n", ref)
 }
 
 // BlockersRender prints what is holding a task up, shared by `lode task
@@ -649,16 +649,16 @@ func BlockersRender(w io.Writer, blockers []model.BriefBlocker, plans []model.Do
 		if len(blockers) == 0 {
 			return
 		}
-		fmt.Fprintln(w, heading)
+		Fprintln(w, heading)
 		for _, blk := range blockers {
-			fmt.Fprintf(w, "  - %s: %s (%s)%s\n", blk.ID, blk.Title, blk.State, edgeWords(blk.Kind, blk.Source))
+			Fprintf(w, "  - %s: %s (%s)%s\n", blk.ID, blk.Title, blk.State, edgeWords(blk.Kind, blk.Source))
 		}
 	}
 	list("blocked by:", blockers)
 	if len(plans) > 0 {
 		fmt.Fprintln(w, "blocked by plans:")
 		for _, p := range plans {
-			fmt.Fprintf(w, "  - %s: %s (%s)\n", cmp.Or(p.Ref, p.Slug), p.Title, p.Status)
+			Fprintf(w, "  - %s: %s (%s)\n", cmp.Or(p.Ref, p.Slug), p.Title, p.Status)
 		}
 	}
 	list("merge held by (does not block the task):", held)
@@ -681,7 +681,9 @@ func PinnedSkillList(w io.Writer, skills []string) {
 		fmt.Fprintln(w, "(no pinned skills)")
 		return
 	}
-	fmt.Fprintln(w, strings.Join(skills, "\n"))
+	for _, s := range skills {
+		Fprintln(w, s)
+	}
 }
 
 // TaskReviewersList prints a task's reviewer roster on one line, or a note
@@ -691,7 +693,7 @@ func TaskReviewersList(w io.Writer, reviewers []string) {
 		fmt.Fprintln(w, "(no reviewers)")
 		return
 	}
-	fmt.Fprintln(w, strings.Join(reviewers, ", "))
+	Fprintln(w, strings.Join(reviewers, ", "))
 }
 
 // TaskCostRender prints `lode task cost`: which task and scope, how many agent
@@ -699,11 +701,11 @@ func TaskReviewersList(w io.Writer, reviewers []string) {
 // human label for the requested period ("last 7 days", "all time").
 func TaskCostRender(w io.Writer, tc model.TaskCost, window string) {
 	if tc.IncludesChildren {
-		fmt.Fprintf(w, "%s (including child tasks)\n", tc.Task)
+		Fprintf(w, "%s (including child tasks)\n", tc.Task)
 	} else {
-		fmt.Fprintf(w, "%s\n", tc.Task)
+		Fprintf(w, "%s\n", tc.Task)
 	}
-	fmt.Fprintf(w, "sessions with recorded usage: %d\n", tc.Sessions)
+	Fprintf(w, "sessions with recorded usage: %d\n", tc.Sessions)
 	CostRender(w, tc.Cost, window)
 }
 
@@ -720,10 +722,10 @@ func TreeRender(w io.Writer, nodes []model.TaskTreeNode) {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
-		fmt.Fprintf(w, "%s  %s  [%s]  %d/%d closed\n",
+		Fprintf(w, "%s  %s  [%s]  %d/%d closed\n",
 			n.Parent.ID, n.Parent.Title, n.Parent.State, n.Progress.Closed, n.Progress.Total)
 		for _, c := range n.Children {
-			fmt.Fprintf(w, "  %s  %s  (%s)\n", c.ID, c.Title, c.State)
+			Fprintf(w, "  %s  %s  (%s)\n", c.ID, c.Title, c.State)
 		}
 		if len(n.Children) == 0 {
 			fmt.Fprintln(w, "  (no children)")
@@ -737,7 +739,7 @@ func InstructionTable(w io.Writer, ins []model.Instruction) {
 	tw := newTabwriter(w)
 	fmt.Fprintln(tw, "ID\tTASK\tBODY\tCREATED_BY\tCREATED")
 	for _, i := range ins {
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", i.ID, i.Task, i.Body, dash(i.CreatedBy), LocalTime(i.CreatedAt))
+		Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", i.ID, i.Task, i.Body, dash(i.CreatedBy), LocalTime(i.CreatedAt))
 	}
 	tw.Flush()
 }
@@ -750,12 +752,12 @@ const workerPickRowFmt = "%-12v  %-10v  %-12v  %-14v  %v\n"
 
 // WorkerPickHeader prints the listen view's column header, once.
 func WorkerPickHeader(w io.Writer) {
-	fmt.Fprintf(w, workerPickRowFmt, "ID", "PRIORITY", "CONCERN", "PROJECT", "BRANCH")
+	Fprintf(w, workerPickRowFmt, "ID", "PRIORITY", "CONCERN", "PROJECT", "BRANCH")
 }
 
 // WorkerPickRow prints one dry-run claim-next pick — what `lode work next` would
 // take right now. Concern is dashed when the task carries none, matching how
 // every other view renders an unset optional field.
 func WorkerPickRow(w io.Writer, p model.ClaimNextPick) {
-	fmt.Fprintf(w, workerPickRowFmt, p.ID, p.Priority, dash(p.Concern), p.Project, p.Branch)
+	Fprintf(w, workerPickRowFmt, p.ID, p.Priority, dash(p.Concern), p.Project, p.Branch)
 }

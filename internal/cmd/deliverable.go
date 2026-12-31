@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"fmt"
-
 	"github.com/spf13/cobra"
 
 	"github.com/sunstoneinstitute/worklode/internal/cli"
@@ -108,7 +106,7 @@ func newDeliverableAddCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "declared %s (%s)\n", d.ID, d.Name)
+			cli.Fprintf(cmd.OutOrStdout(), "declared %s (%s)\n", d.ID, d.Name)
 			return nil
 		},
 	}

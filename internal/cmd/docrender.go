@@ -63,7 +63,7 @@ func runDocShow(cmd *cobra.Command, ref, section, expectedKind string, inline bo
 		}
 	}
 	if notice := designdoc.RetiredADRNotice(ref, doc); notice != "" {
-		fmt.Fprintln(cmd.ErrOrStderr(), notice)
+		cli.Fprintln(cmd.ErrOrStderr(), notice)
 	} else if doc.Number != 0 && doc.ProjectKey != "" {
 		cli.RenamedNotice(cmd.ErrOrStderr(), ref, doc.FormatRef())
 	}

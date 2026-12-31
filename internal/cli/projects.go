@@ -223,7 +223,7 @@ func ProjectTable(w io.Writer, projects []model.Project) {
 		for _, m := range p.Repos {
 			repos = append(repos, fmt.Sprintf("%s (%s)", m.Repo, m.DoneState))
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", p.ID, p.Key, p.Name, strings.Join(repos, ", "))
+		Fprintf(tw, "%s\t%s\t%s\t%s\n", p.ID, p.Key, p.Name, strings.Join(repos, ", "))
 	}
 	tw.Flush()
 }
@@ -232,13 +232,13 @@ func ProjectTable(w io.Writer, projects []model.Project) {
 // focus, and repos, then one cost block per currency. window is the human
 // label for the cost period.
 func ProjectDetailRender(w io.Writer, d model.ProjectDetail, window string) {
-	fmt.Fprintf(w, "%s%s — %s\n", d.ID, KeySuffix(d.Key), d.Name)
+	Fprintf(w, "%s%s — %s\n", d.ID, KeySuffix(d.Key), d.Name)
 	FocusLine(w, d.Focus)
 	if len(d.Repos) > 0 {
 		fmt.Fprintln(w, "repos:")
 		tw := newTabwriter(w)
 		for _, r := range d.Repos {
-			fmt.Fprintf(tw, "  %s\tdone: %s\n", r.Repo, r.DoneState)
+			Fprintf(tw, "  %s\tdone: %s\n", r.Repo, r.DoneState)
 		}
 		tw.Flush()
 	}
@@ -252,7 +252,7 @@ func FocusLine(w io.Writer, focus []string) {
 		fmt.Fprintln(w, "focus: (none)")
 		return
 	}
-	fmt.Fprintf(w, "focus: %s\n", strings.Join(focus, ", "))
+	Fprintf(w, "focus: %s\n", strings.Join(focus, ", "))
 }
 
 // ReconcileRender prints `lode task reconcile`: the run id, what the replay pass
@@ -262,36 +262,36 @@ func ReconcileRender(w io.Writer, resp model.ReconcileResponse) {
 	if resp.DryRun {
 		verb = "would repair"
 	}
-	fmt.Fprintf(w, "run %s\n", resp.RunID)
+	Fprintf(w, "run %s\n", resp.RunID)
 	if resp.Replay != nil {
-		fmt.Fprintf(w, "replay: %s %d of %d candidate event(s), %d still unmapped\n",
+		Fprintf(w, "replay: %s %d of %d candidate event(s), %d still unmapped\n",
 			verb, resp.Replay.Replayed, resp.Replay.Candidates, resp.Replay.StillUnmapped)
 		for _, e := range resp.Replay.Errors {
-			fmt.Fprintf(w, "  error: %s\n", e)
+			Fprintf(w, "  error: %s\n", e)
 		}
 		if n := resp.Replay.ErrorsOmitted; n > 0 {
-			fmt.Fprintf(w, "  ... and %d more error(s), not reported\n", n)
+			Fprintf(w, "  ... and %d more error(s), not reported\n", n)
 		}
 		if resp.Replay.Truncated {
-			fmt.Fprintf(w, "  batch full: more candidates remain, run again\n")
+			Fprintf(w, "  batch full: more candidates remain, run again\n")
 		}
 	}
 	switch {
 	case resp.PollSkipped != "":
-		fmt.Fprintf(w, "poll: skipped (%s)\n", resp.PollSkipped)
+		Fprintf(w, "poll: skipped (%s)\n", resp.PollSkipped)
 	case resp.PollError != "":
 		// Replay's report above still stands; only engine 2 failed.
-		fmt.Fprintf(w, "poll: failed (%s)\n", resp.PollError)
+		Fprintf(w, "poll: failed (%s)\n", resp.PollError)
 	case resp.Poll != nil:
 		// "observed" rather than verb: a candidate line lists the facts the
 		// run found on GitHub for that task, not the subset that was new.
-		fmt.Fprintf(w, "poll: %s %d candidate task(s)\n", pollVerb(resp.Poll.DryRun), resp.Poll.Candidates)
+		Fprintf(w, "poll: %s %d candidate task(s)\n", pollVerb(resp.Poll.DryRun), resp.Poll.Candidates)
 		for _, rep := range resp.Poll.Repaired {
-			fmt.Fprintf(w, "  %s (%s, was %s): %d PR(s), %d landed commit(s)\n",
+			Fprintf(w, "  %s (%s, was %s): %d PR(s), %d landed commit(s)\n",
 				rep.TaskID, rep.Repo, rep.State, len(rep.PRsUpdated), len(rep.CommitsLanded))
 		}
 		for _, e := range resp.Poll.Errors {
-			fmt.Fprintf(w, "  error: %s\n", e)
+			Fprintf(w, "  error: %s\n", e)
 		}
 	}
 }
@@ -324,11 +324,11 @@ func CrewTable(w io.Writer, members []model.CrewMember, handoff *model.LeadHando
 		if name == "" {
 			name = m.Actor
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", m.Actor, name, strings.Join(m.Roles, ", "), lead)
+		Fprintf(tw, "%s\t%s\t%s\t%s\n", m.Actor, name, strings.Join(m.Roles, ", "), lead)
 	}
 	tw.Flush()
 	if handoff != nil {
-		fmt.Fprintf(w, "\nlead handoff pending: %s -> %s (requested %s)%s\n",
+		Fprintf(w, "\nlead handoff pending: %s -> %s (requested %s)%s\n",
 			handoff.From, handoff.To, LocalTime(handoff.RequestedAt), handoffProgress(handoff))
 	}
 }
@@ -357,7 +357,7 @@ func handoffProgress(h *model.LeadHandoff) string {
 // LeadHandoffRequested confirms a lead-handoff request: both leads, and where
 // acceptance happens.
 func LeadHandoffRequested(w io.Writer, h model.LeadHandoff) {
-	fmt.Fprintf(w, "requested lead handoff on project %s: %s -> %s (%s)\n",
+	Fprintf(w, "requested lead handoff on project %s: %s -> %s (%s)\n",
 		h.Project, h.From, h.To, LocalTime(h.RequestedAt))
-	fmt.Fprintf(w, "acceptance happens in the cockpit's Crew page: the lead moves once %s and %s both accept\n", h.From, h.To)
+	Fprintf(w, "acceptance happens in the cockpit's Crew page: the lead moves once %s and %s both accept\n", h.From, h.To)
 }

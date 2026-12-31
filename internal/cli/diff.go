@@ -64,7 +64,7 @@ func DiffRender(w io.Writer, d Diff) {
 
 func diffWrite(w io.Writer, d Diff, color bool) {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s  v%d → v%d\n\n", Clean(d.Ref), d.From, d.To)
+	fmt.Fprintf(&b, "%s  v%d → v%d\n\n", OneLine(d.Ref), d.From, d.To)
 	for _, op := range d.Ops {
 		op.Text = Clean(op.Text)
 		switch {

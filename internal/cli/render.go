@@ -7,12 +7,14 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
 	"text/tabwriter"
 	"time"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -46,19 +48,95 @@ func Clean(s string) string {
 	}, strings.ReplaceAll(s, "\r\n", "\n"))
 }
 
+// OneLine is Clean for what has one line: a title, a name, a branch, a
+// heading. A line of its own could pass for one of lode's, such as "state:
+// ready" under a task's title. A long run of spaces becomes one too, because it
+// can reach the next line of the terminal.
+func OneLine(s string) string {
+	const longest = 8
+	var b strings.Builder
+	spaces, other := 0, false // the white space since the last word
+	end := func() {
+		switch {
+		case other || spaces > longest:
+			b.WriteByte(' ')
+		default:
+			b.WriteString(strings.Repeat(" ", spaces))
+		}
+		spaces, other = 0, false
+	}
+	for _, r := range Clean(s) {
+		switch {
+		case r == ' ':
+			spaces++
+		case unicode.IsSpace(r):
+			other = true
+		default:
+			end()
+			b.WriteRune(r)
+		}
+	}
+	end()
+	return b.String()
+}
+
+// Fprintf is fmt.Fprintf with every text in args put on one line, so that only
+// format can start another. The renderers print through it. A body, which has
+// lines of its own, goes through Markdown or fmt.
+func Fprintf(w io.Writer, format string, args ...any) {
+	for i, a := range args {
+		args[i] = oneLineArg(a)
+	}
+	fmt.Fprintf(w, format, args...)
+}
+
+// Fprintln is Fprintf for args with a space between them.
+func Fprintln(w io.Writer, args ...any) {
+	for i, a := range args {
+		args[i] = oneLineArg(a)
+	}
+	fmt.Fprintln(w, args...)
+}
+
+// oneLineArg leaves numbers alone, and spaces that are an indent.
+func oneLineArg(a any) any {
+	var s string
+	switch v := reflect.ValueOf(a); {
+	case v.Kind() == reflect.String:
+		s = v.String()
+	default:
+		err, ok := a.(error)
+		if !ok {
+			return a
+		}
+		s = err.Error()
+	}
+	if strings.Trim(s, " ") == "" {
+		return s
+	}
+	return OneLine(s)
+}
+
+// indentLines puts a body under the line before it: every line of it starts with
+// indent, so none can pass for one of lode's.
+func indentLines(body, indent string) string {
+	return indent + strings.ReplaceAll(strings.TrimSpace(body), "\n", "\n"+indent)
+}
+
 // Printable returns a writer that cleans what goes to w. To a renderer it is
 // the same terminal as w.
 func Printable(w io.Writer) io.Writer {
 	if _, ok := w.(*printable); ok {
 		return w
 	}
-	return &printable{w: w}
+	return &printable{w: w, clean: Clean}
 }
 
 type printable struct {
-	mu   sync.Mutex
-	w    io.Writer
-	rest []byte // the start of a character whose end is in the next write
+	mu    sync.Mutex
+	w     io.Writer
+	clean func(string) string
+	rest  []byte // the start of a character whose end is in the next write
 }
 
 func (p *printable) Write(b []byte) (int, error) {
@@ -67,7 +145,7 @@ func (p *printable) Write(b []byte) (int, error) {
 	text := append(p.rest, b...)
 	n := wholeRunes(text)
 	p.rest = bytes.Clone(text[n:])
-	if _, err := io.WriteString(p.w, Clean(string(text[:n]))); err != nil {
+	if _, err := io.WriteString(p.w, p.clean(string(text[:n]))); err != nil {
 		return 0, err
 	}
 	return len(b), nil
@@ -90,9 +168,9 @@ func wholeRunes(b []byte) int {
 	return len(b)
 }
 
-// Raw returns the writer under Printable, or w itself. It is for JSON, for a
-// child program that gets the terminal, and for text that Clean has seen and
-// lode has styled since.
+// Raw returns the writer under Printable, or w itself. It is for a child
+// program that gets the terminal, and for text that Clean has seen and lode has
+// styled since.
 func Raw(w io.Writer) io.Writer {
 	if p, ok := w.(*printable); ok {
 		return p.w
@@ -107,6 +185,32 @@ func Exact(w io.Writer) io.Writer {
 		return w
 	}
 	return Raw(w)
+}
+
+// JSON returns the writer for JSON. A program gets every byte. On a terminal
+// the characters that JSON leaves as they are, and that Clean would drop, are
+// written as \u escapes: the value is the same.
+func JSON(w io.Writer) io.Writer {
+	if _, isTTY := terminalFd(w); !isTTY {
+		return Raw(w)
+	}
+	return &printable{w: Raw(w), clean: escapeJSON}
+}
+
+func escapeJSON(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch c := string(r); {
+		// JSON itself escapes what is below a space, inside a string.
+		case r < ' ' || Clean(c) == c:
+			b.WriteString(Clean(c))
+		default:
+			for _, u := range utf16.Encode([]rune{r}) {
+				fmt.Fprintf(&b, "\\u%04x", u)
+			}
+		}
+	}
+	return b.String()
 }
 
 // newTabwriter returns a tabwriter configured the same way for every table
@@ -207,20 +311,20 @@ func KeySuffix(key string) string {
 // shortfall that headline therefore omits.
 func CostRender(w io.Writer, cost model.CostReport, window string) {
 	if len(cost.Totals) == 0 {
-		fmt.Fprintf(w, "\ncost, %s: none recorded\n", window)
+		Fprintf(w, "\ncost, %s: none recorded\n", window)
 		return
 	}
 	// No currency symbol: a vendor need not bill in dollars, and one block per
 	// currency already names it in the header. "$12.000000 EUR" is the kind of
 	// wrong a symbol table earns you.
 	for _, total := range cost.Totals {
-		fmt.Fprintf(w, "\ncost, %s: %s %s\n", window, Money(total.CostAmount), total.Currency)
+		Fprintf(w, "\ncost, %s: %s %s\n", window, Money(total.CostAmount), total.Currency)
 		tw := newTabwriter(w)
 		for _, d := range cost.Days {
 			if d.Currency != total.Currency {
 				continue
 			}
-			fmt.Fprintf(tw, "  %s\t%s\tin %s\tcache-w %s\tcache-r %s\tout %s\n",
+			Fprintf(tw, "  %s\t%s\tin %s\tcache-w %s\tcache-r %s\tout %s\n",
 				d.Day, Money(d.CostAmount),
 				HumanTokens(d.InputTokens),
 				HumanTokens(d.CacheWrite5mTokens+d.CacheWrite1hTokens),
@@ -229,7 +333,7 @@ func CostRender(w io.Writer, cost model.CostReport, window string) {
 		}
 		tw.Flush()
 		if total.UnpricedTokens > 0 {
-			fmt.Fprintf(w, "note: %s tokens from models with no price on file are excluded from the total.\n",
+			Fprintf(w, "note: %s tokens from models with no price on file are excluded from the total.\n",
 				HumanTokens(total.UnpricedTokens))
 		}
 	}

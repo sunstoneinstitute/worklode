@@ -93,25 +93,25 @@ func DecisionTable(w io.Writer, rows []model.Decision) {
 // DecisionRender writes one row in full: its address, the question, the
 // context, and the answer shape it will take.
 func DecisionRender(w io.Writer, d model.Decision) {
-	fmt.Fprintf(w, "%s/%s  %s\n", d.Task, d.Key, d.Question)
+	Fprintf(w, "%s/%s  %s\n", d.Task, d.Key, d.Question)
 	tw := newTabwriter(w)
-	fmt.Fprintf(tw, "  position:\t%d\n", d.Position)
+	Fprintf(tw, "  position:\t%d\n", d.Position)
 	if d.Group != "" {
-		fmt.Fprintf(tw, "  group:\t%s\n", d.Group)
+		Fprintf(tw, "  group:\t%s\n", d.Group)
 	}
-	fmt.Fprintf(tw, "  type:\t%s\n", d.ResponseType)
+	Fprintf(tw, "  type:\t%s\n", d.ResponseType)
 	if d.MinPicks != nil || d.MaxPicks != nil {
-		fmt.Fprintf(tw, "  picks:\t%s-%s\n", picks(d.MinPicks, "1"), picks(d.MaxPicks, strconv.Itoa(len(d.Options))))
+		Fprintf(tw, "  picks:\t%s-%s\n", picks(d.MinPicks, "1"), picks(d.MaxPicks, strconv.Itoa(len(d.Options))))
 	}
 	for _, o := range d.Options {
 		if o.Description != "" {
-			fmt.Fprintf(tw, "  option:\t%s — %s\n", o.Label, o.Description)
+			Fprintf(tw, "  option:\t%s — %s\n", o.Label, o.Description)
 			continue
 		}
-		fmt.Fprintf(tw, "  option:\t%s\n", o.Label)
+		Fprintf(tw, "  option:\t%s\n", o.Label)
 	}
 	if d.DecidedAt != nil {
-		fmt.Fprintf(tw, "  decided:\t%s by %s\n", LocalTime(*d.DecidedAt), dash(d.DecidedBy))
+		Fprintf(tw, "  decided:\t%s by %s\n", LocalTime(*d.DecidedAt), dash(d.DecidedBy))
 	}
 	tw.Flush()
 	if d.Context != "" {

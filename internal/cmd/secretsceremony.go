@@ -61,7 +61,7 @@ func runSecretsCeremony(ctx context.Context, cmd *cobra.Command, c *cli.Client, 
 		// A server without the catalog feature would otherwise warn on every
 		// claim; only tasks that declared names need to hear about it.
 		if len(declared) > 0 {
-			fmt.Fprintf(errw, "secrets: catalog unavailable (%v) — credentialed steps will block\n", err)
+			cli.Fprintf(errw, "secrets: catalog unavailable (%v) — credentialed steps will block\n", err)
 		}
 		return
 	}
@@ -74,7 +74,7 @@ func runSecretsCeremony(ctx context.Context, cmd *cobra.Command, c *cli.Client, 
 
 	baseline, consentSet, missing := catalog.Resolve(declared)
 	for _, name := range missing {
-		fmt.Fprintf(errw, "secrets: %s is declared but not in the catalog — add it via the deployment repo\n", name)
+		cli.Fprintf(errw, "secrets: %s is declared but not in the catalog — add it via the deployment repo\n", name)
 	}
 	if len(baseline)+len(consentSet) == 0 {
 		return
@@ -106,14 +106,14 @@ func runSecretsCeremony(ctx context.Context, cmd *cobra.Command, c *cli.Client, 
 		// the previous run's items first or they outlive the worktree with no
 		// purge path able to reach them.
 		if _, err := secrets.PurgeTask(taskID); err != nil {
-			fmt.Fprintf(errw, "secrets: remove previously materialized items: %v\n", err)
+			cli.Fprintf(errw, "secrets: remove previously materialized items: %v\n", err)
 		}
 		if err := secrets.SaveManifest(secrets.Manifest{
 			Task: taskID, Declined: declined, At: time.Now().UTC(),
 		}); err != nil {
-			fmt.Fprintf(errw, "secrets: record declined names: %v\n", err)
+			cli.Fprintf(errw, "secrets: record declined names: %v\n", err)
 		}
-		fmt.Fprintf(errw, "secrets: declined %s — credentialed steps will block\n", strings.Join(declined, ", "))
+		cli.Fprintf(errw, "secrets: declined %s — credentialed steps will block\n", strings.Join(declined, ", "))
 		return
 	}
 
@@ -124,7 +124,7 @@ func runSecretsCeremony(ctx context.Context, cmd *cobra.Command, c *cli.Client, 
 
 	envFile := filepath.Join(dir, ".worklode", "secrets.env")
 	if err := secrets.WriteEnvFile(envFile, pack); err != nil {
-		fmt.Fprintf(errw, "secrets: %v\n", err)
+		cli.Fprintf(errw, "secrets: %v\n", err)
 		return
 	}
 	excludeSecretsEnv(dir)
@@ -134,15 +134,15 @@ func runSecretsCeremony(ctx context.Context, cmd *cobra.Command, c *cli.Client, 
 	// feedback, not data: it goes to stderr so a `--json` caller's stdout
 	// carries nothing but the JSON document it is about to print.
 	if err := opRunFunc(dir, envFile, taskID, names, declined, errw, errw); err != nil {
-		fmt.Fprintf(errw, "secrets: materialization failed: %v — signed in to op? `lode work resume` re-runs the ceremony\n", err)
+		cli.Fprintf(errw, "secrets: materialization failed: %v — signed in to op? `lode work resume` re-runs the ceremony\n", err)
 		return
 	}
 	if err := c.RecordSecretsMaterialized(ctx, taskID, names); err != nil {
-		fmt.Fprintf(errw, "secrets: record materialization event: %v\n", err)
+		cli.Fprintf(errw, "secrets: record materialization event: %v\n", err)
 	}
-	fmt.Fprintf(errw, "secrets: materialized %s\n", strings.Join(names, ", "))
+	cli.Fprintf(errw, "secrets: materialized %s\n", strings.Join(names, ", "))
 	if len(declined) > 0 {
-		fmt.Fprintf(errw, "secrets: declined %s\n", strings.Join(declined, ", "))
+		cli.Fprintf(errw, "secrets: declined %s\n", strings.Join(declined, ", "))
 	}
 }
 
@@ -160,7 +160,7 @@ func consentToSecrets(cmd *cobra.Command, entries []secrets.Entry) (consented, a
 	errw := cmd.ErrOrStderr()
 	fmt.Fprintln(errw, "This task declares secrets:")
 	for _, e := range entries {
-		fmt.Fprintf(errw, "  %-28s %s\n", e.Name, e.Description)
+		cli.Fprintf(errw, "  %-28s %s\n", e.Name, e.Description)
 	}
 	f, isFile := cmd.InOrStdin().(*os.File)
 	if jsonOut(cmd) || notTerminal(cmd) || (isFile && !term.IsTerminal(int(f.Fd()))) {

@@ -87,7 +87,7 @@ func newDocReviewersEditCmd(verb, short string, input func([]string) model.SetDo
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "reviewers for %s: %s\n", cli.DocRef(d), reviewerList(d.Reviewers))
+			cli.Fprintf(cmd.OutOrStdout(), "reviewers for %s: %s\n", cli.DocRef(d), reviewerList(d.Reviewers))
 			return nil
 		},
 	}
@@ -97,9 +97,9 @@ func newDocReviewersEditCmd(verb, short string, input func([]string) model.SetDo
 // who still owes a review on the current version.
 func printDocReviewers(cmd *cobra.Command, d model.Doc) {
 	out := cmd.OutOrStdout()
-	fmt.Fprintf(out, "reviewers for %s: %s\n", cli.DocRef(d), reviewerList(d.Reviewers))
+	cli.Fprintf(out, "reviewers for %s: %s\n", cli.DocRef(d), reviewerList(d.Reviewers))
 	if len(d.ReviewersAwaiting) > 0 {
-		fmt.Fprintf(out, "still owed on v%d: %s\n", d.Version, strings.Join(d.ReviewersAwaiting, ", "))
+		cli.Fprintf(out, "still owed on v%d: %s\n", d.Version, strings.Join(d.ReviewersAwaiting, ", "))
 	}
 }
 
@@ -154,7 +154,7 @@ To move every document one actor owns, use ` + "`lode doc transfer --from`" + `.
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "owner of %s: %s\n", cli.DocRef(d), d.Owner)
+			cli.Fprintf(cmd.OutOrStdout(), "owner of %s: %s\n", cli.DocRef(d), d.Owner)
 			return nil
 		},
 	}

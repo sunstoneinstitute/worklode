@@ -63,12 +63,7 @@ const candidateTitleWidth = 40
 // tab-separated "id\tdescription" line cobra and shells expect, so both are
 // replaced with a space, and the result is truncated to candidateTitleWidth.
 func completionDescription(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if r == '\t' || r == '\n' || r == '\r' {
-			return ' '
-		}
-		return r
-	}, s)
+	s = cli.OneLine(s)
 	runes := []rune(s)
 	if len(runes) > candidateTitleWidth {
 		return string(runes[:candidateTitleWidth-1]) + "…"

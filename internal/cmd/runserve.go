@@ -23,7 +23,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -443,15 +442,6 @@ func credentialVariables() func(string) string {
 	return func(name string) string { return now[name] }
 }
 
-// plain keeps what others write, such as an agent's note, from leaving its line
-// or telling the terminal something.
-func plain(c rune) rune {
-	if unicode.IsControl(c) {
-		return ' '
-	}
-	return c
-}
-
 // lines returns a function that prints one line for a thing that happened.
 // The runner's jobs call it at the same time.
 func lines(out io.Writer) func(string) {
@@ -459,7 +449,7 @@ func lines(out io.Writer) func(string) {
 	return func(line string) {
 		mu.Lock()
 		defer mu.Unlock()
-		fmt.Fprintln(out, cli.LocalTime(time.Now()), strings.Map(plain, line))
+		cli.Fprintln(out, cli.LocalTime(time.Now()), line)
 	}
 }
 

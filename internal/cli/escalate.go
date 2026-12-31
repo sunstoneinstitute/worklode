@@ -3,7 +3,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -23,16 +22,16 @@ func (c *Client) EscalateTask(ctx context.Context, id string, in model.EscalateT
 // who owes the fix.
 func EscalateRender(w io.Writer, taskID string, res model.EscalateTaskResult) {
 	if res.Minted == nil {
-		fmt.Fprintf(w, "%s escalated; lease released\n", taskID)
-		fmt.Fprintf(w, "  joined the open escalation %s, which now blocks %s\n", res.Joined, taskID)
+		Fprintf(w, "%s escalated; lease released\n", taskID)
+		Fprintf(w, "  joined the open escalation %s, which now blocks %s\n", res.Joined, taskID)
 		return
 	}
-	fmt.Fprintf(w, "%s escalated; lease released\n", taskID)
-	fmt.Fprintf(w, "  %s: %s\n", res.Minted.ID, res.Minted.Title)
+	Fprintf(w, "%s escalated; lease released\n", taskID)
+	Fprintf(w, "  %s: %s\n", res.Minted.ID, res.Minted.Title)
 	if res.Minted.Assignee == "" {
-		fmt.Fprintf(w, "  unassigned — the document's author is not on this project's crew\n")
+		Fprintf(w, "  unassigned — the document's author is not on this project's crew\n")
 	} else {
-		fmt.Fprintf(w, "  assigned to %s\n", res.Minted.Assignee)
+		Fprintf(w, "  assigned to %s\n", res.Minted.Assignee)
 	}
-	fmt.Fprintf(w, "  %s blocks %s until it closes\n", res.Minted.ID, taskID)
+	Fprintf(w, "  %s blocks %s until it closes\n", res.Minted.ID, taskID)
 }

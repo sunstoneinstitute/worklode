@@ -122,9 +122,9 @@ func newProjectRepoAddCmd() *cobra.Command {
 				return nil
 			}
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "added %s to project %s\n", args[1], args[0])
+			cli.Fprintf(out, "added %s to project %s\n", args[1], args[0])
 			for _, warning := range res.Warnings {
-				fmt.Fprintf(out, "warning: %s\n", warning)
+				cli.Fprintf(out, "warning: %s\n", warning)
 			}
 			return nil
 		},
@@ -200,7 +200,7 @@ func newProjectCrewTransferCmd() *cobra.Command {
 					printRaw(cmd, raw)
 					return nil
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "cancelled the pending lead handoff on project %s\n", args[0])
+				cli.Fprintf(cmd.OutOrStdout(), "cancelled the pending lead handoff on project %s\n", args[0])
 				return nil
 			}
 			h, raw, err := c.RequestLeadHandoff(cmd.Context(), args[0], args[1])
@@ -250,10 +250,10 @@ func newProjectCrewAddCmd() *cobra.Command {
 				return nil
 			}
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "added %s to project %s as %s\n",
+			cli.Fprintf(out, "added %s to project %s as %s\n",
 				member.Actor, args[0], strings.Join(member.Roles, ", "))
 			if member.Lead {
-				fmt.Fprintf(out, "%s is the project lead\n", member.Actor)
+				cli.Fprintf(out, "%s is the project lead\n", member.Actor)
 			}
 			return nil
 		},
@@ -296,7 +296,7 @@ func newProjectCrewRemoveCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "removed %s from project %s\n", args[1], args[0])
+			cli.Fprintf(cmd.OutOrStdout(), "removed %s from project %s\n", args[1], args[0])
 			return nil
 		},
 	}
@@ -322,7 +322,7 @@ func newProjectRepoEditCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s done-state: %s\n", args[0], doneState)
+			cli.Fprintf(cmd.OutOrStdout(), "%s done-state: %s\n", args[0], doneState)
 			return nil
 		},
 	}
@@ -357,7 +357,7 @@ func newProjectRepoRemoveCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "unmapped %s\n", args[0])
+			cli.Fprintf(cmd.OutOrStdout(), "unmapped %s\n", args[0])
 			return nil
 		},
 	}
@@ -740,7 +740,7 @@ func newProjectResolveCmd() *cobra.Command {
 				fmt.Fprintln(o, `set current_project in .worklode/config.toml, or map this repo with "lode project repo add"`)
 				return nil
 			}
-			fmt.Fprintf(o, "%s%s — from %s\n", sc.Project, cli.KeySuffix(sc.Key), scopeOrigin(sc))
+			cli.Fprintf(o, "%s%s — from %s\n", sc.Project, cli.KeySuffix(sc.Key), scopeOrigin(sc))
 			return nil
 		},
 	}

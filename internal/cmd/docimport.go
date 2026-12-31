@@ -228,10 +228,10 @@ stored. Change those with lode doc link and lode doc unlink.`,
 			if len(drifted) > 0 {
 				summary += fmt.Sprintf(", %d drifted (not updated)", len(drifted))
 			}
-			fmt.Fprintln(out, summary)
+			cli.Fprintln(out, summary)
 			printDriftedDocs(errOut, drifted)
 			if unwired > 0 {
-				fmt.Fprintf(errOut, "%d document(s) already present kept their stored edges: rewiring needs doc.import\n", unwired)
+				cli.Fprintf(errOut, "%d document(s) already present kept their stored edges: rewiring needs doc.import\n", unwired)
 			}
 			printUnresolvedRefs(errOut, unresolved)
 			return nil
@@ -445,7 +445,7 @@ func printImportCorpus(w io.Writer, docs []importDoc) {
 		if status == "" {
 			status = "draft"
 		}
-		fmt.Fprintf(w, "%-4s %-56s %-10s %s\n", d.kind, d.slug, status, d.title)
+		cli.Fprintf(w, "%-4s %-56s %-10s %s\n", d.kind, d.slug, status, d.title)
 		switch d.kind {
 		case "spec":
 			specs++
@@ -453,7 +453,7 @@ func printImportCorpus(w io.Writer, docs []importDoc) {
 			plans++
 		}
 	}
-	fmt.Fprintf(w, "\n%d document(s): %d spec(s), %d plan(s)\n", len(docs), specs, plans)
+	cli.Fprintf(w, "\n%d document(s): %d spec(s), %d plan(s)\n", len(docs), specs, plans)
 }
 
 // sameImportedBody reports whether a stored document's rendered body is the
@@ -480,11 +480,11 @@ func sameImportedBody(kind, rendered, file string) bool {
 // still counting the document as wired hid exactly that.
 func printDriftedDocs(w io.Writer, drifted []driftedDoc) {
 	for _, d := range drifted {
-		fmt.Fprintf(w, "%s: differs from the stored body of the %s %s; not updated — revise it with lode doc revise, or align the file\n",
+		cli.Fprintf(w, "%s: differs from the stored body of the %s %s; not updated — revise it with lode doc revise, or align the file\n",
 			d.path, d.status, d.kind)
 	}
 	if len(drifted) > 0 {
-		fmt.Fprintf(w, "%d drifted document(s) not updated: their frontmatter, edges included, is not what the backbone holds\n",
+		cli.Fprintf(w, "%d drifted document(s) not updated: their frontmatter, edges included, is not what the backbone holds\n",
 			len(drifted))
 	}
 }
@@ -506,13 +506,13 @@ func printUnresolvedRefs(w io.Writer, refs []unresolvedRef) {
 			continue
 		}
 		dangling++
-		fmt.Fprintf(w, "%s: %s\n", u.slug, u.ref)
+		cli.Fprintf(w, "%s: %s\n", u.slug, u.ref)
 	}
 	if dangling > 0 {
-		fmt.Fprintf(w, "%d reference(s) resolve to no document in this project; kept verbatim\n", dangling)
+		cli.Fprintf(w, "%d reference(s) resolve to no document in this project; kept verbatim\n", dangling)
 	}
 	if sentinels > 0 {
-		fmt.Fprintf(w, "%d plan(s) declare %s; kept verbatim,\n",
+		cli.Fprintf(w, "%d plan(s) declare %s; kept verbatim,\n",
 			sentinels, noSpecSentinel)
 	}
 }

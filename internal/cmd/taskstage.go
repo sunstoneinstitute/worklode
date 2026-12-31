@@ -45,7 +45,7 @@ func newTaskStageCmd(use, short string, msg func(id, kind, by string) string,
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), msg(id, kind, byID))
+			cli.Fprintln(cmd.OutOrStdout(), msg(id, kind, byID))
 			return nil
 		},
 	}

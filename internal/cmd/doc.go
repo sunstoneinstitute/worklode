@@ -176,7 +176,7 @@ func newDocAddCmd() *cobra.Command {
 			}
 			cli.DocTable(cmd.OutOrStdout(), []model.Doc{d})
 			for _, w := range d.Warnings {
-				fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)
+				cli.Fprintln(cmd.ErrOrStderr(), "warning:", w)
 			}
 			return nil
 		},
@@ -484,16 +484,16 @@ func runDocLintFile(cmd *cobra.Command, path string) error {
 		if findings == nil {
 			findings = []string{}
 		}
-		return json.NewEncoder(cli.Raw(out)).Encode(docLintFileReport{
+		return json.NewEncoder(cli.JSON(out)).Encode(docLintFileReport{
 			File: path, Plan: isPlanFile(doc), Findings: findings,
 		})
 	}
 	if len(findings) == 0 {
-		fmt.Fprintf(out, "%s: no problems\n", path)
+		cli.Fprintf(out, "%s: no problems\n", path)
 		return nil
 	}
 	for _, f := range findings {
-		fmt.Fprintf(out, "%s: %s\n", path, f)
+		cli.Fprintf(out, "%s: %s\n", path, f)
 	}
 	return fmt.Errorf("%s: %d problem(s)", path, len(findings))
 }
@@ -807,7 +807,7 @@ func newDocEditCmd() *cobra.Command {
 					return err
 				}
 				for _, w := range d.Warnings {
-					fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)
+					cli.Fprintln(cmd.ErrOrStderr(), "warning:", w)
 				}
 				if setTitle || setIssued {
 					return setDocColumns(cmd, c, id, setTitle, title, setIssued, issued)
@@ -1048,13 +1048,13 @@ func newDocAcceptCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "accepted doc %d: status %s\n", d.ID, d.Status)
+			cli.Fprintf(cmd.OutOrStdout(), "accepted doc %d: status %s\n", d.ID, d.Status)
 			if len(d.Tasks) > 0 {
 				ids := make([]string, len(d.Tasks))
 				for i, task := range d.Tasks {
 					ids[i] = task.ID
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "minted tasks: %s\n", strings.Join(ids, ", "))
+				cli.Fprintf(cmd.OutOrStdout(), "minted tasks: %s\n", strings.Join(ids, ", "))
 			}
 			return nil
 		},
@@ -1089,7 +1089,7 @@ func newDocSubmitCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "submitted doc %d for review\n", d.ID)
+			cli.Fprintf(cmd.OutOrStdout(), "submitted doc %d for review\n", d.ID)
 			return nil
 		},
 	}
@@ -1134,7 +1134,7 @@ func newDocWithdrawCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "withdrew %s: %s\n", cmp.Or(cli.DocRef(d), d.Slug), d.Title)
+			cli.Fprintf(cmd.OutOrStdout(), "withdrew %s: %s\n", cmp.Or(cli.DocRef(d), d.Slug), d.Title)
 			return nil
 		},
 	}
@@ -1178,9 +1178,9 @@ func newDocDeleteCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "deleted %s: %s\n", cmp.Or(cli.DocRef(d), d.Slug), d.Title)
+			cli.Fprintf(cmd.OutOrStdout(), "deleted %s: %s\n", cmp.Or(cli.DocRef(d), d.Slug), d.Title)
 			if d.Tombstone != nil && d.Tombstone.Justification != "" {
-				fmt.Fprintf(cmd.OutOrStdout(), "reason: %s\n", d.Tombstone.Justification)
+				cli.Fprintf(cmd.OutOrStdout(), "reason: %s\n", d.Tombstone.Justification)
 			}
 			return nil
 		},
@@ -1220,7 +1220,7 @@ func newDocUndeleteCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "undeleted %s: %s\n", cmp.Or(cli.DocRef(d), d.Slug), d.Title)
+			cli.Fprintf(cmd.OutOrStdout(), "undeleted %s: %s\n", cmp.Or(cli.DocRef(d), d.Slug), d.Title)
 			return nil
 		},
 	}
@@ -1288,7 +1288,7 @@ func newDocReviseCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), msg)
+			cli.Fprintln(cmd.OutOrStdout(), msg)
 			return nil
 		},
 	}

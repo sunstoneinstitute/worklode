@@ -76,7 +76,7 @@ func openChangeReview(cmd *cobra.Command, taskID, baseRef, reason string, allowR
 		return err
 	}
 	if len(t.Reviewers) == 0 && !jsonOut(cmd) {
-		fmt.Fprintf(cmd.ErrOrStderr(), "no reviewers were set; defaulted to %s\n", strings.Join(r.Reviewers, ", "))
+		cli.Fprintf(cmd.ErrOrStderr(), "no reviewers were set; defaulted to %s\n", strings.Join(r.Reviewers, ", "))
 	}
 	printReview(cmd, r, raw)
 	return nil
@@ -259,7 +259,7 @@ func printReviewDiff(cmd *cobra.Command, c *cli.Client, r model.Review) {
 		diff = d.Diff
 	}
 	if err != nil {
-		fmt.Fprintf(w, "\ndiff: not available here (%v). In the worktree of %s run: git diff $(git merge-base origin/HEAD %s)..%s\n",
+		cli.Fprintf(w, "\ndiff: not available here (%v). In the worktree of %s run: git diff $(git merge-base origin/HEAD %s)..%s\n",
 			err, r.Task, r.BaseRef, r.BaseRef)
 		return
 	}

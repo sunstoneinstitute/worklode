@@ -143,11 +143,11 @@ func linkClaudeSession(cmd *cobra.Command, c *cli.Client, taskID, root string) {
 		if err := worktree.WriteSessionMarker(root, worktree.SessionMarker{
 			SessionID: sessionID, PID: os.Getpid(), StartedAt: time.Now().Format(time.RFC3339),
 		}); err != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "warning: write session marker: %v\n", err)
+			cli.Fprintf(cmd.ErrOrStderr(), "warning: write session marker: %v\n", err)
 		}
 	}
 	if _, _, err := c.TouchAgentSession(cmd.Context(), taskID, "claude-code", "", sessionID, nil); err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: link session to %s: %v\n", taskID, err)
+		cli.Fprintf(cmd.ErrOrStderr(), "warning: link session to %s: %v\n", taskID, err)
 	}
 }
 
@@ -225,7 +225,7 @@ func enterWorktree(warn io.Writer, l worktree.Layout, root, dir, branch string) 
 		case worktree.SessionLive(dir):
 			return false, fmt.Errorf("a session is still running in %s; run `lode work resume %s` once it has ended", dir, dir)
 		default:
-			fmt.Fprintf(warn, "note: entering the existing worktree %s; its uncommitted changes are kept\n", dir)
+			cli.Fprintf(warn, "note: entering the existing worktree %s; its uncommitted changes are kept\n", dir)
 			return false, nil
 		}
 	}
@@ -259,15 +259,15 @@ func branchPoint(warn io.Writer, root string) string {
 	}
 	def, err := worktree.DefaultBranch(root)
 	if err != nil {
-		fmt.Fprintf(warn, "warning: branch point not verified: %v\n", err)
+		cli.Fprintf(warn, "warning: branch point not verified: %v\n", err)
 		return ""
 	}
 	ref := "origin/" + def
 	if err := gitexec.Run(root, "fetch", "origin", def); err != nil {
-		fmt.Fprintf(warn, "warning: fetch origin %s: %v\n", def, err)
+		cli.Fprintf(warn, "warning: fetch origin %s: %v\n", def, err)
 	}
 	if !gitexec.OK(root, "rev-parse", "--verify", "--quiet", ref+"^{commit}") {
-		fmt.Fprintf(warn, "warning: branch point not verified: no %s to branch from\n", ref)
+		cli.Fprintf(warn, "warning: branch point not verified: no %s to branch from\n", ref)
 		return ""
 	}
 	return ref
@@ -280,7 +280,7 @@ func branchPoint(warn io.Writer, root string) string {
 // still resolves by directory name regardless (worktree.UnsetTaskID).
 func clearTaskBinding(cmd *cobra.Command, root string) {
 	if err := worktree.UnsetTaskID(root); err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: clear task id in worktree git config: %v\n", err)
+		cli.Fprintf(cmd.ErrOrStderr(), "warning: clear task id in worktree git config: %v\n", err)
 	}
 }
 
@@ -313,11 +313,11 @@ func clearTaskBindingIfCurrent(cmd *cobra.Command, taskID string) {
 func purgeTaskSecrets(cmd *cobra.Command, taskID string) {
 	names, err := secrets.PurgeTask(taskID)
 	if err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "secrets: purge: %v\n", err)
+		cli.Fprintf(cmd.ErrOrStderr(), "secrets: purge: %v\n", err)
 		return
 	}
 	if len(names) > 0 {
-		fmt.Fprintf(cmd.ErrOrStderr(), "secrets: purged %s\n", strings.Join(names, ", "))
+		cli.Fprintf(cmd.ErrOrStderr(), "secrets: purged %s\n", strings.Join(names, ", "))
 	}
 }
 
@@ -460,7 +460,7 @@ func runNext(cmd *cobra.Command, id string, scope *scopeFlags, kinds []string, s
 	dir := layout.Dir(root, branch)
 
 	if err := worktree.EnableWorktreeConfigExtension(root); err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: enable git worktree config extension: %v\n", err)
+		cli.Fprintf(cmd.ErrOrStderr(), "warning: enable git worktree config extension: %v\n", err)
 	}
 
 	created, err := enterWorktree(cmd.ErrOrStderr(), layout, root, dir, branch)
@@ -478,15 +478,15 @@ func runNext(cmd *cobra.Command, id string, scope *scopeFlags, kinds []string, s
 	// rollbackClaim, and the operator should still see where it was before
 	// that happened.
 	if !jsonOut(cmd) {
-		fmt.Fprintf(cmd.OutOrStdout(), "worktree: %s\n", dir)
+		cli.Fprintf(cmd.OutOrStdout(), "worktree: %s\n", dir)
 	}
 
 	if err := worktree.SetTaskID(dir, taskID); err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: stamp task id in worktree git config: %v\n", err)
+		cli.Fprintf(cmd.ErrOrStderr(), "warning: stamp task id in worktree git config: %v\n", err)
 	}
 
 	if err := (harness.ClaudeCode{}).PropagateToWorktree(root, dir); err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: mirror Claude Code hooks into worktree: %v\n", err)
+		cli.Fprintf(cmd.ErrOrStderr(), "warning: mirror Claude Code hooks into worktree: %v\n", err)
 	}
 
 	identity, err := worktree.Identity(dir)
@@ -520,10 +520,10 @@ func runNext(cmd *cobra.Command, id string, scope *scopeFlags, kinds []string, s
 	}
 
 	o := cmd.OutOrStdout()
-	fmt.Fprintf(o, "claimed %s\n\n", taskID)
+	cli.Fprintf(o, "claimed %s\n\n", taskID)
 	cli.BriefRender(o, brief)
-	fmt.Fprintf(o, "\nworktree: %s\n\n", dir)
-	fmt.Fprintf(o, "  cd %s\n", dir)
+	cli.Fprintf(o, "\nworktree: %s\n\n", dir)
+	cli.Fprintf(o, "  cd %s\n", dir)
 	return nil
 }
 
@@ -545,7 +545,7 @@ func printNotClaimed(cmd *cobra.Command, resp model.ClaimNextResponse) error {
 	if jsonOut(cmd) {
 		return printJSON(cmd, resp)
 	}
-	fmt.Fprintln(cmd.OutOrStdout(), resp.Reason)
+	cli.Fprintln(cmd.OutOrStdout(), resp.Reason)
 	return nil
 }
 
@@ -667,9 +667,9 @@ func newSubmitCmd() *cobra.Command {
 				return nil
 			}
 			o := cmd.OutOrStdout()
-			fmt.Fprintf(o, "%s submitted for review; lease released\n\n", t.ID)
-			fmt.Fprintf(o, "  push the branch and open its PR — merging it moves %s to merged\n", t.ID)
-			fmt.Fprintf(o, "  git worktree remove %s\n", root)
+			cli.Fprintf(o, "%s submitted for review; lease released\n\n", t.ID)
+			cli.Fprintf(o, "  push the branch and open its PR — merging it moves %s to merged\n", t.ID)
+			cli.Fprintf(o, "  git worktree remove %s\n", root)
 			return nil
 		},
 	}
@@ -736,7 +736,7 @@ func newBlockCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s is now blocked by %s; lease released\n", taskID, on)
+			cli.Fprintf(cmd.OutOrStdout(), "%s is now blocked by %s; lease released\n", taskID, on)
 			return nil
 		},
 	}
@@ -872,21 +872,21 @@ func runStatus(cmd *cobra.Command) error {
 	}
 
 	o := cmd.OutOrStdout()
-	fmt.Fprintf(o, "worktree: %s\n", root)
-	fmt.Fprintf(o, "project:  %s (%s)\n", cmp.Or(scope.Project, "-"), scope.Source)
-	fmt.Fprintf(o, "server:  %s\n", cmp.Or(serverURL, "-"))
-	fmt.Fprintf(o, "task: %s — %s\n", brief.Task.ID, brief.Task.Title)
-	fmt.Fprintf(o, "state: %s   priority: %s\n", brief.Task.State, brief.Task.Priority)
+	cli.Fprintf(o, "worktree: %s\n", root)
+	cli.Fprintf(o, "project:  %s (%s)\n", cmp.Or(scope.Project, "-"), scope.Source)
+	cli.Fprintf(o, "server:  %s\n", cmp.Or(serverURL, "-"))
+	cli.Fprintf(o, "task: %s — %s\n", brief.Task.ID, brief.Task.Title)
+	cli.Fprintf(o, "state: %s   priority: %s\n", brief.Task.State, brief.Task.Priority)
 	switch state {
 	case "none":
 		fmt.Fprintln(o, "lease: none")
 	case "held_elsewhere":
-		fmt.Fprintf(o, "lease: held elsewhere (%s)\n", brief.Lease.Worktree)
+		cli.Fprintf(o, "lease: held elsewhere (%s)\n", brief.Lease.Worktree)
 	case "expired":
-		fmt.Fprintf(o, "lease: expired at %s (renewed %s)\n",
+		cli.Fprintf(o, "lease: expired at %s (renewed %s)\n",
 			cli.LocalTime(brief.Lease.ExpiresAt), cli.LocalTime(brief.Lease.RenewedAt))
 	default:
-		fmt.Fprintf(o, "lease: held, expires %s (renewed %s)\n",
+		cli.Fprintf(o, "lease: held, expires %s (renewed %s)\n",
 			cli.LocalTime(brief.Lease.ExpiresAt), cli.LocalTime(brief.Lease.RenewedAt))
 	}
 	cli.BlockersRender(o, brief.OpenBlockers, brief.BlockingPlans, brief.MergeHeldBy)
@@ -894,6 +894,6 @@ func runStatus(cmd *cobra.Command) error {
 	if sessionPresent {
 		marker = "present"
 	}
-	fmt.Fprintf(o, "session marker: %s\n", marker)
+	cli.Fprintf(o, "session marker: %s\n", marker)
 	return nil
 }

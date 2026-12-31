@@ -26,9 +26,9 @@ func InlineRefsRender(w io.Writer, refs model.InlineRefs) {
 		for i, n := range r.Lines {
 			lines[i] = strconv.Itoa(n)
 		}
-		fmt.Fprintf(w, "  %s  %s", r.FromRef, r.Field)
+		Fprintf(w, "  %s  %s", r.FromRef, r.Field)
 		if len(lines) > 0 {
-			fmt.Fprintf(w, "  line %s", strings.Join(lines, ", "))
+			Fprintf(w, "  line %s", strings.Join(lines, ", "))
 		}
 		fmt.Fprintln(w)
 	}
@@ -80,15 +80,15 @@ func RefDeriveTable(w io.Writer, rep model.RefDeriveReport) {
 		return
 	}
 	for _, n := range rep.Nodes {
-		fmt.Fprintf(w, "%s  +%d -%d refs, %d rewrites", n.Ref, len(n.Added), len(n.Removed), n.Rewrites)
+		Fprintf(w, "%s  +%d -%d refs, %d rewrites", n.Ref, len(n.Added), len(n.Removed), n.Rewrites)
 		if len(n.Unresolved) > 0 {
-			fmt.Fprintf(w, ", unresolved: %s", strings.Join(n.Unresolved, ", "))
+			Fprintf(w, ", unresolved: %s", strings.Join(n.Unresolved, ", "))
 		}
 		if len(n.Classified) > 0 {
-			fmt.Fprintf(w, ", %d classified", len(n.Classified))
+			Fprintf(w, ", %d classified", len(n.Classified))
 		}
 		if n.Error != "" {
-			fmt.Fprintf(w, "  ERROR: %s", n.Error)
+			Fprintf(w, "  ERROR: %s", n.Error)
 		}
 		fmt.Fprintln(w)
 	}
@@ -98,22 +98,22 @@ func RefDeriveTable(w io.Writer, rep model.RefDeriveReport) {
 // as + and - lines and its classifications as ~ lines.
 func RefDeriveDiff(w io.Writer, rep model.RefDeriveReport) {
 	for _, n := range rep.Nodes {
-		fmt.Fprintf(w, "== %s\n", n.Ref)
+		Fprintf(w, "== %s\n", n.Ref)
 		if n.Error != "" {
-			fmt.Fprintf(w, "ERROR: %s\n", n.Error)
+			Fprintf(w, "ERROR: %s\n", n.Error)
 		}
 		fmt.Fprint(w, n.Diff)
 		for _, r := range n.Added {
-			fmt.Fprintf(w, "+ %s %s -> %s\n", n.Ref, r.Field, r.ToRef)
+			Fprintf(w, "+ %s %s -> %s\n", n.Ref, r.Field, r.ToRef)
 		}
 		for _, r := range n.Removed {
-			fmt.Fprintf(w, "- %s %s -> %s\n", n.Ref, r.Field, r.ToRef)
+			Fprintf(w, "- %s %s -> %s\n", n.Ref, r.Field, r.ToRef)
 		}
 		for _, u := range n.Unresolved {
-			fmt.Fprintf(w, "? %s %s\n", n.Ref, u)
+			Fprintf(w, "? %s %s\n", n.Ref, u)
 		}
 		for _, c := range n.Classified {
-			fmt.Fprintf(w, "~ %s %s %s %s %s:%d (%s %.2f)\n", n.Ref, c.Predicate, c.ToKind, c.ToID, c.Field, c.Line, c.Classifier, c.Confidence)
+			Fprintf(w, "~ %s %s %s %s %s:%d (%s %.2f)\n", n.Ref, c.Predicate, c.ToKind, c.ToID, c.Field, c.Line, c.Classifier, c.Confidence)
 		}
 	}
 }
@@ -136,7 +136,7 @@ func RefStatsTable(w io.Writer, st model.RefStats) {
 	fmt.Fprintln(tw, "CLASSIFIER\tVERSION\tPREDICATE\tCONFIDENCE\tKEPT\tADJUSTED\tREJECTED\tMISSED")
 	pct := func(n int, rate float64) string { return fmt.Sprintf("%d (%.0f%%)", n, rate*100) }
 	for _, r := range st.Rows {
-		fmt.Fprintf(tw, "%s\t%d\t%s\t%.1f-%.1f\t%s\t%s\t%s\t%s\n", r.Classifier, r.ClassifierVersion, r.Predicate,
+		Fprintf(tw, "%s\t%d\t%s\t%.1f-%.1f\t%s\t%s\t%s\t%s\n", r.Classifier, r.ClassifierVersion, r.Predicate,
 			r.ConfidenceBucket, r.ConfidenceBucket+0.1,
 			pct(r.Kept, r.KeptRate), pct(r.Adjusted, r.AdjustedRate), pct(r.Rejected, r.RejectedRate), pct(r.Missed, r.MissedRate))
 	}

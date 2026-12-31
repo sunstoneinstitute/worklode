@@ -136,7 +136,7 @@ func newApprovalRequestCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "requested approval on %s v%d from %s\n",
+			cli.Fprintf(cmd.OutOrStdout(), "requested approval on %s v%d from %s\n",
 				cli.DocRef(d), d.Version, strings.Join(d.Reviewers, ", "))
 			return nil
 		},

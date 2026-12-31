@@ -157,9 +157,9 @@ type docTodoLinks string
 // blocked item's "requires ...", a diagnostic's "X requires Y".
 var docTodoRef = regexp.MustCompile(`\b` + refkind.KeyPattern + `-(?:` + refkind.Alternation(refkind.Doc) + `)-[0-9]+\b`)
 
-// link cleans s and hyperlinks every document ref in it to its cockpit page.
+// link puts s on one line and hyperlinks every document ref in it to its cockpit page.
 func (base docTodoLinks) link(s string) string {
-	s = cli.Clean(s)
+	s = cli.OneLine(s)
 	if base == "" {
 		return s
 	}
@@ -440,13 +440,13 @@ func writeDocTodoTable(w io.Writer, links docTodoLinks, target string, items []d
 //     count that nothing else on the row does.
 func docTodoRowFor(links docTodoLinks, it designdoc.TodoItem) docTodoRow {
 	r := docTodoRow{
-		doc: links.link(it.Doc), typ: it.Type, sections: cli.Clean(docTodoSections(it)),
+		doc: links.link(it.Doc), typ: it.Type, sections: cli.OneLine(docTodoSections(it)),
 		plan: links.link(it.Plan),
 	}
 	detail := links.link(it.Detail)
 	switch {
 	case it.Type == designdoc.TodoPlanDraft && it.Heading != "":
-		r.detail = ellipsize(cli.Clean(it.Heading), maxHeadingCell)
+		r.detail = ellipsize(cli.OneLine(it.Heading), maxHeadingCell)
 	case it.Type == designdoc.TodoBlocked:
 		r.reason = detail
 	default:

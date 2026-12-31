@@ -63,7 +63,7 @@ func InstanceCrewTable(w io.Writer, members []model.CrewMember) {
 		if name == "" {
 			name = m.Actor
 		}
-		fmt.Fprintf(tw, "%s\t%s\n", m.Actor, name)
+		Fprintf(tw, "%s\t%s\n", m.Actor, name)
 	}
 	tw.Flush()
 }
