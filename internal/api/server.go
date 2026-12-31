@@ -530,7 +530,7 @@ type server struct {
 	taskTokens *prometheus.CounterVec
 
 	// crewChanges counts Crew membership changes, by surface (api),
-	// action (add, remove), and outcome; see crew.go and observeCrewChange. Labels
+	// action (crewChangeActions), and outcome; see crew.go and observeCrewChange. Labels
 	// are bounded on purpose: a project id, an actor id or a role label
 	// would each be unbounded cardinality, and none of the three belongs in
 	// a metric.
@@ -1124,6 +1124,13 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("DELETE /api/v1/projects/{id}/participants/{actor}", s.removeCrewMember)
 	r.api("POST /api/v1/projects/{id}/lead-handoff", s.requestLeadHandoff)
 	r.api("DELETE /api/v1/projects/{id}/lead-handoff", s.cancelLeadHandoff)
+	r.api("POST /api/v1/projects/{id}/lead-handoff/accept", s.acceptLeadHandoff)
+	r.api("POST /api/v1/projects/{id}/lead-handoff/authorize", s.authorizeLeadHandoff)
+	r.api("POST /api/v1/projects/{id}/invitations", s.inviteToCrew)
+	r.api("POST /api/v1/projects/{id}/invitations/{inv}/link", s.linkCrewInvitation)
+	r.api("DELETE /api/v1/projects/{id}/invitations/{inv}", s.withdrawCrewInvitation)
+	r.api("GET /api/v1/projects/{id}/contributors", s.listContributors)
+	r.api("GET /api/v1/projects/{id}/crew-history", s.listCrewHistory)
 	r.api("PATCH /api/v1/projects/{id}", s.patchProject)
 	r.api("PATCH /api/v1/projects/{id}/settings", s.patchProjectSettings)
 	r.api("POST /api/v1/projects/{id}/session-usage", s.reportProjectSessionUsage)
@@ -1795,6 +1802,9 @@ func (s *server) mapStoreErr(w http.ResponseWriter, err error) {
 	// it" is what the caller has to act on.
 	case errors.Is(err, store.ErrForbidden):
 		writeErr(w, http.StatusForbidden, err.Error())
+	// Ahead of ErrInvalidInput, which a step on a handoff that is over is too.
+	case errors.Is(err, store.ErrStaleRevision):
+		writeErr(w, http.StatusConflict, err.Error())
 	// A body citing a hash with no blob row: user error, not a server fault.
 	// Matched on the sentinel and not on the constraint name, because the
 	// other direction of that same FK -- a GC deleting a blob a task still
@@ -1822,8 +1832,8 @@ func (s *server) mapStoreErr(w http.ResponseWriter, err error) {
 		errors.Is(err, store.ErrProjectExists),
 		errors.Is(err, store.ErrRuleCovered),
 		errors.Is(err, store.ErrNotShared),
-		errors.Is(err, store.ErrStaleRevision),
 		errors.Is(err, store.ErrProcess),
+		errors.Is(err, store.ErrProjectClosed),
 		errors.Is(err, store.ErrReviewOpen),
 		errors.Is(err, store.ErrReviewerLocked):
 		writeErr(w, http.StatusConflict, err.Error())

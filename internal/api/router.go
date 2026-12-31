@@ -67,7 +67,8 @@ func guardedAny(perm Permission) routeGuard {
 
 // sessionOnly is guarded plus the session-only flag (WL-REQ-1771): the route
 // refuses a bearer token and the open-deployment subject, accepting only a
-// live web session. The field also picks the OpenAPI security scheme.
+// live web session. It is for acts that are one person's consent, such as
+// accepting a lead handoff. The field also picks the OpenAPI security scheme.
 func sessionOnly(perm Permission) routeGuard {
 	return routeGuard{perm: perm, session: true}
 }
@@ -516,11 +517,21 @@ var routeGuards = map[string]routeGuard{
 	"POST /api/v1/ideas/{id}/sources":                   guardedAny(permIdeaWrite),
 	"POST /api/v1/projects/{id}/participants":           guarded(permCrewWrite),
 	"DELETE /api/v1/projects/{id}/participants/{actor}": guarded(permCrewWrite),
-	// Lead handoff (WL-REQ-1605): request and cancel only. Accept and
-	// authorize have no API route on purpose: consent to accountability is a
-	// person at a browser, not a bearer token in a script.
-	"POST /api/v1/projects/{id}/lead-handoff":   guarded(permCrewWrite),
-	"DELETE /api/v1/projects/{id}/lead-handoff": guarded(permCrewWrite),
+	// Invitations (WL-REQ-1605): people who will join the Crew once they can
+	// sign in.
+	"POST /api/v1/projects/{id}/invitations":            guarded(permCrewWrite),
+	"POST /api/v1/projects/{id}/invitations/{inv}/link": guarded(permCrewWrite),
+	"DELETE /api/v1/projects/{id}/invitations/{inv}":    guarded(permCrewWrite),
+	"GET /api/v1/projects/{id}/contributors":            guarded(permProjectRead),
+	"GET /api/v1/projects/{id}/crew-history":            guarded(permProjectRead),
+	// Lead handoff (WL-REQ-1605). Anyone who may change the Crew can ask for
+	// one or cancel it. Accept and authorize take a live web session: consent
+	// to accountability is a person at a browser, not a bearer token in a
+	// script. The store checks who that person is.
+	"POST /api/v1/projects/{id}/lead-handoff":           guarded(permCrewWrite),
+	"DELETE /api/v1/projects/{id}/lead-handoff":         guarded(permCrewWrite),
+	"POST /api/v1/projects/{id}/lead-handoff/accept":    sessionOnly(permCrewWrite),
+	"POST /api/v1/projects/{id}/lead-handoff/authorize": sessionOnly(permCrewWrite),
 	// Reporting overhead usage (WL-REQ-40) is not a claim on any one task,
 	// so every authenticated role may report it — see permProjectReport.
 	"POST /api/v1/projects/{id}/session-usage": guarded(permProjectReport),

@@ -7,23 +7,9 @@ import (
 	"fmt"
 	"strings"
 	"time"
-)
 
-// CrewInvitation is one invited participant before (or after) identity
-// linkage (WL-REQ-1605). LinkedActor == "" means the invitation is open.
-// It stays store-local until a surface sends it over HTTP; it then moves to
-// internal/model (WL-RULE-1349).
-type CrewInvitation struct {
-	ID          int64
-	ProjectID   string
-	DisplayName string
-	Email       string
-	Role        string
-	InvitedAt   time.Time
-	InvitedBy   string
-	LinkedActor string
-	LinkedAt    time.Time
-}
+	"github.com/sunstoneinstitute/worklode/internal/model"
+)
 
 // InviteParticipant records one invitation (event "crew.invited"). The
 // project must exist (ErrNotFound); displayName must be non-blank and role
@@ -34,19 +20,14 @@ func InviteParticipant(tx *sql.Tx, now time.Time, projectID, displayName, email,
 	email = strings.TrimSpace(email)
 	role = strings.TrimSpace(role)
 	if displayName == "" {
-		return 0, fmt.Errorf("display name is required: %w", ErrInvalidInput)
+		return 0, plainly(ErrInvalidInput, "say who is invited: a name is missing")
 	}
 	if !validParticipantRoles[role] {
-		return 0, fmt.Errorf("unknown role %q; valid roles: %s: %w",
-			role, strings.Join(ParticipantRoles(), ", "), ErrInvalidInput)
+		return 0, plainly(ErrInvalidInput, "%q is not a role; the roles are %s",
+			role, strings.Join(ParticipantRoles(), ", "))
 	}
-	var one int
-	err := tx.QueryRow(`SELECT 1 FROM projects WHERE id = $1`, projectID).Scan(&one)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("project %s: %w", projectID, ErrNotFound)
-	}
-	if err != nil {
-		return 0, fmt.Errorf("check project %s: %w", projectID, err)
+	if err := requireOpenProject(tx, projectID); err != nil {
+		return 0, err
 	}
 	var by sql.NullString
 	if invitedBy != "" {
@@ -56,13 +37,13 @@ func InviteParticipant(tx *sql.Tx, now time.Time, projectID, displayName, email,
 		by = sql.NullString{String: invitedBy, Valid: true}
 	}
 	var id int64
-	err = tx.QueryRow(
+	err := tx.QueryRow(
 		`INSERT INTO crew_invitations (project_id, display_name, email, role, invited_at, invited_by)
 		 VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6) RETURNING id`,
 		projectID, displayName, email, role, now, by).Scan(&id)
 	if err != nil {
 		if isUniqueViolationOn(err, "crew_invitations_open_email") {
-			return 0, fmt.Errorf("project %s already has an open invitation for %s: %w", projectID, email, ErrInvalidInput)
+			return 0, plainly(ErrInvalidInput, "%s is already invited to this project", email)
 		}
 		return 0, fmt.Errorf("invite %s to project %s: %w", displayName, projectID, err)
 	}
@@ -72,23 +53,32 @@ func InviteParticipant(tx *sql.Tx, now time.Time, projectID, displayName, email,
 	})
 }
 
-// getOpenInvitation reads an invitation for update. ErrNotFound if absent,
+// getOpenInvitation reads an invitation for update, the project row first as
+// everywhere. ErrNotFound if absent, ErrProjectClosed when its project is,
 // ErrInvalidInput if already linked.
-func getOpenInvitation(tx *sql.Tx, id int64) (projectID, role string, invitedAt time.Time, err error) {
-	var linked sql.NullString
-	err = tx.QueryRow(
-		`SELECT project_id, role, invited_at, linked_actor FROM crew_invitations WHERE id = $1 FOR UPDATE`, id,
-	).Scan(&projectID, &role, &invitedAt, &linked)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", time.Time{}, fmt.Errorf("invitation %d: %w", id, ErrNotFound)
+func getOpenInvitation(tx *sql.Tx, id int64) (projectID, name, role string, invitedAt time.Time, err error) {
+	fail := func(err error) (string, string, string, time.Time, error) {
+		if errors.Is(err, sql.ErrNoRows) {
+			err = fmt.Errorf("invitation %d: %w", id, ErrNotFound)
+		}
+		return "", "", "", time.Time{}, err
 	}
-	if err != nil {
-		return "", "", time.Time{}, fmt.Errorf("read invitation %d: %w", id, err)
+	if err := tx.QueryRow(`SELECT project_id FROM crew_invitations WHERE id = $1`, id).Scan(&projectID); err != nil {
+		return fail(err)
+	}
+	if err := requireOpenProject(tx, projectID); err != nil {
+		return fail(err)
+	}
+	var linked sql.NullString
+	if err := tx.QueryRow(
+		`SELECT display_name, role, invited_at, linked_actor FROM crew_invitations WHERE id = $1 FOR UPDATE`, id,
+	).Scan(&name, &role, &invitedAt, &linked); err != nil {
+		return fail(err)
 	}
 	if linked.Valid {
-		return "", "", time.Time{}, fmt.Errorf("invitation %d is already linked to %s: %w", id, linked.String, ErrInvalidInput)
+		return fail(plainly(ErrInvalidInput, "%s has already joined the Crew as %s", name, actorName(tx, linked.String)))
 	}
-	return projectID, role, invitedAt, nil
+	return projectID, name, role, invitedAt, nil
 }
 
 // LinkInvitation attaches an invitation to an authenticated identity (event
@@ -97,7 +87,7 @@ func getOpenInvitation(tx *sql.Tx, id int64) (projectID, role string, invitedAt 
 // duplicate-role refusal are shared. The invitation row survives with
 // linked_actor and linked_at set (WL-REQ-1605).
 func LinkInvitation(tx *sql.Tx, now time.Time, invitationID int64, actorID, by string, eventID int64) error {
-	projectID, role, invitedAt, err := getOpenInvitation(tx, invitationID)
+	projectID, _, role, invitedAt, err := getOpenInvitation(tx, invitationID)
 	if err != nil {
 		return err
 	}
@@ -119,7 +109,7 @@ func LinkInvitation(tx *sql.Tx, now time.Time, invitationID int64, actorID, by s
 // "crew.invite_withdrawn"); the event is its history. A linked invitation is
 // history itself and is refused (ErrInvalidInput).
 func WithdrawInvitation(tx *sql.Tx, now time.Time, invitationID int64, by string, eventID int64) error {
-	projectID, role, _, err := getOpenInvitation(tx, invitationID)
+	projectID, name, role, _, err := getOpenInvitation(tx, invitationID)
 	if err != nil {
 		return err
 	}
@@ -127,18 +117,19 @@ func WithdrawInvitation(tx *sql.Tx, now time.Time, invitationID int64, by string
 		return fmt.Errorf("withdraw invitation %d: %w", invitationID, err)
 	}
 	return LogChange(tx, "project", projectID, eventID, map[string]any{
-		"field": "crew", "op": "invite_withdraw", "invitation": invitationID, "role": role, "by": by,
+		"field": "crew", "op": "invite_withdraw", "invitation": invitationID,
+		"display_name": name, "role": role, "by": by,
 	})
 }
 
 // ListInvitations returns a project's invitations, open first, then by
 // invited_at. ErrNotFound if the project does not exist.
-func (s *Store) ListInvitations(ctx context.Context, projectID string) ([]CrewInvitation, error) {
+func (s *Store) ListInvitations(ctx context.Context, projectID string) ([]model.CrewInvitation, error) {
 	if _, err := s.GetProject(ctx, projectID); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, project_id, display_name, COALESCE(email, ''), role, invited_at,
+		`SELECT id, display_name, COALESCE(email, ''), role, invited_at,
 		        COALESCE(invited_by, ''), COALESCE(linked_actor, ''), linked_at
 		   FROM crew_invitations
 		  WHERE project_id = $1
@@ -147,15 +138,17 @@ func (s *Store) ListInvitations(ctx context.Context, projectID string) ([]CrewIn
 		return nil, fmt.Errorf("list invitations for project %s: %w", projectID, err)
 	}
 	defer rows.Close()
-	out := []CrewInvitation{}
+	out := []model.CrewInvitation{}
 	for rows.Next() {
-		var i CrewInvitation
+		var i model.CrewInvitation
 		var linkedAt sql.NullTime
-		if err := rows.Scan(&i.ID, &i.ProjectID, &i.DisplayName, &i.Email, &i.Role, &i.InvitedAt,
+		if err := rows.Scan(&i.ID, &i.DisplayName, &i.Email, &i.Role, &i.InvitedAt,
 			&i.InvitedBy, &i.LinkedActor, &linkedAt); err != nil {
 			return nil, fmt.Errorf("list invitations for project %s: %w", projectID, err)
 		}
-		i.LinkedAt = linkedAt.Time
+		if linkedAt.Valid {
+			i.LinkedAt = &linkedAt.Time
+		}
 		out = append(out, i)
 	}
 	return out, rows.Err()

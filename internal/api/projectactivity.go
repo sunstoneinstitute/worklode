@@ -191,17 +191,21 @@ var activityLines = map[string]activityLine{
 	"release.published":                {plain: "{it} was released in {tag}"},
 	"registry_package.published":       {plain: "A package with {it} was published"},
 
-	"project.focus_set":           {by: "set the focus to {focus}", plain: "The focus was set to {focus}"},
-	"project.focus_set:none":      {by: "cleared the focus", plain: "The focus was cleared"},
-	"crew.member_added":           {by: "added {member} to the crew as {roles}", plain: "{member} joined the crew as {roles}"},
-	"crew.member_removed":         {by: "removed {member} from the crew", plain: "{member} left the crew"},
-	"crew.invited":                {by: "invited someone to the crew", plain: "Someone was invited to the crew"},
-	"crew.invite_withdrawn":       {by: "withdrew an invitation to the crew", plain: "An invitation to the crew was withdrawn"},
-	"crew.lead_handoff_requested": {by: "asked {to_actor} to take over as lead", plain: "{to_actor} was asked to take over as lead"},
-	"crew.lead_handoff_cancelled": {by: "called off the handover of the lead to {to_actor}", plain: "The handover of the lead to {to_actor} was called off"},
-	"milestone.created":           {by: "added the milestone {milestone}", plain: "The milestone {milestone} was added"},
-	"milestone.deleted":           {by: "deleted the milestone {milestone}", plain: "The milestone {milestone} was deleted"},
-	"deliverable.created":         {by: "declared the deliverable {deliverable}", plain: "The deliverable {deliverable} was declared"},
+	"project.focus_set":            {by: "set the focus to {focus}", plain: "The focus was set to {focus}"},
+	"project.focus_set:none":       {by: "cleared the focus", plain: "The focus was cleared"},
+	"crew.member_added":            {by: "added {member} to the crew as {roles}", plain: "{member} joined the crew as {roles}"},
+	"crew.member_removed":          {by: "removed {member} from the crew", plain: "{member} left the crew"},
+	"crew.invited":                 {by: "invited someone to the crew", plain: "Someone was invited to the crew"},
+	"crew.invite_withdrawn":        {by: "withdrew an invitation to the crew", plain: "An invitation to the crew was withdrawn"},
+	"crew.lead_handoff_requested":  {by: "asked {to_actor} to take over as lead", plain: "{to_actor} was asked to take over as lead"},
+	"crew.lead_handoff_cancelled":  {by: "called off the handover of the lead to {to_actor}", plain: "The handover of the lead to {to_actor} was called off"},
+	"crew.lead_handoff_accepted":   {by: "agreed to the handover of the lead to {to_actor}", plain: "The handover of the lead to {to_actor} was agreed to"},
+	"crew.lead_handoff_authorized": {by: "approved the handover of the lead to {to_actor}", plain: "The handover of the lead to {to_actor} was approved"},
+	"crew.lead_changed":            {plain: "{to_actor} became the lead"},
+	"crew.invite_linked":           {plain: "{member} joined the crew on an invitation"},
+	"milestone.created":            {by: "added the milestone {milestone}", plain: "The milestone {milestone} was added"},
+	"milestone.deleted":            {by: "deleted the milestone {milestone}", plain: "The milestone {milestone} was deleted"},
+	"deliverable.created":          {by: "declared the deliverable {deliverable}", plain: "The deliverable {deliverable} was declared"},
 	"deliverable.updated": {by: "changed the milestone of the deliverable {deliverable}",
 		plain: "The milestone of the deliverable {deliverable} was changed"},
 	"deliverable.reported": {by: "reported the deliverable {deliverable} as {state}",
@@ -444,7 +448,7 @@ func (a *activityEvent) findActor() {
 	default:
 		for _, v := range []string{
 			a.str("actor"), a.str("created_by"),
-			strings.TrimPrefix(a.str("prov:wasAssociatedWith"), iri.CURIE(iri.Agent(""))),
+			strings.TrimPrefix(a.str("prov:wasAssociatedWith"), iri.CURIE(iri.Agent(""))), a.str("by"),
 		} {
 			if v != "" {
 				a.actor = v

@@ -184,6 +184,10 @@ var ErrStaleRevision = errors.New("this version is out of date")
 // can act on.
 var ErrProcess = errors.New("not allowed at this step")
 
+// ErrProjectClosed refuses a write on a closed project. The sentence is the
+// whole answer, the same wherever the write came from.
+var ErrProjectClosed = errors.New("this project is closed: only tasks that were still open can be finished or dropped")
+
 // plainError is a refusal whose text is written for the person who reads it:
 // the sentinel decides the HTTP status and stays out of the sentence.
 type plainError struct {
