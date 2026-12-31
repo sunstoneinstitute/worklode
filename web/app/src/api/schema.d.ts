@@ -11312,10 +11312,13 @@ export interface components {
             to?: string;
         };
         EarlierWork: {
+            /** Format: date-time */
+            answered_at?: null | string;
             branch?: string;
             head_sha?: string;
             /** Format: int64 */
             pr_number?: number;
+            review?: string;
             saved_at?: string;
         };
         Edge: {
@@ -11768,6 +11771,7 @@ export interface components {
             /** Format: int64 */
             epoch?: number;
             request_id?: string;
+            sent_back?: components["schemas"]["SentBack"][];
         };
         NextAttemptResponse: {
             agent?: components["schemas"]["RunAgent"];
@@ -12528,6 +12532,7 @@ export interface components {
             /** Format: int64 */
             overspent_micros?: number;
             policy_version?: string;
+            pull_requests?: components["schemas"]["RunPullRequest"][];
             /** Format: int64 */
             reserved_micros?: number;
             runner?: string;
@@ -12594,6 +12599,11 @@ export interface components {
             updated_at?: string;
             worktree?: string;
         };
+        RunLeftBefore: {
+            /** Format: int64 */
+            run?: number;
+            task?: string;
+        };
         RunLeftOut: {
             reason?: string;
             task?: string;
@@ -12620,11 +12630,23 @@ export interface components {
             eligible?: components["schemas"]["Task"][] | null;
             left?: components["schemas"]["RunLeftOut"][] | null;
         };
+        RunPullRequest: {
+            branch?: string;
+            head_sha?: string;
+            /** Format: int64 */
+            number?: number;
+            repo?: string;
+            /** Format: date-time */
+            since?: string;
+            task?: string;
+        };
         RunReport: {
             landed?: components["schemas"]["RunReportItem"][] | null;
             left_over?: number;
             needs_you?: components["schemas"]["RunReportItem"][] | null;
+            not_taken?: components["schemas"]["RunLeftOut"][] | null;
             run?: components["schemas"]["Run"];
+            still_open?: components["schemas"]["RunLeftBefore"][] | null;
             underway?: components["schemas"]["RunReportItem"][] | null;
         };
         RunReportItem: {
@@ -12685,6 +12707,15 @@ export interface components {
         };
         SecretsMaterializedInput: {
             names?: string[] | null;
+        };
+        SentBack: {
+            /** Format: date-time */
+            at?: string;
+            by?: string;
+            head_sha?: string;
+            /** Format: int64 */
+            number?: number;
+            repo?: string;
         };
         SessionUsageBucket: {
             /** Format: int64 */
