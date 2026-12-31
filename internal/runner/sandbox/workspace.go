@@ -9,8 +9,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/sunstoneinstitute/worklode/internal/runner"
 )
@@ -24,6 +27,9 @@ const (
 	logFile    = ".git/worklode-agent.log"
 	// maxResult is far more than a pull request's body may hold.
 	maxResult = 1 << 20
+	// maxLog is how much is kept of one agent's log: its end, where the reason
+	// is when it died.
+	maxLog = 1 << 20
 	// maxEntries stops a workspace of millions of files from holding up the
 	// runner. What was seen until then is a good enough answer.
 	maxEntries = 300_000
@@ -55,6 +61,41 @@ func readResult(workspace string) *runner.Result {
 		return nil
 	}
 	return &res
+}
+
+// keepLog copies the end of a dead agent's log to dir before the workspace goes.
+// It is the only record of why an agent died, and it is a help, never a reason
+// to keep a workspace: what cannot be copied is left out. The agent wrote it, so
+// it is cleaned of everything a terminal would obey.
+func keepLog(workspace, dir string, agentID int64) {
+	if dir == "" {
+		return
+	}
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	f, err := root.OpenFile(logFile, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return
+	}
+	b, err := io.ReadAll(io.NewSectionReader(f, max(0, info.Size()-maxLog), maxLog))
+	if err != nil || os.MkdirAll(dir, 0o700) != nil {
+		return
+	}
+	text := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(string(b), "?"))
+	_ = replaceFile(filepath.Join(dir, strconv.FormatInt(agentID, 10)+".log"), []byte(text), 0o600)
 }
 
 // lastActive is when anything in the workspace last changed, the agent's log
