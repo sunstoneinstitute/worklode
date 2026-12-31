@@ -220,30 +220,40 @@ func TestMergedAtAnOlderCommitAndALostMachine(t *testing.T) {
 }
 
 // TestMergedWithoutTheRepairOfALostMachine has a person merge what the run
-// pushed before, while the repair is on one machine only, and loses that.
+// pushed before, while the repair is on one machine only, and loses that. It
+// may have told the server of the merge before.
 func TestMergedWithoutTheRepairOfALostMachine(t *testing.T) {
-	for _, deletes := range []bool{false, true} {
-		n, over := repaired(t, "more.txt", false, nil), false
-		n.hub.Deletes = deletes
+	for _, tells := range []bool{false, true} {
+		n := repaired(t, "more.txt", false, nil)
+		kills := 0
 		n.calls.Fault = func(_ int, name string) runnertest.Fault {
 			as := n.server.Record().Attempts
-			if !over && len(as) > 0 && len(as[0].Agents) == 2 && as[0].Agents[1].Outcome == model.AgentDone {
-				over = true
+			switch {
+			case kills == 0 && len(as) > 0 && len(as[0].Agents) == 2 && as[0].Agents[1].Outcome == model.AgentDone,
+				kills == 1 && tells && as[0].State == model.AttemptMerged:
+				kills++
 				return runnertest.Kill
 			}
 			return runnertest.None
 		}
 		n.start()
-		for killed := false; !killed; {
-			_, killed, _ = n.pass()
-			_ = n.clock.Sleep(t.Context(), n.cfg.Interval)
+		killed := func() {
+			for killed := false; !killed; {
+				_, killed, _ = n.pass()
+				_ = n.clock.Sleep(t.Context(), n.cfg.Interval)
+			}
 		}
+		killed()
 		n.hub.MergeAs(1)
+		if tells {
+			n.start()
+			killed()
+		}
 		n.gone()
 		n.play()
 		a := n.attempt("WL-1")
-		if a.State != model.AttemptLanded || !strings.Contains(a.Note, "the machine that ran it") || strings.Contains(a.Note, "since the run pushed") || n.told() {
-			t.Errorf("its branch is deleted: %t: %s, %q, and the run ends with %q\n%s", deletes, a.State, a.Note, n.server.Record().EndNote, n.story())
+		if a.State != model.AttemptLanded || !strings.Contains(a.Note, "is in it: if not, look at the machine that ran it") || !n.told() {
+			t.Errorf("the server knows of the merge: %t: %s, %q, and the run ends with %q\n%s", tells, a.State, a.Note, n.server.Record().EndNote, n.story())
 		}
 	}
 }
@@ -296,7 +306,7 @@ func TestOpenedOnALostMachine(t *testing.T) {
 			case "closed":
 				ok = a.ParkReason == model.ParkClosed
 			case "merged":
-				ok = a.State == model.AttemptLanded && !strings.Contains(a.Note, "without")
+				ok = a.State == model.AttemptLanded && !strings.Contains(a.Note, "obody here knows")
 			}
 			if !ok || a.PRNumber != number || n.hub.PRs() != int(number) {
 				t.Errorf("%s, an old one: %t: %s (%s) with #%d of %d, %q\n%s", what, old, a.State, a.ParkReason, a.PRNumber, n.hub.PRs(), a.Note, n.story())
