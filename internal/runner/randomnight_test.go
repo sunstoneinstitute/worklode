@@ -68,7 +68,9 @@ func TestRandomNights(t *testing.T) {
 				mu.Lock()
 				for _, b := range n.broken {
 					how := fmt.Sprintf("broken: %s. How: %s", b.promise, unnamed.Replace(b.how))
-					failures[how] = append(failures[how], failure{n, b})
+					if all := failures[how]; len(all) == 0 || all[len(all)-1].randomNight != n { // count nights
+						failures[how] = append(all, failure{n, b})
+					}
 				}
 				mu.Unlock()
 				if alone {
