@@ -11,6 +11,7 @@ import { UnsavedChangesDialog } from "@/components/ui/unsaved-changes-dialog"
 import { Main } from "@/components/view/main"
 import { useDraft } from "@/hooks/use-draft"
 import { useLeaveGuard } from "@/hooks/use-leave-guard"
+import { usePageTitle } from "@/hooks/use-page-title"
 import { NotFound } from "@/pages/NotFound"
 import { cn } from "cn"
 import { type Blocks, BodyEditor, type BodyEditorInstance } from "./BodyEditor"
@@ -74,6 +75,7 @@ function BodyEditPage({
   viewHref: string
   reload: () => Promise<BodySubject | undefined>
 }) {
+  usePageTitle(`Edit ${target.ref}`)
   // The browser draft (WL-REQ-1813): unsaved blocks and the hash they were loaded against
   const queryClient = useQueryClient()
   const actor = useMe().id ?? ""

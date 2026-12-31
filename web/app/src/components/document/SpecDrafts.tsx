@@ -4,6 +4,7 @@ import { ruleAnchor } from "@/components/document/use-doc-address"
 import { AppLink } from "@/components/view/app-link"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { Button } from "@/components/ui/button"
+import { usePersonName } from "@/hooks/use-person-name"
 import { listed } from "@/lib/sentence"
 
 // What stands above a spec's text while its rules have drafts (WL-REQ-1924, WL-REQ-1925)
@@ -31,6 +32,7 @@ export function DraftsNotice({ drafts, onShow }: { drafts: DocDraft[]; onShow: (
 /** Accepts the drafts the reader owns, as the page shows them, and names the others with who may accept them */
 export function AcceptDrafts({ page, onDone }: { page: DocPage; onDone: (outcome: AcceptedDrafts) => void }) {
   const accept = useAcceptDrafts(page.id ?? 0)
+  const person = usePersonName()
   const drafts = page.drafts?.rules ?? []
   const mine = drafts.filter((draft) => draft.mine)
   const others = drafts.filter((draft) => !draft.mine)
@@ -53,7 +55,7 @@ export function AcceptDrafts({ page, onDone }: { page: DocPage; onDone: (outcome
       {others.length > 0 ? (
         <div className="flex flex-wrap gap-x-4 gap-y-1">
           <span className="text-text-primary/75">For others to accept:</span>
-          <DraftList label="For others to accept" drafts={others} after={({ owner }) => (owner ? `owner ${owner}` : "no owner")} />
+          <DraftList label="For others to accept" drafts={others} after={({ owner }) => (owner ? `owner ${person(owner)}` : "no owner")} />
         </div>
       ) : null}
     </div>
