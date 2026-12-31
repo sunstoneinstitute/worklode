@@ -429,10 +429,10 @@ func (r *Repo) Push(_ context.Context, branch string) (sha string, err error) {
 		w := r.work[branch]
 		there := r.Remote.Head(branch)
 		switch {
-		case workflows(w):
-			return runner.ErrWorkflowChange
 		case secret(w) != nil:
 			return secret(w)
+		case workflows(w):
+			return runner.ErrWorkflowChange
 		case there == w.sha():
 		case there != r.pushed[branch]:
 			return runner.ErrHeadMoved
@@ -448,19 +448,25 @@ func (r *Repo) Push(_ context.Context, branch string) (sha string, err error) {
 	return sha, err
 }
 
+// whole is the work on a branch with what was not committed.
+func (r *Repo) whole(branch string) Work {
+	w := clone(r.work[branch])
+	if len(w.Loose) > 0 {
+		w.Commits = append(w.Commits, Commit{Msg: uncommitted, Files: w.Loose})
+		w.Loose = nil
+	}
+	return w
+}
+
 // PushSaved is for runner.Repo.
 func (r *Repo) PushSaved(_ context.Context, branch string) (name string, err error) {
 	err = r.do("repo.PushSaved", func() error {
-		w := clone(r.work[branch])
-		if len(w.Loose) > 0 {
-			w.Commits = append(w.Commits, Commit{Msg: uncommitted, Files: w.Loose})
-			w.Loose = nil
+		w := r.whole(branch)
+		if err := secret(w); err != nil {
+			return err
 		}
 		if workflows(w) {
 			return runner.ErrWorkflowChange
-		}
-		if err := secret(w); err != nil {
-			return err
 		}
 		name = runner.SavedPrefix + branch
 		there := r.Remote.Head(name)
@@ -549,7 +555,7 @@ func (r *Repo) Pack(_ context.Context, branch, base string) error {
 				return err
 			}
 		}
-		return nil
+		return secret(r.whole(branch))
 	})
 }
 

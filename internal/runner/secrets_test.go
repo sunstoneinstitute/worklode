@@ -1,13 +1,16 @@
 package runner_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sunstoneinstitute/worklode/internal/cli"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/runner"
 	"github.com/sunstoneinstitute/worklode/internal/runner/runnertest"
@@ -42,6 +45,11 @@ func TestNoSecretIsPushed(t *testing.T) {
 			commit(t, ws, "Add b")
 			write(t, ws, "b.txt", "b\n")
 			commit(t, ws, "Oh no")
+		}},
+		"beside a change of a workflow": {want: `"b.txt" holds a Worklode token`, work: func(t *testing.T, ws string) {
+			write(t, ws, ".github/workflows/ci.yml", "on: push\n")
+			write(t, ws, "b.txt", aToken)
+			commit(t, ws, "Add b, and change CI")
 		}},
 		"in a commit's text": {want: "the text of a commit holds a Worklode token", work: func(t *testing.T, ws string) {
 			write(t, ws, "b.txt", "b\n")
@@ -92,6 +100,13 @@ func TestNoSecretIsPushed(t *testing.T) {
 			}
 			_, err = r.PushSaved(t.Context(), task)
 			check("PushSaved", err, tc.want)
+			kept := filepath.Join(t.TempDir(), "kept")
+			check("Pack", r.Pack(t.Context(), task, kept), tc.want)
+			for _, end := range []string{".bundle", ".patch"} {
+				if _, err := os.Stat(kept + end); err != nil {
+					t.Errorf("it is not kept as files: %v", err)
+				}
+			}
 			if tc.only {
 				tc.want = ""
 			}
@@ -100,10 +115,70 @@ func TestNoSecretIsPushed(t *testing.T) {
 			if got := sh(t, o.url, "for-each-ref", "--format=%(refname:short)"); tc.want != "" && got != "main" {
 				t.Errorf("GitHub has\n%s", got)
 			}
-			if err := r.Pack(t.Context(), task, filepath.Join(t.TempDir(), "kept")); err != nil {
-				t.Errorf("it cannot be kept as files: %v", err)
+		})
+	}
+}
+
+// TestNobodyIsToldToPushASecret has a change that no machine may push for two
+// reasons, or for one while the other is only in what was not committed.
+func TestNobodyIsToldToPushASecret(t *testing.T) {
+	const flow = ".github/workflows/ci.yml"
+	for name, last := range map[string]func(dir string){
+		"both in the change": func(dir string) {
+			runnertest.Write(dir, flow, "on: push")
+			runnertest.Write(dir, "b.txt", aToken)
+			runnertest.CommitAll(dir, "Change CI")
+		},
+		"one not committed": func(dir string) {
+			runnertest.Write(dir, flow, "on: push")
+			runnertest.CommitAll(dir, "Change CI")
+			runnertest.Write(dir, "b.txt", aToken)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := one(t, nil, func(spec runner.Spec) runnertest.Script {
+				s := good(spec)
+				s.Last = last
+				return s
+			})
+			n.play()
+			a := n.attempt("WL-1")
+			if a.ParkReason != model.ParkReview || !strings.HasPrefix(a.Note, "the file b.txt holds a Worklode token, so no machine may push it. Revoke that") || strings.Contains(a.Note, "is good") {
+				t.Errorf("it came to\n%s\nnote: %s", n.story(), a.Note)
+			}
+			if len(n.remote.Pushes()) != 0 || len(n.files("kept")) != 2 {
+				t.Errorf("pushed %v, kept %v", n.remote.Pushes(), n.files("kept"))
+			}
+			report := &bytes.Buffer{}
+			cli.RunReportRender(report, model.RunReport{Run: n.server.Record(), NeedsYou: []model.RunReportItem{
+				{Task: a.Task, State: a.State, Repo: a.Repo, Branch: a.Branch, Reason: a.ParkReason, Note: a.Note, SavedAt: a.SavedAt},
+			}})
+			if strings.Contains(report.String(), "git push") || !strings.Contains(report.String(), "holds a Worklode token") {
+				t.Errorf("the report:\n%s", report)
 			}
 		})
+	}
+}
+
+// TestSecretInWhatGitHubDidNotTake has GitHub stay away until the work is only
+// kept here: nobody has looked through it then.
+func TestSecretInWhatGitHubDidNotTake(t *testing.T) {
+	n := one(t, nil, func(spec runner.Spec) runnertest.Script {
+		s := good(spec)
+		s.Last = func(dir string) { runnertest.Write(dir, "b.txt", aToken) }
+		s.Result = &runner.Result{Outcome: model.AgentBlocked, Note: "No."}
+		return s
+	})
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		if name == "repo.PushSaved" {
+			return runnertest.Fail
+		}
+		return runnertest.None
+	}
+	n.play()
+	a := n.attempt("WL-1")
+	if len(n.files("kept")) != 2 || !strings.Contains(a.Note, "the file b.txt holds a Worklode token, so no machine may push it. Revoke that if it is real") || !strings.Contains(a.Note, "No.") {
+		t.Errorf("it came to\n%s\nnote: %s", n.story(), a.Note)
 	}
 }
 

@@ -177,8 +177,12 @@ func (r *Runner) mayPush(ctx context.Context, s *seen, number int64) (yes Yes, e
 		}
 		place = r.localPlace(ctx, s.RunAttempt)
 	}
+	push := fmt.Sprintf("Push it to %s if you agree.", s.Branch)
+	if r.st.attempt(&s.RunAttempt).Secret != "" {
+		push = "" // not as it is, and park says why
+	}
 	note := sentence(fmt.Sprintf("%s, and what the run did since needs a person: %s", said, lower(why)),
-		fmt.Sprintf("It is in %s, and not on #%d.", place, number), fmt.Sprintf("Push it to %s if you agree.", s.Branch))
+		fmt.Sprintf("It is in %s, and not on #%d.", place, number), push)
 	r.cfg.Metrics.unseenCommits(unseenKept)
 	if err := r.park(ctx, s, model.ParkReview, note); err != nil {
 		return yes, err

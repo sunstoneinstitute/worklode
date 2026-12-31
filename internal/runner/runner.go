@@ -73,7 +73,8 @@ type Repo interface {
 	Save(ctx context.Context, branch, bundle string) (Saved, error)
 	// Push sends branch to GitHub, only if the remote is where the runner last
 	// left it. It returns ErrHeadMoved when somebody else pushed, and
-	// ErrWorkflowChange or a SecretError when no machine may push it.
+	// ErrWorkflowChange or a SecretError when no machine may push it, and the
+	// latter when both hold.
 	Push(ctx context.Context, branch string) (sha string, err error)
 	// PushSaved keeps unfinished work on GitHub under another name, and
 	// returns that name for the report. A newer copy replaces the one of the
@@ -84,7 +85,8 @@ type Repo interface {
 	DropSaved(ctx context.Context, branch string) error
 	// Pack writes everything kept of branch to base+".bundle", for git fetch,
 	// and to base+".patch", for reading: work that must not reach GitHub, or
-	// cannot. It replaces both files whole.
+	// cannot. It replaces both files whole. A SecretError means that they are
+	// there, and hold a credential.
 	Pack(ctx context.Context, branch, base string) error
 	// Rebase moves branch onto the default branch. It returns ErrConflict and
 	// changes nothing when that needs a person or an agent.

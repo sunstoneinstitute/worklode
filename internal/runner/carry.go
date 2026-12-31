@@ -488,8 +488,12 @@ func (r *Runner) clear(ctx context.Context, a model.RunAttempt, open bool, box S
 			place = r.localPlace(ctx, a)
 		}
 		if place != "" && place != a.SavedAt {
-			s := &seen{Attempt: run.Attempt{RunAttempt: a}}
-			if err := r.patch(ctx, s, model.UpdateAttemptInput{SavedAt: &place}); err != nil {
+			s, in := &seen{Attempt: run.Attempt{RunAttempt: a}}, model.UpdateAttemptInput{SavedAt: &place}
+			if more := r.st.attempt(&a).secretNote(a.Note); more != "" {
+				note := sentence(more, a.Note)
+				in.Note = &note
+			}
+			if err := r.patch(ctx, s, in); err != nil {
 				if !refused(err) {
 					return err
 				}
@@ -504,13 +508,21 @@ func (r *Runner) clear(ctx context.Context, a model.RunAttempt, open bool, box S
 // byHand leaves a change that no machine may push to a person, with the files
 // to do it from.
 func (r *Runner) byHand(ctx context.Context, s *seen, why error) error {
+	// What was not committed is in the files too, and may hold a credential.
+	if _, err := r.keepRest(ctx, s); err != nil {
+		return err
+	}
+	secret := r.st.attempt(&s.RunAttempt).Secret
+	if e := (*SecretError)(nil); errors.As(why, &e) {
+		secret = e.Error()
+	}
 	fetch, push := "git fetch "+s.Branch+" from the .bundle file", "push it and open its pull request."
 	if s.PRNumber != 0 {
 		push = fmt.Sprintf("push it to #%d, which is older.", s.PRNumber)
 	}
 	note := "It changes files under .github/workflows, so no machine may push it. If the .patch file is good, " + fetch + ", " + push
-	if secret := (*SecretError)(nil); errors.As(why, &secret) {
-		note = secret.Error() + ", so no machine may push it. Revoke that if it is real, " + fetch + ", take it out of every commit, and " + push
+	if secret != "" {
+		note = secret + ", so no machine may push it. Revoke that if it is real, " + fetch + ", take it out of every commit, and " + push
 	}
 	return r.park(ctx, s, model.ParkReview, sentence(note, r.st.attempt(&s.RunAttempt).doubt()))
 }
@@ -902,6 +914,7 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 	if lost := st.Lost.say(); !strings.Contains(note, lost) {
 		first = sentence(first, lost)
 	}
+	first = sentence(first, st.secretNote(note))
 	note = sentence(first, note)
 	note = sentence(note, st.leftNote(false))
 	note = sentence(note, r.hiddenNote(s.ID))
@@ -955,7 +968,7 @@ func (r *Runner) keepRest(ctx context.Context, s *seen) (*string, error) {
 			}
 			r.sayErr(s.Task+" copy", err) // it is one branch too many, and nothing else
 			st.Place, st.Dropped = "", true
-			if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Place, st.PlaceOf, st.Dropped = "", "", true }); err != nil {
+			if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Place, st.PlaceOf, st.Dropped, st.Secret = "", "", true, "" }); err != nil {
 				return nil, err
 			}
 		}
@@ -1044,6 +1057,11 @@ func (r *Runner) pushCopy(ctx context.Context, a *model.RunAttempt) (string, err
 		}
 		return "", fmt.Errorf("keep the work of %s: %w", a.Task, err)
 	}
+	if st.Secret != "" {
+		if err := r.st.updateAttempt(a, func(st *attemptState) { st.Secret = "" }); err != nil {
+			return "", err
+		}
+	}
 	return r.keptAt(a, "branch "+name)
 }
 
@@ -1070,7 +1088,13 @@ func (r *Runner) pack(ctx context.Context, a *model.RunAttempt) (string, error) 
 	defer cancel()
 	base := filepath.Join(r.st.dir, "kept", esc(a.Branch))
 	r.setTrailers(a)
-	if err := r.cfg.Repo.Pack(sctx, a.Branch, base); err != nil {
+	err, secret, found := r.cfg.Repo.Pack(sctx, a.Branch, base), (*SecretError)(nil), ""
+	if errors.As(err, &secret) {
+		found = secret.Error()
+	} else if err != nil {
+		return "", err
+	}
+	if err := r.st.updateAttempt(a, func(st *attemptState) { st.Secret = found }); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%s.bundle and .patch on %s", base, hostname()), nil
