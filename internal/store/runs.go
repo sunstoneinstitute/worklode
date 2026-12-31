@@ -372,10 +372,9 @@ func (s *Store) oneRepository(ctx context.Context, projects []string) error {
 
 // StartRun starts an unattended run on the word of actorID, who must be a
 // person: every automatic action in the run rests on their decision
-// (WL-REQ-1343). A project has at most one run that has not ended. One that a
-// runner has taken up is in the way, with ErrRunExists. One that nobody has
-// taken up ends, and the new one takes its place: no machine may be there that
-// would ever take it, and it has done nothing yet.
+// (WL-REQ-1343). A project has at most one run that has not ended. One that
+// gives way (model.Run.GivesWay) ends, and the new one takes its place. Any
+// other is in the way, with ErrRunExists.
 func (s *Store) StartRun(ctx context.Context, actorID string, in model.StartRunInput) (run *model.Run, err error) {
 	defer func() { s.metrics.runOp("start", err) }()
 	now := s.nowFn().UTC().Truncate(time.Microsecond)
@@ -406,7 +405,7 @@ func (s *Store) StartRun(ctx context.Context, actorID string, in model.StartRunI
 		if err != nil {
 			return fmt.Errorf("read actor %s: %w", actorID, err)
 		}
-		waiting, err := inTheWay(tx, l.Projects)
+		waiting, err := inTheWay(tx, l.Projects, actorID, now)
 		if err != nil {
 			return err
 		}
@@ -443,8 +442,8 @@ func (s *Store) StartRun(ctx context.Context, actorID string, in model.StartRunI
 }
 
 // inTheWay locks the runs of the projects that have not ended, and returns them.
-// One that a runner has taken up is an error.
-func inTheWay(tx *sql.Tx, projects []string) ([]*model.Run, error) {
+// One that does not give way to a run that actorID starts now is an error.
+func inTheWay(tx *sql.Tx, projects []string, actorID string, now time.Time) ([]*model.Run, error) {
 	rows, err := tx.Query(`SELECT DISTINCT run_id FROM run_projects WHERE live AND project_id = ANY($1) ORDER BY run_id`, projects)
 	if err != nil {
 		return nil, fmt.Errorf("find a run under way: %w", err)
@@ -464,6 +463,10 @@ func inTheWay(tx *sql.Tx, projects []string) ([]*model.Run, error) {
 			continue
 		case r.Epoch > 0:
 			return nil, fmt.Errorf("run %d is still under way for project %s; stop it first: %w", id, strings.Join(r.Limits.Projects, ", "), ErrRunExists)
+		case !r.GivesWay(actorID, now):
+			age := now.Sub(r.CreatedAt).Truncate(time.Second)
+			return nil, fmt.Errorf("run %d waits for a night machine, and %s started it only %s ago; in %s another person can start one in its place, or stop it first: %w",
+				id, r.AuthorizedBy, age, model.RunReplaceWait-age, ErrRunExists)
 		}
 		out = append(out, r)
 	}

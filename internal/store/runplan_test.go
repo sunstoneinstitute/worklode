@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -182,8 +183,27 @@ func TestNewRunReplacesOneNobodyTookUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := start("stig")
+	// A machine may be about to take it. Until that is unlikely, only the person
+	// who started it may start another in its place.
+	r, err := start("ann")
 	if err != nil {
+		t.Fatalf("ann's run is in her own way: %v", err)
+	}
+	if old = f.run(old.ID); old.EndReason != model.RunEndReplaced || old.EndNote != "No night machine had taken it up when ann started the next one." {
+		t.Errorf("the run it replaces = %+v", old)
+	}
+	old = r
+	*f.now = f.now.Add(model.RunReplaceWait - time.Second)
+	_, err = start("stig")
+	wantErr(t, "a start in the place of somebody else's new run", err, ErrRunExists)
+	if err != nil && !strings.Contains(err.Error(), fmt.Sprintf("run %d waits for a night machine, and ann started it only 4m59s ago; in 1s another person can", old.ID)) {
+		t.Errorf("it says %q", err)
+	}
+	if old = f.run(old.ID); old.State != model.RunActive {
+		t.Errorf("the refused start left %+v", old)
+	}
+	*f.now = f.now.Add(time.Second)
+	if r, err = start("stig"); err != nil {
 		t.Fatalf("a run that nobody took up is in the way: %v", err)
 	}
 	old = f.run(old.ID)

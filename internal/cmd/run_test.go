@@ -251,6 +251,21 @@ func TestRunCommandsAgainstTheAPI(t *testing.T) {
 	lode("It takes the place of run 2, ", "start", "--budget", "20", "--for", "2h", "--yes")
 	lode("by alice", "show")
 	lode("active", "list", "--live")
+	// Somebody else cannot do that to a run that has only just started.
+	if err := st.CreateActor(t.Context(), "ben", "human", "Ben", false); err != nil {
+		t.Fatal(err)
+	}
+	bens, err := st.CreateToken(t.Context(), "ben", "test token", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alices := os.Getenv("LODE_TOKEN")
+	t.Setenv("LODE_TOKEN", bens)
+	out, err := runLode(t, "run", "start", "--budget", "20", "--for", "2h", "--yes")
+	if err == nil || !strings.Contains(err.Error(), "run 3 waits for a night machine, and alice started it only") || !strings.Contains(out, "only alice can start another in its place") {
+		t.Errorf("ben starts one in its place: %v\n%s", err, out)
+	}
+	t.Setenv("LODE_TOKEN", alices)
 
 	runs, _, err := c.ListRuns(t.Context(), model.RunListParams{Live: true})
 	if err != nil || len(runs.Runs) != 1 {

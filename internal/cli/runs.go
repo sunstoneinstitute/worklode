@@ -128,13 +128,18 @@ func RunPayment(l model.RunLimits) string {
 
 // RunPlanRender prints what a person agrees to when they start a run
 // (WL-REQ-1346): the limits, how it is paid for, what stops it, what it may
-// merge, who answers for it, the tasks it would take now, and which runs that
-// nobody has taken up it takes the place of.
-func RunPlanRender(w io.Writer, l model.RunLimits, p model.RunPreview, person string, replaces []model.Run) {
+// merge, who answers for it, the tasks it would take now, and what becomes of
+// the runs in the same projects that nobody has taken up.
+func RunPlanRender(w io.Writer, l model.RunLimits, p model.RunPreview, person string, waiting []model.Run) {
 	fmt.Fprintf(w, "This run works on its own until %s.\n", LocalTime(l.ExpiresAt))
-	for _, r := range replaces {
-		fmt.Fprintf(w, "%s\n", wrapAt(w, fmt.Sprintf("It takes the place of run %d, which %s started at %s and no night machine has taken up.",
-			r.ID, r.AuthorizedBy, LocalTime(r.CreatedAt)), 0))
+	for _, r := range waiting {
+		line := fmt.Sprintf("It takes the place of run %d, which %s started at %s and no night machine has taken up.",
+			r.ID, r.AuthorizedBy, LocalTime(r.CreatedAt))
+		if !r.GivesWay(person, time.Now()) {
+			line = fmt.Sprintf("Run %d is in its way: %s started it at %s and no night machine has taken it up yet. Until %s only %s can start another in its place.",
+				r.ID, r.AuthorizedBy, LocalTime(r.CreatedAt), LocalTime(r.CreatedAt.Add(model.RunReplaceWait)), r.AuthorizedBy)
+		}
+		fmt.Fprintf(w, "%s\n", wrapAt(w, line, 0))
 	}
 	fmt.Fprintln(w)
 	merges := "no: every change waits for you as an open pull request"

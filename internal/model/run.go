@@ -26,9 +26,14 @@ const (
 	RunEndExpired RunEndReason = "expired" // its time is up
 	RunEndIdle    RunEndReason = "idle"    // nothing is ready and nothing is under way
 	// RunEndReplaced is a run that no runner had taken up when somebody started
-	// the next one. EndNote says which.
+	// the next one, see Run.GivesWay. EndNote says who.
 	RunEndReplaced RunEndReason = "replaced"
 )
+
+// RunReplaceWait is how long a run that no runner has taken up is safe from
+// everybody but the person who started it. A machine that looks for runs finds
+// it well within that time.
+const RunReplaceWait = 5 * time.Minute
 
 // RunLimits are the bounds a person sets before a run starts (WL-REQ-1346).
 // The server enforces every one of them; a runner cannot widen them.
@@ -99,6 +104,14 @@ type Run struct {
 	// RunnerInput.Merged, and of those with GoOn the ones a person sent back as
 	// NextAttemptInput.SentBack. They are at most 50, the most useful first.
 	PullRequests []RunPullRequest `json:"pull_requests,omitempty"`
+}
+
+// GivesWay reports whether the run ends when person starts another one for its
+// projects at that time. One that a runner has taken up never does. One that
+// still waits does so at once for the person who started it, and for others
+// after RunReplaceWait: no machine may be there that would ever take it.
+func (r *Run) GivesWay(person string, at time.Time) bool {
+	return r.Epoch == 0 && (r.AuthorizedBy == person || !at.Before(r.CreatedAt.Add(RunReplaceWait)))
 }
 
 // RunPullRequest is a pull request that a run opened, as the run left it.

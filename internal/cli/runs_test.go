@@ -517,6 +517,18 @@ func TestRunPlanRender(t *testing.T) {
 	if strings.Contains(got, "billed per token") || strings.Contains(got, "money") {
 		t.Errorf("a plan is told like money:\n%s", got)
 	}
+	// One that somebody else has just started stays for a while.
+	waiting.CreatedAt = time.Now().Add(-time.Minute)
+	place, stays := "It takes the place of run 12", "Run 12 is in its way: ada started it at "+LocalTime(waiting.CreatedAt)+
+		" and no night machine has taken it up yet. Until "+LocalTime(waiting.CreatedAt.Add(5*time.Minute))+" only ada can start another in its place."
+	got = renderRun(func(w io.Writer) { RunPlanRender(w, l, p, "ada", []model.Run{waiting}) })
+	if !strings.Contains(got, place) || strings.Contains(got, "in its way") {
+		t.Errorf("its starter reads:\n%s", got)
+	}
+	got = renderRun(func(w io.Writer) { RunPlanRender(w, l, p, "ben", []model.Run{waiting}) })
+	if strings.Contains(got, place) || !strings.Contains(got, stays) {
+		t.Errorf("somebody else reads:\n%s", got)
+	}
 }
 
 // TestRunRenderNamesTheMachineItWaitsFor: a night machine of the other kind

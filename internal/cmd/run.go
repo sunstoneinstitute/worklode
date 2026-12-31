@@ -56,8 +56,9 @@ it. Such a run takes only tasks that you filed, are assigned to, or name with
 --task.
 
 Nothing happens until a night machine of the same kind (lode run serve, with or
-without --on-plan) takes the run up. A run that none has taken up ends when
-somebody starts the next one in the project.`,
+without --on-plan) takes the run up. A run that none has taken up ends when you
+start the next one in the project. Somebody else can do that only when your run
+has waited for five minutes.`,
 		Example: `  lode run start --budget 40 --for 8h --preview
   lode run start --budget 40 --for 8h --agents 3 --merge
   lode run start --budget 200 --for 8h --on-plan
@@ -109,7 +110,7 @@ somebody starts the next one in the project.`,
 			if err != nil {
 				return err
 			}
-			replaces, err := waitingRuns(ctx, c, l.Projects)
+			waiting, err := waitingRuns(ctx, c, l.Projects)
 			if err != nil {
 				return err
 			}
@@ -118,7 +119,7 @@ somebody starts the next one in the project.`,
 			if jsonOut(cmd) {
 				out = cmd.ErrOrStderr()
 			}
-			cli.RunPlanRender(out, l, plan, me.ID, replaces)
+			cli.RunPlanRender(out, l, plan, me.ID, waiting)
 			if preview {
 				return nil
 			}
@@ -208,7 +209,7 @@ func confirmRun(cmd *cobra.Command, l model.RunLimits) error {
 }
 
 // waitingRuns returns the runs of the projects that nobody has taken up. They
-// end when another one starts there.
+// can give way to another one.
 func waitingRuns(ctx context.Context, c *cli.Client, projects []string) (out []model.Run, err error) {
 	for _, p := range projects {
 		live, _, err := c.ListRuns(ctx, model.RunListParams{Project: p, Live: true})
