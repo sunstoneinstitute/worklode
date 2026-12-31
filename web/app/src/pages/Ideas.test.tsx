@@ -58,7 +58,7 @@ describe("/ideas", () => {
     await user.click(within(await screen.findByRole("row", { name: /Glacier retreat/ })).getByRole("button", { name: "Share idea" }))
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Yes" }))
 
-    expect(await screen.findByText("intake project not configured")).toBeInTheDocument()
+    expect(await screen.findByText("Intake project not configured.")).toBeInTheDocument()
     expect(row("Glacier retreat").querySelector('[data-column-id="status"]')).toHaveTextContent("Private")
   })
 
@@ -125,12 +125,13 @@ describe("/ideas/new", () => {
 
   it("keeps the values and shows a toast on any other error", async () => {
     const user = userEvent.setup()
-    server.use(http.post("/api/v1/ideas", () => HttpResponse.json({ error: "down" }, { status: 500 })))
+    server.use(http.post("/api/v1/ideas", () => HttpResponse.json({ error: "down" }, { status: 409 })))
     await renderApp("/ideas/new")
     await user.type(screen.getByLabelText("Title"), "Ocean heat")
     await user.click(screen.getByRole("button", { name: "Submit" }))
 
-    expect(await screen.findByText("Couldn't save the idea: down")).toBeInTheDocument()
+    expect(await screen.findByText("Couldn't save the idea")).toBeInTheDocument()
+    expect(screen.getByText("Down.")).toBeInTheDocument()
     expect(screen.getByLabelText("Title")).toHaveValue("Ocean heat")
   })
 

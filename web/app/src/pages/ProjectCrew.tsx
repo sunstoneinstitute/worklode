@@ -10,7 +10,9 @@ import { Input } from "@/components/ui/input"
 import { LoadError, LoadingBlock } from "@/components/ui/load-state"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Main } from "@/components/view/main"
+import { Why } from "@/components/view/why"
 import { usePageTitle } from "@/hooks/use-page-title"
+import { useSend } from "@/hooks/use-send"
 
 type Row = { actor: string; name: string; roles: string; lead: boolean }
 
@@ -51,7 +53,7 @@ export function ProjectCrew() {
           variant: "destructive",
           confirm: (row) => `Remove ${row.name} from the Crew?`,
           when: (row) => !row.lead,
-          onSelect: (row) => remove.mutate(row.actor),
+          onSelect: (_row, { removeRow }) => removeRow(),
         },
       ],
     },
@@ -59,8 +61,7 @@ export function ProjectCrew() {
 
   let content
   if (roster.isPending) content = <LoadingBlock label="Loading crew" className="h-64" />
-  else if (roster.isError)
-    content = <LoadError message="Couldn't load the Crew." onRetry={() => void roster.refetch()} />
+  else if (!roster.data) content = <LoadError message="Couldn't load the Crew." onRetry={() => void roster.refetch()} />
   else {
     const rows: Row[] = roster.data.map((m) => ({
       actor: m.actor ?? "",
@@ -72,7 +73,7 @@ export function ProjectCrew() {
       <>
         {remove.isError && (
           <p role="alert" className="mb-5 rounded-card bg-surface p-5 text-sm text-destructive">
-            {remove.error.message}
+            <Why error={remove.error} />
           </p>
         )}
         {handoff.data ? (
@@ -81,11 +82,10 @@ export function ProjectCrew() {
           rows.some((r) => r.lead) && <RequestHandoff projectId={projectId} rows={rows} />
         )}
         <DataTable
-          // The table copies `data` when it mounts; a new key per fetch shows a refetch
-          key={roster.dataUpdatedAt}
           columns={columns}
           data={rows}
           getRowId={getRowId}
+          onRemoveRow={(actor) => remove.mutate(actor)}
           title="Crew"
           titleAs="h1"
           toolbarActions={<AddCrewMember projectId={projectId} members={rows.map((r) => r.actor)} />}
@@ -104,25 +104,22 @@ function AddCrewMember({ projectId, members }: { projectId: string; members: str
   const [actor, setActor] = useState("")
   const [role, setRole] = useState("")
   const [lead, setLead] = useState(false)
+  const { sending, send } = useSend()
   const candidates = (crew.data ?? []).filter((c) => c.actor && !members.includes(c.actor))
+  // Nobody can be chosen who has joined meanwhile, also by an Add whose answer got lost
+  const chosen = members.includes(actor) ? "" : actor
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault()
-    add.mutate(
-      { actor, role, lead },
-      {
-        onSuccess: () => {
-          setActor("")
-          setRole("")
-          setLead(false)
-        },
-      },
-    )
+    if (!(await send(() => add.mutateAsync({ actor, role, lead })))) return
+    setActor("")
+    setRole("")
+    setLead(false)
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-wrap items-center gap-2.5">
-      <Select value={actor} onValueChange={setActor}>
+    <form onSubmit={(event) => void submit(event)} aria-busy={sending} className="flex flex-wrap items-center gap-2.5">
+      <Select value={chosen} onValueChange={setActor}>
         <SelectTrigger aria-label="Person" className="w-48">
           <SelectValue placeholder="Person" />
         </SelectTrigger>
@@ -134,17 +131,17 @@ function AddCrewMember({ projectId, members }: { projectId: string; members: str
           ))}
         </SelectContent>
       </Select>
-      <Input aria-label="Role" placeholder="Role, if not member" value={role} onChange={(e) => setRole(e.target.value)} className="w-44" />
+      <Input aria-label="Role" placeholder="Role, if not member" value={role} readOnly={sending} onChange={(e) => setRole(e.target.value)} className="w-44" />
       <label className="flex items-center gap-1.5 text-sm text-text-primary">
         <input type="checkbox" checked={lead} onChange={(e) => setLead(e.target.checked)} />
         Lead
       </label>
-      <Button type="submit" size="sm" disabled={!actor || add.isPending}>
+      <Button type="submit" size="sm" disabled={!chosen || sending}>
         Add
       </Button>
       {add.isError && (
         <span role="alert" className="text-sm text-destructive">
-          {add.error.message}
+          <Why error={add.error} />
         </span>
       )}
     </form>
