@@ -853,6 +853,12 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 	note = sentence(first, note)
 	note = sentence(note, st.leftNote(false))
 	note = sentence(note, r.hiddenNote(s.ID))
+	if reason == model.ParkCrashed {
+		log := filepath.Join(r.st.dir, "logs", fmt.Sprintf("%d.log", lastAgent(s.RunAttempt)))
+		if _, err := os.Stat(log); err == nil {
+			note = sentence(note, fmt.Sprintf("Why is in the end of its last log, %s on %s.", log, hostname()))
+		}
+	}
 	if r.st.attempt(&s.RunAttempt).NoRoom {
 		note = sentence(note, fmt.Sprintf("The disk of %s was too full to start its agent.", hostname()))
 	}

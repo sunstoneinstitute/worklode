@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -803,5 +804,28 @@ func TestGitHubAwayWhileWorkspacesArePrepared(t *testing.T) {
 		if a := n.attempt(ref); a.State != model.AttemptLanded || a.Restarts != 0 || len(a.Agents) != 1 {
 			t.Errorf("%s came to\n%s", ref, n.story())
 		}
+	}
+}
+
+// TestCrashedNamesTheLog: a person who reads that an agent died three times
+// has to be able to find out why.
+func TestCrashedNamesTheLog(t *testing.T) {
+	n := one(t, nil, func(runner.Spec) runnertest.Script {
+		return runnertest.Script{Takes: 5 * time.Minute, Spends: 100_000}
+	})
+	logs := filepath.Join(n.dir, "runs", "1", "logs")
+	if err := os.MkdirAll(logs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for id := range 200 {
+		if err := os.WriteFile(filepath.Join(logs, strconv.Itoa(id)+".log"), []byte("why"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n.play()
+	a := n.attempt("WL-1")
+	want := filepath.Join(logs, strconv.FormatInt(a.Agents[len(a.Agents)-1].ID, 10)+".log")
+	if a.ParkReason != model.ParkCrashed || !strings.Contains(a.Note, want) {
+		t.Errorf("parked %s: %q, want %s", a.ParkReason, a.Note, want)
 	}
 }
