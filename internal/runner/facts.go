@@ -172,7 +172,9 @@ func (r *Runner) isForeign(repo string) bool {
 
 func (r *Runner) note(s run.Service, ok bool) {
 	now := r.cfg.Now()
-	r.set(func() { r.health[s].note(now, ok) })
+	var down bool
+	r.set(func() { r.health[s].note(now, ok); down = r.health[s].down(now) })
+	r.cfg.Metrics.service(s, down)
 }
 
 func lastAgent(a model.RunAttempt) int64 {

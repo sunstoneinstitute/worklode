@@ -76,6 +76,8 @@ type serveOptions struct {
 	maxBudget    int64    // in millionths of a USD; 0 is no limit
 	starters     []string // who may start a run here; empty is everybody
 	stop         stopOptions
+	metricsAt    string // where the metrics are served; empty is nowhere
+	metrics      runMetrics
 
 	// Only tests change these.
 	gitURL, githubURL string
@@ -164,6 +166,11 @@ A repository that names no required checks gets the careful reading: a change
 merges once every check of its newest commit has passed and none has started
 for a minute. When no check appears within ten minutes, it is left to a person.
 
+With --metrics-listen it serves Prometheus metrics at /metrics: how its agents,
+its tasks and its calls to the model came out, what they cost, and whether a
+service it needs has stopped answering. Nobody has to log in there, so the
+address must be of this machine alone or of its tailnet.
+
 One runner drives a run. It keeps a small state directory, and a runner that is
 started again on the same directory goes on where the last one stopped. The end
 of each agent's log stays there, in runs/<run>/logs.
@@ -218,6 +225,7 @@ need the model.`,
 	f.DurationVar(&o.interval, "interval", 15*time.Second, "how long it rests between two looks at everything")
 	f.DurationVar(&o.stop.within, "stop-timeout", 10*time.Minute, "how long it may take to leave after SIGTERM; a service manager must wait longer than this")
 	f.BoolVar(&o.stop.leaveAgents, "leave-agents", false, "leave the agents running after SIGTERM, for the next runner on this directory")
+	f.StringVar(&o.metricsAt, "metrics-listen", "", "serve Prometheus metrics on this address of the machine itself or its tailnet, e.g. 127.0.0.1:9464 (default: nowhere)")
 	limits := flag.NewFlagSet("", flag.ContinueOnError)
 	o.limits.AddFlags(limits)
 	f.AddGoFlagSet(limits)
@@ -239,6 +247,13 @@ func runServe(cmd *cobra.Command, o serveOptions) error {
 	ctx, cancel := context.WithCancel(cmd.Context())
 	defer cancel()
 	say := lines(cmd.OutOrStdout())
+	if o.metricsAt != "" {
+		at, err := metricsAddress(o.metricsAt)
+		if err != nil {
+			return err
+		}
+		o.metrics = serveMetrics(ctx, at, 30*time.Second, say)
+	}
 	sigs := make(chan os.Signal, 4)
 	if o.runID == 0 {
 		signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
@@ -468,6 +483,7 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 		// The runner that knows the agents is made below, and starts none before.
 		Locks:    lockFiles(repo, func(agent int64) string { return s.runner.Branch(agent) }),
 		Packages: filepath.Join(o.stateDir, "packages"),
+		Metrics:  o.metrics.meter,
 		Log:      slog.New(slog.NewTextHandler(sayWriter(say), &slog.HandlerOptions{Level: slog.LevelWarn, ReplaceAttr: noTime})),
 	})
 	if err != nil {
@@ -491,7 +507,7 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 			return prompt.For(prompt.Input{Purpose: p, Task: a.Task, Branch: a.Branch, DefaultBranch: "origin/" + main, Check: check})
 		},
 		Env: agentEnv(o, agentServer, author),
-		Log: say, Parallel: o.parallel, Interval: o.interval,
+		Log: say, Metrics: o.metrics.runner, Parallel: o.parallel, Interval: o.interval,
 	})
 	if err != nil {
 		s.close()

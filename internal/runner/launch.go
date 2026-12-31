@@ -26,12 +26,14 @@ func (r *Runner) next(ctx context.Context) bool {
 	a, agent, token, err := r.askNext(ctx)
 	if err != nil {
 		r.sayErr("next", err)
+		r.cfg.Metrics.action(run.ActNext, err)
 		return false
 	}
 	r.quiet("next")
 	if a == nil {
 		return false
 	}
+	r.cfg.Metrics.action(run.ActNext, nil)
 	s := &seen{Attempt: run.Attempt{RunAttempt: *a}}
 	s.Sandbox.Agent = agent
 	r.begin(ctx, s, token)
@@ -323,6 +325,7 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 	}
 	r.room(s)
 	r.say(s.Task, fmt.Sprintf("started an agent (%s).", l.Purpose))
+	r.cfg.Metrics.agentStarted(l.Purpose)
 	return false, r.st.updateLaunch(agent.ID, func(l *launch) { l.Started = true })
 }
 

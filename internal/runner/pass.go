@@ -102,6 +102,8 @@ type Config struct {
 	// Panicked is told of a panic in the runner's own code or its rules, before
 	// it is kept to the task it was about. Optional; a test panics again in it.
 	Panicked func(v any)
+	// Metrics is optional.
+	Metrics *Metrics
 
 	// Interval is the pause between passes, SaveEvery how old the copy of a
 	// live agent's work may get, and PollEvery how old what is known of a pull
@@ -358,11 +360,14 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
+	through := false
+	defer func() { r.cfg.Metrics.pass(ctx, through, r.cfg.Now()) }()
 	if r.isFenced() {
 		return false, r.leave(ctx)
 	}
 	if r.isLeaving() {
 		r.say("", "The agents' sandboxes stay up. They can go on once a runner is started here again.")
+		through = true
 		return true, nil
 	}
 	r.reopenAll()
@@ -374,6 +379,7 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		return false, err
 	case refused(err):
 		if cur := r.current(); cur.State == model.RunEnded && len(openAttempts(cur)) == 0 {
+			through = true
 			return true, nil
 		}
 		r.sayErr("beat", err)
@@ -424,6 +430,7 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		r.stopStarts()
 	}
 	if r.isHalting() {
+		through = true
 		return r.halt(ctx, w), nil
 	}
 	r.gather(ctx, w)
@@ -436,6 +443,7 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	if r.isFenced() {
 		return false, r.leave(ctx)
 	}
+	through = true
 	if r.finished(w) {
 		return true, nil
 	}
@@ -590,9 +598,9 @@ func (r *Runner) serverError(ctx context.Context, what string, err error) error 
 
 func (r *Runner) reached() {
 	now := r.cfg.Now()
+	r.note(run.ServiceWorklode, true)
 	var resume bool
 	r.set(func() {
-		r.health[run.ServiceWorklode].note(now, true)
 		resume = r.paused && r.fencedBy == "" && r.epoch != 0
 		if resume {
 			r.paused, r.cut = false, false
@@ -611,10 +619,7 @@ func (r *Runner) reached() {
 	}
 }
 
-func (r *Runner) unreached() {
-	now := r.cfg.Now()
-	r.set(func() { r.health[run.ServiceWorklode].note(now, false) })
-}
+func (r *Runner) unreached() { r.note(run.ServiceWorklode, false) }
 
 // away is how long the server has not been reached, 0 when it never was.
 func (r *Runner) away() time.Duration {
