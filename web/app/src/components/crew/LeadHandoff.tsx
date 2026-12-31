@@ -5,7 +5,7 @@ import { useMe } from "@/api/queries"
 import type { components } from "@/api/schema"
 import { Moment } from "@/components/investigation/Moment"
 import { More } from "@/components/investigation/More"
-import { ActForm, Refused, SelectField } from "@/components/investigation/fields"
+import { ActForm, SelectField } from "@/components/investigation/fields"
 import { useNames } from "@/components/investigation/people"
 import { Chip } from "@/components/view/chip"
 import { TwoStepButton } from "@/components/view/two-step-button"
@@ -70,9 +70,6 @@ export function PendingHandoff({ projectId, handoff }: { projectId: string; hand
   const takes = accepts && me === to
   const handsOver = accepts && me === from
   const standsIn = !!handoff.authorize?.allowed
-  // A refused act says so itself, unless its button went away: with the right
-  // to use it, or because the page now shows another handoff
-  const refused = [accept, authorize].find((act) => act.error && (act.variables !== id || !(act === accept ? accepts : standsIn)))?.error
   return (
     <section aria-label="Handoff of the lead" className="flex min-w-0 flex-col gap-4 rounded-card border-l-4 border-highlight bg-surface p-5">
       <h2 className="text-lg font-medium">
@@ -98,7 +95,6 @@ export function PendingHandoff({ projectId, handoff }: { projectId: string; hand
           </>
         ) : null}
       </ul>
-      <Refused error={refused ?? null} />
       {takes ? (
         <div className="flex flex-col items-start gap-2">
           <p>The lead answers for the project: they move it from stage to stage and close it.</p>

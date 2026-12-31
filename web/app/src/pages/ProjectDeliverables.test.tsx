@@ -117,6 +117,12 @@ describe("the deliverables of an investigation", () => {
     await user.click(within(within(item).getByRole("group", { name: `Report version ${n} of ${dataset.id} as published` })).getByRole("button", { name: "Confirm" }))
     expect(await within(item).findByRole("alert")).toHaveTextContent(`${shown} is not the current version`)
     await waitFor(() => expect(item).toHaveTextContent(`Version ${n + 1}`))
+    // The refresh to the newer version leaves the reason and the focus where they are
+    expect(within(item).getByRole("alert")).toHaveTextContent(`${shown} is not the current version`)
+    await waitFor(() => expect(within(item).getByRole("button", { name: "Report" })).toHaveFocus())
+    // The next question is about the version now on the page
+    await user.click(within(item).getByRole("button", { name: "Report" }))
+    expect(within(item).getByRole("group", { name: `Report version ${n + 1} of ${dataset.id} as published` })).toBeInTheDocument()
     expect(sent).toEqual([{ state: "published", note: "", version: shown }])
     expect(dataset.live?.version).not.toBe(`v${n + 1}`)
     server.events.removeAllListeners()

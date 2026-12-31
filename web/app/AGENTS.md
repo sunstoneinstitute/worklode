@@ -393,6 +393,11 @@ Rules they share:
 - A form that somebody else's act can take away or fill in stays mounted in one
   place, so what was typed is kept. Its box follows the stored text only until
   something is typed.
+- An act that somebody else's act can take off the page stands inside
+  `KeepRefusals` (`NextStep` and a deliverable's card have one). Its refusal then
+  stays until the reader acts again. `ActForm`, `ReasonForm` and `TwoStepButton`
+  hand theirs over by themselves. Do not key them by a version or a stage: give
+  `TwoStepButton` the version as `subject`.
 
 MSW answers `/api/v1/*` with dummy data in `pnpm dev`
 (`src/mocks/browser.ts`) and in tests (`src/mocks/node.ts`). `pnpm dev` shows

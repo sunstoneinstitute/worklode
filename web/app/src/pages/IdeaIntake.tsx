@@ -348,8 +348,7 @@ function Sources({ idea, version, canChange, finished, signing }: SourcesProps) 
   const deleteMutate = useDeleteDocument().mutate
   const onUpdateRow = useCallback((id: string, patch: Partial<ProjectDocument>) => updateMutate({ id, patch }), [updateMutate])
   const onRemoveRow = useCallback((id: string) => deleteMutate(id), [deleteMutate])
-  const [adding, setAdding] = useState(false)
-  const add = useRef<HTMLButtonElement>(null)
+  const [adding, setAdding] = useState<"" | "yes" | "closed">("")
 
   if (!canChange) {
     return (
@@ -374,16 +373,12 @@ function Sources({ idea, version, canChange, finished, signing }: SourcesProps) 
     )
   }
 
-  function close() {
-    setAdding(false)
-    requestAnimationFrame(() => add.current?.focus())
-  }
   return (
     <QueryPart query={sources} noun="the sources">
       {(rows) => (
         <section aria-label="Sources" className="flex min-w-0 flex-col gap-3">
           {signing ? <p>{ASKED_AGAIN}</p> : null}
-          {adding ? <AddSource ideaId={idea.id ?? ""} signing={signing} onClose={close} /> : null}
+          {adding === "yes" ? <AddSource ideaId={idea.id ?? ""} signing={signing} onClose={() => setAdding("closed")} /> : null}
           <DataTable
             stackOnPhones
             columns={SOURCE_COLUMNS}
@@ -393,8 +388,9 @@ function Sources({ idea, version, canChange, finished, signing }: SourcesProps) 
             onRemoveRow={onRemoveRow}
             title="Sources"
             toolbarActions={
-              adding ? null : (
-                <Button ref={add} variant="outline" size="sm" onClick={() => setAdding(true)} className={OUTLINED_BUTTON}>
+              adding === "yes" ? null : (
+                // Closing the form puts the focus back where it came from
+                <Button autoFocus={adding === "closed"} variant="outline" size="sm" onClick={() => setAdding("yes")} className={OUTLINED_BUTTON}>
                   Add source
                 </Button>
               )

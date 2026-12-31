@@ -469,6 +469,22 @@ describe("Editorial Evaluation", () => {
     expect(screen.queryByRole("button", { name: "Add source" })).not.toBeInTheDocument()
   })
 
+  it("keeps saying why an approval was refused when somebody else gave it first", async () => {
+    const user = userEvent.setup()
+    actAs("marit")
+    await open(EDITORIAL)
+    const card = await next("An Editor and the Science Lead each decide")
+    const c = candidates.get(RENT)!
+    // Another Editor
+    db.me = { ...db.me, id: "anaya", groups: ["editors"] }
+    decideEditorial(c, c.approvals.find((a) => a.required_role === "editors" && a.state === "awaiting")!, { verdict: "approve", revision: c.facts.at(-1)!.revision })
+    actAs("marit")
+    await user.click(signOff("Editor").getByRole("button", { name: "Approve this version" }))
+    expect(await signOff("Editor").findByText(/Anaya Rao approved this version/)).toBeInTheDocument()
+    expect(card.getByRole("alert")).toHaveTextContent("This approval has already been decided. Nothing was recorded.")
+    await waitFor(() => expect(card.getByRole("heading", { level: 2 })).toHaveFocus())
+  })
+
   it("needs a reason to send the idea back, and then shows it to the person who adopted it", async () => {
     const user = userEvent.setup()
     actAs("marit")

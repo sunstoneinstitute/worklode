@@ -19,9 +19,10 @@ import { type LaunchProposal, type PlanErrors, checkPlan, list, oneOfRole, roleL
 import { DossierSignOffs, Quote } from "./DossierSignOffs"
 import { LaunchFields } from "./LaunchFields"
 import { Moment } from "./Moment"
+import { PROBLEM_TEXT } from "@/components/view/act-problem"
 import { More } from "./More"
 import { NextStep, type NextStepHandle } from "./NextStep"
-import { ActForm, type Choice, Choices, PROBLEM_TEXT, PersonField, TextArea, TextField } from "./fields"
+import { ActForm, type Choice, Choices, PersonField, TextArea, TextField } from "./fields"
 import { useNames } from "./people"
 
 interface ActProps {

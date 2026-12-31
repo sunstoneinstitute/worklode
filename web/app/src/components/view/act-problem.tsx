@@ -1,6 +1,9 @@
 import { HttpError } from "@/api/queries"
 import { linkClass } from "./app-link"
 
+/** Red enough to notice and dark enough to read, in both themes */
+export const PROBLEM_TEXT = "text-[color-mix(in_srgb,var(--color-accent-warn)_70%,var(--color-text-primary))]"
+
 /** What became of an act that failed: the server said no, it asked to sign in, or no answer came */
 export function problemOf(error: Error): "refused" | "signed-out" | "unknown" {
   if (error instanceof HttpError) return error.status === 401 ? "signed-out" : error.status < 500 ? "refused" : "unknown"

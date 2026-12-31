@@ -3,8 +3,9 @@ import { perform, serverErrors } from "@/api/intake"
 import { useSubmitVersion } from "@/api/stage"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { PROBLEM_TEXT } from "@/components/view/act-problem"
 import { commitIn, fingerprint } from "@/lib/signoffs"
-import { ActForm, PROBLEM_TEXT, TextArea, TextField } from "./fields"
+import { ActForm, TextArea, TextField } from "./fields"
 
 const SHORTENED = "This link has a shortened commit hash. Open the commit on GitHub and copy the address from your browser."
 
