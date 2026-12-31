@@ -438,13 +438,18 @@ func TestOneCopyOfUnfinishedWork(t *testing.T) {
 		t.Errorf("elsewhere the push went to %s, %v", sha, err)
 	}
 
-	// Only the machine that made the copy takes it away.
+	// Only the machine that made the copy takes it away, and only while the
+	// branch is at what that machine has.
 	if err := elsewhere.DropSaved(t.Context(), task); err != nil {
 		t.Fatal(err)
 	}
 	if sh(t, o.url, "for-each-ref", "refs/heads/"+name) == "" {
 		t.Error("a machine removed the copy of another one")
 	}
+	if err := o.repo.DropSaved(t.Context(), task); !errors.Is(err, runner.ErrHeadMoved) || sh(t, o.url, "for-each-ref", "refs/heads/"+name) == "" {
+		t.Errorf("GitHub shows another commit, and it says %v", err)
+	}
+	sh(t, o.url, "update-ref", "refs/heads/"+task, save(t, o.repo, export(t, ws, base)).SHA)
 	if err := o.repo.DropSaved(t.Context(), task); err != nil {
 		t.Fatal(err)
 	}

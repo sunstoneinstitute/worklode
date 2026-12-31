@@ -146,8 +146,12 @@ func (w *World) strike(f *firing) bool {
 		return w.hub.breakDeploy(t, p)
 	case PersonMerges:
 		return w.hub.acts(t, p, func(pr *PullRequest) {
-			pr.raced, pr.ordered, pr.disarms = p.During != nil && *p.During != duringOpen, w.now, value(p.Disarm, false)
+			after := value(p.During, "") == duringOpen
+			pr.raced, pr.disarms = p.During != nil && !after, value(p.Disarm, false)
 			w.hub.personMerges(pr)
+			if after { // calls take no time here, and a look at the new page does
+				pr.ordered = w.now.Add(time.Second)
+			}
 		})
 	case MergesNow:
 		return w.hub.acts(t, p, func(pr *PullRequest) {

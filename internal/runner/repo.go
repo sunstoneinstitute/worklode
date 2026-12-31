@@ -1225,12 +1225,17 @@ func (g *GitRepo) DropSaved(ctx context.Context, branch string) error {
 	if err != nil || len(copied) == 0 {
 		return err
 	}
-	heads, err := g.remote(ctx, copyNames(branch)...)
+	heads, err := g.remote(ctx, append(copyNames(branch), branch)...)
 	if err != nil {
 		return err
 	}
+	if work, err := g.resolve(ctx, workRef(branch)); err != nil {
+		return err
+	} else if heads[branch] != work {
+		return ErrHeadMoved
+	}
 	for name, sha := range heads {
-		if !copied[sha] {
+		if !copied[sha] || name == branch {
 			continue
 		}
 		ref := "refs/heads/" + name

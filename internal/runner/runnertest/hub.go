@@ -52,6 +52,8 @@ type Hub struct {
 	// NoDisarm is whether GitHub refuses the runner to take back a person's order
 	// to merge.
 	NoDisarm bool
+	// NoTimes is whether GitHub does not say when a person gave such an order.
+	NoTimes bool
 	// NoUnqueue is whether GitHub refuses the runner to take a pull request out
 	// of the merge queue.
 	NoUnqueue bool
@@ -179,12 +181,13 @@ func (h *Hub) MergeAs(number int64) {
 }
 
 // Arm is a person telling GitHub to merge a pull request once its checks pass.
+// Nobody, "", takes that back.
 func (h *Hub) Arm(number int64, by string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.play()
 	p := h.prs[number-1]
-	p.yes.Armed = by
+	p.yes.Armed, p.yes.Since = by, h.Clock.Now()
 	h.armed(p)
 }
 
@@ -221,9 +224,21 @@ func (h *Hub) Yes(_ context.Context, branch string, number int64) (out runner.Ye
 		if p.Open {
 			out.Armed, out.Approved, out.Queued = p.yes.Armed, p.yes.Approved, p.Queued
 		}
+		if (out.Armed != "" || out.Queued) && !h.NoTimes {
+			out.Since = p.yes.Since
+		}
 		return nil
 	})
 	return out, err
+}
+
+// Pushed is for runner.Yeses.
+func (h *Hub) Pushed(_ context.Context, branch, sha string) (at time.Time, err error) {
+	err = h.do("github.Pushed", func() error {
+		at = h.Origin.Arrived(branch, sha)
+		return nil
+	})
+	return at, err
 }
 
 // Disarm is for runner.Yeses.

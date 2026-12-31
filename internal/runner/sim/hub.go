@@ -35,12 +35,14 @@ type Hub struct {
 	remote string // the URL controllers use: a link to bare, gone while GitHub cannot be reached
 	people string // a clone other people work in
 
-	heads  map[string]string // branch: the commit it was at when last looked at
-	prs    []*PullRequest
-	queue  []*PullRequest
-	suites map[int64]*suite
-	lastID int64
-	main   []landing
+	heads map[string]string // branch: the commit it was at when last looked at
+	// arrived is when a commit came to a branch, the last time that it did.
+	arrived map[[2]string]time.Time
+	prs     []*PullRequest
+	queue   []*PullRequest
+	suites  map[int64]*suite
+	lastID  int64
+	main    []landing
 	// devAway is until when no deploy to dev works, whatever is in it, and
 	// rolledBack counts the repeats that put an older commit on dev.
 	devAway    time.Time
@@ -77,7 +79,7 @@ type PullRequest struct {
 	saw      string    // what it did then to files a person has to look at
 	said     []said    // reviews and comments, oldest first
 	raced    bool      // a person approved it while the runner was pushing
-	ordered  time.Time // and when
+	ordered  time.Time // when a person said yes to it last
 	disarms  bool      // GitHub lets the run take that order back
 	base     string    // where a person has pointed it; empty for main
 	before   string    // the head before the newest push
@@ -158,7 +160,7 @@ func newHub(w *World, dir string) (*Hub, error) {
 	}
 	sha, _ := h.rev(mainBranch)
 	h.main = []landing{{sha: sha, deploy: run.DeployConfirmed}}
-	h.heads = h.branches()
+	h.heads, h.arrived = h.branches(), map[[2]string]time.Time{}
 	return h, nil
 }
 
@@ -334,6 +336,7 @@ func (h *Hub) pushed(byPerson bool) {
 		if name == mainBranch || old[name] == now[name] {
 			continue
 		}
+		h.arrived[[2]string{name, now[name]}] = h.w.now
 		t := h.taskOf(name)
 		for _, pr := range h.prs {
 			if pr.state == "open" && pr.branch == name {
@@ -752,7 +755,7 @@ func (h *Hub) changedBy(sha string) []string {
 
 // approve is a person looking at a pull request as it is now.
 func (h *Hub) approve(pr *PullRequest) {
-	pr.byPerson, pr.approved = true, pr.head
+	pr.byPerson, pr.approved, pr.ordered = true, pr.head, h.w.now
 	pr.saw = h.heldPart(h.must(h.bare, "github", "merge-base", mainBranch, pr.head), pr.head)
 }
 
