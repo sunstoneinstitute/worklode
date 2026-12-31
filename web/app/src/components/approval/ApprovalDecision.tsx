@@ -40,12 +40,15 @@ const IMPACT: Act[] = [
  * The decision is about the version and the text its reader saw. They read it
  * elsewhere, so it is what stood when this page had loaded (`useAsRead`).
  * `follow` takes what stands now: while the page still loads, and always on one
- * that shows the text itself.
+ * that shows the text itself. An earlier decision is on the page beside the
+ * buttons, so the one it replaces is what stood when its form opened.
  */
 export function ApprovalDecision({ approval, atEnd, follow = false, onDecided }: { approval: Approval; atEnd?: boolean; follow?: boolean; onDecided?: () => void }) {
   const decide = useDecideApproval()
   const [read, takeNewest] = useAsRead(approval, follow)
   const [asking, setAsking] = useState<Act | null>(null)
+  /** The decision that stood when the form opened; none after a refusal that said what stands now */
+  const [stood, setStood] = useState<string>()
   // Cancelling the form puts focus back on the button that opened it
   const [cancelled, setCancelled] = useState<Verdict>()
   const reasonId = useId()
@@ -57,12 +60,20 @@ export function ApprovalDecision({ approval, atEnd, follow = false, onDecided }:
   const acts = approval.review_kind === "impact" ? IMPACT : REVIEW
   const note = cn("text-13 text-text-primary/75", atEnd && "text-balance sm:max-w-80")
 
+  function ask(act: Act | null) {
+    setAsking(act)
+    setStood(act ? approval.decision_sha256 : undefined)
+  }
+
   async function send(act: Act, note?: string) {
     const { subject_revision, text_sha256 } = read
     try {
-      await decide.mutateAsync({ approval: { ...approval, subject_revision, text_sha256 }, verdict: act.verdict, note })
+      await decide.mutateAsync({ approval: { ...approval, subject_revision, text_sha256, decision_sha256: stood ?? approval.decision_sha256 }, verdict: act.verdict, note })
     } catch (error) {
-      if (error instanceof HttpError && error.changed) takeNewest()
+      if (error instanceof HttpError && error.changed) {
+        takeNewest()
+        setStood(undefined)
+      }
       throw error
     }
     toast.success(`${act.done} ${what}`)
@@ -78,11 +89,11 @@ export function ApprovalDecision({ approval, atEnd, follow = false, onDecided }:
         autoFocus
         onSubmit={async (note) => {
           await send(asking, note)
-          setAsking(null)
+          ask(null)
         }}
         onCancel={() => {
           setCancelled(asking.verdict)
-          setAsking(null)
+          ask(null)
         }}
       />
     )
@@ -92,7 +103,7 @@ export function ApprovalDecision({ approval, atEnd, follow = false, onDecided }:
       <div role="group" aria-label={`Decide ${what}`} className={cn("flex flex-wrap items-center gap-2", atEnd && "sm:justify-end")}>
         {acts.map((act) =>
           act.ask && !refused ? (
-            <Button key={act.verdict} type="button" variant="outline" autoFocus={cancelled === act.verdict} onClick={() => setAsking(act)}>
+            <Button key={act.verdict} type="button" variant="outline" autoFocus={cancelled === act.verdict} onClick={() => ask(act)}>
               {act.label}
             </Button>
           ) : (
