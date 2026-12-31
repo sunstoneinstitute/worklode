@@ -145,6 +145,12 @@ export interface DataTableProps<T> {
    */
   rowFilter?: (row: T) => boolean
   /**
+   * On a phone, show each row as a block with its values under each other,
+   * so nothing scrolls sideways. Without it the table scrolls in its own box
+   * beside a pinned first column.
+   */
+  stackOnPhones?: boolean
+  /**
    * Sort, column filters and search, owned by the page. Omit both to let
    * the table keep its own. When set, the table shows exactly this and
    * reports every change through onViewStateChange.

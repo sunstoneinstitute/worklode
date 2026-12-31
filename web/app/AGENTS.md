@@ -553,6 +553,11 @@ for `select`) and renders `<DataTable columns={...} data={...} />`. See
   mode, call only one helper per action (see the comment in `types.ts`).
 - **View state can be page-owned.** `viewState` / `onViewStateChange` let
   the page own sort, filters and search, which is how they reach the URL.
+- **Phones.** `stackOnPhones` shows each row as a block under the `md`
+  breakpoint, every value behind its column's name, and the header as a
+  strip of sort and filter buttons, so nothing scrolls sideways. Ideas and
+  tasks use it. Without it the table scrolls in its own box beside a pinned
+  first column.
 - **Column settings.** The toolbar's "Configure columns" button shows column
   pills (`column-settings.tsx`): drag to reorder (`@dnd-kit`, pointer,
   touch and keyboard), click the eye to hide. The actions column always
