@@ -106,8 +106,15 @@ func OpenDeclarationsForArtifact(tx *sql.Tx, selector, key string) ([]DeclaredEn
 // inserted is false when this event already produced evidence for this entity
 // and artifact — a redelivery, which must not double-file. ev.Source and
 // ev.Provenance are the caller's to set; the event is the provenance record
-// either way.
+// either way. An emitter that says a deliverable is live without saying which
+// version gets the one it must have meant (versionAnEmitterMeant), or none.
 func InsertArtifactEvidence(tx *sql.Tx, eventID int64, ev model.ArtifactEvidence) (bool, error) {
+	if ev.EntityKind == "deliverable" && ev.Provenance == "observed" && ev.Version == "" && liveDeliverableStates[ev.State] {
+		var err error
+		if ev.Version, err = versionAnEmitterMeant(tx, ev.EntityID, ev.OccurredAt); err != nil {
+			return false, err
+		}
+	}
 	var detail any
 	if len(ev.Detail) > 0 {
 		detail = []byte(ev.Detail)

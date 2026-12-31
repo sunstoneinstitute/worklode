@@ -300,11 +300,11 @@ func checkReviewSeen(tx *sql.Tx, a *Approval, in DecideInput) error {
 	return e
 }
 
-// approvalAct is a decision on an approval, as its event tells it.
+// approvalAct is what somebody did to an approval, as its event tells it.
 type approvalAct struct {
 	Actor      string // "" when nobody is known
 	ReviewKind string
-	State      string // what the decision left on the approval
+	State      string // what a decision left on the approval, "" for another act
 	Why        string // in the actor's words, "" for none
 }
 
@@ -313,7 +313,7 @@ func loadApprovalAct(tx *sql.Tx, eventID int64) (*approvalAct, error) {
 	var decision string
 	if err := tx.QueryRow(
 		`SELECT coalesce(payload ->> 'actor', ''), coalesce(payload ->> 'review_kind', ''),
-		        coalesce(payload ->> 'decision', ''), coalesce(payload ->> 'note', '')
+		        coalesce(payload ->> 'decision', ''), coalesce(payload ->> 'note', payload ->> 'reason', '')
 		   FROM events WHERE id = $1`, eventID).
 		Scan(&act.Actor, &act.ReviewKind, &decision, &act.Why); err != nil {
 		return nil, fmt.Errorf("load the act of event %d: %w", eventID, err)
@@ -332,6 +332,10 @@ func (act *approvalAct) news(tx *sql.Tx, reader, name, outcome string) string {
 	}
 	var what string
 	switch {
+	case act.State == "":
+		// The one other act that touches approvals is a new version, whose
+		// reason is a note about that version.
+		return "there is a new version of " + name + outcome
 	case act.ReviewKind == "impact" && ImpactDecisionEffect(act.State) == ImpactConfirm:
 		what = who + " said" + unseen + " that the approval of " + name + " still holds"
 	case act.ReviewKind == "impact":
@@ -348,21 +352,26 @@ func (act *approvalAct) news(tx *sql.Tx, reader, name, outcome string) string {
 }
 
 // approvalGone refuses a decision by actorID on approval id, which there is no
-// more: a ChangedError with the decision that sent its dossier back, as far as
-// the log says, else an ErrNotFound for a person to read. The withdrawal is an
-// event of its own that names the decision, which is the event before it
-// (withdrawSignOffs).
+// more: a ChangedError with what took it away, as far as the log says, else an
+// ErrNotFound for a person to read. A withdrawal is logged on what the approval
+// was about (withdrawApproval). One that sent a dossier back is an event of its own
+// that names the decision, which is the event before it (withdrawSignOffs).
 func approvalGone(tx *sql.Tx, id int64, actorID string) error {
-	a := Approval{EntityKind: "task"}
+	var a Approval
 	var eventID int64
 	err := tx.QueryRow(
-		`SELECT w.payload ->> 'task', w.payload ->> 'lane',
+		`SELECT l.entity_kind, l.entity_id, coalesce(l.change ->> 'lane', ''), coalesce(l.change ->> 'old', ''), l.event_id
+		   FROM state_log l
+		  WHERE l.change ->> 'field' = 'approval' AND l.change ->> 'op' = 'withdraw' AND l.change ->> 'approval' = $1
+		    AND l.entity_kind = 'deliverable'
+		 UNION ALL
+		 SELECT 'task', w.payload ->> 'task', w.payload ->> 'lane', w.payload ->> 'revision',
 		        (SELECT max(d.id) FROM events d
 		          WHERE d.type = 'approval.decided' AND d.id < w.id AND d.payload ->> 'approval_id' = w.payload ->> 'because_of')
 		   FROM events w
 		  WHERE w.type = 'approval.withdrawn' AND w.payload ->> 'approval_id' = $1 AND w.payload ? 'because_of'
 		  LIMIT 1`, strconv.FormatInt(id, 10)).
-		Scan(&a.EntityID, &a.Lane, &eventID)
+		Scan(&a.EntityKind, &a.EntityID, &a.Lane, &a.SubjectRevision, &eventID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return plainly(ErrNotFound, "this approval was not found: it may no longer be asked for, so open the page again to see what is")
 	}
@@ -377,8 +386,12 @@ func approvalGone(tx *sql.Tx, id int64, actorID string) error {
 	if err != nil {
 		return err
 	}
+	outcome := ", so this sign-off is no longer asked for"
+	if strings.Contains(a.SubjectRevision, "+") { // an impact question names both versions
+		outcome = ", so nobody has to answer this question any more"
+	}
 	e := changed("recorded", what)
-	e.Why = act.news(tx, actorID, name, ", so this sign-off is no longer asked for")
+	e.Why = act.news(tx, actorID, name, outcome)
 	return e
 }
 

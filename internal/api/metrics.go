@@ -410,6 +410,11 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 			strings.Join(deliverableVersionOutcomes, ", ") +
 			"). \"refused\" is the process saying not yet: something it is built on has no version or is not signed off, or the same version again.",
 	}, []string{"outcome"})
+	s.publishGates = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "worklode_publish_gate_total",
+		Help: "Answers of the publish gate to CI, the CMS and people (WL-REQ-1608), by outcome (" +
+			strings.Join(publishGateOutcomes, ", ") + ").",
+	}, []string{"outcome"})
 	s.projectDocumentWrites = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_project_documents_writes_total",
 		Help: "Successful documents register writes (WL-REQ-1798), by op (" +
@@ -459,7 +464,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		s.overviewReads, s.deriveRuns,
 		s.morningBriefRenders, s.briefReviews,
 		s.githubCalls, s.mergeStatusPosts, s.probeReports, s.deliverableReports, s.projectActivityReads, s.deliveryLists, s.planBudgetChecks,
-		s.deliverableVersions,
+		s.deliverableVersions, s.publishGates,
 		s.projectDocumentWrites, s.ideaWrites, s.intakeFlow, s.jumpCompletions)
 
 	// Pre-initialise so alert expressions see 0, not no-data (as serve.go does
@@ -670,6 +675,9 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	}
 	for _, outcome := range deliverableVersionOutcomes {
 		s.deliverableVersions.WithLabelValues(outcome)
+	}
+	for _, outcome := range publishGateOutcomes {
+		s.publishGates.WithLabelValues(outcome)
 	}
 	// All three outcomes, so an instance where nobody has written a plan yet
 	// reads as a flat zero rather than as no-data.
@@ -1335,15 +1343,15 @@ var (
 
 // deliverableReportOutcome classifies a ReportDeliverableState error for the
 // outcome label. A state outside the CHECK set and an unknown deliverable are
-// the caller's input, not a fault; "refused" is somebody outside an investigation's
-// Crew.
+// the caller's input, not a fault; "refused" is the publish gate, a closed
+// project, or somebody outside an investigation's Crew.
 func deliverableReportOutcome(err error) string {
 	switch {
 	case err == nil:
 		return "reported"
 	case errors.Is(err, store.ErrNotFound):
 		return "not_found"
-	case errors.Is(err, store.ErrForbidden), errors.Is(err, store.ErrProjectClosed):
+	case errors.Is(err, store.ErrProcess), errors.Is(err, store.ErrForbidden), errors.Is(err, store.ErrProjectClosed):
 		return "refused"
 	case errors.Is(err, store.ErrInvalidInput):
 		return "invalid"

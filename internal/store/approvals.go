@@ -682,8 +682,9 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 	if n := strings.TrimSpace(in.Note); n != "" {
 		note = &n
 	}
+	governed := facts[a.ID].governed != nil
 	switch {
-	case facts[a.ID].governed != nil && in.Revision == "":
+	case governed && in.Revision == "":
 		return nil, fmt.Errorf("%w: say which version you are deciding on", ErrInvalidInput)
 	case note == nil && state != "approved":
 		return nil, ErrNoDecisionNote
@@ -700,7 +701,12 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 		return nil, err
 	}
 	if a.ReviewKind == "impact" && ImpactDecisionEffect(state) == ImpactReopen {
-		if err := reopenDependentReview(tx, a, in); err != nil {
+		if governed {
+			err = reopenSignOffs(tx, a, in)
+		} else {
+			err = reopenDependentReview(tx, a, in)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -869,7 +875,7 @@ func decisionFacts(ctx context.Context, db rowsQueryer, actorID string, ids []in
 		} else if v != nil {
 			f.governed = v
 		}
-		if f.note, err = noteRulesFor(actorID, owners); err != nil {
+		if f.note, err = noteRulesFor(actorID, owners, f.governed != nil); err != nil {
 			return nil, fmt.Errorf("decision facts for %s: %w", actorID, err)
 		}
 		out[id] = f
@@ -1010,7 +1016,7 @@ const (
 		'/projects/' || d.project_id || '/' || d.kind || '/' || nullif(d.number, 0),
 		'/docs/' || d.id,
 		(SELECT nullif(dv.url, '') FROM deliverable_versions dv
-		  WHERE dv.deliverable_id = del.id AND 'v' || dv.n = a.subject_revision),
+		  WHERE dv.deliverable_id = del.id AND 'v' || dv.n = split_part(a.subject_revision, '+', 1)),
 		nullif(del.url, ''),
 		'/projects/' || del.project_id || '/deliverables#' || del.id,
 		(SELECT '/ideas/' || i.id || '/intake' FROM ideas i

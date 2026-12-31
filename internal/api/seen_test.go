@@ -615,6 +615,14 @@ func TestSignOffKnowsTheEarlierDecision(t *testing.T) {
 		var page model.ApprovalDetail
 		e.want(http.StatusOK, "GET", fmt.Sprintf("/api/v1/approvals/%d", read.ID), ana, nil, &page)
 		places := map[string]string{"list": read.DecisionSHA256, "page": page.DecisionSHA256}
+		for _, a := range e.gate(analysis, "").SignOffs {
+			if a.ID == read.ID {
+				places["gate"] = a.DecisionSHA256
+			}
+		}
+		if len(places) != 3 {
+			t.Fatalf("the sign-off is only in %v", places)
+		}
 		for name, sha := range places {
 			if sha == "" || sha != read.DecisionSHA256 {
 				t.Errorf("the %s says %q stands on an open sign-off, the list %q", name, sha, read.DecisionSHA256)
@@ -671,6 +679,61 @@ func TestSignOffKnowsTheEarlierDecision(t *testing.T) {
 		if !strings.Contains(metrics, want+"\n") {
 			t.Errorf("metrics lack %s", want)
 		}
+	}
+}
+
+// TestImpactAnswerKnowsTheEarlierOne: two people may answer whether an approval
+// still holds. The second hears of the first answer, and the first one's own
+// answer sent again opens no sign-off a second time (WL-REQ-1925).
+func TestImpactAnswerKnowsTheEarlierOne(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	e := newSignoffEnvOn(t, st, h, token)
+	if err := st.UpsertHumanActor(t.Context(), "sol", "Sol Berg", false, "solh", "", []string{"user", "science-leads"}); err != nil {
+		t.Fatal(err)
+	}
+	sol, dora := e.person["science-leads"], e.person["domain-experts"]
+	e.submit(dataset, "d1")
+	e.submit(analysis, commit(1))
+	e.signOff(analysis, "v1")
+	e.submit(methodology, "m1")
+	e.signOff(methodology, "v1")
+	for i, tc := range []struct{ verdict, note, says string }{
+		{"approve", "", "said%s that the approval of Methodology still holds"},
+		{"request_changes", "The dams changed.", "said%s that the approval of Methodology no longer holds: “The dams changed.”"},
+	} {
+		e.submit(analysis, commit(i+2))
+		e.explain(e.impact(methodology, "awaiting")[0].ID)
+		read := e.impact(methodology, "awaiting")[0]
+		if g := e.gate(methodology, ""); len(g.Impact) != 1 || g.Impact[0].DecisionSHA256 != read.DecisionSHA256 || read.DecisionSHA256 == "" {
+			t.Fatalf("the gate gives %+v, the list %q", g.Impact, read.DecisionSHA256)
+		}
+		answer := func(who, verdict, note string) *httptest.ResponseRecorder {
+			in := decision(verdict, note, read.Approval)
+			in.NoteSHA256 = read.NoteSHA256
+			return doReq(t, h, "POST", decidePath(read.ID), who, in)
+		}
+		was := answer(sol, tc.verdict, tc.note)
+		wantOK(t, "the first answer", was)
+		if tc.verdict == "request_changes" {
+			// What it opened is signed off again meanwhile, and stays so.
+			e.signOff(methodology, "v1")
+		}
+		before := e.rows(methodology)
+		sameAnswer(t, tc.verdict+" sent again", answer(sol, tc.verdict, tc.note), was)
+		for _, verdict := range []string{"approve", "request_changes"} {
+			wantStale(t, verdict+" after "+tc.verdict, answer(dora, verdict, "Mine."), e.id[methodology],
+				"nothing was recorded, because Sol Berg "+fmt.Sprintf(tc.says, " after you read it"))
+			wantStale(t, "the same person's "+verdict+" after "+tc.verdict, answer(sol, verdict, "Another one."), e.id[methodology],
+				"nothing was recorded, because you already "+fmt.Sprintf(tc.says, ""))
+		}
+		if after := e.rows(methodology); !slices.EqualFunc(after, before, sameRow) {
+			t.Errorf("after the refusals: %+v, want %+v", after, before)
+		}
+	}
+	// Three sign-offs, an answer, another, and the two it opened again.
+	if got := storeEventsOfType(t, st, "approval.decided", 7); len(got) != 7 {
+		t.Errorf("7 decisions left %d events", len(got))
 	}
 }
 
@@ -742,25 +805,157 @@ func TestEditorialSignOffKnowsTheEarlierDecision(t *testing.T) {
 	}
 }
 
-// TestDecisionOnAnApprovalThatIsGone: a dossier that is sent back asks nobody
-// for the sign-offs it still waited for. Whoever still has one of them on their
-// page hears what happened, and not only that there is no such thing.
-func TestDecisionOnAnApprovalThatIsGone(t *testing.T) {
+// TestSignOffOpenedAgainIsAnotherQuestion: an impact answer opens a sign-off
+// again, for a reason its approver has not read. Their approval sent again from
+// the page before is no new one, and they hear who opened it and why; one from
+// the page after counts. A sign-off nobody had given yet stays the question it
+// was (WL-REQ-1925).
+func TestSignOffOpenedAgainIsAnotherQuestion(t *testing.T) {
 	t.Parallel()
-	it := newIntakeTest(t)
-	if err := it.st.UpsertHumanActor(t.Context(), "edda", "Edda Moe", false, "", "", []string{"editors"}); err != nil {
-		t.Fatal(err)
-	}
-	c := it.editorial("RIVERS")
-	editor, lead := it.signOff(c, "editor"), it.signOff(c, "science-lead")
-	wantOK(t, "the Editor's decision", it.do("edda", "POST", decidePath(editor.ID), decision("request_changes", "Name the\nrivers.", editor)))
-	for _, verdict := range []string{"approve", "request_changes", "reject"} {
-		for _, in := range []model.DecideApprovalInput{decision(verdict, "Mine.", lead), {Verdict: verdict, Note: "Mine.", Revision: lead.SubjectRevision}} {
-			wantStale(t, verdict, it.do("sig", "POST", decidePath(lead.ID), in), c.Task.ID,
-				"nothing was recorded, because Edda Moe asked for changes to the idea “Rivers” after you read it, so this sign-off is no longer asked for: “Name the rivers.”")
+	st, h, token := newTestServer(t)
+	e := newSignoffEnvOn(t, st, h, token)
+	for id, name := range map[string]string{"sol": "Sol Berg", "dora": "Dora Vik"} {
+		role := map[string]string{"sol": "science-leads", "dora": "domain-experts"}[id]
+		if err := st.UpsertHumanActor(t.Context(), id, name, false, id+"h", "", []string{"user", role}); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if got := storeEventsOfType(t, it.st, "approval.decided", 1); len(got) != 1 {
-		t.Errorf("1 decision left %d events", len(got))
+	sol, dora := e.person["science-leads"], e.person["domain-experts"]
+	decide := func(who string, a model.Approval, verdict, note string) *httptest.ResponseRecorder {
+		return doReq(t, h, "POST", decidePath(a.ID), who, decision(verdict, note, a))
 	}
+	lead := func() model.Approval { return e.row(methodology, "methodology/science-lead", "v1").Approval }
+	expert := func() model.Approval { return e.row(methodology, "methodology/domain-expert", "v1").Approval }
+	n := 1
+	// breaks puts the methodology's approvals in question, and who says that
+	// they no longer hold.
+	breaks := func(who, why string) {
+		t.Helper()
+		n++
+		e.submit(analysis, commit(n))
+		e.explain(e.impact(methodology, "awaiting")[0].ID)
+		wantOK(t, "the impact answer", decide(who, e.impact(methodology, "awaiting")[0].Approval, "request_changes", why))
+	}
+	e.submit(dataset, "d1")
+	e.submit(analysis, commit(1))
+	e.signOff(analysis, "v1")
+	e.submit(methodology, "m1")
+
+	first, waiting := lead(), expert()
+	wantOK(t, "the first approval", decide(sol, first, "approve", ""))
+	breaks(sol, "The dams changed.")
+	if now := expert(); now.DecisionSHA256 != waiting.DecisionSHA256 {
+		t.Errorf("a sign-off nobody had given became another question: %q, was %q", now.DecisionSHA256, waiting.DecisionSHA256)
+	}
+	wantOK(t, "the approval nobody had given before", decide(dora, waiting, "approve", ""))
+
+	second := lead()
+	if g := e.gate(methodology, ""); second.DecisionSHA256 == "" || second.DecisionSHA256 == first.DecisionSHA256 ||
+		!slices.ContainsFunc(g.SignOffs, func(a model.Approval) bool { return a.ID == second.ID && a.DecisionSHA256 == second.DecisionSHA256 }) {
+		t.Errorf("opened again the sign-off says %q, it said %q, and the gate gives %+v", second.DecisionSHA256, first.DecisionSHA256, g.SignOffs)
+	}
+	wantStale(t, "the approval from before", decide(sol, first, "approve", ""), e.id[methodology],
+		"nothing was recorded, because you already said that the approval of Methodology no longer holds, so it is asked for again: “The dams changed.”")
+	wantOK(t, "the approval given again", decide(sol, second, "approve", ""))
+
+	// And once more, by somebody else: both earlier questions are old now.
+	breaks(dora, "The rivers moved.")
+	third := lead()
+	for name, old := range map[string]model.Approval{"first": first, "second": second} {
+		for _, verdict := range []string{"approve", "request_changes"} {
+			wantStale(t, "an answer to the "+name+" question", decide(sol, old, verdict, "Again."), e.id[methodology],
+				"nothing was recorded, because Dora Vik said after you read it that the approval of Methodology no longer holds, so it is asked for again: “The rivers moved.”")
+		}
+	}
+	if now := lead(); now.State != "awaiting" || now.DecisionSHA256 != third.DecisionSHA256 {
+		t.Errorf("after the refusals the sign-off is %+v", now)
+	}
+	wantOK(t, "the answer to the question as it stands", decide(sol, third, "approve", ""))
+	// Five approvals, two impact answers.
+	if got := storeEventsOfType(t, st, "approval.decided", 7); len(got) != 7 {
+		t.Errorf("7 decisions left %d events", len(got))
+	}
+}
+
+// TestDecisionOnAnApprovalThatIsGone: an approval that something else made
+// pointless is deleted. Whoever still has it on their page hears what happened,
+// and not only that there is no such thing.
+func TestDecisionOnAnApprovalThatIsGone(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a dossier that was sent back", func(t *testing.T) {
+		t.Parallel()
+		it := newIntakeTest(t)
+		if err := it.st.UpsertHumanActor(t.Context(), "edda", "Edda Moe", false, "", "", []string{"editors"}); err != nil {
+			t.Fatal(err)
+		}
+		c := it.editorial("RIVERS")
+		editor, lead := it.signOff(c, "editor"), it.signOff(c, "science-lead")
+		wantOK(t, "the Editor's decision", it.do("edda", "POST", decidePath(editor.ID), decision("request_changes", "Name the\nrivers.", editor)))
+		for _, verdict := range []string{"approve", "request_changes", "reject"} {
+			for _, in := range []model.DecideApprovalInput{decision(verdict, "Mine.", lead), {Verdict: verdict, Note: "Mine.", Revision: lead.SubjectRevision}} {
+				wantStale(t, verdict, it.do("sig", "POST", decidePath(lead.ID), in), c.Task.ID,
+					"nothing was recorded, because Edda Moe asked for changes to the idea “Rivers” after you read it, so this sign-off is no longer asked for: “Name the rivers.”")
+			}
+		}
+		if got := storeEventsOfType(t, it.st, "approval.decided", 1); len(got) != 1 {
+			t.Errorf("1 decision left %d events", len(got))
+		}
+	})
+
+	t.Run("a deliverable", func(t *testing.T) {
+		t.Parallel()
+		st, h, admin, token := newTestServerWithAdmin(t)
+		e := newSignoffEnvOn(t, st, h, token)
+		if err := st.UpsertHumanActor(t.Context(), "bob", "Bob Lie", false, "bobh", "", []string{"user", "report-buddies"}); err != nil {
+			t.Fatal(err)
+		}
+		bob, jo := e.person["report-buddies"], e.person["journalists"]
+		decide := func(who string, a model.Approval, verdict, note string) *httptest.ResponseRecorder {
+			return doReq(t, h, "POST", decidePath(a.ID), who, decision(verdict, note, a))
+		}
+		e.research()
+		e.submit(report, "r1")
+		e.signOff(report, "v1")
+		// Two changes ask about the report at once, and one answer settles both.
+		e.submit(analysis, commit(50))
+		e.submit(methodology, "m50")
+		qs := e.impact(report, "awaiting")
+		if len(qs) != 2 {
+			t.Fatalf("the report's questions = %+v, want two", qs)
+		}
+		e.explain(qs[0].ID)
+		e.explain(qs[1].ID)
+		qs = e.impact(report, "awaiting")
+		wantOK(t, "the first answer", decide(bob, qs[0].Approval, "request_changes", "Table 2 is wrong now."))
+		wantStale(t, "the other question", decide(jo, qs[1].Approval, "approve", ""), e.id[report],
+			"nothing was recorded, because Bob Lie said after you read it that the approval of Scientific report no longer holds, so nobody has to answer this question any more: “Table 2 is wrong now.”")
+		wantStale(t, "the other question to who answered the first", decide(bob, qs[1].Approval, "approve", ""), e.id[report],
+			"nothing was recorded, because you already said that the approval of Scientific report no longer holds, so nobody has to answer this question any more: “Table 2 is wrong now.”")
+
+		// A new version of the report leaves nothing to ask about the old one.
+		e.signOff(report, "v1")
+		e.submit(analysis, commit(51))
+		q := e.impact(report, "awaiting")[0]
+		e.submit(report, "r2")
+		wantStale(t, "a question about the version before", decide(jo, q.Approval, "approve", ""), e.id[report],
+			"nothing was recorded, because there is a new version of Scientific report, so nobody has to answer this question any more")
+
+		// One that never was leaves no trace to read.
+		var got model.ErrorResponse
+		rr := doReq(t, h, "POST", decidePath(987654), jo, model.DecideApprovalInput{Verdict: "approve", Revision: "v1"})
+		if decodeInto(t, rr, &got); rr.Code != http.StatusNotFound || got.Changed != "" ||
+			got.Error != "this approval was not found: it may no longer be asked for, so open the page again to see what is" {
+			t.Errorf("an approval that never was = %d %+v", rr.Code, got)
+		}
+		metrics := doReq(t, admin, "GET", "/metrics", "", nil).Body.String()
+		for _, want := range []string{
+			`worklode_approval_decisions_total{decision="approve",outcome="conflict"} 3`,
+			`worklode_approval_decisions_total{decision="approve",outcome="not_found"} 1`,
+		} {
+			if !strings.Contains(metrics, want+"\n") {
+				t.Errorf("metrics lack %s", want)
+			}
+		}
+	})
 }

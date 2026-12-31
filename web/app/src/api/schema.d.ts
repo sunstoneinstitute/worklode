@@ -858,6 +858,55 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/v1/deliverables/{id}/publish-gate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ask whether a version may be published */
+        get: {
+            parameters: {
+                query?: {
+                    version?: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PublishGate"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deliverables/{id}/report": {
         parameters: {
             query?: never;
@@ -12552,7 +12601,7 @@ export interface components {
             /** Format: int64 */
             id?: number;
             lane?: string;
-            note?: string;
+            note?: null | string;
             required_actor?: null | string;
             required_role?: null | string;
             /** Format: date-time */
@@ -13233,6 +13282,7 @@ export interface components {
             reported_at?: null | string;
             reported_provenance?: string;
             reported_state?: string;
+            reported_version?: string;
             /** Format: date-time */
             updated_at?: string;
             url?: string;
@@ -13256,6 +13306,7 @@ export interface components {
             reported_at?: null | string;
             reported_provenance?: string;
             reported_state?: string;
+            reported_version?: string;
             /** Format: date-time */
             updated_at?: string;
             url?: string;
@@ -14103,6 +14154,31 @@ export interface components {
         IdeaListResponse: {
             ideas?: components["schemas"]["Idea"][] | null;
         };
+        ImpactQuestion: {
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: null | string;
+            decide?: components["schemas"]["ApprovalAct"];
+            decision_note?: null | string;
+            decision_sha256?: string;
+            entity_id?: string;
+            entity_kind?: string;
+            exception_authorized_by?: null | string;
+            /** Format: int64 */
+            id?: number;
+            lane?: string;
+            note?: null | string;
+            note_sha256?: string;
+            required_actor?: null | string;
+            required_role?: null | string;
+            /** Format: date-time */
+            resolved_at?: null | string;
+            resolving_actor?: null | string;
+            review_kind?: string;
+            state?: string;
+            subject_revision?: string;
+            write_note?: components["schemas"]["ApprovalAct"];
+        };
         InboxBucket: {
             items?: components["schemas"]["InboxItem"][] | null;
             label?: string;
@@ -14835,6 +14911,20 @@ export interface components {
             actor?: string;
             role?: string;
         };
+        PublishGate: {
+            allowed?: boolean;
+            changes?: components["schemas"]["UpstreamChange"][] | null;
+            deliverable?: string;
+            impact?: components["schemas"]["ImpactQuestion"][] | null;
+            name?: string;
+            needs_commit?: boolean;
+            published?: boolean;
+            reasons?: string[] | null;
+            sign_offs?: components["schemas"]["Approval"][] | null;
+            stage?: string;
+            submit_blocked?: string;
+            version?: string;
+        };
         PutPreResearchInput: {
             date?: string;
             findings?: string[] | null;
@@ -14977,6 +15067,11 @@ export interface components {
         RenewInput: {
             ttl_seconds?: number;
         };
+        ReopenedSignOff: {
+            /** Format: int64 */
+            approval?: number;
+            approved_by?: string;
+        };
         ReplaceDocEdgesInput: {
             edges?: components["schemas"]["DocEdgeInput"][] | null;
         };
@@ -15010,6 +15105,7 @@ export interface components {
         ReportDeliverableInput: {
             note?: string;
             state?: string;
+            version?: string;
         };
         Repository: {
             done_state?: string;
@@ -15897,6 +15993,22 @@ export interface components {
             if_body_sha256?: string;
             if_version?: number;
             lock_session?: string;
+        };
+        UpstreamChange: {
+            answer?: string;
+            /** Format: date-time */
+            answered_at?: null | string;
+            answered_by?: string;
+            /** Format: int64 */
+            approval?: number;
+            deliverable?: string;
+            name?: string;
+            note?: null | string;
+            reopened?: components["schemas"]["ReopenedSignOff"][] | null;
+            revision?: string;
+            /** Format: date-time */
+            submitted_at?: string;
+            submitted_by?: string;
         };
         VersionRef: {
             deliverable?: string;

@@ -153,7 +153,8 @@ func TestDeliveryListsMetric(t *testing.T) {
 }
 
 // TestDeliveriesReadTheCurrentVersion: the review of a deliverable with
-// submitted versions is that of its current one.
+// submitted versions is that of its current one, and an upstream change shows
+// there only while its question is open.
 func TestDeliveriesReadTheCurrentVersion(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
@@ -173,6 +174,14 @@ func TestDeliveriesReadTheCurrentVersion(t *testing.T) {
 	review("one of two", "awaiting", 1, 2, "domain-experts")
 	e.approve(methodology, "methodology/domain-expert", "v1")
 	review("signed off", "approved", 2, 2)
+
+	e.submit(analysis, commit(2))
+	review("question open", "awaiting", 2, 3)
+	q := e.impact(methodology, "awaiting")[0]
+	e.explain(q.ID)
+	e.want(http.StatusOK, "POST", decidePath(q.ID), e.person["science-leads"],
+		model.DecideApprovalInput{Verdict: "approve", Revision: q.SubjectRevision}, nil)
+	review("question answered", "approved", 2, 2)
 
 	e.submit(methodology, "m2")
 	review("next version", "awaiting", 0, 2, "domain-experts", "science-leads")
