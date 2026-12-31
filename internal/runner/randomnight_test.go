@@ -1340,10 +1340,13 @@ func (w watchedHub) SetDraft(ctx context.Context, number int64, draft bool) erro
 	if a.opened != nil {
 		n.breaks(seenFirst, "the run changes #%d of %s, which carol opened", number, a.ref)
 	}
-	at := n.clock.Now()
+	was := a.turning
+	if draft {
+		a.turning = n.clock.Now() // also when the runner dies before it sees the answer
+	}
 	err := w.Hub.SetDraft(ctx, number, draft)
-	if draft && !isRefused(err) {
-		a.turning = at
+	if isRefused(err) {
+		a.turning = was
 	}
 	return err
 }
