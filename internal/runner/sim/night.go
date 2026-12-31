@@ -238,7 +238,7 @@ func (s *seat) pass() {
 		done, err := s.runner.Pass(context.Background())
 		if done || err != nil {
 			s.n.w.logf("%s leaves: done %v, %v", s.proc.name, done, err)
-			s.over = true
+			s.over, s.n.w.leftAt = true, s.n.w.now
 		}
 	})
 	s.playing = false
@@ -447,7 +447,7 @@ func (n *night) report() (Report, error) {
 			t := n.w.byRef[item.Task]
 			ids = append(ids, t.ID)
 			n.w.logf("report on %s: %s %s; saved at %q; %s", t.ID, item.State, item.Reason, item.SavedAt, item.Note)
-			out.Notes[t.ID] += item.Note
+			out.Notes[t.ID] += item.SavedAt + "\n" + item.Note
 			out.Reasons[t.ID] = string(item.Reason)
 			for _, place := range placesIn(item.SavedAt + "\n" + item.Note) {
 				out.Places[place] = t.ID

@@ -50,7 +50,7 @@ type Report struct {
 	// on the machine, and whose work it is.
 	Places map[string]string
 	// Top is what it says of the whole run. Notes is what it says of a task,
-	// and Reasons why that needs a person.
+	// with where its work is saved, and Reasons why that needs a person.
 	Top            string
 	Notes, Reasons map[string]string
 }

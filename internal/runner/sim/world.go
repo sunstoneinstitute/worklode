@@ -37,6 +37,7 @@ type World struct {
 	ctl     controller
 	deaf    bool             // the server has no webhooks
 	awake   func() time.Time // since when a runner is at work, zero for none
+	leftAt  time.Time        // when a runner last left by itself
 	unseen  map[string]bool  // tasks that merged with something nobody had seen
 	faults  []*firing
 	netLoss map[string]time.Time // service: until when calls to it fail

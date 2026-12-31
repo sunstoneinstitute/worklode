@@ -12,10 +12,13 @@ func TestCouldSee(t *testing.T) {
 	t0 := time.Date(2026, 12, 1, 20, 0, 0, 0, time.UTC)
 	for name, c := range map[string]struct {
 		awake, lossEnds time.Duration // from t0; awake below zero is away
+		left            time.Duration
 		now             time.Duration
 		want            bool
 	}{
 		"at work":          {now: 2 * time.Minute, want: true},
+		"left by itself":   {awake: -1, left: time.Minute, now: time.Hour, want: true},
+		"left before that": {awake: -1, left: -time.Minute, now: time.Hour},
 		"too short":        {now: time.Minute},
 		"away":             {awake: -1, now: time.Hour},
 		"just back":        {awake: 9 * time.Minute, now: 10 * time.Minute},
@@ -23,7 +26,7 @@ func TestCouldSee(t *testing.T) {
 		"no network":       {lossEnds: time.Hour, now: 10 * time.Minute},
 		"network for long": {lossEnds: 5 * time.Minute, now: 10 * time.Minute, want: true},
 	} {
-		w := &World{now: t0.Add(c.now), netLoss: map[string]time.Time{"github": t0.Add(c.lossEnds)}}
+		w := &World{now: t0.Add(c.now), leftAt: t0.Add(c.left), netLoss: map[string]time.Time{"github": t0.Add(c.lossEnds)}}
 		w.awake = func() time.Time {
 			if c.awake < 0 {
 				return time.Time{}
