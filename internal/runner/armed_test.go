@@ -576,11 +576,11 @@ func TestNoOrderNoPutBack(t *testing.T) {
 			}
 			n.play()
 			move := slices.Index(after, "repo.PutBack")
-			if move == 0 {
-				break
+			if move == 0 || len(after) == 0 {
+				break // she is too late
 			}
-			if move > 0 && slices.Contains(after[:move], "github.Yes") {
-				t.Fatalf("again %t, call %d: the run asked, and moved the branch for nobody: %q\n%s", again, at, after[:move+1], n.story())
+			if move > 0 && slices.ContainsFunc(after[:move], func(name string) bool { return name != "server.Run" && name != "state" }) {
+				t.Fatalf("again %t, call %d: the run did not ask right before it moved the branch: %q\n%s", again, at, after[:move+1], n.story())
 			}
 			a := n.attempt("WL-1")
 			if move > 0 {
@@ -642,9 +642,10 @@ func TestAYesToTheNewCommit(t *testing.T) {
 // TestArmedDuringThePushAndALostMachine has another machine go on from there.
 // It cannot know which commit the person saw.
 func TestArmedDuringThePushAndALostMachine(t *testing.T) {
+	moved := false                             // whether the first machine had put the branch back
 	for _, slow := range []bool{false, true} { // whether the checks still run when it comes
 		for _, refused := range []bool{false, true} {
-			for at := 1; at < 12; at++ {
+			for at := 1; at < 24; at++ {
 				n := armedInPush(t, false, refused, func(k int, _ string) runnertest.Fault {
 					if k == at {
 						return runnertest.Kill
@@ -655,21 +656,33 @@ func TestArmedDuringThePushAndALostMachine(t *testing.T) {
 					n.hub.CheckTime = 40 * time.Minute
 				}
 				n.start()
-				for killed := false; !killed; {
-					var done bool
-					if done, killed, _ = n.pass(); done {
-						t.Fatalf("nobody was killed at call %d\n%s", at, n.story())
-					}
+				done, killed := false, false
+				for !done && !killed {
+					done, killed, _ = n.pass()
 					_ = n.clock.Sleep(t.Context(), n.cfg.Interval)
+				}
+				if done && at < 12 {
+					t.Fatalf("nobody was killed at call %d\n%s", at, n.story())
+				} else if done {
+					break
 				}
 				n.gone()
 				n.play()
+				if pushes := n.remote.Pushes(); n.calls.Count("repo.PutBack") > 0 {
+					moved = true
+					if copied := runner.SavedPrefix + runnertest.Branch("WL-1"); !n.saysMoved() || !strings.Contains(n.attempt("WL-1").Note, copied) || n.remote.Files(copied)["secret/more.txt"] == "" {
+						t.Errorf("slow %t, call %d: the branch went through %q, and the note is %q\n%s", slow, at, pushes, n.attempt("WL-1").Note, n.story())
+					}
+				}
 				merged := len(n.hub.Merges()) > 0
 				if a := n.attempt("WL-1"); merged && !n.told() && !strings.Contains(a.Note, "Look at it first.") || slow && !refused && merged || !strings.Contains(a.Note, "#1") {
 					t.Errorf("slow %t, refused %t, call %d: %s, %q, merged %q, the run's note is %q\n%s", slow, refused, at, a.State, a.Note, n.hub.Merges(), n.server.Record().EndNote, n.story())
 				}
 			}
 		}
+	}
+	if !moved {
+		t.Error("the first machine never came so far")
 	}
 }
 
