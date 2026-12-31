@@ -77,6 +77,8 @@ type serveOptions struct {
 	maxBudget    int64    // in millionths of a USD; 0 is no limit
 	starters     []string // who may start a run here; empty is everybody
 	stop         stopOptions
+	metricsAt    string // where the metrics are served; empty is nowhere
+	metrics      runMetrics
 
 	// Only tests change these.
 	gitURL, githubURL string
@@ -163,13 +165,25 @@ do more than its task allows.
 
 Unfinished work is kept on GitHub, in branches below worklode/saved/. In a
 repository with a workflow that runs on every push, let it leave them out:
-branches-ignore: ['worklode/saved/**']. Every commit that the runner pushes ends
-with the line Worklode-Run and the run's number, and so does every pull request
-it opens.
+branches-ignore: ['worklode/saved/**']. Such a copy is deleted once its task has
+landed, if every version of every file in it is part of what landed. Any other
+copy stays, and the run's report names it. Every commit that the runner pushes
+ends with the line Worklode-Run and the run's number, and so does every pull
+request it opens.
+
+A review that requests changes sends a pull request that a run opened back: the
+next run gives its task to an agent again. The agent is told what people have
+written there since the last push of a run, by whom and when, if they may write
+to the repository. When GitHub does not tell the runner who may, nobody counts.
 
 A repository that names no required checks gets the careful reading: a change
 merges once every check of its newest commit has passed and none has started
 for a minute. When no check appears within ten minutes, it is left to a person.
+
+With --metrics-listen it serves Prometheus metrics at /metrics: how its agents,
+its tasks and its calls to the model came out, what they cost, and whether a
+service it needs has stopped answering. Nobody has to log in there, so the
+address must be of this machine alone or of its tailnet.
 
 One runner drives a run. It keeps a small state directory, and a runner that is
 started again on the same directory goes on where the last one stopped. The end
@@ -226,6 +240,7 @@ need the model.`,
 	f.DurationVar(&o.interval, "interval", 15*time.Second, "how long it rests between two looks at everything")
 	f.DurationVar(&o.stop.within, "stop-timeout", 10*time.Minute, "how long it may take to leave after SIGTERM; a service manager must wait longer than this")
 	f.BoolVar(&o.stop.leaveAgents, "leave-agents", false, "leave the agents running after SIGTERM, for the next runner on this directory")
+	f.StringVar(&o.metricsAt, "metrics-listen", "", "serve Prometheus metrics on this address of the machine itself or its tailnet, e.g. 127.0.0.1:9464 (default: nowhere)")
 	limits := flag.NewFlagSet("", flag.ContinueOnError)
 	o.limits.AddFlags(limits)
 	f.AddGoFlagSet(limits)
@@ -248,6 +263,13 @@ func runServe(cmd *cobra.Command, o serveOptions) error {
 	ctx, cancel := context.WithCancel(cmd.Context())
 	defer cancel()
 	say := lines(cmd.OutOrStdout())
+	if o.metricsAt != "" {
+		at, err := metricsAddress(o.metricsAt)
+		if err != nil {
+			return err
+		}
+		o.metrics = serveMetrics(ctx, at, 30*time.Second, say)
+	}
 	sigs := make(chan os.Signal, 4)
 	if o.runID == 0 {
 		signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
@@ -480,6 +502,7 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 		// The runner that knows the agents is made below, and starts none before.
 		Locks:    lockFiles(repo, func(agent int64) string { return s.runner.Branch(agent) }),
 		Packages: filepath.Join(o.stateDir, "packages"),
+		Metrics:  o.metrics.meter,
 		Log:      slog.New(slog.NewTextHandler(sayWriter(say), &slog.HandlerOptions{Level: slog.LevelWarn, ReplaceAttr: noTime})),
 	})
 	if err != nil {
@@ -495,15 +518,15 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 		Server: &closedServer{Server: c, url: cfg.ServerURL}, GitHub: gh, Repo: repo, Launcher: launcher, Meter: s.meter,
 		Decide: rules.Decide, Remember: rules.Remember, Review: rules.ReviewReason, PRText: prText, Secrets: secrets,
 		PolicyVersion: rules.PolicyVersion, Admit: o.admit,
-		Prompt: func(p model.AgentPurpose, a model.RunAttempt, check *rules.Check) (string, error) {
+		Prompt: func(p model.AgentPurpose, a model.RunAttempt, check *rules.Check, want *rules.Requests) (string, error) {
 			main, err := repo.DefaultBranch(ctx)
 			if err != nil {
 				return "", err
 			}
-			return prompt.For(prompt.Input{Purpose: p, Task: a.Task, Branch: a.Branch, DefaultBranch: "origin/" + main, Check: check})
+			return prompt.For(prompt.Input{Purpose: p, Task: a.Task, Branch: a.Branch, DefaultBranch: "origin/" + main, Check: check, Requests: want})
 		},
 		Env: agentEnv(o, agentServer, author),
-		Log: say, Parallel: o.parallel, Interval: o.interval,
+		Log: say, Metrics: o.metrics.runner, Parallel: o.parallel, Interval: o.interval,
 	})
 	if err != nil {
 		s.close()

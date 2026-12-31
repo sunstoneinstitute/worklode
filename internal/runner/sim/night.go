@@ -172,7 +172,7 @@ func (s *seat) boot() error {
 		PRText: func(a model.RunAttempt, r runner.Result) (title, body string) {
 			return run.PRText(run.PRInput{Task: a.Task, TaskTitle: string(a.TaskTitle), Title: r.Title, Body: r.Body, Note: r.Note})
 		},
-		Prompt: func(p model.AgentPurpose, a model.RunAttempt, _ *run.Check) (string, error) {
+		Prompt: func(p model.AgentPurpose, a model.RunAttempt, _ *run.Check, _ *run.Requests) (string, error) {
 			return string(p) + " " + a.Task, nil
 		},
 		Env: func(taskToken, meterKey string) map[string]string {
@@ -397,6 +397,7 @@ func (n *night) stop() {
 
 func (n *night) branch(t *taskTruth) string        { return n.branches[t] }
 func (n *night) expireLease(t *taskTruth) bool     { return n.b.expireLease(t) }
+func (n *night) order(t, after *taskTruth) error   { return n.b.order(t, after) }
 func (n *night) personClaims(t *taskTruth) bool    { return n.b.personClaims(t) }
 func (n *night) webhook(event string, payload any) { n.b.webhook(event, payload) }
 

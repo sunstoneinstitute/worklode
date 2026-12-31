@@ -66,8 +66,9 @@ type stint struct {
 	cost   int64  // before the task's cost factor
 	line   string // what it writes at the end; empty for none
 	file   string
-	commit string // the message of the commit it then makes; empty for none
-	rebase bool   // it ends a rebase onto the default branch
+	also   []string // more files that get the line
+	commit string   // the message of the commit it then makes; empty for none
+	rebase bool     // it ends a rebase onto the default branch
 	last   bool
 }
 
@@ -116,6 +117,11 @@ func (a *Agent) plan() {
 		}
 		if n == t.lines {
 			s.commit = t.ref + ": finish the change"
+			// A change has touched all of its files when it is finished, also
+			// when it has more files than lines.
+			if files := a.files(); len(files) > n {
+				s.also = files[n:]
+			}
 		}
 		a.jobs = append(a.jobs, s)
 	}
@@ -250,11 +256,13 @@ func (a *Agent) finish(s stint) {
 	a.jobs = a.jobs[1:]
 	a.activeAt = w.now
 	if s.line != "" {
-		if err := writeLine(filepath.Join(a.dir, s.file), a.task.room(), s.line); err != nil {
-			// Somebody took its directory away.
-			w.logf("agent %d cannot write: %v", a.id, err)
-			a.end(agentDead)
-			return
+		for _, f := range append([]string{s.file}, s.also...) {
+			if err := writeLine(filepath.Join(a.dir, f), a.task.room(), s.line); err != nil {
+				// Somebody took its directory away.
+				w.logf("agent %d cannot write: %v", a.id, err)
+				a.end(agentDead)
+				return
+			}
 		}
 		a.wrote = append(a.wrote, s.line)
 	}

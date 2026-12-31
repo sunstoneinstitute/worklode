@@ -84,6 +84,28 @@ type Run struct {
 	// ended. A list of runs has it too, and carries no Attempts.
 	OpenAttempts int          `json:"open_attempts"`
 	Attempts     []RunAttempt `json:"attempts,omitempty"`
+
+	// PullRequests are those that earlier runs opened in the run's projects,
+	// and left to a person, as long as this run could go on with them. Only the
+	// answer to a RunnerInput has them, and only while the run is active and
+	// not narrowed to named tasks. The runner looks at each on GitHub, and
+	// sends the ones a person sent back as NextAttemptInput.SentBack.
+	PullRequests []RunPullRequest `json:"pull_requests,omitempty"`
+}
+
+// RunPullRequest is a pull request that a run opened, as the run left it.
+type RunPullRequest struct {
+	Task   string `json:"task"`
+	Repo   string `json:"repo"`
+	Number int64  `json:"number"`
+	Branch string `json:"branch"`
+	// HeadSHA is the commit a run last pushed. With any other head, somebody
+	// else has pushed, and the pull request is theirs.
+	HeadSHA string `json:"head_sha"`
+	// Since is what a request for changes must be newer than: the start of the
+	// last attempt that answered one with a push, or that failed at it. An
+	// attempt cut short by money, a stop or an outage did neither.
+	Since time.Time `json:"since"`
 }
 
 // AttemptState is where one task is in a run.
@@ -117,6 +139,43 @@ const (
 	ParkStopped    ParkReason = "stopped"     // the run ended while it was under way
 	ParkNoChange   ParkReason = "no-change"   // the agent finished and changed nothing
 	ParkOutage     ParkReason = "outage"      // a service or the checks stayed broken
+	// ParkWaits is a finished change that a run could merge if MergeOrder let it:
+	// its pull request is open, its checks have passed, and it needs no review.
+	// Once nothing holds it, the next run that may merge takes it up unasked.
+	ParkWaits ParkReason = "waits"
+)
+
+// MergeOrder is what the deployDependsOn edges of a task say about the merge of
+// its change (WL-REQ-1901, Deploy order). They hold the merge and never the
+// work.
+type MergeOrder struct {
+	// After are the tasks at the other end of the edges, by number, whether or
+	// not they still hold the merge.
+	After []string `json:"after"`
+	// WaitsFor are those that hold it now. It goes by the rule of the commit
+	// status worklode/deploy-order, for the repository the change merges into.
+	WaitsFor []MergeWait `json:"waits_for"`
+}
+
+// MergeWait is a task that holds a merge.
+type MergeWait struct {
+	Task  string    `json:"task"`
+	Title Markdown  `json:"title"`
+	State string    `json:"state"`
+	Needs MergeNeed `json:"needs"`
+}
+
+// MergeNeed is what has to happen to a task before the changes that wait for it
+// may merge.
+type MergeNeed string
+
+const (
+	NeedsMerge  MergeNeed = "merged"   // all of it has to be on the default branch
+	NeedsDeploy MergeNeed = "deployed" // it is in another repository, and has to be deployed there too
+	// NeedsLook is a task that has merged in a repository that deploys, and the
+	// server has never heard of a deploy there. It cannot tell, so it holds the
+	// merge until somebody has looked.
+	NeedsLook MergeNeed = "deploy-unknown"
 )
 
 // RunAttempt is one task in one run. A run has at most one per task, and a
@@ -142,10 +201,17 @@ type RunAttempt struct {
 	HeadSHA  string `json:"head_sha,omitempty"`
 	PRNumber int64  `json:"pr_number,omitempty"`
 	MergeSHA string `json:"merge_sha,omitempty"`
+	// MergeOrder is worked out on every read, also after the attempt has ended.
+	// The server refuses state merging while anything is in its WaitsFor, which
+	// is empty once the attempt has merged. Nil is no answer, not "nothing": a
+	// runner then merges nothing.
+	MergeOrder *MergeOrder `json:"merge_order,omitempty"`
 	// SavedAt names where unmerged work is kept, for the report.
 	SavedAt string `json:"saved_at,omitempty"`
 	// Earlier is what the attempts before this one left of the task, or nil.
-	// This attempt's own HeadSHA, PRNumber and SavedAt say nothing about them.
+	// This attempt's own HeadSHA, PRNumber and SavedAt say nothing about them,
+	// unless it goes on with a pull request that a person sent back. Its HeadSHA
+	// and PRNumber then start as the last attempt left them.
 	Earlier     *EarlierWork `json:"earlier,omitempty"`
 	Restarts    int          `json:"restarts"`
 	Repairs     int          `json:"repairs"`
@@ -177,6 +243,17 @@ type EarlierWork struct {
 	// SavedAt is that of the last attempt that left anything. It is empty when
 	// all of that attempt's work was on the branch.
 	SavedAt string `json:"saved_at,omitempty"`
+	// AnsweredAt is the start of the attempt that pushed HeadSHA. What people
+	// wrote on the pull request after it, no push has answered yet. It is nil
+	// when nothing was pushed.
+	AnsweredAt *time.Time `json:"answered_at,omitempty"`
+	// Review is set when an attempt left the same pull request for a person's
+	// review, and says why. Such a pull request is never a run's to merge: a
+	// doubt an agent stated cannot be read off the change again.
+	Review string `json:"review,omitempty"`
+	// Finished is set when the last attempt was parked as ParkWaits, and this one
+	// goes on with it unasked. It began in state waiting, with no agent.
+	Finished bool `json:"finished,omitempty"`
 }
 
 // AgentPurpose is what one agent launch is for.
@@ -252,11 +329,15 @@ type StartRunInput struct {
 // start with, before anyone starts it (WL-REQ-1346).
 type RunPreview struct {
 	Eligible []Task `json:"eligible"`
+	// WaitsFor has, for each eligible task whose change could not merge now, the
+	// tasks that hold it. The run builds it all the same.
+	WaitsFor map[string][]MergeWait `json:"waits_for"`
 	// Left says why each ready task that is not eligible was left out.
 	Left []RunLeftOut `json:"left"`
 }
 
-// RunLeftOut is a ready task a run may not take, and why.
+// RunLeftOut is a ready or named task that a run may not take, or did not, and
+// why.
 type RunLeftOut struct {
 	Task   string `json:"task"`
 	Reason string `json:"reason"`
@@ -303,6 +384,22 @@ type AgentSpend struct {
 type NextAttemptInput struct {
 	Epoch     int64  `json:"epoch"`
 	RequestID string `json:"request_id"`
+	// SentBack are the Run.PullRequests that a person has requested changes
+	// on. The run takes their tasks up again before it begins new ones.
+	SentBack []SentBack `json:"sent_back,omitempty"`
+}
+
+// SentBack is an open pull request on which somebody who may write to its
+// repository has requested changes, as the runner sees it on GitHub. Anyone can
+// review on a public repository, so the runner asks GitHub what By may do
+// there. The server knows only what the runner tells it: a server without
+// webhooks hears nothing of reviews.
+type SentBack struct {
+	Repo    string    `json:"repo"`
+	Number  int64     `json:"number"`
+	HeadSHA string    `json:"head_sha"` // its head on GitHub now
+	By      string    `json:"by"`       // the GitHub login
+	At      time.Time `json:"at"`       // when the review was submitted
 }
 
 // NoAttemptReason is why no task was handed out.
@@ -317,8 +414,9 @@ const (
 )
 
 // NextAttemptResponse carries a claimed task with its first agent paid for,
-// or the reason there is none. TaskToken is the only Worklode credential the
-// agent may be given, and it is bound to this task (WL-REQ-1559).
+// or the reason there is none. A task whose change is finished
+// (EarlierWork.Finished) comes without an agent. TaskToken is the only Worklode
+// credential the agent may be given, and it is bound to this task (WL-REQ-1559).
 type NextAttemptResponse struct {
 	Attempt   *RunAttempt     `json:"attempt,omitempty"`
 	Agent     *RunAgent       `json:"agent,omitempty"`
@@ -382,21 +480,36 @@ type RunReport struct {
 	// Underway is empty once the run has ended and the runner has put away
 	// what was still running.
 	Underway []RunReportItem `json:"underway"`
+	// NotTaken says for each task the person named, and the run never took, why.
+	NotTaken []RunLeftOut `json:"not_taken"`
+	// StillOpen is what runs before this one left to a person in its projects,
+	// and nobody has seen to since, oldest first.
+	StillOpen []RunLeftBefore `json:"still_open"`
 	// LeftOver counts eligible tasks the run did not get to.
 	LeftOver int `json:"left_over"`
 }
 
+// RunLeftBefore is a task an earlier run left to a person. That run's report
+// says what to do about it.
+type RunLeftBefore struct {
+	Run  int64  `json:"run"`
+	Task string `json:"task"`
+}
+
 // RunReportItem is one task in the report.
 type RunReportItem struct {
-	Task        string       `json:"task"`
-	Title       Markdown     `json:"title"`
-	State       AttemptState `json:"state"`
-	Reason      ParkReason   `json:"reason,omitempty"`
-	Note        string       `json:"note,omitempty"`
-	PRNumber    int64        `json:"pr_number,omitempty"`
-	Repo        string       `json:"repo,omitempty"`
-	SavedAt     string       `json:"saved_at,omitempty"`
-	SpentMicros int64        `json:"spent_micros"`
+	Task     string       `json:"task"`
+	Title    Markdown     `json:"title"`
+	State    AttemptState `json:"state"`
+	Reason   ParkReason   `json:"reason,omitempty"`
+	Note     string       `json:"note,omitempty"`
+	PRNumber int64        `json:"pr_number,omitempty"`
+	Repo     string       `json:"repo,omitempty"`
+	Branch   string       `json:"branch,omitempty"`
+	SavedAt  string       `json:"saved_at,omitempty"`
+	// WaitsFor is what holds its merge now.
+	WaitsFor    []MergeWait `json:"waits_for"`
+	SpentMicros int64       `json:"spent_micros"`
 	// UnconfirmedMicros is this task's part of Run.UnconfirmedMicros.
 	UnconfirmedMicros int64 `json:"unconfirmed_micros,omitempty"`
 }

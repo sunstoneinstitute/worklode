@@ -341,6 +341,19 @@ func (r *Repo) Prepare(_ context.Context, dir, branch string) error {
 	})
 }
 
+// TakeUp is for runner.TakerUp.
+func (r *Repo) TakeUp(_ context.Context, branch, sha string) error {
+	return r.do("repo.TakeUp", func() error {
+		if r.Remote.Head(branch) != sha {
+			return runner.ErrHeadMoved
+		}
+		r.Remote.mu.Lock()
+		defer r.Remote.mu.Unlock()
+		r.work[branch], r.pushed[branch] = clone(r.Remote.branches[branch]), sha
+		return nil
+	})
+}
+
 func (r *Repo) saved(branch string) runner.Saved {
 	w := r.work[branch]
 	s := runner.Saved{SHA: w.sha(), Changed: len(w.Commits) > 0}
@@ -432,12 +445,16 @@ func (r *Repo) PushSaved(_ context.Context, branch string) (name string, err err
 			return err
 		}
 		name = runner.SavedPrefix + branch
-		if there := r.Remote.Head(name); there != w.sha() {
+		there := r.Remote.Head(name)
+		if there != w.sha() {
 			r.Remote.mu.Lock()
 			r.Remote.put(name, w)
 			r.Remote.mu.Unlock()
 		}
-		r.copied[branch] = w.sha()
+		// What another attempt began is not this one's to drop.
+		if there == "" || there == r.copied[branch] {
+			r.copied[branch] = w.sha()
+		}
 		return nil
 	})
 	return name, err
@@ -454,6 +471,48 @@ func (r *Repo) DropSaved(_ context.Context, branch string) error {
 		delete(r.copied, branch)
 		return nil
 	})
+}
+
+// SavedCopies is for runner.LandedCopies.
+func (r *Repo) SavedCopies(context.Context) (names []string, err error) {
+	err = r.do("repo.SavedCopies", func() error {
+		r.Remote.mu.Lock()
+		defer r.Remote.mu.Unlock()
+		for name := range r.Remote.branches {
+			if strings.HasPrefix(name, runner.SavedPrefix) {
+				names = append(names, name)
+			}
+		}
+		slices.Sort(names)
+		return nil
+	})
+	return names, err
+}
+
+// DropLanded is for runner.LandedCopies.
+func (r *Repo) DropLanded(_ context.Context, branch, head, _ string) (dropped, left []string, err error) {
+	err = r.do("repo.DropLanded", func() error {
+		r.Remote.mu.Lock()
+		defer r.Remote.mu.Unlock()
+		name := runner.SavedPrefix + branch
+		saved, ok := r.Remote.branches[name]
+		if !ok {
+			return nil
+		}
+		landed := slices.Concat(r.Remote.main, r.Remote.known[head].Commits)
+		for _, c := range saved.Commits {
+			for file, text := range c.Files {
+				if !slices.ContainsFunc(landed, func(l Commit) bool { got, ok := l.Files[file]; return ok && got == text }) {
+					left = []string{name}
+					return nil
+				}
+			}
+		}
+		delete(r.Remote.branches, name)
+		dropped = []string{name}
+		return nil
+	})
+	return dropped, left, err
 }
 
 // Pack is for runner.Repo.

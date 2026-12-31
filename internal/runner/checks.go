@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sunstoneinstitute/worklode/internal/githubauth"
 	"github.com/sunstoneinstitute/worklode/internal/run"
 )
 
@@ -61,30 +62,52 @@ func passed(conclusion string) bool {
 
 var actionsRun = regexp.MustCompile(`/actions/runs/(\d+)`)
 
-// checks returns the checks that count on a commit, and whether they are all
-// done: the required ones, or every one there is when none is required. With a
-// required check that failed, or was skipped, come the failed jobs of the same
-// workflow run. Logs are filled for all that failed; one that nobody can read
-// stays empty.
-func (g *GitHubREST) checks(ctx context.Context, sha string, required []requiredCheck) ([]run.Check, bool, error) {
+// checked is what is known of the checks of one commit.
+type checked struct {
+	checks []run.Check
+	done   bool // whether they are all over
+	free   bool // none is required, so they are all there are
+	// order is what the deploy order status says: run.PullRequest.DeployOrder.
+	order string
+}
+
+// checks returns the checks that count on a commit: the required ones, or every
+// one there is when none is required. With a required check that failed, or was
+// skipped, come the failed jobs of the same workflow run. Logs are filled for
+// all that failed; one that nobody can read stays empty.
+//
+// The deploy order status is none of them. It is pending for as long as another
+// task takes, and no run of it could fail.
+func (g *GitHubREST) checks(ctx context.Context, sha string, required []requiredCheck) (got checked, err error) {
 	all, err := g.checkRuns(ctx, sha)
 	if err != nil {
-		return nil, false, err
+		return got, err
 	}
 	statuses, err := g.statuses(ctx, sha)
 	if err != nil {
-		return nil, false, err
+		return got, err
 	}
-	all = append(all, statuses...)
+	isOrder := func(name string) bool { return name == githubauth.DeployOrderStatus }
+	if slices.ContainsFunc(required, func(want requiredCheck) bool { return isOrder(want.Context) }) {
+		got.order = "pending" // GitHub merges nothing before it is there
+		required = slices.DeleteFunc(slices.Clone(required), func(want requiredCheck) bool { return isOrder(want.Context) })
+	}
+	for _, c := range statuses {
+		if isOrder(c.Name) {
+			got.order = cmp.Or(c.Conclusion, "pending")
+			continue
+		}
+		all = append(all, c)
+	}
 
 	var out []run.Check
 	done := true
-	if len(required) == 0 {
+	if got.free = len(required) == 0; got.free {
 		for _, c := range all {
 			out = append(out, c.Check)
 		}
 		if done, err = g.suitesDone(ctx, sha); err != nil {
-			return nil, false, err
+			return got, err
 		}
 	}
 	for _, want := range required {
@@ -139,7 +162,8 @@ func (g *GitHubREST) checks(ctx context.Context, sha string, required []required
 			c.RunBusy = busy[c.RunID]
 		}
 	}
-	return out, done, ctx.Err()
+	got.checks, got.done = out, done
+	return got, ctx.Err()
 }
 
 // workflowRun is one run of a workflow, as GitHub describes it.
@@ -284,8 +308,8 @@ func (g *GitHubREST) DefaultBranchFailures(ctx context.Context) ([]run.Check, er
 	if err != nil {
 		return nil, err
 	}
-	checks, _, err := g.checks(ctx, sha, nil)
-	return slices.DeleteFunc(checks, func(c run.Check) bool { return c.Conclusion == "" || passed(c.Conclusion) }), err
+	got, err := g.checks(ctx, sha, nil)
+	return slices.DeleteFunc(got.checks, func(c run.Check) bool { return c.Conclusion == "" || passed(c.Conclusion) }), err
 }
 
 // jobLog returns the end of a failed job's log. A job that failed stays as it
