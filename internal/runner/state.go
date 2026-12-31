@@ -570,7 +570,8 @@ func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 			st.Heads = []string{a.HeadSHA}
 			st.Save = &save{Saved: Saved{SHA: a.HeadSHA, Changed: true}}
 			if n := len(a.Agents); n > 0 && a.State == model.AttemptWorking {
-				st.Behind = a.Agents[n-1].Outcome == model.AgentDone
+				last := a.Agents[n-1]
+				st.Behind = last.Outcome == model.AgentDone && last.SpentMicros > 0 // else it never began (nothingToDo)
 			}
 			switch {
 			case a.State == model.AttemptMerging, a.Earlier != nil && a.Earlier.HeadSHA == a.HeadSHA && !mayHavePushed(a):

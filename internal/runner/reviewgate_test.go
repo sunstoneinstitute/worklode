@@ -615,6 +615,27 @@ func TestAdvisoryGateOverruled(t *testing.T) {
 	}
 }
 
+// TestAgentThatNeverBegan has done no work that another machine could miss.
+func TestAgentThatNeverBegan(t *testing.T) {
+	n := gateNight(t, "enforce", nil)
+	n.untilReady(1)
+	n.server.Ask(1, runnertest.Checker, "Rename it.")
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		if name == "github.SetDraft" {
+			n.server.Approve(1, runnertest.Checker)
+			n.calls.Fault = nil
+		}
+		return runnertest.None
+	}
+	n.until(func() bool { return n.said("so this agent does not start") })
+	n.gone()
+	n.hub.MergeAs(1)
+	n.play()
+	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || len(a.Agents) != 2 || strings.Contains(a.Note, "its last agent") {
+		t.Errorf("it says %q\n%s", a.Note, n.story())
+	}
+}
+
 // TestPersonsDraftStaysTheirs takes neither an approval nor a request in Worklode
 // for leave to go on with it.
 func TestPersonsDraftStaysTheirs(t *testing.T) {

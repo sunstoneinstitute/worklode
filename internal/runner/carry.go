@@ -953,6 +953,10 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 	if (to == model.AttemptMerged || to == model.AttemptLanded) && s.PR != nil && s.PR.MergeSHA != "" && s.PR.MergeSHA != s.MergeSHA {
 		in.MergeSHA = &s.PR.MergeSHA
 	}
+	if to == model.AttemptMerged && s.PRNumber == 0 && s.PR != nil && s.PR.Number != 0 {
+		s.PRNumber = s.PR.Number // it merged before the run knew its number
+		in.PRNumber = &s.PR.Number
+	}
 	if to == model.AttemptMerging || to == model.AttemptMerged {
 		// In these states the server counts the last push as looked behind.
 		err := r.lookBehind(ctx, s)

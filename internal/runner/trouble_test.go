@@ -484,6 +484,28 @@ func TestPlaceOfAnEarlierRun(t *testing.T) {
 	}
 }
 
+// TestMergedBeforeItsNumberIsKnown: somebody else opens the pull request, pushes to it
+// and merges it while the run cannot read it.
+func TestMergedBeforeItsNumberIsKnown(t *testing.T) {
+	n := one(t, nil, good)
+	branch := runnertest.Branch("WL-1")
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		if name != "github.OpenPullRequest" {
+			return runnertest.None
+		}
+		n.calls.Fault = nil
+		n.hub.OpenAs(branch, "Theirs", false)
+		n.remote.PushAs(branch, runnertest.Commit{Msg: "More", Files: map[string]string{"more.txt": "more"}})
+		return runnertest.LoseReply
+	}
+	n.until(func() bool { return n.calls.Fault == nil })
+	n.hub.MergeAs(1)
+	n.play2()
+	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || a.PRNumber != 1 {
+		t.Errorf("the server names #%d\n%s", a.PRNumber, n.story())
+	}
+}
+
 // TestMachineGoneForGood must not cost the work, nor the truth about the money.
 func TestMachineGoneForGood(t *testing.T) {
 	n := one(t, nil, nil)
