@@ -101,22 +101,39 @@ func TestLoginCheck(t *testing.T) {
 // belongs to.
 func TestKindOfSubscription(t *testing.T) {
 	token, dir := Login{Token: testLogin}, Login{Dir: "/owner"}
-	for kind, ok := range map[string]bool{
-		"max": true, "pro": true, "Claude Max": true, "Claude Pro": true, "team": false, "Claude Team": false, "enterprise": false,
-		"Claude Enterprise": false, "free": false, "Claude subscription": false, "max_new": false,
+	named := func(l Login, name string) string {
+		a := &account{SubscriptionType: name}
+		if l.Token != "" {
+			a.TokenSource = "CLAUDE_CODE_OAUTH_TOKEN"
+		}
+		return l.wrong(a)
+	}
+	stored := func(l Login, kind string) string { return l.notPersonal(kind, personalKinds) }
+	for _, c := range []struct {
+		says func(Login, string) string
+		kind string
+		ok   bool
+	}{
+		{stored, "pro", true}, {stored, "max", true},
+		{stored, "team", false}, {stored, "enterprise", false}, {stored, "free", false}, {stored, "max_new", false},
+		{stored, "ultra", false}, // no kind that Claude Code knows: it stores an Ultra login as max
+		{named, "Claude Pro", true}, {named, "Claude Max", true}, {named, "Claude Ultra", true},
+		{named, "Claude Team", false}, {named, "Claude Enterprise", false}, {named, "Claude subscription", false}, {named, "Claude Max for Teams", false},
 	} {
-		if got := dir.wrong(&account{SubscriptionType: kind}); (got == "") != ok || !ok && !strings.Contains(got, kind) {
-			t.Errorf("a directory with %q: %q", kind, got)
+		if got := c.says(dir, c.kind); (got == "") != c.ok || !c.ok && !strings.Contains(got, c.kind) {
+			t.Errorf("a directory with %q: %q", c.kind, got)
 		}
-		if got := token.wrong(&account{TokenSource: "CLAUDE_CODE_OAUTH_TOKEN", SubscriptionType: kind}); (got == "") != ok {
-			t.Errorf("a token with %q: %q", kind, got)
+		if got := c.says(token, c.kind); (got == "") != c.ok {
+			t.Errorf("a token with %q: %q", c.kind, got)
 		}
 	}
-	if got := dir.wrong(&account{}); got == "" {
-		t.Error("a directory of which nobody says the kind is let through")
-	}
-	if got := token.wrong(&account{TokenSource: "CLAUDE_CODE_OAUTH_TOKEN"}); got != "" {
-		t.Errorf("a token of which nobody says the kind: %q", got)
+	for _, says := range []func(Login, string) string{stored, named} {
+		if got := says(dir, ""); !strings.Contains(got, "it does not say what kind of subscription it has") {
+			t.Errorf("a directory of which nobody says the kind: %q", got)
+		}
+		if got := says(token, ""); got != "" {
+			t.Errorf("a token of which nobody says the kind: %q", got)
+		}
 	}
 }
 

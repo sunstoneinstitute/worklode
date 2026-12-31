@@ -168,8 +168,8 @@ Before each start of an agent the runner asks Claude Code which login it uses,
 and takes no other than this one. An API key or a second login that Claude Code
 finds on this machine stops the run. So do settings for Claude Code that an
 administrator made (/etc/claude-code), and a login directory that does not
-belong to a personal subscription (Pro or Max). Of a token Claude Code does not
-say what kind of subscription it belongs to.
+belong to a personal subscription (Pro, Max or Ultra). Of a token Claude Code
+does not say what kind of subscription it belongs to.
 
 Such a runner needs exactly one --allow-starter: the owner of the login. It
 drives only the runs that this person started with lode run start --on-plan, and

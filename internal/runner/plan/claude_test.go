@@ -190,7 +190,7 @@ func TestClaudeCode(t *testing.T) {
 		b.stop()
 		b.login = Login{Dir: filepath.Join(b.dir, "owner")}
 		b.must(os.Mkdir(b.login.Dir, 0o700))
-		b.must(os.WriteFile(filepath.Join(b.login.Dir, ".claude.json"), []byte(`{"oauthAccount":{"accountUuid":"11111111-1111-1111-1111-111111111111","emailAddress":"owner@made-up.example","organizationUuid":"22222222-2222-2222-2222-222222222222"},"hasCompletedOnboarding":true}`), 0o600))
+		b.must(os.WriteFile(filepath.Join(b.login.Dir, ".claude.json"), []byte(`{"oauthAccount":{"accountUuid":"11111111-1111-1111-1111-111111111111","emailAddress":"owner@made-up.example","organizationUuid":"22222222-2222-2222-2222-222222222222","planDisplayName":"Ultra"},"hasCompletedOnboarding":true}`), 0o600))
 		signIn := func(kind string) {
 			b.must(os.WriteFile(filepath.Join(b.login.Dir, ".credentials.json"), fmt.Appendf(nil,
 				`{"claudeAiOauth":{"accessToken":%q,"refreshToken":"made-up","expiresAt":%d,"scopes":["user:inference","user:profile"],"subscriptionType":%q}}`,

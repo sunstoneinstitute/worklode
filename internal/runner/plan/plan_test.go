@@ -729,14 +729,16 @@ func TestLoginDirectory(t *testing.T) {
 	}
 	b.stop()
 	b.must(os.WriteFile(filepath.Join(b.login.Dir, ".credentials.json"), []byte("{}"), 0o600))
-	b.set(map[string]any{"status": map[string]any{"subscriptionType": "team"}})
+	// The name of a plan proves nothing: a team's login can have the same.
+	ultra := map[string]any{"apiProvider": "firstParty", "subscriptionType": "Claude Ultra", "email": "owner@made-up.example"}
+	b.set(map[string]any{"account": ultra, "status": map[string]any{"subscriptionType": "team"}})
 	b.start()
 	b.wait("it refuses", func() bool { return b.h.Plan().Stop != "" })
 	if got := b.h.Plan().Stop; !strings.Contains(got, `the kind of its subscription is "team"`) {
 		t.Errorf("Stop = %q", got)
 	}
 	b.stop()
-	b.set(map[string]any{})
+	b.set(map[string]any{"account": ultra})
 	b.start()
 	b.open()
 	b.agent(5, 1_000_000, "sh echo I work for owner@made-up.example.", doneLine)

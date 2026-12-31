@@ -61,21 +61,33 @@ func (l Login) wrong(a *account) string {
 	case l.Dir != "" && a.TokenSource != "" && a.TokenSource != "claude.ai":
 		return "it uses another login than that of " + l.Dir + " (" + clip(a.TokenSource) + ")"
 	}
-	return l.notPersonal(a.SubscriptionType)
+	return l.notPersonal(a.SubscriptionType, personalNames)
 }
 
-// personal are the subscriptions of one person. The use of others may be billed
-// to an organization, by the seat or by the token.
-var personal = []string{"pro", "max"}
+// A night draws only on what one person pays for. The use of any other
+// subscription may be billed to an organization, by the seat or by the token.
+//
+// Claude Code 2.1.358 has the subscription of a login in two places. It stores
+// a kind, and it knows no kind for Ultra: a login of that plan is a max one, or
+// it has no kind at all. To the account it gives the name of the plan that the
+// provider sent. A team's plan can have the same name as a person's, so the name
+// alone proves nothing, and the kind is asked for before each start.
+var (
+	personalKinds = []string{"pro", "max"}
+	personalNames = []string{"Claude Pro", "Claude Max", "Claude Ultra"}
+)
 
-// notPersonal says why a night may not draw on this kind of subscription, or
-// nothing. The program names it like "max" in one place and like "Claude Max"
-// in the other. It never names that of a token.
-func (l Login) notPersonal(kind string) string {
-	if kind == "" && l.Token != "" || slices.Contains(personal, strings.TrimPrefix(strings.ToLower(kind), "claude ")) {
+// notPersonal says why a night may not draw on this subscription, or nothing.
+// Of a token the program says neither its kind nor its name.
+func (l Login) notPersonal(subscription string, personal []string) string {
+	const only = ", and a night may only draw on a person's own (Pro, Max or Ultra)"
+	switch {
+	case slices.Contains(personal, subscription) || subscription == "" && l.Token != "":
 		return ""
+	case subscription == "":
+		return "it does not say what kind of subscription it has" + only
 	}
-	return fmt.Sprintf("the kind of its subscription is %q, and a night may only draw on a person's own (%s)", clip(kind), strings.Join(personal, " or "))
+	return fmt.Sprintf("the kind of its subscription is %q", clip(subscription)) + only
 }
 
 // status asks the program itself how it is signed in, before it is used. For a
@@ -113,7 +125,7 @@ func (l Login) status(ctx context.Context, program string, env []string, cwd str
 	case said.Method != want || said.Provider != "" && said.Provider != "firstParty":
 		return said.Email, &refused{fmt.Sprintf("Claude Code found another login on this machine than the one it was given (%s in place of %s). Take it away", clip(said.Method), want)}
 	}
-	if wrong := l.notPersonal(said.Subscription); wrong != "" {
+	if wrong := l.notPersonal(said.Subscription, personalKinds); wrong != "" {
 		return said.Email, &refused{"Claude Code does not work with this login: " + wrong}
 	}
 	return said.Email, nil
