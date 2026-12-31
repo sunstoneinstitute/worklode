@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { type QueryClient, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "./client"
-import { HttpError, failure, isUnanswered, lookAgain, queryKeys } from "./queries"
+import { HttpError, failure, isSignedOut, isUnanswered, lookAgain, queryKeys } from "./queries"
 import { markStale } from "./query-client"
+import { pageSession } from "./session"
 import type { components } from "./schema"
 
 export type ProjectProgress = components["schemas"]["ProjectProgress"]
@@ -75,7 +76,8 @@ export type Touches = Readonly<Record<string, number>>
  * Follows a project's events and re-reads what they name: the summary on
  * every frame, and each spec's row. A dropped connection, or a tab that was
  * hidden for a while, is caught up with one whole read, whose `event_cursor`
- * is where the new connection starts, so nothing is missed in between.
+ * is where the new connection starts, so nothing is missed in between. The same
+ * happens after a session that ended, once there is one again.
  */
 function followProgress(
   queryClient: QueryClient,
@@ -87,6 +89,7 @@ function followProgress(
   let source: EventSource | undefined
   let openedAt = 0
   let stopped = false
+  let signedOut = false
   // Reads that failed, and connections that dropped, in a row: each waits longer
   let failures = 0
   let drops = 0
@@ -101,7 +104,7 @@ function followProgress(
   let touched = new Set<string>()
 
   function schedule() {
-    if (stopped || busy || timer !== undefined || document.hidden || !(whole || summary)) return
+    if (stopped || signedOut || busy || timer !== undefined || document.hidden || !(whole || summary)) return
     const tries = Math.max(failures, source ? 0 : drops)
     const wait = tries > 0 ? Math.min(SPACING_MS * 2 ** (tries - 1), MAX_BACKOFF_MS) * (1 + Math.random() / 4) : COALESCE_MS
     timer = setTimeout(() => {
@@ -125,11 +128,6 @@ function followProgress(
       if (!source) connect(queryClient.getQueryData<ProjectProgress>(queryKey)?.event_cursor ?? 0)
     } catch (error) {
       if (stopped) return
-      if (error instanceof HttpError && error.status === 401) {
-        close()
-        onStatus("signed-out")
-        return
-      }
       if (error instanceof HttpError && (error.status === 403 || error.status === 404)) {
         // The project is gone, or no longer this reader's: the layout says so
         // once it has nothing older to show
@@ -137,7 +135,11 @@ function followProgress(
         void queryClient.resetQueries({ queryKey: queryKeys.projects.detail(project) })
         return
       }
-      if (!source) onStatus("reconnecting")
+      if (isSignedOut(error)) {
+        signedOut = true
+        disconnect()
+        onStatus("signed-out")
+      } else if (!source) onStatus("reconnecting")
       failures++
       whole ||= want.whole
       summary = true
@@ -146,8 +148,17 @@ function followProgress(
     } finally {
       busy = false
       lastRead = Date.now()
+      onSession()
       schedule()
     }
+  }
+
+  /** Goes on where it stopped, once the session that had ended works again */
+  function onSession() {
+    if (stopped || !signedOut || pageSession.refusals() > 0) return
+    signedOut = false
+    onStatus("reconnecting")
+    catchUp()
   }
 
   async function readWhole() {
@@ -179,6 +190,8 @@ function followProgress(
         specs.add(doc)
         touched.add(String(doc))
       }
+      // A frame names the specs the plan covers now; one it stopped covering still shows it
+      if (frame.plan) for (const doc of specsShowing(frame.plan)) specs.add(doc)
       if (frame.task) touched.add(frame.task)
       summary = true
       schedule()
@@ -194,6 +207,11 @@ function followProgress(
       onStatus("reconnecting")
       catchUp()
     }
+  }
+
+  function specsShowing(plan: number) {
+    const groups = queryClient.getQueryData<ProjectProgress>(queryKey)?.groups ?? []
+    return groups.flatMap((group) => group.specs ?? []).flatMap(({ doc, plans }) => (doc && plans?.some((shown) => shown.doc === plan) ? [doc] : []))
   }
 
   function disconnect() {
@@ -224,9 +242,11 @@ function followProgress(
     clearTimeout(hiding)
     disconnect()
     document.removeEventListener("visibilitychange", onVisibility)
+    unsubscribe()
   }
 
   document.addEventListener("visibilitychange", onVisibility)
+  const unsubscribe = pageSession.subscribe(onSession)
   if (document.hidden) onVisibility()
   connect(queryClient.getQueryData<ProjectProgress>(queryKey)?.event_cursor ?? 0)
   return {

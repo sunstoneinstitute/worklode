@@ -418,6 +418,15 @@ describe("live updates (WL-REQ-1339, WL-REQ-1787, WL-REQ-1788)", () => {
     await waitFor(() => expect(screen.queryByText("Launch plan")).not.toBeInTheDocument())
   })
 
+  it("reads a spec again that a plan has stopped covering, which the frame does not name", async () => {
+    await openPage()
+    fireEvent.click(chevron("WL-SPEC-4"))
+    expect(within(row("WL-SPEC-4")).getByRole("link", { name: "WL-PLAN-5" })).toBeInTheDocument()
+    mockSpec(2).plans = mockSpec(2).plans!.filter((plan) => plan.doc !== 5)
+    elsewhere({ plan: 5, specs: [1] })
+    await waitFor(() => expect(within(row("WL-SPEC-4")).queryByRole("link", { name: "WL-PLAN-5" })).not.toBeInTheDocument())
+  })
+
   it("reconnects after a drop, reading the whole page once and going on from its cursor", async () => {
     await openPage()
     fireEvent.click(chevron("WL-SPEC-4"))
@@ -443,6 +452,27 @@ describe("live updates (WL-REQ-1339, WL-REQ-1787, WL-REQ-1788)", () => {
     expect(await within(screen.getByRole("main")).findByRole("link", { name: "Sign in" })).toHaveAttribute("href", expect.stringContaining("/auth/login?next="))
     expect(screen.getByText("Icon set")).toBeInTheDocument()
     expect(FakeEventSource.opened).toHaveLength(1)
+  })
+
+  it("goes on by itself once there is a session again, and catches up on what it missed", async () => {
+    await openPage()
+    server.use(http.all("/api/v1/*", () => HttpResponse.json({ error: "unauthorized" }, { status: 401 })))
+    elsewhere({ specs: [2] })
+    await screen.findByText(/Signed out/)
+    expect(FakeEventSource.last.closed).toBe(true)
+
+    mockSpec(2).title = "Icon set, second edition"
+    server.resetHandlers()
+    // The reader comes back from the tab where they signed in
+    window.dispatchEvent(new Event("focus"))
+    expect(await screen.findByText("Icon set, second edition")).toBeInTheDocument()
+    await waitFor(() => expect(FakeEventSource.opened).toHaveLength(2))
+    await waitFor(() => expect(screen.queryByText(/Signed out|reconnecting/)).not.toBeInTheDocument())
+    expect(screen.queryByText("Your session has ended")).not.toBeInTheDocument()
+
+    mockSpec(2).title = "Icon set, third edition"
+    elsewhere({ specs: [2] })
+    expect(await screen.findByText("Icon set, third edition")).toBeInTheDocument()
   })
 
   it("asks for nothing in a hidden tab, lets the connection go, and catches up when shown", async () => {
