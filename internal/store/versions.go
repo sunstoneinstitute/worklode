@@ -21,6 +21,11 @@ import (
 // docs.version and returns the new version. Call it before any other write of
 // the edit, so the snapshot holds the version being replaced.
 //
+// It also moves docs.updated_at, which is when the current version was made:
+// the snapshot takes it as the replaced version's time, and ListDocVersions
+// reads it for the new one. So a spec that gets a version from its rules alone
+// counts as updated too. A caller with its own clock writes the time again.
+//
 // The snapshot holds the rendered text (WL-REQ-1299), so a version keeps
 // what it showed even where a draft rule version it arranged is rewritten in
 // place later.
@@ -68,7 +73,7 @@ func bumpDocVersion(tx *sql.Tx, docID int64, change string) (int, error) {
 	}
 	var version int
 	if err := tx.QueryRow(
-		`UPDATE docs SET version = version + 1,
+		`UPDATE docs SET version = version + 1, updated_at = date_trunc('second', now()),
 		        version_accepted = CASE WHEN $2 = 'normalize' THEN version_accepted
 		                                ELSE kind <> 'plan' AND status = 'accepted' END
 		  WHERE id = $1 RETURNING version`, docID, change,
