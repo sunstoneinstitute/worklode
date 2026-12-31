@@ -1,5 +1,5 @@
 import { keepPreviousData, queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query"
-import { api } from "./client"
+import { api, wordless } from "./client"
 import type { components } from "./schema"
 import type { ErrorResponse } from "./types"
 
@@ -34,10 +34,10 @@ export class LoginRedirect extends HttpError {
 const KIND = "(?:invalid input|invalid state transition|forbidden)"
 const AROUND = new RegExp(`^${KIND}: |: ${KIND}$`, "g")
 
-/** A body save's 409 carries a BodyConflict or BodyLock, not an ErrorResponse; its message is the status line. */
+/** A body save's 409 carries a BodyConflict or BodyLock, not an ErrorResponse, so it has no words of its own */
 export function failure(error: ErrorResponse | object, response: Response) {
   const e = error as ErrorResponse
-  return new HttpError(response.status, e.error?.replace(AROUND, "") ?? `${response.status} ${response.statusText}`.trim(), e.fields)
+  return new HttpError(response.status, e.error?.replace(AROUND, "") || wordless(response.status), e.fields)
 }
 
 /**

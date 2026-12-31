@@ -74,7 +74,13 @@ export function useTaskActivity(id: string) {
     return followActivity(id, head, (rows) => setLive((old) => [...rows, ...old]))
   }, [id, head])
 
-  const rows = useMemo(() => [...live, ...(log.data?.pages.flatMap((page) => page.activity ?? []) ?? [])], [live, log.data])
+  // The log can be read again while the stream runs, and then has rows that the
+  // stream brought. It has only its newest page again, so older live rows go after it.
+  const rows = useMemo(() => {
+    const read = log.data?.pages.flatMap((page) => page.activity ?? []) ?? []
+    const byId = new Map([...live, ...read].map((row) => [row.id ?? 0, row]))
+    return [...byId.values()].sort((a, b) => (b.id ?? 0) - (a.id ?? 0))
+  }, [live, log.data])
   return {
     log,
     // An agent can write thousands of rows while a page is open. The oldest
