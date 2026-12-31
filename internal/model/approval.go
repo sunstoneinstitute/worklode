@@ -104,6 +104,10 @@ type AwaitingApproval struct {
 	// TextSHA256 is the hash of the document's text as it stands, on an open
 	// approval of a document. A decision sends it back (DecideApprovalInput).
 	TextSHA256 string `json:"text_sha256,omitempty"`
+	// DecisionSHA256 is the hash of the decision that stands on an open review
+	// of a document, a task or a pull request, "no decision yet" included. The
+	// next decision sends it back (DecideApprovalInput).
+	DecisionSHA256 string `json:"decision_sha256,omitempty"`
 }
 
 // ApprovalAct says whether the caller may take one act on an approval. Reason
@@ -231,13 +235,16 @@ type SetDocReviewersInput struct {
 //
 // Revision and TextSHA256 are what the caller was shown: the approval's
 // subject_revision, which moves with each new commit of a pull request, and on
-// a document its text_sha256. The decision is refused with a 409 when either has
-// changed since. A field left out is not checked.
+// a document its text_sha256. DecisionSHA256 is the row's decision_sha256, so a
+// decision replaces an earlier one only when its caller saw that one. The
+// decision is refused with a 409 when one of them has changed since. A field
+// left out is not checked.
 type DecideApprovalInput struct {
-	Verdict    string `json:"verdict"`
-	Note       string `json:"note,omitempty"`
-	Revision   string `json:"revision,omitempty"`
-	TextSHA256 string `json:"text_sha256,omitempty"`
+	Verdict        string `json:"verdict"`
+	Note           string `json:"note,omitempty"`
+	Revision       string `json:"revision,omitempty"`
+	TextSHA256     string `json:"text_sha256,omitempty"`
+	DecisionSHA256 string `json:"decision_sha256,omitempty"`
 }
 
 // ApprovalNoteInput is the body of POST /api/v1/approvals/{id}/note: what an

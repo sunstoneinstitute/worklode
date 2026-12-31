@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
@@ -276,6 +277,128 @@ func TestDecideWhatThePageShowed(t *testing.T) {
 	body := doReq(t, admin, http.MethodGet, "/metrics", "", nil).Body.String()
 	if want := `worklode_approval_decisions_total{decision="approve",outcome="conflict"} 2`; !strings.Contains(body, want) {
 		t.Errorf("metrics lack %s", want)
+	}
+}
+
+// TestDecideKnowsTheEarlierDecision: a reviewer whose page does not show what
+// another one has decided meanwhile is told, and replaces nothing. One who has
+// seen it may still change it, and a caller who does not say what it saw is not
+// checked.
+func TestDecideKnowsTheEarlierDecision(t *testing.T) {
+	t.Parallel()
+	st, h, _ := newTestServer(t)
+	createProject(t, st, "proj")
+	tokens := map[string]string{}
+	for id, name := range map[string]string{"ada": "Ada Lovelace", "bob": "Bob Bobson"} {
+		if err := st.UpsertHumanActor(t.Context(), id, name, false, "", "", []string{"user"}); err != nil {
+			t.Fatal(err)
+		}
+		token, err := st.CreateToken(t.Context(), id, "test token", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tokens[id] = token
+	}
+	owner := humanToken(t, st, "owner", "", []string{"user"})
+	n := 0
+	open := func(kind string) (id int64, ref string) {
+		t.Helper()
+		n++
+		entity, revision := "", "1"
+		switch kind {
+		case "pr":
+			ref = fmt.Sprintf("acme/site#%d", n)
+			return seedAwaitingPRApproval(t, st, ref, "A change").ID, ref
+		case "doc":
+			doc := createDocViaAPI(t, h, owner, model.CreateDocInput{Project: "proj", Kind: "plan", Slug: fmt.Sprintf("p%d", n), Body: seenPlanBody})
+			entity, ref = store.DocEntityID(doc.ID), doc.FormatRef()
+		case "task":
+			ref = createTaskViaAPI(t, h, owner, map[string]any{"project": "proj", "title": "Do it", "priority": "medium", "kind": "chore"})["id"].(string)
+			entity, revision = ref, "2026-10-01T09:00:00Z"
+		}
+		seedEvent(t, st, "ask-"+entity, func(tx *sql.Tx, _ int64) error {
+			if _, err := store.InsertAwaitingApproval(tx, st.Now(), kind, entity, revision, "", nil, nil, nil); err != nil {
+				return err
+			}
+			a, err := store.OpenApprovalForLane(tx, kind, entity, "")
+			if err == nil {
+				id = a.ID
+			}
+			return err
+		})
+		return id, ref
+	}
+	read := func(id int64) model.ApprovalDetail {
+		t.Helper()
+		var d model.ApprovalDetail
+		decodeInto(t, doReq(t, h, http.MethodGet, fmt.Sprintf("/api/v1/approvals/%d", id), tokens["ada"], nil), &d)
+		return d
+	}
+	decide := func(who string, id int64, in model.DecideApprovalInput) *httptest.ResponseRecorder {
+		return doReq(t, h, http.MethodPost, fmt.Sprintf("/api/v1/approvals/%d/decide", id), tokens[who], in)
+	}
+	note := func(id int64) string {
+		if d := read(id); d.DecisionNote != nil {
+			return *d.DecisionNote
+		}
+		return ""
+	}
+
+	for _, kind := range []string{"doc", "task", "pr"} {
+		for _, first := range []struct{ verdict, note, says string }{
+			{"request_changes", "Cite the\nsource.", "Bob Bobson asked for changes to %s after you read it: “Cite the source.”"},
+			{"reject", "Out of scope.", "Bob Bobson rejected %s after you read it: “Out of scope.”"},
+			{"approve", "", "Bob Bobson approved %s after you read it"},
+		} {
+			id, ref := open(kind)
+			old := read(id).DecisionSHA256
+			if old == "" {
+				t.Errorf("an open review of a %s says nothing of its decision", kind)
+			}
+			wantOK(t, "the first decision", decide("bob", id, model.DecideApprovalInput{Verdict: first.verdict, Note: first.note, DecisionSHA256: old}))
+			for _, verdict := range []string{"approve", "request_changes", "reject"} {
+				wantStale(t, fmt.Sprintf("%s after %s of a %s", verdict, first.verdict, kind),
+					decide("ada", id, model.DecideApprovalInput{Verdict: verdict, Note: "Mine.", DecisionSHA256: old}),
+					ref, "nothing was recorded, because "+fmt.Sprintf(first.says, ref))
+			}
+			if got := note(id); got != first.note {
+				t.Errorf("after the refusals the %s says %q, want %q", kind, got, first.note)
+			}
+			if first.verdict != "request_changes" {
+				continue
+			}
+			wantOK(t, "a decision over one that was read", decide("ada", id, model.DecideApprovalInput{Verdict: "request_changes", Note: "Mine.", DecisionSHA256: read(id).DecisionSHA256}))
+			wantOK(t, "a decision that names nothing", decide("bob", id, model.DecideApprovalInput{Verdict: "request_changes", Note: "No, mine."}))
+			if got := note(id); got != "No, mine." {
+				t.Errorf("the %s says %q", kind, got)
+			}
+		}
+	}
+
+	// Two at once: one is recorded, and the other hears of it
+	id, _ := open("pr")
+	old := read(id).DecisionSHA256
+	answers := map[string]*httptest.ResponseRecorder{"ada": nil, "bob": nil}
+	var mu sync.Mutex
+	var both sync.WaitGroup
+	for who := range tokens {
+		both.Go(func() {
+			rr := decide(who, id, model.DecideApprovalInput{Verdict: "request_changes", Note: who, DecisionSHA256: old})
+			mu.Lock()
+			defer mu.Unlock()
+			answers[who] = rr
+		})
+	}
+	both.Wait()
+	winner, loser := "ada", "bob"
+	if answers["bob"].Code == http.StatusOK {
+		winner, loser = loser, winner
+	}
+	if w, l := answers[winner].Code, answers[loser].Code; w != http.StatusOK || l != http.StatusConflict {
+		t.Errorf("two at once answer %d and %d, want 200 and 409", w, l)
+	}
+	if got := note(id); got != winner {
+		t.Errorf("after two at once the review says %q, want the recorded %q", got, winner)
 	}
 }
 

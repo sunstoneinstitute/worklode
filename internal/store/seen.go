@@ -17,8 +17,8 @@ import (
 // the text its caller was shown (WL-REQ-1925, WL-REQ-124). The caller names the version and the hash of
 // that text. The write's own transaction compares them with what it is about to
 // act on, after it has locked the rows it writes. A hash is needed beside the
-// version because a draft is rewritten in place. A caller who names neither is
-// not checked.
+// version because a draft is rewritten in place. A decision on a review names
+// the one it replaces in the same way. A caller who names none is not checked.
 
 // ChangedError refuses an act because someone changed what its caller was shown.
 // Nothing was written.
@@ -184,6 +184,52 @@ func checkApprovalSeen(tx *sql.Tx, a *Approval, in DecideInput) error {
 		return nil
 	}
 	return docChanged(tx, "decided", id)
+}
+
+// ReviewDecisionSHA256 is the hash of the decision that stands on a review of a
+// document, a task or a pull request, "none yet" included. It is "" on an
+// approval whose decisions are not checked: a deliverable's, or an impact
+// review.
+func ReviewDecisionSHA256(a *Approval) string {
+	if a.EntityKind == "deliverable" || a.ReviewKind == "impact" {
+		return ""
+	}
+	stands, err := json.Marshal([]any{a.State, a.ResolvingActor, a.DecisionNote})
+	if err != nil {
+		return "" // strings always marshal
+	}
+	return TextSHA256(string(stands))
+}
+
+// checkReviewSeen refuses a decision on a, locked, that would replace another
+// reviewer's, or come after it, without its decider having seen that one.
+func checkReviewSeen(tx *sql.Tx, a *Approval, in DecideInput) error {
+	stands := ReviewDecisionSHA256(a)
+	if in.DecisionSHA256 == "" || stands == "" || in.DecisionSHA256 == stands {
+		return nil
+	}
+	ref := a.EntityID
+	if id, ok := model.DocIDFromEntityID(a.EntityID); ok && a.EntityKind == "doc" {
+		var err error
+		if ref, err = docRefByID(tx, id); err != nil {
+			return err
+		}
+	}
+	e := changed("recorded", ref)
+	did := map[string]string{"changes_requested": "asked for changes to", "approved": "approved", "rejected": "rejected"}[a.State]
+	if did == "" {
+		e.Why = "the decision on " + ref + " that you read was taken back"
+		return e
+	}
+	who := "somebody"
+	if a.ResolvingActor != nil {
+		who = actorName(tx, *a.ResolvingActor)
+	}
+	e.Why = who + " " + did + " " + ref + " after you read it"
+	if a.DecisionNote != nil {
+		e.Why += ": " + quoted(*a.DecisionNote)
+	}
+	return e
 }
 
 // DocTextSHAs is the hash of each document's text as it stands, by document id.
