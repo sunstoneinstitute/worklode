@@ -151,8 +151,9 @@ type attemptState struct {
 	// Shown is what the pull request showed before a push that nobody has
 	// looked behind yet (Runner.lookBehind). It is written before the push.
 	Shown string `json:"shown,omitempty"`
-	// Behind is whether an agent had finished on another machine whose push of
-	// that work the server never heard of, when this runner took over.
+	// Behind is whether an agent had finished on another machine when this runner
+	// took over, and what the server says of the attempt does not tell whether
+	// its work was published.
 	Behind bool `json:"behind,omitempty"`
 	// Disarmed says that a person's order to merge it was taken back. Unseen
 	// says that it merged with a push that a person may not have seen, or
@@ -496,7 +497,7 @@ func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 			st.Heads = []string{a.HeadSHA}
 			st.Save = &save{Saved: Saved{SHA: a.HeadSHA, Changed: true}}
 			st.Shown = shownUnknown
-			if n := len(a.Agents); n > 0 && a.State == model.AttemptWorking {
+			if n := len(a.Agents); n > 0 && (a.State == model.AttemptWorking || a.State == model.AttemptMerged) {
 				st.Behind = a.Agents[n-1].Outcome == model.AgentDone
 			}
 		}
