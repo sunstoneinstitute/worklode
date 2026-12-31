@@ -402,6 +402,20 @@ func TestKillIsRepeatedWithoutTheServer(t *testing.T) {
 	n.r.Close()
 }
 
+// TestStopSaysHowItStands stops a run whose pull request has just become green.
+// The note must not repeat what GitHub said before that.
+func TestStopSaysHowItStands(t *testing.T) {
+	n := one(t, nil, good)
+	n.cfg.PollEvery = time.Hour
+	n.until(func() bool { return n.attempt("WL-1").PRNumber != 0 })
+	n.minutes(10)
+	n.server.Stop()
+	n.play2()
+	if a := n.attempt("WL-1"); a.ParkReason != model.ParkStopped || !strings.Contains(a.Note, "only needs merging") {
+		t.Errorf("parked %s: %q\n%s", a.ParkReason, a.Note, n.story())
+	}
+}
+
 // TestLeaveAgents is a restart of the runner's service: the agents go on, and
 // the next runner picks them up as if nothing had happened.
 func TestLeaveAgents(t *testing.T) {

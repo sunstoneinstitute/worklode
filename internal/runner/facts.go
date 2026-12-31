@@ -266,7 +266,11 @@ func (r *Runner) pullRequestFacts(ctx context.Context, s *seen) {
 	if s.Sandbox.Agent != nil {
 		every = max(every, agentPollEvery)
 	}
-	if (p == nil || now.Sub(p.at) >= every) && !r.skipGitHub() {
+	old := p == nil || now.Sub(p.at) >= every
+	if end := r.current().EndedAt; end != nil && !old {
+		old = p.at.Before(*end) // the note it is parked with must say how it stands
+	}
+	if old && !r.skipGitHub() {
 		sctx, cancel := r.step(ctx)
 		pr, err := r.cfg.GitHub.PullRequest(sctx, s.Branch)
 		cancel()
