@@ -33,4 +33,49 @@ describe("api", () => {
     await api.GET("/api/v1/projects")
     expect(seen).toEqual({ xRequestedWith: null, contentType: null })
   })
+
+  // openapi-fetch gives no error for the first, and "" for the second
+  it.each<{ answer: string; body: string | null; headers?: Record<string, string> }>([
+    { answer: "nothing", body: null, headers: { "Content-Length": "0" } },
+    { answer: "an empty body", body: "" },
+    { answer: "a proxy's page", body: "<html><h1>502 Bad Gateway</h1></html>", headers: { "Content-Type": "text/html" } },
+  ])("a write answered with an error status and $answer has failed, in words", async ({ body, headers }) => {
+    server.use(http.post("/api/v1/projects", () => new HttpResponse(body, { status: 502, headers })))
+    const { data, error, response } = await api.POST("/api/v1/projects", { body: { name: "Test" } })
+    expect(data).toBeUndefined()
+    expect(response.status).toBe(502)
+    expect(error).toEqual({ error: "The server cannot answer now (error 502). Try again in a moment." })
+  })
+
+  it("a write that got no answer has failed, in words", async () => {
+    server.use(http.post("/api/v1/projects", () => HttpResponse.error()))
+    await expect(api.POST("/api/v1/projects", { body: { name: "Test" } })).rejects.toThrow("The server did not answer. Check your connection and try again.")
+  })
+
+  it("a request the page called off stays as it is", async () => {
+    const off = new AbortController()
+    off.abort()
+    await expect(api.GET("/api/v1/projects", { signal: off.signal })).rejects.toHaveProperty("name", "AbortError")
+  })
+
+  it("keeps what the server said about a refusal", async () => {
+    const said = { error: "a name is taken", fields: { name: "taken" } }
+    server.use(http.post("/api/v1/projects", () => HttpResponse.json(said, { status: 409 })))
+    const { error, response } = await api.POST("/api/v1/projects", { body: { name: "Test" } })
+    expect(error).toEqual(said)
+    expect(response.status).toBe(409)
+  })
+
+  it.each([
+    [401, "You are signed out. Load the page again to sign in."],
+    [403, "You are not allowed to do this."],
+    [404, "The server does not have this."],
+    [413, "This is too large to send."],
+    [429, "The server is busy. Try again in a moment."],
+    [418, "The server refused this without a reason (error 418)."],
+  ])("a %i without words reads as a sentence", async (status, sentence) => {
+    server.use(http.get("/api/v1/projects", () => new HttpResponse(null, { status })))
+    const { error } = await api.GET("/api/v1/projects")
+    expect(error).toEqual({ error: sentence })
+  })
 })
