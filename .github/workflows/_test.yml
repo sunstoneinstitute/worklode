@@ -103,6 +103,9 @@ jobs:
         env:
           TEST_POSTGRES_DSN: ${{ inputs.postgres-dsn }}
           TESTCOUNT: ${{ github.event_name != 'pull_request' && '-count=1' || '' }}
+      # Damages database files, which can stop a server, so it starts its own.
+      - name: restore check against damaged files
+        run: make test-damage
       - name: e2e smoke test
         run: make test-e2e
         env:

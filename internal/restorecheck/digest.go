@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -32,17 +31,28 @@ var sessionParams = map[string]string{
 	"TimeZone":                      "UTC",
 }
 
-func connect(ctx context.Context, dsn string) (*pgx.Conn, error) {
+// connect opens a session with sessionParams; each map in extra overrides them.
+func connect(ctx context.Context, dsn string, extra ...map[string]string) (*pgx.Conn, error) {
+	cfg, err := parseDSN(dsn, extra...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.ConnectConfig(ctx, cfg)
+}
+
+func parseDSN(dsn string, extra ...map[string]string) (*pgx.ConnConfig, error) {
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		// pgx redacts the password from its own message; the DSN is not repeated.
 		return nil, fmt.Errorf("parse DSN: %w", err)
 	}
-	for k, v := range sessionParams {
-		cfg.RuntimeParams[k] = v
+	for _, params := range append([]map[string]string{sessionParams}, extra...) {
+		for k, v := range params {
+			cfg.RuntimeParams[k] = v
+		}
 	}
 	cfg.ConnectTimeout = 10 * time.Second
-	return pgx.ConnectConfig(ctx, cfg)
+	return cfg, nil
 }
 
 // contents is everything compared, keyed by object ("table public.tasks").
@@ -179,50 +189,76 @@ func readSchema(ctx context.Context, tx pgx.Tx, c *contents) error {
 	return nil
 }
 
+func (c *contents) add(table string, rows int64, summary string) {
+	c.objects["table "+table] = summary
+	c.tables++
+	c.rows += rows
+}
+
 func readTables(ctx context.Context, tx pgx.Tx, tables []string, c *contents) error {
 	for _, t := range tables {
 		n, summary, err := digestTable(ctx, tx, t)
 		if err != nil {
 			return fmt.Errorf("read table %s: %w", t, err)
 		}
-		c.objects["table "+t] = summary
-		c.tables++
-		c.rows += n
+		c.add(t, n, summary)
 	}
 	return tx.QueryRow(ctx, `SELECT pg_catalog.pg_database_size(pg_catalog.current_database())`).Scan(&c.bytes)
 }
 
-// readContents digests a database that nothing else writes to: the copy.
-func readContents(ctx context.Context, dsn string) (*contents, error) {
-	conn, err := connect(ctx, dsn)
+// readContents digests a database that nothing else writes to: the copy. A
+// table that cannot be read is recorded as such, so it shows as a difference.
+func readContents(ctx context.Context, open func(context.Context) (*pgx.Conn, error)) (*contents, error) {
+	r := reader{open: open}
+	defer r.close(ctx)
+	var c *contents
+	var tables []string
+	says, err := r.read(ctx, soundCheck{object: "the definitions", run: func(ctx context.Context, conn *pgx.Conn) (string, error) {
+		c = &contents{objects: map[string]string{}}
+		return "", inTx(ctx, conn, pgx.ReadOnly, func(tx pgx.Tx) (err error) {
+			if tables, err = listTables(ctx, tx); err != nil {
+				return err
+			}
+			if err := readSequences(ctx, tx, c); err != nil {
+				return err
+			}
+			return readSchema(ctx, tx, c)
+		})
+	}})
 	if err != nil {
 		return nil, err
 	}
-	defer conn.Close(context.WithoutCancel(ctx))
-	var recovering bool
-	if err := conn.QueryRow(ctx, `SELECT pg_catalog.pg_is_in_recovery()`).Scan(&recovering); err != nil {
-		return nil, err
+	if says != "" {
+		return nil, fmt.Errorf("the restored copy's definitions cannot be read: %s", says)
 	}
-	if recovering {
-		return nil, errors.New("the restored copy is still recovering")
+	for _, t := range tables {
+		var n int64
+		var summary string
+		says, err := r.read(ctx, soundCheck{object: "table " + t, run: func(ctx context.Context, conn *pgx.Conn) (string, error) {
+			return "", inTx(ctx, conn, pgx.ReadOnly, func(tx pgx.Tx) (err error) {
+				n, summary, err = digestTable(ctx, tx, t)
+				return err
+			})
+		}})
+		if err != nil {
+			return nil, err
+		}
+		if says != "" {
+			n, summary = 0, "cannot be read: "+says
+		}
+		c.add(t, n, summary)
 	}
-	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	return c, nil
+}
+
+// inTx runs a read that needs one snapshot, or settings or locks of its own.
+func inTx(ctx context.Context, conn *pgx.Conn, mode pgx.TxAccessMode, run func(pgx.Tx) error) error {
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: mode})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer tx.Rollback(context.WithoutCancel(ctx))
-	c := &contents{objects: map[string]string{}}
-	tables, err := listTables(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
-	if err := readSequences(ctx, tx, c); err != nil {
-		return nil, err
-	}
-	if err := readSchema(ctx, tx, c); err != nil {
-		return nil, err
-	}
-	return c, readTables(ctx, tx, tables, c)
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	return run(tx)
 }
 
 // compare lists every object that differs, sorted by name.

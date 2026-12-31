@@ -49,7 +49,7 @@ worklode_restore_check_last_run_ok ` + ok + `
 # HELP worklode_restore_check_last_success_timestamp_seconds When a restored backup last matched the live database; 0 when none has.
 # TYPE worklode_restore_check_last_success_timestamp_seconds gauge
 worklode_restore_check_last_success_timestamp_seconds ` + success + `
-# HELP worklode_restore_check_mismatches Objects that differed in the last restore check.
+# HELP worklode_restore_check_mismatches Objects that differed or were damaged in the last restore check.
 # TYPE worklode_restore_check_mismatches gauge
 worklode_restore_check_mismatches ` + mismatches + "\n"
 	}

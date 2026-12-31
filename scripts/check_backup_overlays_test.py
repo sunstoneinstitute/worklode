@@ -45,6 +45,14 @@ class CheckTest(unittest.TestCase):
         self.edit(RBAC, 'verbs: ["create"]', 'verbs: ["create", "delete"]')
         self.assertFinds("may delete anything")
 
+    def test_only_the_copys_secrets_may_be_read(self):
+        self.edit(RBAC, "- worklode-postgres-restore-check-superuser", "- worklode-postgres-superuser")
+        self.assertFinds("may read the Secrets ['worklode-postgres-restore-check-app', 'worklode-postgres-superuser']")
+
+    def test_the_live_cluster_gives_out_no_superuser_access(self):
+        self.edit(C + "postgres-backup/cluster-patch.yaml", "spec:\n", "spec:\n  enableSuperuserAccess: true\n")
+        self.assertFinds("the live cluster gives out superuser access")
+
     def test_owner_choices_must_be_made_before_hzprod_is_on(self):
         self.edit("deploy/overlays/hzprod/kustomization.yaml", cbo.OFF.format("hzprod"), cbo.ON.format("hzprod"))
         self.assertFinds("hzprod (on): backups are on while a value is still marked OWNER-CHOICE")

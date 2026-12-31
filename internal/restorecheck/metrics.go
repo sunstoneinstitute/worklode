@@ -67,7 +67,9 @@ var (
 	descDelay       = desc("worklode_restore_check_archive_delay_seconds", "Time the target's WAL took to reach the backup store, in the last successful check.")
 	descTables      = desc("worklode_restore_check_tables_compared", "Tables compared in the last restore check.")
 	descRows        = desc("worklode_restore_check_rows_compared", "Rows compared in the last restore check.")
-	descMismatches  = desc("worklode_restore_check_mismatches", "Objects that differed in the last restore check.")
+	descIndexes     = desc("worklode_restore_check_indexes_checked", "Indexes of the copy checked for damage in the last restore check.")
+	descSoundness   = desc("worklode_restore_check_soundness_duration_seconds", "Time taken to check the copy's tables and indexes for damage, in the last restore check.")
+	descMismatches  = desc("worklode_restore_check_mismatches", "Objects that differed or were damaged in the last restore check.")
 )
 
 // collector reads the recorded restore checks at scrape time: the CronJob's
@@ -85,7 +87,7 @@ func RegisterMetrics(reg prometheus.Registerer, dir string) {
 
 func (c *collector) Describe(ch chan<- *prometheus.Desc) {
 	for _, d := range []*prometheus.Desc{descLastRun, descLastSuccess, descLastOK, descRecoverable, descBackup,
-		descDuration, descDelay, descTables, descRows, descMismatches} {
+		descDuration, descDelay, descTables, descRows, descIndexes, descSoundness, descMismatches} {
 		ch <- d
 	}
 }
@@ -127,5 +129,7 @@ func (c *collector) Collect(ch chan<- prometheus.Metric) {
 	gauge(descDelay, ok.ArchiveDelaySeconds)
 	gauge(descTables, float64(last.Tables))
 	gauge(descRows, float64(last.Rows))
+	gauge(descIndexes, float64(last.Indexes))
+	gauge(descSoundness, last.SoundnessSeconds)
 	gauge(descMismatches, float64(last.MismatchCount))
 }

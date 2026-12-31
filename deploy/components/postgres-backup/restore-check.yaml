@@ -29,7 +29,8 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 ---
 # Restores the newest backup and the WAL after it into a temporary cluster,
-# compares it with the live database, records the result, deletes the cluster.
+# compares it with the live database, checks its storage for damage, records the
+# result, deletes the cluster.
 apiVersion: batch/v1
 kind: CronJob
 metadata:

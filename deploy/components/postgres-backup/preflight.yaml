@@ -2,7 +2,8 @@
 # Not part of the component. Apply it by hand before turning backups on: a
 # throwaway 1Gi cluster that archives through the same ObjectStore and
 # credential, under its own name. If it can archive and back up, so can the
-# live cluster (docs/backups.md, "Prove the credential first").
+# live cluster (docs/backups.md, "Prove the credential first"). For a second
+# run, change serverName: the plugin refuses an archive that already has files.
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:

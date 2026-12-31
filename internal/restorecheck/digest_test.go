@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"net/url"
 	"os"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
@@ -20,14 +22,14 @@ import (
 func testDB(t *testing.T, from string) string {
 	t.Helper()
 	ctx := context.Background()
-	admin, err := pgx.Connect(ctx, store.TestDSN())
+	admin, err := openTest(ctx, store.TestDSN())
 	if err != nil {
 		if os.Getenv("CI") == "" {
 			t.Skipf("postgres unreachable: %v", err)
 		}
 		t.Fatalf("postgres unreachable: %v", err)
 	}
-	t.Cleanup(func() { admin.Close(ctx) })
+	defer admin.Close(ctx)
 	name := "wl_test_rc_" + randomHex(t)
 	stmt := "CREATE DATABASE " + name
 	if from != "" {
@@ -40,11 +42,7 @@ func testDB(t *testing.T, from string) string {
 	if _, err := admin.Exec(ctx, stmt); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if _, err := admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); err != nil {
-			t.Error(err)
-		}
-	})
+	t.Cleanup(func() { execSQL(t, store.TestDSN(), "DROP DATABASE "+name+" WITH (FORCE)") })
 	u, err := url.Parse(store.TestDSN())
 	if err != nil {
 		t.Fatal(err)
@@ -62,10 +60,23 @@ func randomHex(t *testing.T) string {
 	return hex.EncodeToString(b)
 }
 
+// openTest connects, and waits for a server that a damage test just stopped.
+func openTest(ctx context.Context, dsn string) (conn *pgx.Conn, err error) {
+	for range 100 {
+		conn, err = pgx.Connect(ctx, dsn)
+		var pgErr *pgconn.PgError
+		if err == nil || os.Getenv("TEST_DAMAGE_POSTGRES_DSN") == "" && (!errors.As(err, &pgErr) || pgErr.Code != "57P03") {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return conn, err
+}
+
 func execSQL(t *testing.T, dsn string, stmts ...string) {
 	t.Helper()
 	ctx := context.Background()
-	conn, err := pgx.Connect(ctx, dsn)
+	conn, err := openTest(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +120,7 @@ var seed = []string{
 
 func mustRead(t *testing.T, dsn string) *contents {
 	t.Helper()
-	c, err := readContents(context.Background(), dsn)
+	c, err := readContents(context.Background(), func(ctx context.Context) (*pgx.Conn, error) { return connect(ctx, dsn) })
 	if err != nil {
 		t.Fatal(err)
 	}

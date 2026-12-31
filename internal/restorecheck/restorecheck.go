@@ -13,10 +13,9 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
@@ -37,10 +36,12 @@ type Config struct {
 
 	QuietTimeout   time.Duration // finding a moment without a write in flight
 	ArchiveTimeout time.Duration // the target's WAL reaching the backup store
-	RestoreTimeout time.Duration // the copy coming up
-	CleanupTimeout time.Duration
-	MaxBackupAge   time.Duration
-	Poll           time.Duration
+	RestoreTimeout time.Duration // the copy coming up and being read
+	// SoundnessTimeout covers reading every page of the copy.
+	SoundnessTimeout time.Duration
+	CleanupTimeout   time.Duration
+	MaxBackupAge     time.Duration
+	Poll             time.Duration
 
 	// archived is waitArchived; tests replace it, since archive_mode cannot be
 	// turned on for one database.
@@ -56,6 +57,7 @@ func (c Config) withDefaults() Config {
 	def(&c.QuietTimeout, 10*time.Minute)
 	def(&c.ArchiveTimeout, 15*time.Minute)
 	def(&c.RestoreTimeout, 45*time.Minute)
+	def(&c.SoundnessTimeout, 30*time.Minute)
 	def(&c.CleanupTimeout, 4*time.Minute)
 	def(&c.MaxBackupAge, 26*time.Hour)
 	def(&c.Poll, 2*time.Second)
@@ -190,20 +192,40 @@ func check(ctx context.Context, k *kube, cfg Config, owner *jobRef, res *model.R
 	logf("restoring into %s", name)
 	restoreCtx, cancel := context.WithTimeout(ctx, cfg.RestoreTimeout)
 	defer cancel()
-	restored, err := k.readCopy(restoreCtx, name, cfg.Poll, func() {
-		res.RestoreSeconds = time.Since(started).Seconds()
-		logf("copy answers queries after %.0fs", res.RestoreSeconds)
-	})
+	conn, err := k.copyConn(restoreCtx, name, cfg.Poll, false)
 	if err != nil {
 		return err
 	}
+	_ = conn.Close(ctx)
+	res.RestoreSeconds = time.Since(started).Seconds()
+	logf("copy answers queries after %.0fs", res.RestoreSeconds)
+	restored, err := readContents(restoreCtx, func(ctx context.Context) (*pgx.Conn, error) {
+		return k.copyConn(ctx, name, cfg.Poll, false)
+	})
+	if err != nil {
+		return fmt.Errorf("read the restored copy: %w", err)
+	}
 	logf("copy read: %d tables, %d rows", restored.tables, restored.rows)
-
 	diff := compare(m.contents, restored)
+
+	// Last, because it installs extensions, which are part of the definitions.
+	started = time.Now()
+	soundCtx, cancel := context.WithTimeout(ctx, cfg.SoundnessTimeout)
+	defer cancel()
+	damaged, indexes, err := checkSoundness(soundCtx, func(ctx context.Context) (*pgx.Conn, error) {
+		return k.copyConn(ctx, name, cfg.Poll, true)
+	})
+	res.SoundnessSeconds, res.Indexes = time.Since(started).Seconds(), indexes
+	logf("copy's storage checked in %.0fs: %d indexes, %d damaged object(s)", res.SoundnessSeconds, indexes, len(damaged))
+
+	diff = append(diff, damaged...)
 	res.MismatchCount = len(diff)
 	res.Mismatches = diff[:min(len(diff), maxMismatches)]
 	if len(diff) > 0 {
-		return fmt.Errorf("%d object(s) differ between the live database and the restored copy, first %s", len(diff), diff[0].Object)
+		return errors.Join(fmt.Errorf("%d object(s) differ or are damaged in the restored copy, first %s", len(diff), diff[0].Object), err)
+	}
+	if err != nil {
+		return fmt.Errorf("check the copy's storage: %w", err)
 	}
 	if age := m.at.Sub(res.BackupFinished); age > cfg.MaxBackupAge {
 		return fmt.Errorf("contents match, but the newest backup is %s old (limit %s)", age.Round(time.Minute), cfg.MaxBackupAge)
@@ -211,43 +233,52 @@ func check(ctx context.Context, k *kube, cfg Config, owner *jobRef, res *model.R
 	return nil
 }
 
-// readCopy waits for the copy and digests it. The operator restarts the pod
-// once after recovery to drop the restore sidecar, so a lost connection is
-// retried until the restore deadline.
-func (k *kube) readCopy(ctx context.Context, name string, poll time.Duration, up func()) (*contents, error) {
-	for first := true; ; {
+// copyConn waits for the copy and connects to it: as the application's role,
+// or as the superuser whose password the operator made for the copy alone. The
+// operator restarts the pod once after recovery to drop the restore sidecar, so
+// a refused connection is tried again until the deadline.
+func (k *kube) copyConn(ctx context.Context, name string, poll time.Duration, superuser bool) (*pgx.Conn, error) {
+	for {
 		if err := k.waitHealthy(ctx, name, poll); err != nil {
 			return nil, err
 		}
-		var secret struct {
+		var app, super struct {
 			Data struct {
-				URI []byte `json:"uri"`
+				URI      []byte `json:"uri"`
+				Username []byte `json:"username"`
+				Password []byte `json:"password"`
 			} `json:"data"`
 		}
-		if err := k.do(ctx, http.MethodGet, k.path("v1", "secrets", name+"-app"), nil, &secret); err != nil {
+		if err := k.do(ctx, http.MethodGet, k.path("v1", "secrets", name+"-app"), nil, &app); err != nil {
 			return nil, fmt.Errorf("read the copy's credentials: %w", err)
 		}
-		dsn := string(secret.Data.URI)
-		conn, err := connect(ctx, dsn)
+		params := map[string]string{}
+		if superuser {
+			params = soundnessParams
+			if err := k.do(ctx, http.MethodGet, k.path("v1", "secrets", name+"-superuser"), nil, &super); err != nil {
+				return nil, fmt.Errorf("read the copy's superuser credentials: %w", err)
+			}
+		}
+		cfg, err := parseDSN(string(app.Data.URI), params)
+		if err != nil {
+			return nil, err
+		}
+		if superuser {
+			cfg.User, cfg.Password = string(super.Data.Username), string(super.Data.Password)
+		}
+		conn, err := pgx.ConnectConfig(ctx, cfg)
 		if err == nil {
+			var recovering bool
+			if err = conn.QueryRow(ctx, `SELECT pg_catalog.pg_is_in_recovery()`).Scan(&recovering); err == nil && !recovering {
+				return conn, nil
+			}
 			_ = conn.Close(ctx)
-			if first {
-				first = false
-				up()
-			}
-			var c *contents
-			if c, err = readContents(ctx, dsn); err == nil {
-				return c, nil
-			}
-			// A damaged page or a missing file is a finding, not a restart.
-			// Class 57 is the server shutting down or starting up.
-			var pgErr *pgconn.PgError
-			if errors.As(err, &pgErr) && !strings.HasPrefix(pgErr.Code, "57") {
-				return nil, fmt.Errorf("read the restored copy: %w", err)
+			if recovering {
+				err = errors.New("the restored copy is still recovering")
 			}
 		}
 		if serr := sleep(ctx, poll); serr != nil {
-			return nil, fmt.Errorf("read the restored copy: %w", errors.Join(serr, err))
+			return nil, fmt.Errorf("connect to the restored copy: %w", errors.Join(serr, err))
 		}
 	}
 }

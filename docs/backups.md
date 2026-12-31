@@ -15,7 +15,8 @@ CloudNativePG operator (CNPG). With backups on, three things happen:
   one and replays the WAL written after it. Copies are kept for 30 days.
 - **Daily at 04:45 UTC:** the restore check. It restores the newest base backup
   and the WAL into a temporary database, compares every table with the live
-  one, records the result, and deletes the temporary database.
+  one, checks every table and index of the copy for damage, records the result,
+  and deletes the temporary database.
 
 The manifests are in `deploy/components/`: `postgres-backup` holds what both
 clusters share, `postgres-backup-hzdev` and `postgres-backup-hzprod` hold each
@@ -89,20 +90,25 @@ kubectl -n worklode wait --for=condition=ContinuousArchiving cluster/worklode-ba
 kubectl -n worklode wait --for=jsonpath='{.status.phase}'=completed backup/worklode-backup-preflight --timeout=5m
 ```
 
-**All three `wait` commands must succeed. If one does not, stop here.** Read the
-reason, fix it, and start this step again:
+**All three `wait` commands must succeed. If one does not, stop here** and read
+the reason:
 
 ```bash
 kubectl -n worklode get cluster worklode-backup-preflight -o jsonpath='{.status.conditions}'
 kubectl -n worklode get backup worklode-backup-preflight -o jsonpath='{.status.error}'
 ```
 
-Then remove the throwaway database. Its few files in the bucket, under
-`worklode-backup-preflight/`, can be deleted too.
+Then remove the throwaway database, also after a failure:
 
 ```bash
 kubectl delete -f postgres-backup/preflight.yaml
 ```
+
+Its few files stay in the bucket, under `worklode-backup-preflight/`. The plugin
+never writes into an archive that already has files, so **to run the preflight
+again, first change `serverName` in `preflight.yaml`** to a name not used
+before, such as `worklode-backup-preflight-2`. Otherwise it fails even when the
+credential works.
 
 ### 3. Switch it on
 
@@ -172,14 +178,15 @@ that matter:
 
 | Field | Meaning |
 |---|---|
-| `ok` | everything matched, and the base backup was at most 26 hours old |
+| `ok` | everything matched, nothing in the copy is damaged, and the base backup was at most 26 hours old |
 | `error` | why not |
-| `mismatches` | each object that differs, with what each side holds; an empty side means missing there |
+| `mismatches` | each object that differs, with what each side holds; an empty side means missing there. `damaged:` in `restored` is what the storage check found in the copy |
 | `recoverableTime` | the live moment the copy was restored to |
 | `archiveDelaySeconds` | how long the WAL of that moment took to reach the bucket: the work a loss would have cost |
 | `restoreSeconds` | how long the restore took |
 | `backupFinished` | when the base backup was finished |
 | `tables`, `rows`, `databaseBytes` | how much was compared |
+| `indexes`, `soundnessSeconds` | how many indexes of the copy were checked for damage, and how long the storage check took |
 
 ### How the comparison works
 
@@ -195,6 +202,7 @@ writes going on meanwhile do not disturb it.
 3. It waits until that WAL position is in the bucket, and restores to exactly
    that position.
 4. It records the same things from the copy. Any difference fails the check.
+5. It checks the copy's storage, as described below. Any damage fails the check.
 
 It reads the live database through a role that can read everything and write
 nothing, and refuses to run with any other. Its Kubernetes account can create
@@ -203,6 +211,33 @@ policy stops that copy from archiving. A damaged backup shows as a failure
 after 45 minutes, because the operator retries for that long. If a run is killed, a second job at 07:45
 UTC removes the copy.
 
+### How the copy's storage is checked
+
+Equal rows do not prove a sound copy: a damaged index can hide rows that are
+there. So the check then reads every page of every table and index in the copy,
+Postgres's own catalogs included.
+
+| What | How |
+|---|---|
+| Tables, with values stored out of line | Postgres's `amcheck` (`verify_heapam`) |
+| Ordinary (b-tree) indexes | `amcheck` (`bt_index_parent_check`): the order and links of all pages, each entry found again from the top, every row present in the index, no duplicates in a unique index |
+| The text search index (GIN) | the index is asked for every word in the table, and must return exactly the rows that hold it. `amcheck` reads this type only from Postgres 18 on |
+| The vector index (HNSW) | no tool for it exists, so the check reads its pages: every page and link is valid, and every row that has a vector is in the index once, with that vector |
+
+An index of another type fails the check until a check for it is written, in
+`internal/restorecheck/soundness.go`. A changed link inside the vector index that
+still leads to a valid entry is not noticed; it can make a similarity search
+slightly less exact.
+
+This needs a superuser, so the copy gets one of its own: the operator makes its
+password for the copy, and it disappears with it. **Nothing here runs against the
+live database**, and the check's rights there stay read-only.
+
+A damaged table is reported alone, without its indexes. If reading an object
+stops the copy's server three times, that object is reported as damaged.
+
+### Limits
+
 Tables marked `UNLOGGED` are never in a backup, so one with rows in it fails the
 check. That is intended.
 
@@ -210,7 +245,7 @@ check. That is intended.
 
 | `error` says | Do |
 |---|---|
-| `object(s) differ` | treat the backups as broken. Look at `mismatches`, take a new base backup, run the check again |
+| `object(s) differ or are damaged` | treat the backups as broken. Look at `mismatches`, take a new base backup, run the check again. If the same object is damaged again, the live database itself is probably damaged there: `REINDEX INDEX CONCURRENTLY` repairs an index; for a table, keep the older backups and get help before changing anything |
 | `WAL segment … was not archived` | archiving is stuck, and the volume may be filling: [Archiving fails](#archiving-fails) |
 | `could not be recovered`, `did not come up` | the base backup or a WAL file is damaged or missing. Take a new base backup now, then run the check again. To see the reason, apply `deploy/components/postgres-restore/trial.yaml` and read the logs of its `full-recovery` pods; delete the trial afterwards |
 | `the run was stopped` | Kubernetes ended the job. Run it again |

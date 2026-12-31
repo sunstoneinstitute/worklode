@@ -7,12 +7,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
 const (
@@ -95,6 +97,10 @@ func (f *fakeCluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(map[string]any{})
 	case "GET /api/v1/namespaces/worklode/secrets/pg-restore-check-app":
 		reply(map[string]any{"data": map[string]any{"uri": []byte(f.copyDSN)}})
+	case "GET /api/v1/namespaces/worklode/secrets/pg-restore-check-superuser":
+		u, _ := url.Parse(store.TestDSN())
+		password, _ := u.User.Password()
+		reply(map[string]any{"data": map[string]any{"username": []byte(u.User.Username()), "password": []byte(password)}})
 	case "PATCH /api/v1/namespaces/worklode/configmaps/worklode-restore-check":
 		var p struct{ Data map[string]string }
 		_ = json.NewDecoder(r.Body).Decode(&p)
@@ -141,7 +147,7 @@ func TestAPassingRunIsRecordedAndLeavesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := f.result(t, lastSuccessKey)
-	if !r.OK || r.Backup != "newest" || r.Tables != 4 || r.Rows != 207 || r.TargetLSN == "" || r.ArchiveDelaySeconds < 80 || r.RestoreSeconds <= 0 {
+	if !r.OK || r.Backup != "newest" || r.Tables != 4 || r.Rows != 207 || r.TargetLSN == "" || r.Indexes < 100 || r.SoundnessSeconds <= 0 || r.ArchiveDelaySeconds < 80 || r.RestoreSeconds <= 0 {
 		t.Fatalf("recorded %+v", r)
 	}
 	if f.copy != nil {
@@ -160,7 +166,7 @@ func TestAPassingRunIsRecordedAndLeavesNothing(t *testing.T) {
 	}
 	b, _ := json.Marshal(f.created)
 	for _, want := range []string{`"backupID":"id-newest"`, `"exclusive":true`, `"targetLSN":"` + r.TargetLSN + `"`,
-		`"barmanObjectName":"store"`, `"serverName":"pg"`, `"uid":"job-uid"`, `"max_connections":"200"`, `"name":"pull"`} {
+		`"barmanObjectName":"store"`, `"serverName":"pg"`, `"uid":"job-uid"`, `"max_connections":"200"`, `"name":"pull"`, `"enableSuperuserAccess":true`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("the copy's manifest lacks %s:\n%s", want, b)
 		}
@@ -175,14 +181,16 @@ func TestAFailedRunIsRecordedAndKeepsTheLastSuccess(t *testing.T) {
 	live := testDB(t, "")
 	execSQL(t, live, seed...)
 	reader := readerDSN(t, live)
-	bad := testDB(t, live)
+	good, bad, unsound := testDB(t, live), testDB(t, live), testDB(t, live)
 	execSQL(t, bad, `DELETE FROM people WHERE id = 3`)
+	execSQL(t, unsound, `CREATE INDEX no_check ON people USING brin (id)`)
 
 	for _, tc := range []struct {
 		name, want string
 		setup      func(*fakeCluster, *Config)
 	}{
 		{"a row is missing", "table public.people", func(f *fakeCluster, _ *Config) { f.copyDSN = bad }},
+		{"an index cannot be vouched for", "damaged in the restored copy", func(f *fakeCluster, _ *Config) { f.copyDSN = unsound }},
 		{"recovery fails", "could not be recovered", func(f *fakeCluster, _ *Config) { f.copyPhase = phaseUnrecoverable }},
 		{"the copy never comes up", "timed out", func(f *fakeCluster, c *Config) {
 			f.copyPhase, c.RestoreTimeout = "Setting up primary", 50*time.Millisecond
@@ -199,7 +207,7 @@ func TestAFailedRunIsRecordedAndKeepsTheLastSuccess(t *testing.T) {
 		{"backups are off", "backups are off", func(f *fakeCluster, _ *Config) { delete(f.live["spec"].(map[string]any), "plugins") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f, cfg := newFakeCluster(live), testConfig(reader)
+			f, cfg := newFakeCluster(good), testConfig(reader)
 			tc.setup(f, &cfg)
 			err := run(context.Background(), f.start(t), cfg, nil, io.Discard)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {

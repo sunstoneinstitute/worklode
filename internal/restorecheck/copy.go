@@ -136,8 +136,10 @@ func copyManifest(live *cluster, archive map[string]string, backupID, lsn string
 		return nil, fmt.Errorf("cluster %s does not name its database and owner", live.Metadata.Name)
 	}
 	meta := map[string]any{
-		"name":        live.Metadata.Name + copySuffix,
-		"labels":      map[string]string{copyLabel: "true"},
+		"name":   live.Metadata.Name + copySuffix,
+		"labels": map[string]string{copyLabel: "true"},
+		// The annotation tells the clusters' monitoring, which looks for
+		// databases without a scheduled backup, that this one needs none.
 		"annotations": map[string]string{"backup.sunstone.institute/exempt": "temporary copy made by the nightly restore check"},
 	}
 	if owner != nil {
@@ -145,9 +147,11 @@ func copyManifest(live *cluster, archive map[string]string, backupID, lsn string
 		meta["ownerReferences"] = []map[string]any{{"apiVersion": "batch/v1", "kind": "Job", "name": owner.name, "uid": owner.uid}}
 	}
 	spec := map[string]any{
-		"instances":             1,
-		"imageName":             live.Spec.ImageName,
-		"enableSuperuserAccess": false,
+		"instances": 1,
+		"imageName": live.Spec.ImageName,
+		// Checking the storage needs a superuser. The operator makes a password
+		// for the copy alone; the live cluster's setting stays as it is.
+		"enableSuperuserAccess": true,
 		"storage":               map[string]any{"size": live.Spec.Storage.Size},
 		"resources": map[string]any{
 			"requests": map[string]string{"memory": "256Mi", "cpu": "100m"},

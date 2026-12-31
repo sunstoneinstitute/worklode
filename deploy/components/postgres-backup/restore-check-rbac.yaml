@@ -32,7 +32,11 @@ rules:
     verbs: ["list"]
   - apiGroups: [""]
     resources: ["secrets"]
-    resourceNames: ["worklode-postgres-restore-check-app"]
+    resourceNames:
+      - worklode-postgres-restore-check-app
+      # The copy's own superuser, which checking its storage needs. It exists
+      # only while the copy does, and opens no other database.
+      - worklode-postgres-restore-check-superuser
     verbs: ["get"]
   - apiGroups: [""]
     resources: ["configmaps"]

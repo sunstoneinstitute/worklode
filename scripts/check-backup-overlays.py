@@ -87,6 +87,8 @@ def check_on(text, enabled):
         "Cluster", LIVE, f"barmanObjectName: {LIVE}\n", "isWALArchiver: true",
         "hostssl worklode worklode_restore_check all cert",
     )
+    if "enableSuperuserAccess: true" in doc("Cluster", LIVE):
+        yield "the live cluster gives out superuser access, which only the restored copy needs"
     yield from need("ObjectStore", LIVE, "retentionPolicy: ")
     yield from need("ScheduledBackup", LIVE + "-daily", "method: plugin", f"name: {LIVE}\n")
     yield from need("ConfigMap", "worklode-restore-check", "prune: disabled")
@@ -112,6 +114,8 @@ def check_on(text, enabled):
             yield f"the restore check's Role grants {sorted(verbs)} on the live cluster"
         if "delete" in verbs and names != {COPY}:
             yield f"the restore check may delete {sorted(names) or 'anything'}, not only {COPY}"
+        if "secrets" in items(rule, "resources") and names != {COPY + "-app", COPY + "-superuser"}:
+            yield f"the restore check may read the Secrets {sorted(names) or 'of anything'}, not only the copy's own"
     yield from need(
         "ValidatingAdmissionPolicy", "worklode-restore-check",
         f"object.metadata.name == '{COPY}'", "!has(object.spec.plugins)", "failurePolicy: Fail",
