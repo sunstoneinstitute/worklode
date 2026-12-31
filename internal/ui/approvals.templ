@@ -82,6 +82,8 @@ templ approvalRow(row ApprovalRow) {
 				if row.ReturnURL != "" {
 					<input type="hidden" name="return" value={ row.ReturnURL }/>
 				}
+				<label for={ "why-" + strconv.FormatInt(row.ID, 10) }>Why (needed to request changes or reject)</label>
+				<textarea id={ "why-" + strconv.FormatInt(row.ID, 10) } name="note" rows="2"></textarea>
 				<button type="submit" name="decision" value="approve" class="btn primary">Approve</button>
 				<button type="submit" name="decision" value="request_changes" class="btn">Request changes</button>
 				<button type="submit" name="decision" value="reject" class="btn ghost">Reject</button>
