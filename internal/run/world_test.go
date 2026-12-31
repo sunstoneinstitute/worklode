@@ -39,7 +39,7 @@ type world struct {
 	agents   int64
 	main     int       // commits on the default branch
 	broken   bool      // the default branch fails everybody's checks
-	repaired bool      // a person has put dev in order, and main is there
+	repaired int       // the newest commit of main that was on dev when a person had put it in order
 	noNet    bool      // the checks cannot reach the network
 	noCI     time.Time // until then no check and no merge queue moves for anybody
 	dark     bool      // GitHub goes away once and never comes back
@@ -203,7 +203,10 @@ func (w *world) turn(d time.Duration) {
 		w.say("GitHub's runners stand still until %s", w.noCI.Format("15:04"))
 	}
 	if !w.now.Before(w.calm) {
-		w.broken, w.noNet, w.repaired = false, false, !w.quiet
+		w.broken, w.noNet = false, false
+		if !w.quiet {
+			w.repaired = w.main
+		}
 		if w.run.State == model.RunPaused && w.rng.IntN(100) == 0 {
 			w.run.State = model.RunActive
 		}
@@ -385,7 +388,7 @@ func (w *world) deploy(j *job) (state DeployState, newer bool) {
 			}
 		}
 	}
-	if w.repaired {
+	if j.landedAs <= w.repaired {
 		return DeployConfirmed, true
 	}
 	return state, newer
@@ -438,7 +441,7 @@ func (w *world) land(j *job, by string) {
 	w.main++
 	j.merges++
 	j.PR.Open, j.PR.Queued, j.PR.Merged, j.PR.MergeSHA, j.PR.UpdatedAt = false, false, true, fmt.Sprint("m", w.main), w.now
-	j.Deploy, j.deployAt, j.landedAs, j.PR.MergedAt, w.repaired = DeployPending, w.now.Add(3*time.Minute), w.main, w.now, false
+	j.Deploy, j.deployAt, j.landedAs, j.PR.MergedAt = DeployPending, w.now.Add(3*time.Minute), w.main, w.now
 	if w.late() {
 		w.seen["landed"]++
 	}

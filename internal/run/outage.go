@@ -328,7 +328,7 @@ func (p *pass) due(a Attempt, j judged) (now bool, giveUp string) {
 		if j.Attempt > len(infraWaits) && p.illAlone(a, j) {
 			return false, because("its checks cannot run", j.Reason)
 		}
-		return works || p.since(hubNeeds, failedAt) >= infraWaits[min(max(j.Attempt, 1), len(infraWaits))-1], ""
+		return works || p.since(nil, failedAt) >= infraWaits[min(max(j.Attempt, 1), len(infraWaits))-1], ""
 	case VerdictShared:
 		if works {
 			return true, ""
@@ -336,7 +336,7 @@ func (p *pass) due(a Attempt, j judged) (now bool, giveUp string) {
 		if p.prober(j.Signature) != a.ID || p.probing(a, j.Signature, o) {
 			return false, ""
 		}
-		return p.since(hubNeeds, o.LastRetry, failedAt) >= probeEvery, ""
+		return p.since(nil, o.LastRetry, failedAt) >= probeEvery, ""
 	}
 	asked := o.Asked
 	if asked.IsZero() {
@@ -500,13 +500,13 @@ func (p *pass) thrownOut(a Attempt, pr *PullRequest, doneAt time.Time) []Action 
 		if pr.Behind {
 			return p.rebase(a, "the merge queue threw it out, and main has moved", "")
 		}
-		if p.since(hubNeeds, a.UpdatedAt) < infraWaits[1] {
+		if p.since(nil, a.UpdatedAt) < infraWaits[1] {
 			return nil
 		}
 		return p.merge(a, pr, "")
 	}
 	j := slices.MaxFunc(js, func(a, b judged) int { return cmp.Compare(p.pause(a, times), p.pause(b, times)) })
-	if p.since(hubNeeds, j.FinishedAt, a.UpdatedAt) < p.pause(j, times) {
+	if p.since(nil, j.FinishedAt, a.UpdatedAt) < p.pause(j, times) {
 		return nil
 	}
 	return p.merge(a, pr, j.Signature)

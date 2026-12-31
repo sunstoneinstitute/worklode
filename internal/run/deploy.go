@@ -139,7 +139,11 @@ func (p *pass) deployOf(a Attempt) (health deployHealth, due bool) {
 	if tries := max(c.Attempt, 1); tries <= len(deployWaits) {
 		health, wait = deployTrying, deployWaits[tries-1]
 	}
-	return health, !c.RunBusy && p.since(deployNeeds, c.FinishedAt) >= wait
+	failedAt := c.FinishedAt
+	if failedAt.IsZero() {
+		failedAt = a.UpdatedAt
+	}
+	return health, !c.RunBusy && p.since(nil, failedAt) >= wait
 }
 
 // held says why the deploys to dev keep a change from merging, or nothing.
