@@ -77,7 +77,7 @@ func (r *Runner) standing(ctx context.Context, number int64) (*standing, error) 
 	r.set(func() { got = r.standings[number] })
 	if got != nil {
 		fresh := standingEvery
-		if !got.Open && got.MergeSHA == "" {
+		if !got.Open && !got.Merged {
 			fresh = closedEvery
 		}
 		if now.Sub(got.at) < fresh {

@@ -34,7 +34,9 @@ type Standing struct {
 	Author string
 	Own    bool
 	Body   string
-	// MergeSHA is the commit it merged as, when the default branch has that now.
+	// Merged is whether it has merged, and MergeSHA the commit that made, when
+	// the default branch has that now.
+	Merged   bool
 	MergeSHA string
 	// By requested changes last, and nobody has taken that back. At is when.
 	By string
@@ -151,7 +153,7 @@ func (g *GitHubREST) Standing(ctx context.Context, number int64) (Standing, erro
 	if err != nil {
 		return Standing{}, err
 	}
-	out := Standing{Open: p.State == "open", HeadSHA: p.Head.SHA, Author: p.User.Login, Own: us != "" && p.User.Login == us, Body: p.Body}
+	out := Standing{Open: p.State == "open", HeadSHA: p.Head.SHA, Author: p.User.Login, Own: us != "" && p.User.Login == us, Body: p.Body, Merged: p.Merged}
 	if p.Head.Repo.ID != 0 && p.Head.Repo.ID == p.Base.Repo.ID {
 		out.Branch = p.Head.Ref
 	}

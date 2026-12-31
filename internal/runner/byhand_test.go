@@ -135,6 +135,17 @@ func TestClosedByHand(t *testing.T) {
 	}
 }
 
+// TestMergedAMomentAgo looks again after five minutes, not after an hour.
+func TestMergedAMomentAgo(t *testing.T) {
+	n := leftBefore(t, "it adds a migration", good)
+	n.hub.MergeAs(1)
+	n.hub.Lags = func() bool { return n.calls.Count("github.Standing") < 2 }
+	n.minutes(7)
+	if got := n.server.ByHand(); len(got) != 1 {
+		t.Errorf("the server knows %+v\n%s", got, n.story())
+	}
+}
+
 // TestStandingOfAMergedPullRequest names the commit only when the default
 // branch has it.
 func TestStandingOfAMergedPullRequest(t *testing.T) {
@@ -164,7 +175,7 @@ func TestStandingOfAMergedPullRequest(t *testing.T) {
 			h.reply["POST /graphql"], h.reply[pull] = `{"data":{"viewer":{"login":"our-app[bot]"}}}`, body("main")
 			tc.set(h)
 			got, err := h.client("").Standing(t.Context(), 7)
-			if (err != nil) != tc.bad || got.MergeSHA != tc.want || got.Open || !tc.bad && got.Branch != "b" {
+			if (err != nil) != tc.bad || got.MergeSHA != tc.want || !tc.bad && (got.Open || !got.Merged || got.Branch != "b") {
 				t.Errorf("GitHub says %+v, %v", got, err)
 			}
 		})

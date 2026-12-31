@@ -310,7 +310,7 @@ func (g githubPort) Standing(_ context.Context, number int64) (runner.Standing, 
 	if pr == nil {
 		return runner.Standing{}, no("read a pull request", "there is no #%d", number)
 	}
-	return runner.Standing{Open: pr.state == "open", HeadSHA: pr.head, Branch: pr.branch, Own: true, Body: pr.body, MergeSHA: pr.mergeSHA}, nil
+	return runner.Standing{Open: pr.state == "open", HeadSHA: pr.head, Branch: pr.branch, Own: true, Body: pr.body, Merged: pr.state == "merged", MergeSHA: pr.mergeSHA}, nil
 }
 
 // Comments returns none: nobody writes any in a scenario.

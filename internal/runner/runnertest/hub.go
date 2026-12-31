@@ -29,6 +29,9 @@ type Hub struct {
 	// Meanwhile is called while GitHub merges without a queue. When it says true,
 	// something else has landed in that moment, and GitHub does not merge.
 	Meanwhile func() bool
+	// Lags is whether GitHub does not show yet that the default branch has what
+	// has just merged.
+	Lags func() bool
 	// Checks says what the one check of a head comes to. It passes by default.
 	Checks func(Head) run.Check
 	// Deploys says what comes of the deploy of a merged commit, by how often it
@@ -226,7 +229,10 @@ func (h *Hub) Standing(_ context.Context, number int64) (out runner.Standing, er
 		if err != nil {
 			return err
 		}
-		out = runner.Standing{Open: p.Open, HeadSHA: p.HeadSHA, Branch: p.branch, Author: "bot", Own: !p.stranger, Body: p.body, MergeSHA: p.MergeSHA}
+		out = runner.Standing{Open: p.Open, HeadSHA: p.HeadSHA, Branch: p.branch, Author: "bot", Own: !p.stranger, Body: p.body, Merged: p.Merged, MergeSHA: p.MergeSHA}
+		if h.Lags != nil && h.Lags() {
+			out.MergeSHA = ""
+		}
 		for _, w := range p.says {
 			if w.asks && !slices.Contains(h.Readers, w.By) {
 				out.By, out.At = w.By, w.At
