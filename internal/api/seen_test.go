@@ -1,0 +1,356 @@
+package api_test
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/sunstoneinstitute/worklode/internal/api"
+	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/store"
+)
+
+const seenPlanBody = "# A plan\n\nFirst.\n\n## Tasks\n\n### Task 1 — Do it\n\n```yaml\nkind: feature\n```\n\nDo it.\n"
+
+// wantStale fails unless rr refuses an act because what changed after it was
+// read (WL-REQ-1925, WL-REQ-124).
+func wantStale(t *testing.T, name string, rr *httptest.ResponseRecorder, what, sentence string) {
+	t.Helper()
+	if rr.Code != http.StatusConflict {
+		t.Errorf("%s = %d, want 409; body %s", name, rr.Code, rr.Body)
+		return
+	}
+	var got model.ErrorResponse
+	decodeInto(t, rr, &got)
+	if got.Changed != what || got.Error != sentence {
+		t.Errorf("%s answers %+v, want %q changed and %q", name, got, what, sentence)
+	}
+}
+
+func wantOK(t *testing.T, name string, rr *httptest.ResponseRecorder) {
+	t.Helper()
+	if rr.Code != http.StatusOK {
+		t.Errorf("%s = %d, want 200; body %s", name, rr.Code, rr.Body)
+	}
+}
+
+// TestAcceptWhatThePageShowed reads the page of a rule, a draft spec, a plan and
+// a spec's revision, changes each behind it, and accepts with what the page gave.
+func TestAcceptWhatThePageShowed(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	projID := seedProjectWithKey(t, st, "WL")
+	spec := createDocViaAPI(t, h, token, model.CreateDocInput{Project: projID, Kind: "spec", Slug: "a", Body: ruleDocV1})
+	plan := createDocViaAPI(t, h, token, model.CreateDocInput{Project: projID, Kind: "plan", Slug: "p", Body: seenPlanBody})
+	do := func(method, path string, body any) {
+		t.Helper()
+		if rr := doReq(t, h, method, path, token, body); rr.Code != http.StatusOK {
+			t.Fatalf("%s %s = %d, body %s", method, path, rr.Code, rr.Body)
+		}
+	}
+	read := func(kind string) model.DocPage { return readDocPage(t, h, token, "/projects/"+projID+"/"+kind+"/1") }
+	asRead := func(p model.DocPage) model.AcceptDocInput {
+		if p.Accept == nil {
+			return model.AcceptDocInput{Version: p.Version}
+		}
+		return model.AcceptDocInput{Version: p.Version, SHA256: p.Accept.SHA256}
+	}
+	accept := func(id int64, suffix string, in any) *httptest.ResponseRecorder {
+		return doReq(t, h, http.MethodPost, docPath(id, suffix), token, in)
+	}
+
+	// A plan, edited, and then edited and accepted by someone else.
+	old := read("plan")
+	do(http.MethodPut, docPath(plan.ID, "/body"), model.UpdateDocBodyInput{Body: model.Markdown(strings.Replace(seenPlanBody, "First.", "Second.", 1))})
+	refused := "nothing was accepted, because someone changed WL-PLAN-1 after you read it"
+	wantStale(t, "accept of an edited plan", accept(plan.ID, "/accept", asRead(old)), "WL-PLAN-1", refused)
+	if p := read("plan"); p.Status != "draft" {
+		t.Errorf("the refused plan is %s", p.Status)
+	}
+	wantOK(t, "accept of the plan as it is", accept(plan.ID, "/accept", asRead(read("plan"))))
+	wantStale(t, "accept of a plan edited and accepted", accept(plan.ID, "/accept", asRead(old)), "WL-PLAN-1", refused)
+	wantOK(t, "a second accept of the same text", accept(plan.ID, "/accept", asRead(read("plan"))))
+
+	// A draft spec keeps its version while a rule of it is rewritten.
+	old = read("spec")
+	do(http.MethodPut, "/api/v1/rules/WL-REQ-2", model.EditRuleInput{Heading: "Second", Body: "Another text."})
+	if now := read("spec"); now.Version != old.Version || now.Accept.SHA256 == old.Accept.SHA256 {
+		t.Errorf("a rule edit took the page from version %d to %d and its hash from %s to %s", old.Version, now.Version, old.Accept.SHA256, now.Accept.SHA256)
+	}
+	refused = "nothing was accepted, because someone changed WL-SPEC-1 after you read it"
+	wantStale(t, "accept of a spec with another rule text", accept(spec.ID, "/accept", asRead(old)), "WL-SPEC-1", refused)
+	if p := read("spec"); p.Status != "draft" {
+		t.Errorf("the refused spec is %s", p.Status)
+	}
+	wantOK(t, "accept of the spec as it is", accept(spec.ID, "/accept", asRead(read("spec"))))
+
+	// A rule's draft, rewritten in place.
+	rule := func() model.RuleDetail {
+		t.Helper()
+		var d model.RuleDetail
+		decodeInto(t, doReq(t, h, http.MethodGet, "/api/v1/rules/WL-REQ-1", token, nil), &d)
+		return d
+	}
+	do(http.MethodPut, "/api/v1/rules/WL-REQ-1", model.EditRuleInput{Heading: "First", Body: "Read."})
+	shown := rule()
+	do(http.MethodPut, "/api/v1/rules/WL-REQ-1", model.EditRuleInput{Heading: "First", Body: "Not read."})
+	acceptRule := func(d model.RuleDetail, substantive bool) *httptest.ResponseRecorder {
+		if d.Accept == nil {
+			t.Fatalf("no Accept on %+v", d)
+		}
+		return doReq(t, h, http.MethodPost, "/api/v1/rules/WL-REQ-1/accept", token,
+			model.AcceptRuleInput{Substantive: substantive, Version: d.Version, SHA256: d.Accept.SHA256})
+	}
+	for _, substantive := range []bool{true, false} {
+		wantStale(t, fmt.Sprintf("accept of a rewritten rule, substantive %t", substantive), acceptRule(shown, substantive),
+			"WL-REQ-1", "nothing was accepted, because someone changed WL-REQ-1 after you read it")
+	}
+	if d := rule(); d.Status != "draft" || d.Version != shown.Version {
+		t.Errorf("the refused rule is %s v%d", d.Status, d.Version)
+	}
+	wantOK(t, "accept of the rule as it is", acceptRule(rule(), false))
+
+	// A revision, edited beneath its page and then discarded.
+	do(http.MethodPost, docPath(spec.ID, "/revise"), nil)
+	revised := func(text string) {
+		do(http.MethodPut, docPath(spec.ID, "/revision"), model.UpdateDocBodyInput{Body: model.Markdown(strings.Replace(string(read("spec").Body), "Intro.", text, 1))})
+	}
+	revised("One intro.")
+	old = read("spec")
+	if old.Candidate == nil {
+		t.Fatal("no candidate on the page")
+	}
+	candidate := func(p model.DocPage) model.AcceptDocInput {
+		return model.AcceptDocInput{Version: p.Version, SHA256: p.Candidate.Accept.SHA256}
+	}
+	revised("Another intro.")
+	wantStale(t, "accept of an edited revision", accept(spec.ID, "/revision/accept", candidate(old)), "WL-SPEC-1", refused)
+	if p := read("spec"); p.Candidate == nil || p.Version != old.Version {
+		t.Errorf("after the refusal the spec is at version %d with candidate %+v", p.Version, p.Candidate)
+	}
+	wantOK(t, "accept of the revision as it is", accept(spec.ID, "/revision/accept", candidate(read("spec"))))
+	wantStale(t, "accept of a revision that has landed", accept(spec.ID, "/revision/accept", candidate(old)), "WL-SPEC-1",
+		"nothing was accepted, because someone accepted or discarded the change to WL-SPEC-1 after you read it")
+}
+
+// TestAcceptNamesTheNewerDrafts: accepting a draft spec or landing a revision
+// accepts the newer drafts of the rules it arranges too (WL-REQ-1296). The page
+// names them, and an accept is refused when one was added or changed since.
+func TestAcceptNamesTheNewerDrafts(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	projID := seedProjectWithKey(t, st, "WL")
+	must := func(method, path string, body any) {
+		t.Helper()
+		if rr := doReq(t, h, method, path, token, body); rr.Code/100 != 2 {
+			t.Fatalf("%s %s = %d, body %s", method, path, rr.Code, rr.Body)
+		}
+	}
+	draft := func(rule, text string) {
+		t.Helper()
+		must(http.MethodPut, "/api/v1/rules/"+rule, model.EditRuleInput{Heading: "First", Body: model.Markdown(text)})
+	}
+	shared := createDocViaAPI(t, h, token, model.CreateDocInput{Project: projID, Kind: "spec", Slug: "a", Body: ruleDocV1})
+	must(http.MethodPost, docPath(shared.ID, "/accept"), nil)
+	spec := createDocViaAPI(t, h, token, model.CreateDocInput{Project: projID, Kind: "spec", Slug: "b", Body: "# B\n\nIntro.\n\n## 1. Its own {#sec-1}\n\nY.\n"})
+	must(http.MethodPost, docPath(spec.ID, "/rules"), model.ArrangeRuleInput{Rule: "WL-REQ-1"})
+
+	read := func(n int) model.DocPage {
+		return readDocPage(t, h, token, fmt.Sprintf("/projects/%s/spec/%d", projID, n))
+	}
+	accept := func(id int64, suffix string, version int, a *model.DocAccept) *httptest.ResponseRecorder {
+		return doReq(t, h, http.MethodPost, docPath(id, suffix), token, model.AcceptDocInput{Version: version, SHA256: a.SHA256})
+	}
+	names := func(name string, a *model.DocAccept, want ...string) {
+		t.Helper()
+		if a == nil || !a.Allowed || !slices.Equal(a.Drafts, want) {
+			t.Fatalf("%s: Accept is %+v, want it to name %v", name, a, want)
+		}
+	}
+	rule := func(want string) {
+		t.Helper()
+		var d model.RuleDetail
+		decodeInto(t, doReq(t, h, http.MethodGet, "/api/v1/rules/WL-REQ-1", token, nil), &d)
+		if got := fmt.Sprintf("%s v%d", d.Status, d.Version); got != want {
+			t.Errorf("WL-REQ-1 is %s, want %s", got, want)
+		}
+	}
+
+	// A draft spec
+	old := read(2)
+	names("no newer draft", old.Accept)
+	if old.Accept.SHA256 != store.TextSHA256(string(old.Body)) {
+		t.Error("without newer drafts the hash is not of the text the page shows")
+	}
+	refused := "nothing was accepted, because someone changed WL-SPEC-2 after you read it"
+	draft("WL-REQ-1", "Newer.")
+	wantStale(t, "accept with a draft added since", accept(spec.ID, "/accept", old.Version, old.Accept), "WL-SPEC-2", refused)
+	old = read(2)
+	names("a newer draft", old.Accept, "WL-REQ-1")
+	draft("WL-REQ-1", "Newer still.")
+	wantStale(t, "accept with a draft changed since", accept(spec.ID, "/accept", old.Version, old.Accept), "WL-SPEC-2", refused)
+	rule("draft v2")
+	now := read(2)
+	if now.Status != "draft" {
+		t.Errorf("the refused spec is %s", now.Status)
+	}
+	wantOK(t, "accept of the spec as it is", accept(spec.ID, "/accept", now.Version, now.Accept))
+	rule("accepted v2")
+
+	// A revision of an accepted spec
+	must(http.MethodPost, docPath(shared.ID, "/revise"), nil)
+	old = read(1)
+	names("a revision without newer drafts", &old.Candidate.Accept)
+	refused = "nothing was accepted, because someone changed WL-SPEC-1 after you read it"
+	draft("WL-REQ-1", "Third.")
+	wantStale(t, "landing with a draft added since", accept(shared.ID, "/revision/accept", old.Version, &old.Candidate.Accept), "WL-SPEC-1", refused)
+	old = read(1)
+	names("a revision with a newer draft", &old.Candidate.Accept, "WL-REQ-1")
+	draft("WL-REQ-1", "Third, again.")
+	wantStale(t, "landing with a draft changed since", accept(shared.ID, "/revision/accept", old.Version, &old.Candidate.Accept), "WL-SPEC-1", refused)
+	rule("draft v3")
+	now = read(1)
+	wantOK(t, "accept of the revision as it is", accept(shared.ID, "/revision/accept", now.Version, &now.Candidate.Accept))
+	rule("accepted v3")
+}
+
+// TestDecideWhatThePageShowed: a verdict is about the commit or the text the
+// row had when it was read.
+func TestDecideWhatThePageShowed(t *testing.T) {
+	t.Parallel()
+	st, h, admin, token := newTestServerWithAdmin(t)
+	createProject(t, st, "proj")
+	ada := humanToken(t, st, "ada", "adal", []string{"user"})
+	seedAwaitingPRApproval(t, st, "acme/site#7", "Another commit")
+	doc := createDocViaAPI(t, h, token, model.CreateDocInput{Project: "proj", Kind: "plan", Slug: "p", Body: seenPlanBody})
+	setReviewers(t, h, token, doc.ID, []string{"ada"})
+	wantOK(t, "request approval", doReq(t, h, http.MethodPost, docPath(doc.ID, "/request-approval"), token, nil))
+
+	row := func(entity string) model.AwaitingApproval {
+		t.Helper()
+		var list model.ApprovalListResponse
+		decodeInto(t, doReq(t, h, http.MethodGet, "/api/v1/approvals", ada, nil), &list)
+		for _, a := range list.Approvals {
+			if a.EntityID == entity {
+				var one model.ApprovalDetail
+				decodeInto(t, doReq(t, h, http.MethodGet, fmt.Sprintf("/api/v1/approvals/%d", a.ID), ada, nil), &one)
+				if one.TextSHA256 != a.TextSHA256 || (a.TextSHA256 != "") != (a.EntityKind == "doc") {
+					t.Errorf("%s: text %q in the list, %q on its page", entity, a.TextSHA256, one.TextSHA256)
+				}
+				return a
+			}
+		}
+		t.Fatalf("no approval of %s among %+v", entity, list.Approvals)
+		return model.AwaitingApproval{}
+	}
+	decide := func(a model.AwaitingApproval, verdict string) *httptest.ResponseRecorder {
+		return doReq(t, h, http.MethodPost, fmt.Sprintf("/api/v1/approvals/%d/decide", a.ID), ada,
+			model.DecideApprovalInput{Verdict: verdict, Note: "read it", Revision: a.SubjectRevision, TextSHA256: a.TextSHA256})
+	}
+	docID := store.DocEntityID(doc.ID)
+	oldPR, oldDoc := row("acme/site#7"), row(docID)
+	seedEvent(t, st, "new-commit", func(tx *sql.Tx, _ int64) error {
+		_, _, err := store.DesignateRevision(tx, st.Now(), "pr", "acme/site#7", "a-new-commit")
+		return err
+	})
+	wantOK(t, "edit the plan", doReq(t, h, http.MethodPut, docPath(doc.ID, "/body"), token,
+		model.UpdateDocBodyInput{Body: model.Markdown(strings.Replace(seenPlanBody, "First.", "Second.", 1))}))
+	for _, verdict := range []string{"approve", "request_changes", "reject"} {
+		wantStale(t, verdict+" a pull request with new commits", decide(oldPR, verdict), "acme/site#7",
+			"nothing was decided, because acme/site#7 got new commits after you read it")
+		wantStale(t, verdict+" an edited plan", decide(oldDoc, verdict), doc.FormatRef(),
+			"nothing was decided, because someone changed "+doc.FormatRef()+" after you read it")
+	}
+	for _, a := range []model.AwaitingApproval{oldPR, oldDoc} {
+		if got := approvalState(t, st, a.ID); got != "awaiting" {
+			t.Errorf("after the refusals %s is %s", a.EntityID, got)
+		}
+	}
+	wantOK(t, "approve the new commit", decide(row("acme/site#7"), "approve"))
+	wantOK(t, "approve the new text", decide(row(docID), "approve"))
+	body := doReq(t, admin, http.MethodGet, "/metrics", "", nil).Body.String()
+	if want := `worklode_approval_decisions_total{decision="approve",outcome="conflict"} 2`; !strings.Contains(body, want) {
+		t.Errorf("metrics lack %s", want)
+	}
+}
+
+// TestAnswerAndPublishWhatThePageShowed: an answer is to the question as read,
+// and a plan's publish takes the draft tasks the page counted.
+func TestAnswerAndPublishWhatThePageShowed(t *testing.T) {
+	t.Parallel()
+	st, h, iss := newOIDCServer(t, api.Config{})
+	projID := seedProjectWithKey(t, st, "WL")
+	session := sessionFor(t, h, iss, map[string]any{
+		"preferred_username": "dana", "name": "Dana", "groups": []string{"user"}, "githubUsername": "danah",
+	})
+	token, err := st.CreateToken(t.Context(), "dana", "test token", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rr := doReq(t, h, http.MethodPost, "/api/v1/projects/"+projID+"/participants", token, map[string]any{"actor": "dana", "role": "editor"}); rr.Code != http.StatusCreated {
+		t.Fatalf("add dana to the crew = %d, body %s", rr.Code, rr.Body)
+	}
+	create := func(kind, title string, draft bool) string {
+		t.Helper()
+		return createTaskViaAPI(t, h, token, map[string]any{"project": projID, "title": title, "priority": "medium", "kind": kind, "draft": draft})["id"].(string)
+	}
+	task := create("decision", "Which way", false)
+	if rr := doReq(t, h, http.MethodPost, "/api/v1/tasks/"+task+"/decisions", token, poseBody("q1", "yes_no")); rr.Code != http.StatusCreated {
+		t.Fatalf("pose = %d, body %s", rr.Code, rr.Body)
+	}
+	question := func() model.ProjectDecision {
+		t.Helper()
+		var ds []model.ProjectDecision
+		decodeInto(t, doReq(t, h, http.MethodGet, "/api/v1/projects/"+projID+"/decisions", token, nil), &ds)
+		if len(ds) != 1 {
+			t.Fatalf("decisions = %+v", ds)
+		}
+		return ds[0]
+	}
+	answer := func(sha string) *httptest.ResponseRecorder {
+		return doReq(t, h, http.MethodPost, "/api/v1/tasks/"+task+"/decisions/q1/decide", token, map[string]any{"value": "yes", "sha256": sha})
+	}
+	old := question().SHA256
+	wantOK(t, "reword the question", doReq(t, h, http.MethodPatch, "/api/v1/tasks/"+task+"/decisions/q1", token, model.DecisionInput{Question: "The other way?"}))
+	wantStale(t, "answer to a reworded question", answer(old), "the question",
+		"nothing was recorded, because someone changed the question after you read it")
+	if d := question(); d.Answer != nil {
+		t.Errorf("the refused answer was recorded: %+v", d)
+	}
+	wantOK(t, "answer to the question as it is", answer(question().SHA256))
+
+	plan := createDocViaAPI(t, h, token, model.CreateDocInput{Project: projID, Kind: "plan", Slug: "p", Body: seenPlanBody})
+	draft := func(title string) string {
+		t.Helper()
+		id := create("chore", title, true)
+		wantOK(t, "link "+id, doReq(t, h, http.MethodPatch, "/api/v1/tasks/"+id, token, map[string]any{"plan": "p"}))
+		return id
+	}
+	one := draft("One")
+	drafts := func() *model.DocPublish { return readDocPage(t, h, token, "/projects/"+projID+"/plan/1").Publish }
+	shown := drafts()
+	if shown == nil || shown.Tasks != 1 || len(shown.TaskIDs) != 1 || shown.TaskIDs[0] != one {
+		t.Fatalf("publish on the page = %+v, want %s", shown, one)
+	}
+	two := draft("Two")
+	publish := func(p *model.DocPublish) *httptest.ResponseRecorder {
+		body, err := json.Marshal(model.TaskPublishInput{Plan: plan.ID, Tasks: p.TaskIDs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return jsonPost(t, h, "/api/v1/projects/"+projID+"/tasks/publish", session, string(body))
+	}
+	wantStale(t, "publish with a new draft task", publish(shown), "WL-PLAN-1",
+		"nothing was published, because the draft tasks of WL-PLAN-1 changed after you read them")
+	if p := drafts(); p == nil || p.Tasks != 2 {
+		t.Errorf("after the refusal the plan has %+v draft tasks, want 2", p)
+	}
+	wantOK(t, "publish "+one+" and "+two, publish(drafts()))
+	wantStale(t, "publish of tasks someone published", publish(shown), "WL-PLAN-1",
+		"nothing was published, because the draft tasks of WL-PLAN-1 changed after you read them")
+}

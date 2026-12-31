@@ -3,13 +3,11 @@ package store
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -359,11 +357,8 @@ func CheckBodySave(tx *sql.Tx, kind, subjectID, lockSession, ifBodySHA256 string
 			return &ErrLockHeld{Lock: l}
 		}
 	}
-	if ifBodySHA256 != "" {
-		sum := sha256.Sum256([]byte(body))
-		if !strings.EqualFold(hex.EncodeToString(sum[:]), ifBodySHA256) {
-			return &ErrBodyMoved{Kind: kind, ID: subjectID, Body: model.Markdown(body)}
-		}
+	if !sameSHA(ifBodySHA256, body) {
+		return &ErrBodyMoved{Kind: kind, ID: subjectID, Body: model.Markdown(body)}
 	}
 	return nil
 }

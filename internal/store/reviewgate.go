@@ -586,7 +586,7 @@ type GateWork struct {
 // GateReviewWork lists what the reviews of gated changes need, so that each open
 // change has one open review at its newest commit (WL-REQ-1777).
 func (s *Store) GateReviewWork(ctx context.Context) (out []GateWork, err error) {
-	err = s.snapshot(ctx, func(db rowsQueryer) error {
+	err = s.snapshot(ctx, func(db *sql.Tx) error {
 		out, err = gateReviewWork(ctx, db)
 		return err
 	})
