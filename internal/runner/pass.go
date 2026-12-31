@@ -470,12 +470,15 @@ func (r *Runner) finished(w *view) bool {
 
 // drained reports whether no agent is open or about to be.
 func (r *Runner) drained(w *view) bool {
+	if r.anyBusy() {
+		return false // and what the jobs work on is not looked at
+	}
 	for _, s := range w.attempts {
 		if s.Sandbox.Agent != nil || r.st.attempt(&s.RunAttempt).Request != nil {
 			return false
 		}
 	}
-	return !r.anyBusy()
+	return true
 }
 
 // beat tells the server the runner is alive, or takes the run over when this
