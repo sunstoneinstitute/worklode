@@ -53,7 +53,7 @@ const forms: Case[] = [
   { form: "an impact note", path: "/approvals/5", box: "What does the upstream change mean here?", button: "Save note", says: /Out of order\./ },
   { form: "the reason for changes", path: "/reviews", open: () => inRow("Launch plan", "Request changes"), box: "What has to change?", button: "Request changes", says: /Out of order\./ },
   { form: "the answer to a question", path: "/projects/p1/decisions", open: () => inRow("Which unit leads?", "Answer").then(() => user.click(screen.getByRole("radio", { name: "Something else" }))), box: "Your answer", button: "Record answer", says: /Out of order\./ },
-  { form: "a source of an idea", path: "/ideas/idea_000000000002/intake", open: async () => user.click(await screen.findByRole("button", { name: "Sources" })), button: "Add Source", says: /Couldn't create the document/ },
+  { form: "a source of an idea", path: "/ideas/idea_000000000002/intake", open: async () => user.click(await screen.findByRole("button", { name: "Add source" })), box: "Title", button: "Add the source", says: /Out of order\. Nothing was recorded\./ },
 ]
 
 test.each(forms)("$form: two clicks send it once, and a refusal keeps the text and says so", async ({ path, open, box, button, says }) => {

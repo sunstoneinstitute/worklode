@@ -130,25 +130,14 @@ const DOCUMENTS: ListResource = {
   rootKey: queryKeys.documents.all,
   listKey: queryKeys.documents.all,
   noun: "document",
-  alsoInvalidate: [["projects", "summary"]],
+  // An idea's source is part of its dossier
+  alsoInvalidate: [["projects", "summary"], ["ideas", "intake"]],
 }
 
 export function useCreateProjectDocument(projectId: string) {
   return useCreateInList(DOCUMENTS, async (input: components["schemas"]["CreateProjectDocumentInput"]) => {
     const { data, error, response } = await api.POST("/api/v1/projects/{id}/documents", {
       params: { path: { id: projectId } },
-      body: input,
-    })
-    if (error) throw failure(error, response)
-    return data
-  })
-}
-
-/** Adds a source to a shared idea; the server sets its category to sources */
-export function useCreateIdeaSource(ideaId: string) {
-  return useCreateInList(DOCUMENTS, async (input: components["schemas"]["CreateProjectDocumentInput"]) => {
-    const { data, error, response } = await api.POST("/api/v1/ideas/{id}/sources", {
-      params: { path: { id: ideaId } },
       body: input,
     })
     if (error) throw failure(error, response)
@@ -217,11 +206,15 @@ export function useUpdateIdea() {
   })
 }
 
-export function useDeleteIdea() {
-  return useRemoveFromList<Idea>(IDEAS, async (id) => {
-    const { error, response } = await api.DELETE("/api/v1/ideas/{id}", { params: { path: { id } } })
-    if (error) throw failure(error, response)
-  })
+export function useDeleteIdea(options?: { inPlace: boolean }) {
+  return useRemoveFromList<Idea>(
+    IDEAS,
+    async (id) => {
+      const { error, response } = await api.DELETE("/api/v1/ideas/{id}", { params: { path: { id } } })
+      if (error) throw failure(error, response)
+    },
+    options,
+  )
 }
 
 /** Shares an idea into intake */

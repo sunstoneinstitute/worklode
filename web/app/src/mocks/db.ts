@@ -89,12 +89,12 @@ function seed() {
   // Findings on shared ideas (WL-REQ-1800), by idea id; litmus tests newest first
   const litmusTests: Record<string, LitmusTest[]> = {
     idea_000000000002: [
-      { id: "2", date: "2026-10-12", summary: "Strong fit once narrowed to one region.", recommendations: ["Start with the Alps."] },
-      { id: "1", date: "2026-10-09", summary: "Too broad as pitched.", recommendations: ["Pick a smaller set of stations."] },
+      { id: "2", date: "2026-10-12", summary: "Strong fit once narrowed to one region.", recommendations: ["Start with the Alps."], round: 1 },
+      { id: "1", date: "2026-10-09", summary: "Too broad as pitched.", recommendations: ["Pick a smaller set of stations."], round: 1 },
     ],
   }
-  const preResearch: Record<string, string[]> = {
-    idea_000000000002: ["Station metadata is public through the WMO registry."],
+  const preResearch: Record<string, PreResearch> = {
+    idea_000000000002: { date: "2026-10-15", round: 1, findings: ["Station metadata is public through the WMO registry."] },
   }
   // LODE_INTAKE_PROJECT is set; false makes share answer 409
   const intakeConfigured: boolean = true
@@ -127,6 +127,8 @@ export class MockLocks extends Map<string, MockLock> {
 export type Idea = Ok<"/api/v1/ideas/{id}", "get">
 export type LitmusTest = NonNullable<Ok<"/api/v1/ideas/{id}/litmus-tests", "get">["litmus_tests"]>[number]
 
+export type PreResearch = Ok<"/api/v1/ideas/{id}/pre-research", "get">
+
 /** An idea with the server's defaults; status follows `shared` */
 export function idea(fields: Partial<Idea> & { id: string; author: string }): Idea {
   return {
@@ -138,7 +140,6 @@ export function idea(fields: Partial<Idea> & { id: string; author: string }): Id
     shared: "",
     task: "",
     submitted: "",
-    intake: { pre_research_authorized: false, decision: "" },
     ...fields,
     status: fields.shared ? "intake" : "private",
   }
