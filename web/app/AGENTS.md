@@ -149,7 +149,7 @@ SPA shell (WL-REQ-1303). What the paths do not say:
 
 - `/projects/$projectId` is the Overview, and `/projects/$projectId/progress`
   the Progress page (WL-REQ-1339).
-- `/ideas/$ideaId/intake` shows an idea's dossier.
+- `/ideas/$ideaId/intake` takes a shared idea to a project.
 - `/docs` holds every project's documents and `/deliveries` every project's
   deliverables (`GET /api/v1/deliverables`; no bar destination, `/projects`
   links it).
@@ -336,7 +336,9 @@ each of its rules along (WL-REQ-1296): its hash is of the text with those drafts
 and the page names them where it asks. A page that shows the text sets
 `refetchOnWindowFocus: false` on its query, so the text a reader accepts is the
 one they read. A row about a text that is read elsewhere sends what it first
-showed, which `src/hooks/use-as-read.ts` keeps.
+showed, which `src/hooks/use-as-read.ts` keeps. The page of an idea shows
+the thing itself and is read again under its reader, so it holds the decision
+instead (`useSeenVersion`) until the reader says that they read the change.
 
 Every decision on an approval goes through `decideApproval`
 (`src/api/approvals.ts`), whatever it is about. It takes the approval as the page
@@ -474,20 +476,30 @@ design's meetings band. Page code from the
 `docs/API.md` describes its mock API; the server's contract is
 `GET /api/v1/openapi.json`.
 
-### An idea's dossier
+### From an idea to a project
 
-`/ideas/$ideaId/intake` (`src/pages/IdeaIntake.tsx`) shows one idea's dossier
-(WL-REQ-1609). Its parts are in `src/components/investigation/`. It opens on
-`IntakeNext`, which says who acts next.
+`/ideas/$ideaId/intake` (`src/pages/IdeaIntake.tsx`) carries an idea to a project
+(WL-REQ-1609): it shows the idea's dossier. Its parts are in
+`src/components/investigation/`. It opens on `IntakeNext`, which says who acts
+next and holds the act itself.
 
 Its rules:
 
-- The parts of a dossier are read per version (`version` in their
+- An idea that an Editor or the Science Lead sends back stays where it is (step
+  `refused`) until somebody who holds that role has it revised, parks it or
+  closes it (`SentBackStep` in `IntakeNext`). Everybody else reads whose turn it
+  is.
+- A sign-off always sends the revision that was on screen: the server takes none
+  without it. The parts of a dossier are read per version (`version` in their
   query keys), so none of them can be older than the version being decided on.
+- Someone who may not act sees why, and who can. `whoami` names the caller's
+  groups for this; the server still decides.
 - An act's hook is `useAct` (`src/api/intake.ts`): it refreshes the queries on
   success and on refusal. Forms are `ActForm`, which keeps what was typed.
   Its `onSubmit` returns the act's promise, so the form sends one act at a time
   and shows its refusal.
+  Take the act with `perform`, which moves the focus once the page shows the
+  new state: `mutate`'s `onSuccess` does not run when the act removes its form.
 - A link somebody typed in is a `WebLink`, which opens a new tab, so nothing
   typed on the page is lost.
 - Versions, stages, roles and events get their words in
@@ -495,9 +507,9 @@ Its rules:
 
 MSW answers `/api/v1/*` with dummy data in `pnpm dev`
 (`src/mocks/browser.ts`) and in tests (`src/mocks/node.ts`). `pnpm dev` shows
-"Mock: viewing as", which signs in as another example person, and the mocks keep
-the server's rules and its refusals (`src/mocks/candidates.ts`). In a test,
-`actAs` does the same.
+"Mock: viewing as", which signs in as another example person, so one developer
+can walk an idea to a project: the mocks keep the server's rules and its
+refusals (`src/mocks/candidates.ts`). In a test, `actAs` does the same.
 `src/mocks/handlers.ts` and `src/mocks/db.ts` type every mock body with
 `Ok<path, method>` from `src/mocks/typed.ts`, so a mock shaped unlike the
 Go type fails `pnpm typecheck` (WL-REQ-1309). `VITE_API_MOCKS=off` turns
