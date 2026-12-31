@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/mail"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -400,7 +402,10 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	if err != nil {
 		return nil, err
 	}
-	repo, err := runner.NewRepo(repoConfig(o, github.token, author))
+	secrets := runner.NewSecrets(slices.Collect(maps.Values(creds))...)
+	rc := repoConfig(o, github.token, author)
+	rc.Secrets = secrets
+	repo, err := runner.NewRepo(rc)
 	if err != nil {
 		return nil, err
 	}
@@ -425,7 +430,7 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	s.runner, err = runner.New(runner.Config{
 		RunID: o.runID, StateDir: o.stateDir, Repository: o.githubRepo,
 		Server: &closedServer{Server: c, url: cfg.ServerURL}, GitHub: gh, Repo: repo, Launcher: launcher, Meter: s.meter,
-		Decide: rules.Decide, Remember: rules.Remember, Review: rules.ReviewReason, PRText: prText,
+		Decide: rules.Decide, Remember: rules.Remember, Review: rules.ReviewReason, PRText: prText, Secrets: secrets,
 		PolicyVersion: rules.PolicyVersion,
 		Prompt: func(p model.AgentPurpose, a model.RunAttempt, check *rules.Check) (string, error) {
 			main, err := repo.DefaultBranch(ctx)

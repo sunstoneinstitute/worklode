@@ -344,6 +344,16 @@ func (r *Repo) Save(_ context.Context, branch, bundle string) (s runner.Saved, e
 	return s, err
 }
 
+// secret is a Worklode token in what a push would add.
+func secret(w Work) error {
+	for name, text := range w.files() {
+		if strings.Contains(text, "wl_") {
+			return &runner.SecretError{Where: "the file " + name, What: "a Worklode token"}
+		}
+	}
+	return nil
+}
+
 func workflows(w Work) bool {
 	return slices.ContainsFunc(slices.Collect(maps.Keys(w.files())), func(n string) bool { return strings.HasPrefix(n, ".github/workflows/") })
 }
@@ -356,6 +366,8 @@ func (r *Repo) Push(_ context.Context, branch string) (sha string, err error) {
 		switch {
 		case workflows(w):
 			return runner.ErrWorkflowChange
+		case secret(w) != nil:
+			return secret(w)
 		case there == w.sha():
 		case there != r.pushed[branch]:
 			return runner.ErrHeadMoved
@@ -381,6 +393,9 @@ func (r *Repo) PushSaved(_ context.Context, branch string) (name string, err err
 		}
 		if workflows(w) {
 			return runner.ErrWorkflowChange
+		}
+		if err := secret(w); err != nil {
+			return err
 		}
 		name = runner.SavedPrefix + branch
 		if there := r.Remote.Head(name); there != w.sha() {

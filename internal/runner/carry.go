@@ -99,8 +99,8 @@ func (r *Runner) carryOut(ctx context.Context, w *view, actions []run.Action) {
 			for _, act := range acts {
 				err := r.guarded(func() error { return r.carry(ctx, s, act) })
 				switch {
-				case errors.Is(err, ErrWorkflowChange):
-					r.sayErr(s.Task+" park", r.byHand(ctx, s))
+				case mayNotLeave(err):
+					r.sayErr(s.Task+" park", r.byHand(ctx, s, err))
 					return
 				case errors.Is(err, errTaken), errors.Is(err, ErrRunBusy):
 					r.quiet(s.Task + " " + string(act.Kind))
@@ -291,16 +291,6 @@ func (r *Runner) settle(ctx context.Context, s *seen, outcome model.AgentOutcome
 			}
 		}
 	}
-	if outcome != model.AgentDone && outcome != model.AgentBlocked {
-		// The attempt may stay open with nobody to go on with it, so its work
-		// goes to GitHub now. Parking tries again, and does not give up as
-		// easily.
-		place, err := r.keepElsewhere(ctx, &s.RunAttempt)
-		if err == nil {
-			err = r.tellPlace(ctx, s, place)
-		}
-		r.sayErr(fmt.Sprintf("keep %d", s.ID), err)
-	}
 	if outcome == model.AgentBroke && s.Sandbox.Note != "" {
 		if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) {
 			st.Stopped = &stopped{Agent: agent.ID, Note: s.Sandbox.Note}
@@ -321,6 +311,16 @@ func (r *Runner) settle(ctx context.Context, s *seen, outcome model.AgentOutcome
 		what = "nobody knows how much"
 	}
 	r.say(s.Task, fmt.Sprintf("its agent is over (%s) after spending %s of %s.", outcome, what, usd(agent.ReservedMicros)))
+	if outcome != model.AgentDone && outcome != model.AgentBlocked {
+		// The attempt may stay open with nobody to go on with it, so its work
+		// goes to GitHub now, when the token of its agent is worth nothing any
+		// more. Parking tries again, and does not give up as easily.
+		place, err := r.keepElsewhere(ctx, &s.RunAttempt)
+		if err == nil {
+			err = r.tellPlace(ctx, s, place)
+		}
+		r.sayErr(fmt.Sprintf("keep %d", s.ID), err)
+	}
 	r.remove(ctx, agent.ID)
 	s.Sandbox, s.box = run.Sandbox{}, nil
 	r.forget(s.ID)
@@ -491,9 +491,14 @@ func (r *Runner) clear(ctx context.Context, a model.RunAttempt, open bool, box S
 
 // byHand leaves a change that no machine may push to a person, with the files
 // to do it from.
-func (r *Runner) byHand(ctx context.Context, s *seen) error {
+func (r *Runner) byHand(ctx context.Context, s *seen, why error) error {
+	fetch := "fetch " + s.Branch + " from the .bundle file with git fetch"
 	note := "It changes files under .github/workflows. GitHub would run them from the branch before anybody has read them, so nothing of it was pushed. " +
-		"Read the .patch file on the runner's machine. If it is good, fetch " + s.Branch + " from the .bundle file with git fetch, push it and open its pull request yourself."
+		"Read the .patch file on the runner's machine. If it is good, " + fetch + ", push it and open its pull request yourself."
+	if secret := (*SecretError)(nil); errors.As(why, &secret) {
+		note = sentence("Nothing of it was pushed, because "+secret.Error(), "If that is a real one, revoke it. Then "+fetch+
+			" on the runner's machine, take it out of every commit, push the branch and open its pull request yourself.")
+	}
 	if s.PRNumber != 0 {
 		note += fmt.Sprintf(" Pull request #%d holds an older state of it.", s.PRNumber)
 	}
@@ -949,7 +954,7 @@ func (r *Runner) tellPlace(ctx context.Context, s *seen, place string) error {
 // names every place that holds work of it.
 func (r *Runner) keepElsewhere(ctx context.Context, a *model.RunAttempt) (string, error) {
 	place, err := r.pushCopy(ctx, a)
-	if !errors.Is(err, ErrWorkflowChange) {
+	if !mayNotLeave(err) {
 		return place, err
 	}
 	if place, err = r.pack(ctx, a); err != nil {
@@ -971,7 +976,7 @@ func (r *Runner) pushCopy(ctx context.Context, a *model.RunAttempt) (string, err
 	defer cancel()
 	name, err := r.cfg.Repo.PushSaved(sctx, a.Branch)
 	if err != nil {
-		if !errors.Is(err, ErrWorkflowChange) {
+		if !mayNotLeave(err) {
 			r.githubAway(ctx, err)
 		}
 		return "", fmt.Errorf("keep the work of %s: %w", a.Task, err)

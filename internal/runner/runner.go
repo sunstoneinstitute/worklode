@@ -70,7 +70,7 @@ type Repo interface {
 	Save(ctx context.Context, branch, bundle string) (Saved, error)
 	// Push sends branch to GitHub, only if the remote is where the runner last
 	// left it. It returns ErrHeadMoved when somebody else pushed, and
-	// ErrWorkflowChange when no machine may push it.
+	// ErrWorkflowChange or a SecretError when no machine may push it.
 	Push(ctx context.Context, branch string) (sha string, err error)
 	// PushSaved keeps unfinished work on GitHub under another name, and
 	// returns that name for the report. A newer copy replaces the one of the

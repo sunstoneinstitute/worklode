@@ -83,6 +83,8 @@ type Config struct {
 	Remember func(run.Facts, []run.Action) map[string]run.Outage
 	Review   func(run.Diff) string
 	PRText   func(a model.RunAttempt, r Result) (title, body string)
+	// Secrets are taken out of what the agents say. Nil knows only the formats.
+	Secrets *Secrets
 	// PolicyVersion names those rules (run.PolicyVersion). A person authorized
 	// a run under one version (WL-REQ-1343), so the runner drives no run under
 	// another, except to wind down one that has ended. Empty asks for none.
@@ -239,6 +241,7 @@ func New(cfg Config) (*Runner, error) {
 	setDefault(&cfg.SaveEvery, 5*time.Minute)
 	setDefault(&cfg.PollEvery, 30*time.Second)
 	setDefault(&cfg.StepTimeout, 10*time.Minute)
+	cfg.Launcher = &blankLauncher{cfg.Launcher, cfg.Secrets}
 	st, err := openStateDir(cfg.StateDir, cfg.RunID)
 	if err != nil {
 		return nil, err

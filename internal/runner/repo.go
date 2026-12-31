@@ -40,6 +40,7 @@ type RepoConfig struct {
 	// They default to 512 MiB and to 50 MiB, half of what GitHub refuses.
 	MaxBundle int64
 	MaxFile   int64
+	Secrets   *Secrets         // what must not be pushed; nil knows only the formats
 	Now       func() time.Time // defaults to the real clock
 }
 
@@ -676,6 +677,9 @@ func (g *GitRepo) push(ctx context.Context, sha, branch, expected string) error 
 		return err
 	} else if touched {
 		return ErrWorkflowChange
+	}
+	if err := g.secretFree(ctx, sha); err != nil {
+		return err
 	}
 	ref := "refs/heads/" + branch
 	out, err := g.remoteGit(ctx, "push", "--porcelain", "--no-verify", "--no-signed",
