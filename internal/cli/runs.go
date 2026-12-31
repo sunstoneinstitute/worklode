@@ -805,7 +805,7 @@ var (
 	// and base.patch, for reading. Older work can be somewhere else.
 	keptFiles = regexp.MustCompile(`^(.+?)\.bundle and \.patch on (\S+)(?: and (.+))?$`)
 	// patchAdvice is what the note says to do. The lines of byHand say it better.
-	patchAdvice = regexp.MustCompile(`(If the \.patch file is good|Revoke that if it is real), git fetch \S+ from the \.bundle file, ` +
+	patchAdvice = regexp.MustCompile(`(If the \.patch file is good|Revoke that if it is real|To push it yourself), git fetch \S+ from the \.bundle file, ` +
 		`(?:take it out of every commit, and )?push it (?:and open its pull request|to #\d+, which is older)\.?`)
 )
 
@@ -970,8 +970,11 @@ func parkedAdvice(i model.RunReportItem) string {
 		// Its lines follow, and say where the work is and what to do with it.
 		do, where, room = "", "", 3
 		i.Note = patchAdvice.ReplaceAllStringFunc(i.Note, func(s string) string {
-			if strings.HasPrefix(s, "Revoke") {
+			switch {
+			case strings.HasPrefix(s, "Revoke"):
 				return "Revoke that if it is real, and take it out of every commit before you push."
+			case strings.HasPrefix(s, "To push"):
+				return "Take it out of every commit before you push."
 			}
 			return ""
 		})

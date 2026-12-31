@@ -388,6 +388,13 @@ func TestReportGivesTheCommands(t *testing.T) {
 	if strings.Contains(got, "git push") || strings.Contains(got, moreToRead) {
 		t.Errorf("a change with a credential in it:\n%s", got)
 	}
+	address := item
+	address.Note = strings.ReplaceAll(strings.ReplaceAll(secret.Note, "a GitHub token", "an address"), "Revoke that if it is real", "To push it yourself")
+	got = report(address)
+	wantAll(t, got, "It needs your review: main.go holds an address, so no machine may push it. Take it out of every commit before you push.\n")
+	if strings.Contains(got, "git push") || strings.Contains(got, moreToRead) {
+		t.Errorf("a change with an address in it:\n%s", got)
+	}
 	secret.SavedAt = "/a b'c.bundle and .patch on vm and branch saved/x"
 	wantAll(t, report(secret), `git fetch '/a b'\''c.bundle' `, "\n      Older work of it is in branch saved/x.\n")
 }

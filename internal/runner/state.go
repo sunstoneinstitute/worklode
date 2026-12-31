@@ -188,7 +188,11 @@ func (s attemptState) secretNote(note string) string {
 	if s.Secret == "" || strings.Contains(note, s.Secret) {
 		return ""
 	}
-	return s.Secret + ", so no machine may push it. Revoke that if it is real, and take it out of every commit before you push."
+	first := "Take it"
+	if how := revoke(s.Secret); how != "" {
+		first = how + ", and take it"
+	}
+	return s.Secret + ", so no machine may push it. " + first + " out of every commit before you push."
 }
 
 // lost says why the work of an agent was given up, and where it is.

@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -47,6 +48,9 @@ var credentials = []credential{
 	{"a private key", []string{"-----BEGIN "}, regexp.MustCompile(`^-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----(?:\s|\\[nr])*([A-Za-z0-9+/]{40,})`)},
 }
 
+// ofThisMachine is what a value is that the runner was started with.
+const ofThisMachine = "a credential of this machine"
+
 // maxCredential is how much of a credential is compared.
 const maxCredential = 512
 
@@ -67,7 +71,7 @@ func NewSecrets(values ...string) *Secrets {
 	for _, v := range values {
 		for l := range strings.Lines(v) {
 			if l = strings.TrimSpace(l); len(l) >= 16 && !strings.HasPrefix(l, "-----") {
-				s.exact = append(s.exact, known{l[:min(len(l), maxCredential)], "a credential of this machine"})
+				s.exact = append(s.exact, known{l[:min(len(l), maxCredential)], ofThisMachine})
 			}
 		}
 	}
@@ -166,6 +170,9 @@ func mayNotLeave(err error) bool {
 	return errors.Is(err, ErrWorkflowChange) || errors.As(err, &s)
 }
 
+// inCommit is where a credential is that stands in no file.
+const inCommit = "the text of a commit"
+
 // objects reads what git cat-file --batch writes, with the header
 // "type size name", and looks through each object as it comes.
 type objects struct {
@@ -199,7 +206,7 @@ func (o *objects) Write(b []byte) (int, error) {
 			o.left, o.tail = size+1, o.tail[:0]
 			switch {
 			case f[0] == "commit":
-				o.where = "the text of a commit"
+				o.where = inCommit
 			case len(f) == 3 && f[2] != "":
 				o.where = "the file " + strconv.Quote(f[2])
 			default:
@@ -229,25 +236,27 @@ func (o *objects) look(part []byte) {
 	}
 }
 
-// secretFree looks through everything a push of sha would add to GitHub: the
-// files of every commit, also of those that later ones changed back, their
-// names and the commits' texts. What the default branch holds already is no
-// news: a repository's tests may have tokens of their own.
-func (g *GitRepo) secretFree(ctx context.Context, sha string) error {
+// secretFree looks through everything a push of sha would add to what GitHub
+// has of branch: the files of every commit, also of those that later ones
+// changed back, their names and the commits' texts. What the default branch or
+// the branch itself holds there already is no news: a repository's tests may
+// have tokens of their own, and a person may have pushed to the branch.
+func (g *GitRepo) secretFree(ctx context.Context, branch, sha string) error {
 	main, err := g.mainHere(ctx)
 	if err != nil {
 		return err
 	}
-	list, err := g.git(ctx, opt{}, "rev-list", "--objects", sha, "--not", main)
+	pushed, err := g.resolve(ctx, pushedRef(branch))
+	if err != nil {
+		return err
+	}
+	list, err := g.newObjects(ctx, main, sha, pushed)
 	if err != nil || list == "" {
 		return err
 	}
-	found := map[string]SecretError{}
-	scan := &objects{secrets: g.cfg.Secrets, hit: func(value []byte, e SecretError) {
-		if _, known := found[string(value)]; !known {
-			found[string(value)] = e
-		}
-	}}
+	type place struct{ value, where string }
+	found := map[place]SecretError{}
+	scan := &objects{secrets: g.cfg.Secrets, hit: func(value []byte, e SecretError) { found[place{string(value), e.Where}] = e }}
 	if err := g.stream(ctx, opt{stdin: list}, scan, "cat-file", "--buffer", "--batch=%(objecttype) %(objectsize) %(rest)"); err != nil {
 		return err
 	}
@@ -260,17 +269,107 @@ func (g *GitRepo) secretFree(ctx context.Context, sha string) error {
 	}
 	// The values go in over stdin: everybody on this machine can read a command
 	// line.
-	old, err := g.git(ctx, opt{stdin: strings.Join(slices.Collect(maps.Keys(found)), "\n") + "\n"},
-		"grep", "-h", "-o", "-a", "-F", "-f", "-", main, base)
+	values := map[string]bool{}
+	for p := range found {
+		values[p.value] = true
+	}
+	there := []string{"grep", "-h", "-o", "-a", "-F", "-f", "-", main, base}
+	if pushed != "" {
+		there = append(there, pushed)
+	}
+	old, err := g.git(ctx, opt{stdin: strings.Join(slices.Collect(maps.Keys(values)), "\n") + "\n"}, there...)
 	if err != nil && gitexec.ExitCode(err) != 1 { // 1 is that there is none
 		return fmt.Errorf("look for known credentials: %w", err)
 	}
 	for l := range strings.Lines(old) {
-		delete(found, strings.TrimSpace(l))
+		delete(values, strings.TrimSpace(l))
+	}
+	maps.DeleteFunc(found, func(p place, _ SecretError) bool { return !values[p.value] })
+	if pushed != "" && len(found) > 0 {
+		said, err := g.saidAnew(ctx, main, sha, pushed)
+		if err != nil {
+			return err
+		}
+		maps.DeleteFunc(found, func(p place, _ SecretError) bool { return p.where == inCommit && !said[p.value] })
 	}
 	if len(found) == 0 {
 		return nil
 	}
-	e := found[slices.Min(slices.Collect(maps.Keys(found)))]
+	e := found[slices.MinFunc(slices.Collect(maps.Keys(found)), func(a, b place) int {
+		return cmp.Or(strings.Compare(a.value, b.value), strings.Compare(a.where, b.where))
+	})]
 	return &e
+}
+
+// newObjects lists what can be reached from sha, and neither from main nor from
+// pushed, as cat-file reads it.
+func (g *GitRepo) newObjects(ctx context.Context, main, sha, pushed string) (string, error) {
+	list, err := g.git(ctx, opt{}, "rev-list", "--objects", sha, "--not", main)
+	if err != nil || list == "" || pushed == "" {
+		return list, err
+	}
+	// With pushed after --not, git would still list files of it that a rebase
+	// has moved.
+	had, err := g.git(ctx, opt{}, "rev-list", "--objects", "--no-object-names", pushed, "--not", main)
+	if err != nil {
+		return "", err
+	}
+	there := map[string]bool{}
+	for _, object := range strings.Fields(had) {
+		there[object] = true
+	}
+	var fresh strings.Builder
+	for l := range strings.Lines(list) {
+		if object, _, _ := strings.Cut(strings.TrimSpace(l), " "); !there[object] {
+			fresh.WriteString(l)
+		}
+	}
+	return fresh.String(), nil
+}
+
+// saidAnew returns the credentials in the texts of the new commits, without the
+// names of those who have made commits that GitHub has on the branch: a rebase
+// makes a person's commit anew, and who made it is no news.
+func (g *GitRepo) saidAnew(ctx context.Context, main, sha, pushed string) (map[string]bool, error) {
+	who := func(line string) string {
+		key, val, _ := strings.Cut(line, " ")
+		if i := strings.LastIndex(val, ">"); i >= 0 && (key == "author" || key == "committer") {
+			return val[:i+1]
+		}
+		return ""
+	}
+	// In this format git moves the lines of a message to the right.
+	had, err := g.git(ctx, opt{}, "log", "--format=raw", pushed, "--not", main)
+	if err != nil {
+		return nil, err
+	}
+	known := map[string]bool{}
+	for l := range strings.Lines(had) {
+		if name := who(l); name != "" {
+			known[name] = true
+		}
+	}
+	now, err := g.git(ctx, opt{}, "log", "--format=raw", sha, "--not", main, pushed)
+	if err != nil {
+		return nil, err
+	}
+	var rest bytes.Buffer
+	for l := range strings.Lines(now) {
+		if !known[who(l)] {
+			rest.WriteString(l)
+		}
+	}
+	said := map[string]bool{}
+	g.cfg.Secrets.find(rest.Bytes(), func(_ string, from, to int) { said[string(rest.Bytes()[from:to])] = true })
+	return said, nil
+}
+
+// revoke is what a person does first about what was found, by what SecretError
+// says. It is nothing for what Hide keeps back, which is no credential.
+func revoke(found string) string {
+	isIt := func(what string) bool { return strings.HasSuffix(found, " holds "+what) }
+	if isIt(ofThisMachine) || slices.ContainsFunc(credentials, func(c credential) bool { return isIt(c.what) }) {
+		return "Revoke that if it is real"
+	}
+	return ""
 }
