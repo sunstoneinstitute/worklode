@@ -257,7 +257,7 @@ func (r *Runner) pullRequestFacts(ctx context.Context, s *seen) {
 		r.deployFacts(ctx, s)
 		return
 	}
-	if s.HeadSHA == "" && s.PRNumber == 0 && len(r.st.attempt(&s.RunAttempt).Heads) == 0 {
+	if s.HeadSHA == "" && s.PRNumber == 0 && len(r.st.attempt(&s.RunAttempt).Heads) == 0 && !r.openedElsewhere(ctx, s) {
 		return // nothing of it is on GitHub
 	}
 	now := r.cfg.Now()
@@ -311,6 +311,50 @@ func (r *Runner) pullRequestFacts(ctx context.Context, s *seen) {
 	if pr.Merged {
 		r.deployFacts(ctx, s)
 	}
+}
+
+// openedElsewhere looks for a pull request that a lost machine opened for the
+// attempt and never told the server of, and does that now. Whose work is in it
+// nobody here knows, so the attempt does not go on with it.
+func (r *Runner) openedElsewhere(ctx context.Context, s *seen) bool {
+	gh, ok := r.cfg.GitHub.(Yeses)
+	if !ok || !noRecordOf(s, r.st.attempt(&s.RunAttempt)) {
+		return false
+	}
+	const unknown = "GitHub has not said whether its work is there"
+	if r.skipGitHub() {
+		s.unknown = unknown
+		return false
+	}
+	sctx, cancel := r.step(ctx)
+	yes, err := gh.Yes(sctx, s.Branch, 0)
+	cancel()
+	r.askedGitHub(ctx, "look for a pull request of "+s.Task, err)
+	if err != nil {
+		if !refused(err) {
+			s.unknown = unknown
+		}
+		return false
+	}
+	if yes.Number == 0 || !r.own(s).Is(yes.Number, yes.HeadSHA, yes.OpenedAt) {
+		return false
+	}
+	if err := r.patch(ctx, s, model.UpdateAttemptInput{HeadSHA: &yes.HeadSHA, PRNumber: &yes.Number}); err != nil {
+		s.unknown = "the server does not know its pull request yet"
+		r.sayErr(s.Task+" head", err)
+		return false
+	}
+	return true
+}
+
+// noRecordOf is whether the attempt's last agent finished, and this runner has
+// saved nothing of it: another machine ran it.
+func noRecordOf(s *seen, st attemptState) bool {
+	if s.box != nil || len(s.Agents) == 0 {
+		return false
+	}
+	last := s.Agents[len(s.Agents)-1]
+	return last.EndedAt != nil && last.Outcome == model.AgentDone && st.Lost == nil && (st.Save == nil || st.Save.Agent != last.ID)
 }
 
 // reconcile squares what GitHub says with what the runner knows it did: it
@@ -387,15 +431,7 @@ func (r *Runner) askedGitHub(ctx context.Context, what string, err error) {
 // unpublished says where an agent's finished work is that is no commit on the
 // branch here, so that nobody takes the task for one without a change.
 func (r *Runner) unpublished(s *seen, st attemptState) string {
-	if s.box != nil || len(s.Agents) == 0 {
-		return ""
-	}
-	last := s.Agents[len(s.Agents)-1]
-	if last.EndedAt == nil || last.Outcome != model.AgentDone || st.Lost != nil {
-		return ""
-	}
-	switch {
-	case st.Save == nil || st.Save.Agent != last.ID:
+	if noRecordOf(s, st) {
 		// What is saved here, if anything, is an earlier agent's. An agent's
 		// start sets the state to working, and only the push of its work to
 		// waiting. Until then the copy and the pull request are older.
@@ -403,7 +439,12 @@ func (r *Runner) unpublished(s *seen, st attemptState) string {
 			return fmt.Sprintf("pull request #%d", s.PRNumber)
 		}
 		return "the machine that ran it: this one has no record of its work"
-	case !st.Save.Changed && (st.Save.Snapshot != "" || st.Save.Other > 0):
+	}
+	if s.box != nil || len(s.Agents) == 0 || st.Lost != nil || st.Save == nil {
+		return ""
+	}
+	last := s.Agents[len(s.Agents)-1]
+	if done := last.EndedAt != nil && last.Outcome == model.AgentDone; done && !st.Save.Changed && (st.Save.Snapshot != "" || st.Save.Other > 0) {
 		return cmp.Or(st.places(), "what it did not commit to its branch")
 	}
 	return ""

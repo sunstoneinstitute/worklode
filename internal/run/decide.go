@@ -923,9 +923,6 @@ func (p *pass) finished(a Attempt, pr *PullRequest, last model.RunAgent) []Actio
 // which this runner has no commit. Nobody can say whether the work of the last
 // agent is in them: it may have run on another machine.
 func leftAt(a Attempt) (places []string) {
-	if a.SavedAt != "" {
-		places = append(places, a.SavedAt)
-	}
 	switch {
 	case a.PRNumber != 0:
 		places = append(places, fmt.Sprintf("pull request #%d", a.PRNumber))
@@ -933,6 +930,9 @@ func leftAt(a Attempt) (places []string) {
 		places = append(places, fmt.Sprintf("pull request #%d", a.PR.Number))
 	case a.HeadSHA != "":
 		places = append(places, "branch "+a.Branch)
+	}
+	if a.SavedAt != "" { // last: it can be long, and the report has it by itself
+		places = append(places, a.SavedAt)
 	}
 	return slices.DeleteFunc(places, func(place string) bool { return strings.Contains(a.Change.Kept, place) })
 }

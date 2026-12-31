@@ -892,7 +892,7 @@ func TestParkNotes(t *testing.T) {
 		{[]edit{pushed, down(ServiceGitHub), stopped}, "what became of its pull request is not known"},
 		{[]edit{ran("build", "done", 1), kept}, "its work is not published. Look at branch worklode/saved/WL-1-x"},
 		{[]edit{ran("repair", "done", 1), away, onGitHub}, "its work is not published. Look at the machine that ran it: this one has no record of its work. Pull request #7 may have only the work from before that agent"},
-		{[]edit{ran("repair", "done", 1), away, copied, onGitHub}, "no record of its work. Branch worklode/saved/WL-1-y and pull request #7 may have only the work from before that agent"},
+		{[]edit{ran("repair", "done", 1), away, copied, onGitHub}, "no record of its work. Pull request #7 and branch worklode/saved/WL-1-y may have only the work from before that agent"},
 		{[]edit{ran("repair", "done", 1), kept, onGitHub}, "Look at branch worklode/saved/WL-1-x. Pull request #7 may have only the work from before that agent"},
 		{[]edit{ran("repair", "done", 1), copied}, "it is not known where its work is. Branch worklode/saved/WL-1-y may have only the work from before that agent"},
 		{[]edit{ran("repair", "done", 1), set(func(a *Attempt) { a.HeadSHA = "aaa" })}, "it is not known where its work is. Branch WL-1-x may have only the work from before that agent"},
