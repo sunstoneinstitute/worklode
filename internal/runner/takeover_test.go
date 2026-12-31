@@ -43,7 +43,7 @@ func TestNextMachineTakesTheRightCopy(t *testing.T) {
 	o.copies(first, second, third, runner.SavedPrefix+task+"-11-more", runner.SavedPrefix+task+"-x")
 	for named, want := range map[string]string{first: first, second: second, third: third, "": third, runner.SavedPrefix + task + "-3": ""} {
 		r := o.open(o.bareDir(t))
-		r.SetCopy(task, named)
+		r.SetCopy(task, named, "")
 		if got := o.next(r); got != want {
 			t.Errorf("the server names %q, and the next agent goes on from %q", named, got)
 		}
@@ -52,7 +52,7 @@ func TestNextMachineTakesTheRightCopy(t *testing.T) {
 	o.copies(task)
 	for _, named := range []string{"", second} {
 		r := o.open(o.bareDir(t))
-		r.SetCopy(task, named)
+		r.SetCopy(task, named, "")
 		if got := o.next(r); got != task {
 			t.Errorf("with a branch and %q named, the next agent goes on from %q", named, got)
 		}
@@ -107,6 +107,27 @@ func TestRejectedWorkStaysAway(t *testing.T) {
 		t.Error("the rejected copy was changed")
 	}
 	begin("after new work", "better")
+}
+
+// TestThrownAwayOnAnotherMachine has only the server's word that the branch was
+// there once.
+func TestThrownAwayOnAnotherMachine(t *testing.T) {
+	const old, later = runner.SavedPrefix + task, runner.SavedPrefix + task + "-2"
+	o := newOrigin(t)
+	o.copies(old, later)
+	tip := func(name string) string { return sh(t, "", "--git-dir", o.url, "rev-parse", "refs/heads/"+name) }
+	for _, tc := range []struct{ why, named, pushed, want string }{
+		{"no copy is named", "", tip(old), ""},
+		{"the named copy goes on from it", old, tip(old), ""},
+		{"the named copy was made after it", later, tip(old), later},
+		{"nobody has the commit any more", later, strings.Repeat("ab", 20), later},
+	} {
+		r := o.open(o.bareDir(t))
+		r.SetCopy(task, tc.named, tc.pushed)
+		if got := o.next(r); got != tc.want {
+			t.Errorf("%s: the next agent goes on from %q, want %q", tc.why, got, tc.want)
+		}
+	}
 }
 
 // TestOnlyTheBranchIsTheChange has a second machine go on from a copy that
@@ -275,8 +296,16 @@ func TestNextMachineIsToldWhichCopy(t *testing.T) {
 		r.Attempts[0].SavedAt = "branch worklode/saved/WL-1-the-task-2, and what its agent did after that in the workspace of agent 1 (/x) on vm"
 	})
 	n.until(func() bool { return len(n.boxes.Specs()) == 2 })
-	if got := n.repo.Named(runnertest.Branch("WL-1")); got != "worklode/saved/WL-1-the-task-2" {
-		t.Errorf("the repository was told of %q", got)
+	if got, pushed := n.repo.Named(runnertest.Branch("WL-1")); got != "worklode/saved/WL-1-the-task-2" || pushed != "" {
+		t.Errorf("the repository was told of %q and %q", got, pushed)
+	}
+	n.r.Close()
+
+	n = one(t, nil, nil)
+	n.server.Earlier = &model.EarlierWork{HeadSHA: "abc", SavedAt: "branch worklode/saved/WL-1-the-task-3"}
+	n.until(func() bool { return len(n.boxes.Specs()) == 1 })
+	if got, pushed := n.repo.Named(runnertest.Branch("WL-1")); got != "worklode/saved/WL-1-the-task-3" || pushed != "abc" {
+		t.Errorf("of an earlier run the repository was told of %q and %q", got, pushed)
 	}
 	n.r.Close()
 }

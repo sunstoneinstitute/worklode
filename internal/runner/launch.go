@@ -281,7 +281,11 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 			err = b.Begin(sctx, s.Branch)
 		}
 		if c, ok := r.cfg.Repo.(Copies); ok {
-			c.SetCopy(s.Branch, copyIn(s.SavedAt))
+			name, pushed := copyIn(s.SavedAt), ""
+			if e := s.Earlier; name == "" && e != nil {
+				name, pushed = copyIn(e.SavedAt), e.HeadSHA
+			}
+			c.SetCopy(s.Branch, name, pushed)
 		}
 		if err == nil {
 			err = r.cfg.Repo.Prepare(sctx, fresh, s.Branch)

@@ -182,9 +182,9 @@ func (p repoPort) SetTrailers(branch string, lines []string) {
 }
 
 // SetCopy passes on which copy the server names.
-func (p repoPort) SetCopy(branch, name string) {
+func (p repoPort) SetCopy(branch, name, pushed string) {
 	if c, ok := p.Repo.(runner.Copies); ok {
-		c.SetCopy(branch, name)
+		c.SetCopy(branch, name, pushed)
 	}
 }
 

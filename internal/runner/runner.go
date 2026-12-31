@@ -131,10 +131,12 @@ type Trailers interface {
 }
 
 // Copies is implemented by a Repo that can go on from a copy that a lost machine
-// left on GitHub. The runner says which one the server names before it prepares
-// a workspace; an empty name means that the server names none.
+// left on GitHub. Before it prepares a workspace the runner says which one the
+// server names, if any, and the commit that earlier attempts pushed last to the
+// branch itself. When there is one and the branch is gone, a person has thrown
+// that work away: then only the named copy counts, and only without that commit.
 type Copies interface {
-	SetCopy(branch, name string)
+	SetCopy(branch, name, pushed string)
 }
 
 // MainChecks is implemented by a GitHub that can say which checks fail on the

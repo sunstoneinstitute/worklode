@@ -69,7 +69,7 @@ type GitRepo struct {
 	def      string
 	fetched  time.Time
 	trailers map[string][]string
-	named    map[string]string // the copy the server names, by branch
+	named    map[string]earlier // by branch
 	// ran is called after every git command, for tests that stop the runner
 	// there.
 	ran func()
@@ -98,7 +98,7 @@ func NewRepo(cfg RepoConfig) (*GitRepo, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	g := &GitRepo{cfg: cfg, def: cfg.DefaultBranch, trailers: map[string][]string{}, named: map[string]string{}}
+	g := &GitRepo{cfg: cfg, def: cfg.DefaultBranch, trailers: map[string][]string{}, named: map[string]earlier{}}
 	if u, err := url.Parse(cfg.URL); err == nil && u.User != nil {
 		return nil, errors.New("the repository's URL may not hold a credential")
 	}
@@ -412,12 +412,15 @@ func (g *GitRepo) remote(ctx context.Context, patterns ...string) (map[string]st
 	return heads, nil
 }
 
-// SetCopy says which copy of the branch's work the server names. See Copies.
-func (g *GitRepo) SetCopy(branch, name string) {
+// SetCopy says what the server knows of the branch's work. See Copies.
+func (g *GitRepo) SetCopy(branch, name, pushed string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.named[branch] = name
+	g.named[branch] = earlier{name, pushed}
 }
+
+// earlier is the copy the server names, and what was pushed last to the branch.
+type earlier struct{ copy, pushed string }
 
 // copyNumber says which of a branch's copies has this name: PushSaved numbers
 // them. It is 0 for a name of anything else.
@@ -443,7 +446,8 @@ func copyNames(branch string) []string {
 // empty directory takes over what an earlier one left on GitHub: the branch,
 // or the work it saved under another name when that goes on from the branch.
 // It takes the copy the server names. Without a name it takes the newest, which
-// has the highest number, because each attempt goes on from the last.
+// has the highest number, because each attempt goes on from the last. What goes
+// on from work that a person threw away is not taken.
 func (g *GitRepo) work(ctx context.Context, branch string) (string, error) {
 	sha, err := g.resolve(ctx, workRef(branch))
 	if err != nil || sha != "" {
@@ -462,9 +466,10 @@ func (g *GitRepo) work(ctx context.Context, branch string) (string, error) {
 	named := g.named[branch]
 	g.mu.Unlock()
 	there := heads[branch]
+	thrown := there == "" && named.pushed != ""
 	var names []string
 	for name, sha := range heads {
-		if copyNumber(name, branch) > 0 && !slices.Contains(rejected, sha) && (named == "" || name == named) {
+		if copyNumber(name, branch) > 0 && !slices.Contains(rejected, sha) && (name == named.copy || named.copy == "" && !thrown) {
 			names = append(names, name)
 		}
 	}
@@ -498,6 +503,16 @@ func (g *GitRepo) work(ctx context.Context, branch string) (string, error) {
 	}
 	if merged, err := g.isAncestor(ctx, sha, g.mainRef()); err != nil || merged {
 		return "", err // it landed long ago
+	}
+	if thrown {
+		// A commit that is not here is not in the copy either.
+		if pushed, err := g.resolve(ctx, named.pushed); err != nil {
+			return "", err
+		} else if pushed != "" {
+			if goesOn, err := g.isAncestor(ctx, pushed, sha); err != nil || goesOn {
+				return "", err
+			}
+		}
 	}
 	if there != "" {
 		tx = append(tx, "update "+pushedRef(branch)+" "+there)
