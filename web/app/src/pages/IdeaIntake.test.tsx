@@ -507,6 +507,22 @@ describe("Editorial Evaluation", () => {
     expect(signOff("Editor").getByText("You answered a gate on this idea, so someone else has to decide it.")).toBeInTheDocument()
   })
 
+  it("tells someone who adopted the idea before somebody else did why they cannot decide", async () => {
+    const candidate = candidates.get(RENT)!
+    actAs("ingerid")
+    assign(candidate, "marit")
+    actAs("marit")
+    assign(candidate, "liv")
+    await open(EDITORIAL)
+    await next("An Editor and the Science Lead each decide")
+    expect(signOff("Editor").getByText("You adopted this idea before, so someone else has to decide it.")).toBeInTheDocument()
+    expect(signOff("Editor").getByText("As it stands, nobody can. Ask an administrator to give someone else the Editor role.")).toBeInTheDocument()
+    expect(signOff("Editor").queryByRole("button")).not.toBeInTheDocument()
+    // The server says the same to a page that did not know
+    const signOffRow = candidate.approvals.find((a) => a.lane === "editorial/editor" && a.state === "awaiting")!
+    expect(() => decideEditorial(candidate, signOffRow, { verdict: "approve", revision: signOffRow.subject_revision })).toThrow("You adopted this idea before, so somebody else has to sign it off.")
+  })
+
   it("creates the project once both have approved the same version", async () => {
     const user = userEvent.setup()
     const sent = sentTo("POST", /\/decide$/)

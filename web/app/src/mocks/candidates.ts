@@ -28,6 +28,8 @@ export interface Candidate {
   /** Who ended it, when and why */
   ended?: Schemas["IntakeEnd"]
   promotedTo?: string
+  /** Everybody who ever adopted it */
+  adopters: string[]
 }
 
 export const candidates = new Map<string, Candidate>()
@@ -126,7 +128,7 @@ function given(c: Candidate) {
 /** Everybody who takes part in the idea and so cannot give a sign-off */
 function involved(c: Candidate) {
   const author = db.ideas.find((i) => i.id === c.idea)?.author
-  return new Set([author, c.task.assignee, ...c.gates.map((g) => g.decided_by), ...given(c).map((a) => a.resolving_actor)])
+  return new Set([author, c.task.assignee, ...c.adopters, ...c.gates.map((g) => g.decided_by), ...given(c).map((a) => a.resolving_actor)])
 }
 
 /** Who can still give each sign-off that is not given yet */
@@ -135,7 +137,7 @@ function signers(c: Candidate): Schemas["EditorialSigners"][] {
   const out = involved(c)
   return LANES.filter((l) => !given(c).some((a) => a.lane === l.lane)).map((l) => ({
     ...l,
-    people: PEOPLE.filter((p) => p.groups.includes(l.role) && !out.has(p.actor)).map(({ actor, display_name }) => ({ actor, display_name })),
+    people: PEOPLE.filter((p) => (p.actor === me() ? iHold(l.role) : p.groups.includes(l.role)) && !out.has(p.actor)).map(({ actor, display_name }) => ({ actor, display_name })),
   }))
 }
 
@@ -188,6 +190,7 @@ export function share(i: Idea): Candidate {
     gates: [],
     approvals: [],
     facts: [],
+    adopters: [],
   }
   recordFact(c, "idea.shared", i.author)
   candidates.set(c.task.id ?? "", c)
@@ -205,13 +208,18 @@ function mustAdopt(c: Candidate) {
   if (c.task.assignee !== me()) throw new Refusal(403, `only ${nameOf(c.task.assignee)}, who adopted this idea, can do this`)
 }
 
+function adopt(c: Candidate, assignee: string) {
+  c.task.assignee = assignee
+  if (assignee) c.adopters.push(assignee)
+}
+
 export function assign(c: Candidate, assignee: string) {
   mustBeWritable(c)
   if (c.task.assignee === assignee) return
   if (c.task.assignee && c.task.assignee !== me() && !db.me.admin) {
     throw new Refusal(403, `${nameOf(c.task.assignee)} adopted this idea. Only ${nameOf(c.task.assignee)} or an administrator can hand it to somebody else.`)
   }
-  c.task.assignee = assignee
+  adopt(c, assignee)
   recordFact(c, "task.assigned")
 }
 
@@ -373,13 +381,14 @@ export function decideEditorial(c: Candidate, a: Approval, input: Schemas["Decid
   if (!input.revision) throw new Refusal(422, "say which version you are deciding on")
   if (input.revision !== a.subject_revision) throw versionMoved(a)
   const author = db.ideas.find((i) => i.id === c.idea)?.author
-  if (me() === author) throw new Refusal(403, "you wrote this idea, so someone else has to decide it")
-  if (me() === c.task.assignee) throw new Refusal(403, "you adopted this idea, so someone else has to decide it")
+  if (me() === author) throw new Refusal(403, "This is your own idea, so somebody else has to sign it off.")
+  if (me() === c.task.assignee) throw new Refusal(403, "You took this idea through Selection, so somebody else has to sign it off.")
   if (c.gates.some((g) => g.decided_by === me())) throw new Refusal(403, "You recorded a gate on this idea, so somebody else has to sign it off.")
+  if (c.adopters.includes(me())) throw new Refusal(403, "You adopted this idea before, so somebody else has to sign it off.")
   if (!(db.me.groups ?? []).includes(a.required_role ?? "")) throw new Refusal(403, "deciding this approval needs a role you do not hold")
   const current = c.approvals.filter((x) => x.subject_revision === revisionOf(c))
   if (current.some((x) => x.lane !== a.lane && x.resolving_actor === me())) {
-    throw new Refusal(403, "you already decided the other sign-off: two different people have to decide")
+    throw new Refusal(403, "You already gave the other sign-off on this idea. The two have to come from two people.")
   }
   if (input.verdict !== "approve" && !input.note?.trim()) throw new Refusal(422, "say why")
 
@@ -429,7 +438,7 @@ function seed(fields: Parameters<typeof idea>[0], assignee = "", facts: [type: s
   let i = db.ideas.find((x) => x.id === fields.id)
   if (!i) db.ideas.push((i = idea(fields)))
   const c = share(i)
-  c.task.assignee = assignee
+  adopt(c, assignee)
   c.facts = []
   for (const [type, actor, at] of [["idea.shared", i.author ?? "", `${i.shared}T08:00:00Z`] as const, ...facts]) recordFact(c, type, actor, at)
   return c

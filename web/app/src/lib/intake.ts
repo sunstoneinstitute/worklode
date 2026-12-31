@@ -67,6 +67,9 @@ export function signOffBlock(c: Candidate, approval: Approval, me: WhoAmI): stri
   if (me.groups && approval.required_role && !me.groups.includes(approval.required_role)) {
     return `Only ${oneOfRole(approval.required_role)} can decide this.`
   }
+  // The server names who can still give it. Whoever holds the role and is not among them adopted the idea once.
+  const signers = c.signers?.find((s) => s.lane === approval.lane)?.people
+  if (me.groups && signers && !signers.some((p) => p.actor === me.id)) return "You adopted this idea before, so someone else has to decide it."
   return ""
 }
 
