@@ -1,15 +1,15 @@
 import { XIcon } from "lucide-react"
-import { ActProblem, PROBLEM_TEXT } from "./act-problem"
+import { PROBLEM_TEXT, Why } from "./why"
 
 /**
- * Why an act was refused, beside what took it (`useRefusal` keeps the error).
+ * Why an act did not go through, beside what took it (`useRefusal` keeps the error).
  * Beside a button the reader can dismiss it; in a form it goes with the next try.
  */
 export function Refusal({ error, words, onDismiss }: { error: Error; words?: (reason: string) => string; onDismiss?: () => void }) {
   return (
     <span className="inline-flex max-w-full items-start gap-1 text-left">
       <span role="alert" className={`min-w-0 wrap-anywhere ${PROBLEM_TEXT}`}>
-        <ActProblem error={error} words={words} />
+        <Why error={error} words={words} />
       </span>
       {onDismiss ? (
         <button

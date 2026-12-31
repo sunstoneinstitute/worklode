@@ -6,8 +6,8 @@ import { EntityLink } from "@/components/approval/ApprovalRow"
 import { ApprovalWithdrawal } from "@/components/approval/WithdrawSignOff"
 import { Lane } from "@/components/approval/Lane"
 import { ReasonForm } from "@/components/approval/ReasonForm"
-import { Version } from "@/components/approval/Version"
-import { isMoment, kindName, sourceName, versionName, waitsFor } from "@/components/approval/words"
+import { SubjectVersion, Version } from "@/components/approval/Version"
+import { isMoment, kindName, sourceName, waitsFor } from "@/components/approval/words"
 import { asSentence } from "@/lib/sentence"
 import { AppLink } from "@/components/view/app-link"
 import { Chip, StateChip } from "@/components/view/chip"
@@ -82,8 +82,8 @@ function ApprovalBody({ detail, loading }: { detail: ApprovalDetail; loading: bo
           )}
         </p>
         <p className="wrap-anywhere">
-          {impact ? "Approved before at version " : isMoment(detail.subject_revision) ? `The ${kindName(detail.entity_kind)} as it was on ` : "Version "}
-          <Version value={impact ? detail.reviewed_revision : versionName(detail)} />
+          {impact ? (isMoment(detail.reviewed_revision) ? "Approved before, as it was on " : "Approved before at version ") : isMoment(detail.subject_revision) ? `The ${kindName(detail.entity_kind)} as it was on ` : "Version "}
+          {impact ? <Version value={detail.reviewed_revision} /> : <SubjectVersion approval={detail} />}
           {impact || !detail.compare_url ? null : (
             <>
               {" · "}
@@ -211,7 +211,7 @@ function HistoryRow({ entry, current }: { entry: ApprovalHistoryEntry; current: 
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
         <AppLink href={`/approvals/${entry.id}`} aria-current={current ? "page" : undefined} className="text-13 wrap-anywhere">
           {isMoment(entry.subject_revision) ? "As it was on " : "Version "}
-          <Version value={entry.subject_revision} />
+          <SubjectVersion approval={entry} />
         </AppLink>
         <StateChip state={entry.state ?? ""} />
         {entry.review_kind === "impact" ? <Chip tone="info">impact review</Chip> : null}

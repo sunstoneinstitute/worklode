@@ -236,7 +236,19 @@ export function ThreadItem({ thread, readOnly = false, sections }: { thread: Rev
           <span className="min-w-0 basis-full wrap-anywhere">{sections?.[section] ? <AppLink href={`#${section}`}>{sections[section]}</AppLink> : `Section ${section}`}</span>
         ) : null}
         <Badge variant="secondary">{INTENTS[thread.intent as Intent] ?? thread.intent}</Badge>
-        <span>{thread.status === "resolved" ? `Resolved${thread.resolved_by ? ` by ${thread.resolved_by}` : ""}` : thread.status}</span>
+        {thread.status === "resolved" ? (
+          <span>
+            Resolved
+            {thread.resolved_by ? (
+              <>
+                {" "}
+                by <People ids={[thread.resolved_by]} />
+              </>
+            ) : null}
+          </span>
+        ) : (
+          <span>{thread.status}</span>
+        )}
       </div>
       {(thread.messages ?? []).map((m) => (
         <p key={m.id}>

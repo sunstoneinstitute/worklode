@@ -12,8 +12,10 @@ package e2e
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
@@ -43,17 +45,29 @@ func TestBrowser(t *testing.T) {
 	loginAs(iss, "alice")
 	srv := httptest.NewUnstartedServer(nil)
 	base := "http://" + srv.Listener.Addr().String()
-	handler, _, err := api.NewServer(st, api.Config{
-		BootstrapToken: bootstrapToken,
-		OIDCIssuer:     iss.URL(),
-		OIDCClientID:   iss.ClientID,
-		PublicURL:      base, // where the login sends the browser back to
-		SessionSecret:  "e2e-session-secret",
-	})
-	if err != nil {
-		t.Fatalf("new server: %v", err)
+	serve := func(intake string) http.Handler {
+		handler, _, err := api.NewServer(st, api.Config{
+			BootstrapToken: bootstrapToken,
+			OIDCIssuer:     iss.URL(),
+			OIDCClientID:   iss.ClientID,
+			PublicURL:      base, // where the login sends the browser back to
+			SessionSecret:  "e2e-session-secret",
+			IntakeProject:  intake,
+		})
+		if err != nil {
+			t.Fatalf("new server: %v", err)
+		}
+		return handler
 	}
-	srv.Config.Handler = handler
+	// The project shared ideas go to has to exist before a server can use it
+	first := httptest.NewServer(serve(""))
+	_, _, err := cli.NewClient(cli.Config{ServerURL: first.URL, Token: bootstrapToken}).
+		CreateProject(ctx, model.CreateProjectInput{ID: "ideas", Name: "Ideas", Key: "IDEA"})
+	first.Close()
+	if err != nil {
+		t.Fatalf("create the intake project: %v", err)
+	}
+	srv.Config.Handler = serve("ideas")
 	srv.Start()
 	t.Cleanup(srv.Close) // after the browser is gone, which holds an event stream open
 
@@ -135,15 +149,46 @@ func TestBrowser(t *testing.T) {
 	p.click("[aria-haspopup='menu']", "More project pages")
 	p.see("[role='menuitem']", "Deleted")
 
-	// 8. On a phone no page scrolls sideways, and in either theme all text is
-	// readable and every control and the mark of focus can be seen.
+	// 8. On a phone no page scrolls sideways, not even one whose names have no
+	// space to break at (WL-REQ-335), and in either theme all text is readable
+	// and every control and the mark of focus can be seen.
+	long := func(start string, n int) string { return start + strings.Repeat("rheinufer", n/9) }
+	if _, _, err := admin.CreateActor(ctx, model.CreateActorInput{ID: "long", Kind: "human", DisplayName: long("Person", 80)}); err != nil {
+		t.Fatalf("create actor: %v", err)
+	}
+	if _, _, err := admin.CreateProject(ctx, model.CreateProjectInput{ID: "long", Name: long("Project", 120), Key: "LONG"}); err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	if _, _, err := admin.AddCrewMember(ctx, "long", "long", "member", false, false); err != nil {
+		t.Fatalf("add to crew: %v", err)
+	}
+	if _, _, err := alice.CreateDoc(ctx, model.CreateDocInput{
+		Project: "long", Kind: "spec", Number: 1, Slug: "long", Owner: "long",
+		Body: model.Markdown("# " + long("Spec", 200) + "\n\n## 1. " + long("Rule", 200) + " {#sec-1}\n\nSee https://example.org/" + long("page", 200) + ".\n"),
+	}); err != nil {
+		t.Fatalf("create spec: %v", err)
+	}
+	task, _, err := alice.CreateTask(ctx, model.CreateTaskInput{Project: "long", Title: model.Markdown(long("Task", 200)), Body: "Text", Priority: "high", Kind: "feature"})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	if _, _, err := admin.AssignTask(ctx, task.ID, "long"); err != nil {
+		t.Fatalf("assign task: %v", err)
+	}
+	idea, _, err := alice.CreateIdea(ctx, model.CreateIdeaInput{Title: model.Markdown(long("Idea", 200)), Body: model.Markdown(long("Pitch", 200)), Type: "story-pitch", StoryType: "data-story"})
+	if err != nil {
+		t.Fatalf("create idea: %v", err)
+	}
+	if _, _, err := alice.ShareIdea(ctx, idea.ID); err != nil {
+		t.Fatalf("share idea: %v", err)
+	}
 	p.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 320, "height": 640, "deviceScaleFactor": 1, "mobile": false}, nil)
 	for _, theme := range []string{"light", "dark"} {
 		p.eval(`localStorage.setItem("worklode.theme", "` + theme + `")`)
 		for _, page := range []struct{ path, shows string }{
 			{"/", "Home"},
 			{"/tasks", "Tasks"},
-			{"/intake", "Intake"},
+			{"/intake", "Idearheinufer"},
 			{"/projects/web", "Web Project"},
 			{"/projects/web/tasks", "Tasks"},
 			{"/projects/web/crew", "Crew"},
@@ -152,6 +197,14 @@ func TestBrowser(t *testing.T) {
 			{"/projects/web/rule/1", rule},
 			{"/projects/web/deliverables/new", "Declare a deliverable"},
 			{"/ideas/new", "New idea"},
+			{"/projects", "Projectrheinufer"},
+			{"/projects/long", "Taskrheinufer"},
+			{"/projects/long/crew", "Personrheinufer"},
+			{"/ideas", "Idearheinufer"},
+			{"/ideas/" + idea.ID + "/intake", "Pitchrheinufer"},
+			{"/tasks/" + task.ID, "Personrheinufer"},
+			{"/projects/long/spec/1", "Rulerheinufer"},
+			{"/projects/long/rule/1", "Rulerheinufer"},
 		} {
 			p.open(base + page.path)
 			p.see("main", page.shows)

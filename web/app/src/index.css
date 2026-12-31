@@ -282,8 +282,18 @@
     outline: 2px solid var(--ring);
     outline-offset: 2px;
     }
+  /* A word longer than its line breaks, so that no name widens the page (WL-REQ-335).
+     A box is still as wide as its longest word unless told otherwise; the two rules
+     below tell it so where a line has nothing else to give way: in a row that wraps,
+     and in a column that does not stretch what is in it. */
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground wrap-break-word;
+    }
+  .flex-wrap > * {
+    min-width: 0;
+    }
+  .flex-col:is(.items-start, .items-center, .items-end) > * {
+    max-width: 100%;
     }
   html {
     @apply font-sans;
@@ -837,6 +847,9 @@ body[data-scroll-locked] {
   display: flex;
   align-items: baseline;
   gap: calc(var(--spacing) * 2);
+}
+.bn-container :is(.bn-heading, .bn-heading > :first-child) {
+  min-width: 0;
 }
 .bn-container .bn-anchor {
   font-family: var(--font-mono);

@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
-import { PROBLEM_TEXT } from "@/components/view/act-problem"
+import { PROBLEM_TEXT } from "@/components/view/why"
 import { focusMain } from "@/components/view/main"
 import { Refusal } from "@/components/view/refusal"
 import { actAnswered, useAimed } from "@/hooks/use-aimed"
@@ -168,7 +168,7 @@ export function Choices({
         {options.map((o) => (
           <label
             key={o.value}
-            className="flex cursor-pointer items-start gap-3 rounded-card border border-divider-line/40 px-4 py-3 transition-colors hover:border-primary has-checked:border-primary has-checked:bg-secondary has-focus-visible:ring-3 has-focus-visible:ring-ring/50 dark:hover:border-highlight dark:has-checked:border-highlight"
+            className="flex cursor-pointer items-start gap-3 rounded-card border border-divider-line/40 px-4 py-3 transition-colors hover:border-primary has-checked:border-primary has-checked:bg-secondary has-focus-visible:ring-3 has-focus-visible:ring-ring/80 dark:hover:border-highlight dark:has-checked:border-highlight"
           >
             <input
               type="radio"
@@ -286,7 +286,7 @@ export function ActForm({
           {why}
         </p>
       ) : null}
-      {refusal.error && !saidElsewhere ? <Refusal error={refusal.error} words={unrecorded} /> : null}
+      {refusal.failed && !saidElsewhere ? <Refusal error={refusal.failed} words={unrecorded} /> : null}
       <div className="flex flex-wrap items-center gap-2.5">
         {act ?? (
           // A disabled button loses the focus, and a refusal would leave it nowhere

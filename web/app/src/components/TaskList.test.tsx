@@ -4,7 +4,9 @@ import { http, HttpResponse } from "msw"
 import { afterEach, describe, expect, it } from "vitest"
 import type { components } from "@/api/schema"
 import { db } from "@/mocks/db"
+import { investigations } from "@/mocks/investigation"
 import { server } from "@/mocks/node"
+import { seedExampleProject } from "@/mocks/pages/stage"
 import { renderApp } from "@/test/render"
 
 afterEach(() => server.events.removeAllListeners())
@@ -39,6 +41,27 @@ describe("TaskList", () => {
     expect(await screen.findByRole("link", { name: "Draft launch copy" })).toHaveAttribute("href", "/tasks/WL-1")
   })
 
+  it("says that there are no tasks, and with a filter or a search on that none match", async () => {
+    const user = userEvent.setup()
+    db.tasks.length = 0
+    const { unmount } = await renderApp("/tasks")
+    expect(await screen.findByText("No open tasks. Filter by state to see the finished ones.")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: /search/i }))
+    await user.type(screen.getByRole("searchbox"), "x")
+    expect(screen.getByText("No tasks match.")).toBeInTheDocument()
+    unmount()
+    await renderApp("/tasks?state=abandoned")
+    expect(await screen.findByText("No tasks match.")).toBeInTheDocument()
+  })
+
+  it("does not send the reader of a closed project's empty list to a filter that is off already", async () => {
+    seedExampleProject()
+    investigations.get("pfas")!.closed = { at: "2026-12-04T10:00:00Z", by: "ingerid" }
+    db.tasks.length = 0
+    await renderApp("/projects/pfas/tasks")
+    expect(await screen.findByText("This project had no tasks.")).toBeInTheDocument()
+  })
+
   it("shows Ref as the first column, linked to the task", async () => {
     await renderApp("/tasks")
     const row = await screen.findByRole("row", { name: /Draft launch copy/ })
@@ -65,13 +88,14 @@ describe("TaskList", () => {
   it("rolls a refused state change back and shows the server's message", async () => {
     const user = userEvent.setup()
     const message = "task WL-1 cannot move from in_progress to merged"
+    const shown = "Task WL-1 cannot move from in_progress to merged."
     server.use(http.patch("/api/v1/tasks/:id", () => HttpResponse.json({ error: message }, { status: 400 })))
     await renderApp("/tasks")
     const row = await screen.findByRole("row", { name: /Draft launch copy/ })
     await user.click(within(row).getByRole("button", { name: "In progress" }))
     await user.click(screen.getByRole("option", { name: "Merged" }))
 
-    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(await screen.findByText(shown)).toBeInTheDocument()
     const state = screen.getByRole("row", { name: /Draft launch copy/ }).querySelector('[data-column-id="state"]')
     expect(state).toHaveTextContent("In progress")
   })

@@ -7702,7 +7702,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Publish one draft task, or every draft task of a plan, from a page; refused when the plan's draft tasks are no longer the ones the caller names */
+        /** Publish one draft task, or every draft task of a plan, from a page; refused when they are no longer what the caller was shown */
         post: {
             parameters: {
                 query?: never;
@@ -13841,8 +13841,8 @@ export interface components {
         DocPublish: {
             allowed?: boolean;
             reason?: string;
-            task_ids?: string[] | null;
-            tasks?: number;
+            sha256?: string;
+            tasks?: components["schemas"]["TaskLink"][] | null;
         };
         DocRef: {
             /** Format: int64 */
@@ -16043,6 +16043,7 @@ export interface components {
             secrets?: string[] | null;
             skills?: string[] | null;
             state?: string;
+            text_sha256?: string;
             timeline?: components["schemas"]["TimelineRow"][] | null;
             title?: string;
             tombstone?: components["schemas"]["Tombstone"];
@@ -16074,8 +16075,8 @@ export interface components {
         TaskPublishInput: {
             /** Format: int64 */
             plan?: number;
+            sha256?: string;
             task?: string;
-            tasks?: string[];
         };
         TaskPublishResponse: {
             published?: string[] | null;

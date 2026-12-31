@@ -1,9 +1,10 @@
 import type { ComponentProps, MouseEvent } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { createLink, defaultParseSearch, useRouter } from "@tanstack/react-router"
+import { createLink, useRouter } from "@tanstack/react-router"
 import { cn } from "cn"
 import { isAppPath } from "@/lib/app-paths"
 import { appPath, isPlainClick } from "@/lib/ref-path"
+import { parseSearch } from "@/lib/search-params"
 
 /** The one look of a text link in a page's content */
 export const linkClass = "underline decoration-from-font underline-offset-2 hover:text-primary dark:hover:text-highlight"
@@ -36,7 +37,7 @@ export function AppLink({
     <Link
       // Server-named paths are not route literals, so the typed `to` cannot check them
       to={url.pathname as never}
-      search={defaultParseSearch(url.search) as never}
+      search={parseSearch(url.search) as never}
       hash={url.hash.slice(1) || undefined}
       current={current}
       resetScroll={resetScroll}

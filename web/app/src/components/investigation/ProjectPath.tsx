@@ -3,8 +3,7 @@ import { Link } from "@tanstack/react-router"
 import { perform, useCandidate } from "@/api/intake"
 import { useDeliverables } from "@/api/planning"
 import { useCloseProject, useEnterStage, useProjectStage, useSubmitters } from "@/api/stage"
-import { useMe, useProjectCrew } from "@/api/queries"
-import { problemOf } from "@/components/view/act-problem"
+import { isUnanswered, useMe, useProjectCrew } from "@/api/queries"
 import { RefLink, linkClass } from "@/components/view/app-link"
 import { Refusal } from "@/components/view/refusal"
 import { Disclosure, Empty, QueryPart, Section } from "@/components/view/page"
@@ -160,7 +159,7 @@ function StageNext({ projectId, stage, onDone, ref }: StageProps & { ref: Ref<Ne
     <NextStep ref={ref} title={title} refusalSaid={(error) => error === enter.error} mine={leads && ((!!next && !unfinished.length && !stage.next_blocked) || (!!here && !next && !stage.close_blocked))}>
       {!tried || said ? null : tried === here ? (
         <p role="alert">
-          {problemOf(enter.error!) === "unknown"
+          {isUnanswered(enter.error)
             ? `The connection failed for a moment, but it was saved: the project is in ${stageLabel(here)} now.`
             : `Someone else moved the project to ${stageLabel(here)} while you had this open.`}
         </p>

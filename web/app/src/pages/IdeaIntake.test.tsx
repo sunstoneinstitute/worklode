@@ -319,6 +319,18 @@ describe("a shared idea before Selection", () => {
     expect(db.ideas.some((i) => i.id === NEW)).toBe(false)
   })
 
+  it("says once why it could not be deleted, beside the button", async () => {
+    const user = userEvent.setup()
+    actAs("tomas")
+    server.use(http.delete("/api/v1/ideas/:id", () => HttpResponse.json({ error: "Selection of this idea has started" }, { status: 409 })))
+    await open(NEW)
+    await user.click(await screen.findByRole("button", { name: "Delete this idea" }))
+    await user.click(screen.getByRole("button", { name: "Confirm" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent("Selection of this idea has started.")
+    expect(screen.getAllByText(/Selection of this idea has started/)).toHaveLength(1)
+    expect(screen.queryByText("Couldn't delete the idea")).not.toBeInTheDocument()
+  })
+
   it("has no Delete for someone who neither wrote nor adopted it", async () => {
     await open(NEW)
     await next("Someone has to adopt this idea")
@@ -513,7 +525,7 @@ describe("Selection", () => {
     const card = await next(/^Gate 2/)
     await user.click(card.getByRole("radio", { name: /^Not now/ }))
     await user.click(card.getByRole("button", { name: "Record the answer" }))
-    expect(await card.findByRole("alert")).toHaveTextContent(/Check on this page whether it was saved, then try again\.$/)
+    expect(await card.findByRole("alert")).toHaveTextContent(/so it is not known whether (this|it) was recorded\. The page has been read again, so look there before you try again\.$/)
     // The answer stays, and so does the reader's place
     expect(card.getByRole("radio", { name: /^Not now/ })).toBeChecked()
     expect(card.getByRole("button", { name: "Record the answer" })).toHaveFocus()
@@ -527,8 +539,8 @@ describe("Selection", () => {
     await user.click(card.getByRole("radio", { name: /^Not now/ }))
     await user.click(card.getByRole("button", { name: "Record the answer" }))
     const alert = await card.findByRole("alert")
-    expect(alert).toHaveTextContent("You are signed out, so nothing was recorded. Sign in again in a new tab, then come back and try again.")
-    const link = within(alert).getByRole("link")
+    expect(alert).toHaveTextContent("Your session has ended, so nothing was recorded. Sign in (opens in a new tab), then try again here.")
+    const link = within(alert).getByRole("link", { name: "Sign in" })
     expect(link).toHaveAttribute("href", `/auth/login?next=${encodeURIComponent(location.pathname + location.search)}`)
     expect(link).toHaveAttribute("target", "_blank")
   })

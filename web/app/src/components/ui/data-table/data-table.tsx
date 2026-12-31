@@ -17,6 +17,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { Empty } from "@/components/view/page"
 import { buildColumns, displayText } from "./build-columns"
 import { ColumnFilter, DataTableToolbar } from "./toolbar"
 import { EMPTY_VIEW_STATE, resolveUpdater } from "./view-state"
@@ -51,6 +52,7 @@ export function DataTable<T>({
   toolbarActions,
   onChange,
   toolbarBelow,
+  empty,
   rowFilter,
   stackOnPhones = false,
   viewState: controlledViewState,
@@ -171,6 +173,8 @@ export function DataTable<T>({
       (column.columnDef.meta as { column: DataTableColumn<T> })?.column.type !== "actions",
   })
 
+  const emptyText = table.getRowModel().rows.length ? undefined : empty?.(viewState.columnFilters.length > 0 || viewState.globalFilter !== "")
+
   return (
     <section className="flex w-full flex-col items-start gap-4">
       <DataTableToolbar
@@ -188,7 +192,7 @@ export function DataTable<T>({
           full narrow width, and drops the rounded corners that would look
           odd flush against the viewport edge. Desktop: back to the normal
           70px-margin-respecting, rounded box. */}
-      <div className="-mx-5 w-[calc(100%+40px)] overflow-hidden rounded-none lg:mx-0 lg:w-full lg:rounded-lg">
+      <div className="-mx-5 w-[calc(100%+40px)] max-w-none overflow-hidden rounded-none lg:mx-0 lg:w-full lg:rounded-lg">
         <Table className={cn("w-full min-w-250", stackOnPhones && STACKED.table)}>
           <TableHeader className={cn(stackOnPhones && STACKED.section)}>
             {table.getHeaderGroups().map((headerGroup) => (
@@ -294,7 +298,14 @@ export function DataTable<T>({
                       .filter(Boolean)
                       .join(" ")}
                   >
-                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                    {schema.type === "text" ? (
+                      // One line, until it is so long that it would push the other columns out of sight
+                      <div className={cn("w-max max-w-62 whitespace-normal lg:max-w-150", stackOnPhones && "max-md:w-auto max-md:max-w-none")}>
+                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      </div>
+                    ) : (
+                      flexRender(cell.column.columnDef.cell, cell.getContext())
+                    )}
                   </TableCell>
                   )
                 })}
@@ -303,6 +314,7 @@ export function DataTable<T>({
           </TableBody>
         </Table>
       </div>
+      {emptyText ? <Empty>{emptyText}</Empty> : null}
     </section>
   )
 }

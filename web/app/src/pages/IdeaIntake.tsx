@@ -381,26 +381,24 @@ function Sources({ idea, version, canChange, finished, signing }: SourcesProps) 
       {adding === "yes" ? <AddSource ideaId={idea.id ?? ""} signing={signing} onClose={() => setAdding("closed")} /> : null}
       <QueryPart query={sources} noun="the sources">
         {(rows) => (
-          <>
-            <DataTable
-              stackOnPhones
-              columns={SOURCE_COLUMNS}
-              data={rows}
-              getRowId={getSourceId}
-              onUpdateRow={onUpdateRow}
-              onRemoveRow={onRemoveRow}
-              title="Sources"
-              toolbarActions={
-                adding === "yes" ? null : (
-                  // Closing the form puts the focus back where it came from
-                  <Button ref={adding === "closed" ? takeLostFocus : undefined} variant="outline" size="sm" onClick={() => setAdding("yes")} className={OUTLINED_BUTTON}>
-                    Add source
-                  </Button>
-                )
-              }
-            />
-            {rows.length ? null : <Empty>No sources yet. Add the reports, datasets and people the idea builds on.</Empty>}
-          </>
+          <DataTable
+            stackOnPhones
+            columns={SOURCE_COLUMNS}
+            data={rows}
+            getRowId={getSourceId}
+            onUpdateRow={onUpdateRow}
+            onRemoveRow={onRemoveRow}
+            title="Sources"
+            empty={(filtered) => (filtered ? "No sources match." : "No sources yet. Add the reports, datasets and people the idea builds on.")}
+            toolbarActions={
+              adding === "yes" ? null : (
+                // Closing the form puts the focus back where it came from
+                <Button ref={adding === "closed" ? takeLostFocus : undefined} variant="outline" size="sm" onClick={() => setAdding("yes")} className={OUTLINED_BUTTON}>
+                  Add source
+                </Button>
+              )
+            }
+          />
         )}
       </QueryPart>
     </section>
@@ -546,7 +544,7 @@ function History({ candidate }: { candidate: Candidate }) {
 
 /** Until Selection starts, the author or whoever adopted the idea can still take it away */
 function DeleteIdea({ idea }: { idea: Idea }) {
-  const remove = useDeleteIdea()
+  const remove = useDeleteIdea({ inPlace: true })
   const navigate = useNavigate()
   return (
     <div className="flex flex-col items-start gap-2 border-t border-divider-line/40 pt-5">

@@ -742,7 +742,7 @@ func answerDecision(tx *sql.Tx, now time.Time, taskID, key, actorID string, a mo
 		 RETURNING `+decisionColumns,
 		answer, actorID, now, taskID, key))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("decision %s/%s is already answered; recording is terminal, so pose another row: %w",
+		return nil, fmt.Errorf("decision %s/%s is already answered, and an answer is final. To ask again, add a new question: %w",
 			taskID, key, ErrBadTransition)
 	}
 	if err != nil {

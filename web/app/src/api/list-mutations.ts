@@ -1,6 +1,4 @@
 import { type QueryClient, type QueryKey, useMutation, useQueryClient } from "@tanstack/react-query"
-import { toast } from "sonner"
-import { HttpError } from "./queries"
 
 /**
  * One kind of record the API lists and edits (tasks, projects, ...). The
@@ -15,7 +13,7 @@ export interface ListResource {
   listKey: QueryKey
   /** Key of one cached record, for resources that also fetch one at a time */
   detailKey?: (id: string) => QueryKey
-  /** Used in the error toasts: "Couldn't save the <noun>" */
+  /** Names it when a write fails: "Couldn't save the <noun>" */
   noun: string
   /** Other query keys to invalidate alongside rootKey, e.g. a project summary a task edit can change */
   alsoInvalidate?: QueryKey[]
@@ -75,17 +73,10 @@ export function useCreateInList<T, V>(resource: ListResource, create: (variables
   const queryClient = useQueryClient()
   return useMutation({
     mutationKey: resource.rootKey,
+    meta: { act: `create the ${resource.noun}` },
     mutationFn: create,
-    onError: () => toast.error(`Couldn't create the ${resource.noun}`),
     onSettled: () => refetchIfLast(queryClient, resource),
   })
-}
-
-/** The server's own message when it refused the write (a 400, or a 409 rule), else a generic one */
-function refusedMessage(error: Error, verb: "save" | "delete", noun: string) {
-  return error instanceof HttpError && (error.status === 400 || error.status === 409) && error.message
-    ? error.message
-    : `Couldn't ${verb} the ${noun}`
 }
 
 /**
@@ -100,6 +91,7 @@ export function useUpdateInList<T extends WithId>(
   const queryClient = useQueryClient()
   return useMutation({
     mutationKey: resource.rootKey,
+    meta: { act: `save the ${resource.noun}` },
     mutationFn: ({ id, patch }: { id: string; patch: Partial<T> }) => send(id, patch),
     onMutate: async ({ id, patch }) => {
       await queryClient.cancelQueries({ queryKey: resource.rootKey })
@@ -110,19 +102,19 @@ export function useUpdateInList<T extends WithId>(
       patchCached(queryClient, resource, id, patch)
       return { id, previous }
     },
-    onError: (error, _variables, context) => {
+    onError: (_error, _variables, context) => {
       if (context?.previous) patchCached(queryClient, resource, context.id, context.previous)
-      toast.error(refusedMessage(error, "save", resource.noun))
     },
     onSettled: () => refetchIfLast(queryClient, resource),
   })
 }
 
-/** Deletes a record: it leaves every cached list at once */
-export function useRemoveFromList<T extends WithId>(resource: ListResource, remove: (id: string) => Promise<unknown>) {
+/** Deletes a record: it leaves every cached list at once. `inPlace` is for a button that says itself why it failed, so the corner does not say it too. */
+export function useRemoveFromList<T extends WithId>(resource: ListResource, remove: (id: string) => Promise<unknown>, { inPlace = false } = {}) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationKey: resource.rootKey,
+    meta: inPlace ? undefined : { act: `delete the ${resource.noun}` },
     mutationFn: remove,
     onMutate: async (id): Promise<Snapshot> => {
       await queryClient.cancelQueries({ queryKey: resource.rootKey })
@@ -135,13 +127,12 @@ export function useRemoveFromList<T extends WithId>(resource: ListResource, remo
     onSuccess: (_data, id) => {
       if (resource.detailKey) queryClient.removeQueries({ queryKey: resource.detailKey(id) })
     },
-    onError: (error, _id, snapshot) => {
+    onError: (_error, _id, snapshot) => {
       // Restoring the whole snapshot while another write is in flight would
       // undo that write too; the final refetch brings the row back instead
       if (isLastMutation(queryClient, resource)) {
         for (const [key, items] of snapshot ?? []) queryClient.setQueryData(key, items)
       }
-      toast.error(refusedMessage(error, "delete", resource.noun))
     },
     onSettled: () => refetchIfLast(queryClient, resource),
   })

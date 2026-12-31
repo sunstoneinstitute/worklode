@@ -282,8 +282,12 @@ func (p *browserPage) see(selector, text string) {
 	p.until(fmt.Sprintf("%s reading %q", selector, text), func() bool { return p.eval(expr) == "true" })
 }
 
+// aim is how long a reader takes to click what has just appeared. An act does
+// not count a click in its first 600 ms (web/app/src/hooks/use-aimed.ts).
+const aim = 700 * time.Millisecond
+
 // click presses the mouse on the element that matches selector and is named
-// name, once it is on screen, enabled and not covered.
+// name, once it is on screen, enabled and not covered, and has been for a moment.
 func (p *browserPage) click(selector, name string) {
 	p.t.Helper()
 	expr := fmt.Sprintf(`(() => {
@@ -295,9 +299,11 @@ func (p *browserPage) click(selector, name string) {
 		return el.contains(document.elementFromPoint(x, y)) ? JSON.stringify({ x, y }) : ""
 	})()`, strconv.Quote(selector), strconv.Quote(name))
 	var point struct{ X, Y float64 }
-	p.until(fmt.Sprintf("%s named %q", selector, name), func() bool {
-		return json.Unmarshal([]byte(p.eval(expr)), &point) == nil
-	})
+	there := func() bool { return json.Unmarshal([]byte(p.eval(expr)), &point) == nil }
+	what := fmt.Sprintf("%s named %q", selector, name)
+	p.until(what, there)
+	time.Sleep(aim)
+	p.until(what, there)
 	for _, event := range []string{"mousePressed", "mouseReleased"} {
 		p.call("Input.dispatchMouseEvent", map[string]any{
 			"type": event, "x": point.X, "y": point.Y, "button": "left", "clickCount": 1,

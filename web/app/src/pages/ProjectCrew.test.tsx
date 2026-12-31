@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent, { type UserEvent } from "@testing-library/user-event"
+import { http, HttpResponse } from "msw"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { db } from "@/mocks/db"
 import { investigations } from "@/mocks/investigation"
@@ -213,6 +214,21 @@ describe("handing off the lead", () => {
       expect(card.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument()
       expect(screen.getByText(/This handoff is over and another one is under way/)).toBeInTheDocument()
     })
+  })
+
+  it("offers the way to sign in when the session has ended, and the same button works afterwards", async () => {
+    const user = userEvent.setup()
+    ask()
+    actAs("ingerid")
+    await open()
+    const card = await pending()
+    server.use(http.post("/api/v1/projects/:id/lead-handoff/accept", () => HttpResponse.json({ error: "unauthorized" }, { status: 401 }), { once: true }))
+    await twoSteps(user, card, "Hand over the lead")
+    const said = await card.findByRole("alert")
+    expect(said).toHaveTextContent("Your session has ended, so nothing was recorded. Sign in (opens in a new tab), then try again here.")
+    expect(within(said).getByRole("link", { name: "Sign in" })).toHaveAttribute("target", "_blank")
+    await twoSteps(user, card, "Hand over the lead")
+    expect(await card.findByText("Agreed")).toBeInTheDocument()
   })
 
   it("says why when somebody who is not on the Crew any more asks for it", async () => {

@@ -238,7 +238,7 @@ function Offers({
           try {
             await button.send()
           } catch (error) {
-            setNote(<Refusal error={error instanceof Error ? error : new Error()} onDismiss={() => setNote(undefined)} />)
+            setNote(<Refusal error={error as Error} onDismiss={() => setNote(undefined)} />)
           }
           onSettled?.()
         }}

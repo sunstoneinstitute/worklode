@@ -10,7 +10,8 @@ import { useWritten } from "@/hooks/use-written"
 /**
  * A few words that go with an act: why changes are needed, what a change
  * means here. The server says when they are missing or refused; its words
- * show under the box, and what was typed stays. `initial` is the text already
+ * show under the box, and what was typed stays, also when the form leaves the
+ * page (`useWritten`). `initial` is the text already
  * stored, which the page shows above the form. The box follows it until someone
  * types in it.
  */
@@ -40,7 +41,7 @@ export function ReasonForm({
   const [from, setFrom] = useState(initial)
   const [stored, setStored] = useState(initial)
   const { sending, send } = useSend()
-  const { error, attempt, clear } = useRefusal()
+  const { failed, attempt, clear } = useRefusal()
   const aimed = useAimed(label)
   const written = useWritten(act)
 
@@ -89,16 +90,16 @@ export function ReasonForm({
         rows={3}
         readOnly={sending}
         autoFocus={autoFocus}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? `${id}-error` : undefined}
+        aria-invalid={failed ? true : undefined}
+        aria-describedby={failed ? `${id}-error` : undefined}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Escape") cancel()
         }}
       />
-      {error ? (
+      {failed ? (
         <p id={`${id}-error`}>
-          <Refusal error={error} />
+          <Refusal error={failed} />
         </p>
       ) : null}
       <div role="status" className="flex flex-col items-start gap-2 empty:hidden">

@@ -252,7 +252,7 @@ test("the owner of every draft accepts them all at once", async () => {
   const done = await screen.findByText("Accepted 2 drafts. WL-SPEC-4 is now version 3.")
   server.events.removeAllListeners()
   expect(sent).toEqual([{ rules: [{ rule: "WL-RULE-11", version: 3, sha256: "a1" }, { rule: "WL-REQ-12", version: 2, sha256: "b1" }] }])
-  expect(done).toHaveFocus()
+  await waitFor(() => expect(done).toHaveFocus())
   expect(screen.getByText("version 3")).toBeInTheDocument()
   expect((await which()).queryByText("Drafts")).not.toBeInTheDocument()
 })
@@ -272,11 +272,11 @@ test("the line about an accept takes the focus once, not again when the page is 
   expect(link).toHaveFocus()
 })
 
-test("a server that fails without a word leaves the act open, and the page says to look first", async () => {
+test("a server that fails without a word may have accepted, and the page says so", async () => {
   server.use(http.post("/api/v1/docs/:id/accept", () => new HttpResponse(null, { status: 503, headers: { "Content-Length": "0" } })))
   await renderApp(PLAN)
   await confirm("Accept", "Accept WL-PLAN-7")
-  expect(await screen.findByRole("alert")).toHaveTextContent("The server cannot answer now (error 503). Check on this page whether it was saved, then try again.")
+  expect(await screen.findByRole("alert")).toHaveTextContent("The server could not finish this (error 503), so it is not known whether it was recorded. The page has been read again, so look there before you try again.")
   expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled()
 })
 
@@ -287,7 +287,7 @@ test("the owner of some drafts accepts those and sees whose the others are", asy
   expect(others.map((item) => item.textContent)).toEqual(["2.1 Sizes (owner stig)"])
   await confirm("Accept 1 draft", "Accept 1 draft of rules in WL-SPEC-4")
   expect(await screen.findByText("Accepted 1 draft. WL-SPEC-4 is now version 3.")).toBeInTheDocument()
-  expect(screen.getByRole("button", { name: "Accept 0 drafts" })).toHaveAttribute("aria-disabled", "true")
+  expect(screen.getByRole("button", { name: "Accept drafts" })).toHaveAttribute("aria-disabled", "true")
   // The message goes with the view it was about
   await userEvent.click((await which()).getByRole("link", { name: "Published" }))
   expect(await screen.findByText(/Every page draws/)).toBeInTheDocument()
@@ -297,7 +297,7 @@ test("the owner of some drafts accepts those and sees whose the others are", asy
 test("someone who owns none of the drafts reads why they cannot accept", async () => {
   openDrafts({ view: "drafts", owns: [] })
   await renderApp(SPEC)
-  const button = await screen.findByRole("button", { name: "Accept 0 drafts", description: "Only a rule's owner accepts its draft, and you own none of these rules." })
+  const button = await screen.findByRole("button", { name: "Accept drafts", description: "Only a rule's owner accepts its draft, and you own none of these rules." })
   expect(button).toHaveAttribute("aria-disabled", "true")
   expect(within(screen.getByRole("list", { name: "For others to accept" })).getAllByRole("listitem")).toHaveLength(2)
 })
@@ -441,12 +441,23 @@ test("a refusal does not say the page has the newest version when it could not b
   expect(alert).not.toHaveTextContent(NEWEST)
 })
 
-test("a plan's draft tasks are published only as the page counts them", async () => {
+test("a plan's draft tasks are published only as the page lists them", async () => {
   await renderApp(PLAN)
+  const listed = () => within(screen.getByRole("list", { name: "Draft tasks" })).getAllByRole("listitem").map((li) => li.textContent)
   await screen.findByRole("button", { name: "Publish 2 draft tasks" })
-  Object.assign(docPages[1].publish!, { tasks: 3, task_ids: ["WL-8", "WL-9", "WL-10"] })
+  expect(listed()).toEqual(["WL-8 Order the cake", "WL-9 Write the speech"])
+  expect(screen.getByRole("link", { name: "WL-8" })).toHaveAttribute("href", "/tasks/WL-8")
+  const CHANGED = `Nothing was published, because the draft tasks of WL-PLAN-7 changed after you read them. ${NEWEST}`
+
+  docPages[1].publish!.tasks![0].title = "Bake the cake"
   await confirm("Publish 2 draft tasks", "Publish 2 draft tasks of WL-PLAN-7")
-  expect(await screen.findByRole("alert")).toHaveTextContent(`Nothing was published, because the draft tasks of WL-PLAN-7 changed after you read them. ${NEWEST}`)
+  expect(await screen.findByRole("alert")).toHaveTextContent(CHANGED)
+  expect(listed()).toEqual(["WL-8 Bake the cake", "WL-9 Write the speech"])
+
+  docPages[1].publish!.tasks!.push({ id: "WL-10", title: "Book the hall", state: "draft" })
+  await confirm("Publish 2 draft tasks", "Publish 2 draft tasks of WL-PLAN-7")
+  await waitFor(() => expect(listed()).toHaveLength(3))
+  expect(screen.getByRole("alert")).toHaveTextContent(CHANGED)
   await confirm("Publish 3 draft tasks", "Publish 3 draft tasks of WL-PLAN-7")
   await waitFor(() => expect(screen.queryByRole("button", { name: /Publish/ })).not.toBeInTheDocument())
 })

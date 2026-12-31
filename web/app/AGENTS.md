@@ -129,7 +129,13 @@ any future page:
   forcing the whole page to overflow horizontally at non-1728px widths — fix
   is `min-w-0` on the relevant flex/grid children, or use Tailwind's numeric
   `grid-cols-N` utilities which already wrap tracks in `minmax(0, 1fr)`.
-
+- No page scrolls sideways at 390 pixels, whatever its names are
+  (WL-REQ-335). A word too long for its line breaks (`src/index.css`), and
+  what stands in a `flex-wrap` row or in a column with `items-start` may shrink
+  to its line. A row that does not wrap needs `min-w-0` on the part that holds a
+  name. `Badge` cuts a long text and shows all of it on hover, so give it one
+  string. A wide table scrolls in its own box.
+  `e2e/browser_test.go` opens a few pages with such names.
 
 ## Routing
 
@@ -169,8 +175,11 @@ and then calls `spaShell`. Such a path is in `spaRoutes` and also in
 
 `src/layouts/RootLayout.tsx` renders what every page shares: `Header` and
 `MobileMenu`. The root route's loader fetches `/api/v1/whoami` before any
-page renders. A 401 sends the browser to `/auth/login?next=<this page>`;
-any other failure shows `RootError` with Retry.
+page renders. A 401 then sends the browser to `/auth/login?next=<this page>`;
+any other failure shows `RootError` with Retry. Once a page is open, a 401 never
+leads away from it, because that would lose what was typed there.
+`SessionNotice` says in the corner that the session has ended, with a link that
+signs in in a new tab, until an answer shows that there is a session again.
 
 `RootLayout` also imports the jump box (Cmd+K, WL-REQ-1246): `src/jump.js` and
 `src/jump.css`, which `src/jump.test.ts` tests. The box ignores a prevented
@@ -183,7 +192,9 @@ header and `PROJECT_NAV_ITEMS` for a project's toolbar (WL-REQ-331,
 WL-REQ-332). The mobile menu shows both.
 
 Table pages use `validateSearch: coerceSearch` so their sort, filters and
-search live in the URL (`src/hooks/use-table-url-state.ts`).
+search live in the URL (`src/hooks/use-table-url-state.ts`). The router reads and
+writes every query parameter as text (`src/lib/search-params.ts`), so one that no
+page knows stays as it came.
 
 ## Building a page
 
@@ -221,7 +232,7 @@ writing markup of your own:
 - `keep-focus.tsx`: `KeepFocus`, around lists whose rows leave when the viewer
   acts on them.
 - `two-step-button.tsx`: `TwoStepButton`, for every write that is not a form
-  (WL-REQ-1337). It asks in place, shows the server's refusal beside the button,
+  (WL-REQ-1337). It asks in place, shows why a write failed beside the button,
   and draws a write the viewer may not make disabled with its reason: hover
   text for a mouse, a line under it for touch and the keyboard. Where the page
   already prints that reason, pass its element's id as `reasonId`.
@@ -255,20 +266,36 @@ What a person types stays on its page until the server has it:
   (`src/hooks/use-written.ts`). A form that its reader can close passes
   `onCancel` to `ActForm`, so that a cancelled text is not kept.
 
-What went wrong with an act stays on the page until the reader acts again or
-closes it:
+A write that failed is one of three things, and the page never says one for
+another. `src/api/client.ts` words them, `isUnanswered` and `isSignedOut` in
+`src/api/queries.ts` tell them apart:
+
+- A 4xx is the server's own no. Only this one is "refused" or "couldn't", with the
+  server's sentence.
+- No answer, or a 5xx. Nobody knows whether the write was recorded, so the page
+  says that. Everything on screen is read again (`lookAgain`), so the reader sees
+  how things stand. `useMutation` does this by itself.
+- A 401. Nothing was recorded. The control stays, and works again once the reader
+  has signed in in another tab.
+
+Show the error where the write was made, and leave it there until the reader acts
+again or closes it:
 
 - `useRefusal` (`src/hooks/use-refusal.ts`) holds it and `Refusal`
-  (`src/components/view/refusal.tsx`) shows it. `ActForm`, `ReasonForm` and
-  `TwoStepButton` do both by themselves.
-- When the act leaves the page before its answer, the refusal goes to the
+  (`src/components/view/refusal.tsx`) shows it. `ActForm`, `ReasonForm`,
+  `AnswerForm` and `TwoStepButton` do both by themselves. `Refusal` words it with
+  `Why` (`src/components/view/why.tsx`), which adds the way to sign in. Use `Why`
+  alone where the error stands in the page's own text.
+- When the act leaves the page before its answer, the error goes to the
   `KeepRefusals` (`src/components/view/kept-refusal.tsx`) around it, and the
-  focus moves there. Without one it goes to the corner. Put `KeepRefusals`
-  around acts that somebody else's act can take off the page: `NextStep` and a
-  deliverable's card have one. Do not key such an act by a version or a stage.
-  Give `TwoStepButton` the version as `subject`.
-- `ActProblem` words it. Only a 4xx says that the act was refused. No answer or a
-  5xx says to check on the page first, and a 401 offers to sign in again.
+  focus moves there. Without one it goes to the corner of the window
+  (`src/lib/corner.tsx`). Put `KeepRefusals` around acts that somebody else's act
+  can take off the page: `NextStep` and a deliverable's card have one. Do not key
+  such an act by a version or a stage. Give `TwoStepButton` the version as
+  `subject`.
+- A write from a list, or any other without a place for its error, says it in the
+  corner: a mutation does so when its `meta.act` names what it does ("create the
+  task"). Give a mutation one or the other, so that no failure is said twice.
 
 A click and the focus belong to what the reader was doing:
 
@@ -284,9 +311,9 @@ A click and the focus belong to what the reader was doing:
   read again. By then the reader may be writing in the next field, and stays
   there.
 
-An act by which someone agrees to what they read, such as an accept, an approval
-or an answer, sends back what the page showed: the version, and the hash the
-server gave with the text (WL-REQ-1925). The server refuses it with a 409 that
+An act by which someone agrees to what they read, such as an accept, an
+approval, an answer or a publish, sends back what the page showed: the version,
+and the hash the server gave with the text (WL-REQ-1925). The server refuses it with a 409 that
 names what changed. The mutation reads the page again before it settles
 (`readAgain`), the refusal says whether the page has the newest version since,
 and `HttpError.changed` marks it. An accept of a spec takes the newest draft of
@@ -355,8 +382,6 @@ A page that shows what changed between two versions uses
 - `<ChangesSwitch from={n} to={n} newer="Draft" />` switches between the changes
   and `?view=draft`, the newer text alone. Draw it when the newest version is
   not accepted and `last_accepted_version` is set. The page reads `view` itself.
-  A route with `validateSearch: coerceSearch` would rewrite `?view=1`, so leave
-  that off.
 
 `src/editor/body-diff.ts` makes the comparison and loads as its own chunk. It
 pairs blocks by the words they share and compares a pair word by word, a table by
@@ -395,10 +420,11 @@ Every read goes through `src/api/`:
   `ErrorResponse` (`{ "error": string }`); a hook throws it as an
   `HttpError` carrying the status.
 - `list-mutations.ts`: optimistic create/update/delete over a `ListResource`
-  (edit shows at once, rolls back on error with a `sonner` toast, refetch
+  (edit shows at once, rolls back on error and says so in the corner, refetch
   after the last overlapping write). Each resource in `mutations.ts` passes
   its own `send`/`remove` callbacks.
-- `query-client.ts`: a failed read is retried once, never on a 4xx.
+- `query-client.ts`: a failed read is retried once, never on a 4xx. A write is
+  sent once, also when the browser says it is offline: it then fails at once.
 - `types.ts`: re-exports of the generated shapes.
 
 `queries.ts` covers only what the ported pages read: Projects, Crew, the

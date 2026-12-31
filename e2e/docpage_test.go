@@ -121,7 +121,7 @@ func TestWebAppDocumentPage(t *testing.T) {
 	call(http.MethodPost, "/api/v1/tasks", `{"project":"web","title":"Later","kind":"chore","priority":"low","draft":true}`, http.StatusCreated, &draft)
 	call(http.MethodPatch, "/api/v1/tasks/"+draft.ID, `{"plan":"WEB-PLAN-1"}`, http.StatusOK, nil)
 	read("plan")
-	if page.Status != "accepted" || page.Accept != nil || page.Publish == nil || !page.Publish.Allowed || page.Publish.Tasks != 1 {
+	if page.Status != "accepted" || page.Accept != nil || page.Publish == nil || !page.Publish.Allowed || len(page.Publish.Tasks) != 1 {
 		t.Fatalf("accepted plan: %s, accept %+v, publish %+v; want one task to publish", page.Status, page.Accept, page.Publish)
 	}
 	if task := page.Text.Sections[1].Task; task == "" || task == draft.ID {

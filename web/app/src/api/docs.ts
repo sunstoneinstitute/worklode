@@ -125,12 +125,12 @@ export function useAcceptDrafts(id: number) {
   })
 }
 
-/** Publishes the draft tasks of a plan that the page counts, as `lode task publish` does */
+/** Publishes the draft tasks of a plan as the page lists them (WL-REQ-1925), as `lode task publish` does */
 export function usePublishTasks(page: DocPage) {
   return useDocWrite<void>(async () => {
     const { error, response } = await api.POST("/api/v1/projects/{id}/tasks/publish", {
       params: { path: { id: page.project ?? "" } },
-      body: { plan: page.id, tasks: page.publish?.task_ids ?? [] },
+      body: { plan: page.id, sha256: page.publish?.sha256 },
     })
     if (error) throw failure(error, response)
   })

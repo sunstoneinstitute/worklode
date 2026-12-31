@@ -2,6 +2,7 @@ import { act, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useState } from "react"
 import { describe, expect, it } from "vitest"
+import { HttpError } from "@/api/queries"
 import { ActForm } from "@/components/investigation/fields"
 import { KeepRefusals } from "./kept-refusal"
 import { TwoStepButton } from "./two-step-button"
@@ -17,7 +18,7 @@ function Card({ goes }: { goes: "at once" | "later" }) {
           onConfirm={async () => {
             if (goes === "at once") setGone(true)
             await Promise.resolve()
-            throw new Error("somebody else approved it")
+            throw new HttpError(409, "somebody else approved it")
           }}
         >
           Approve

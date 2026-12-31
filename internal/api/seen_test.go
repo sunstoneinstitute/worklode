@@ -280,7 +280,8 @@ func TestDecideWhatThePageShowed(t *testing.T) {
 }
 
 // TestAnswerAndPublishWhatThePageShowed: an answer is to the question as read,
-// and a plan's publish takes the draft tasks the page counted.
+// and a publish is of the task, or the plan's draft tasks, as the page showed
+// them.
 func TestAnswerAndPublishWhatThePageShowed(t *testing.T) {
 	t.Parallel()
 	st, h, iss := newOIDCServer(t, api.Config{})
@@ -332,25 +333,68 @@ func TestAnswerAndPublishWhatThePageShowed(t *testing.T) {
 		return id
 	}
 	one := draft("One")
-	drafts := func() *model.DocPublish { return readDocPage(t, h, token, "/projects/"+projID+"/plan/1").Publish }
-	shown := drafts()
-	if shown == nil || shown.Tasks != 1 || len(shown.TaskIDs) != 1 || shown.TaskIDs[0] != one {
-		t.Fatalf("publish on the page = %+v, want %s", shown, one)
-	}
-	two := draft("Two")
-	publish := func(p *model.DocPublish) *httptest.ResponseRecorder {
-		body, err := json.Marshal(model.TaskPublishInput{Plan: plan.ID, Tasks: p.TaskIDs})
+	publish := func(in model.TaskPublishInput) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(in)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return jsonPost(t, h, "/api/v1/projects/"+projID+"/tasks/publish", session, string(body))
 	}
-	wantStale(t, "publish with a new draft task", publish(shown), "WL-PLAN-1",
-		"nothing was published, because the draft tasks of WL-PLAN-1 changed after you read them")
-	if p := drafts(); p == nil || p.Tasks != 2 {
-		t.Errorf("after the refusal the plan has %+v draft tasks, want 2", p)
+	edit := func(id string, fields map[string]any) {
+		t.Helper()
+		wantOK(t, "edit "+id, doReq(t, h, http.MethodPatch, "/api/v1/tasks/"+id, token, fields))
 	}
-	wantOK(t, "publish "+one+" and "+two, publish(drafts()))
-	wantStale(t, "publish of tasks someone published", publish(shown), "WL-PLAN-1",
-		"nothing was published, because the draft tasks of WL-PLAN-1 changed after you read them")
+	wantDraft := func(ids ...string) {
+		t.Helper()
+		for _, id := range ids {
+			if state := taskPageOf(t, h, token, id).State; state != "draft" {
+				t.Errorf("after the refusal %s is %s", id, state)
+			}
+		}
+	}
+
+	// A task's own page shows its title and its body.
+	asRead := func(id string) model.TaskPublishInput {
+		return model.TaskPublishInput{Task: id, SHA256: taskPageOf(t, h, token, id).TextSHA256}
+	}
+	alone := create("chore", "Alone", true)
+	for _, fields := range []map[string]any{{"title": "Not alone"}, {"body": "Do something else."}} {
+		shown := asRead(alone)
+		edit(alone, fields)
+		wantStale(t, fmt.Sprintf("publish of a task changed to %v", fields), publish(shown), alone,
+			"nothing was published, because someone changed "+alone+" after you read it")
+	}
+	wantDraft(alone)
+	shown := asRead(alone)
+	wantOK(t, "publish the task as it is", publish(shown))
+	wantStale(t, "publish of a task someone published", publish(shown), alone, "nothing was published, because "+alone+" is ready, not draft")
+
+	// The plan's page lists its draft tasks by id and title.
+	listed := func(titles ...string) model.TaskPublishInput {
+		t.Helper()
+		p := readDocPage(t, h, token, "/projects/"+projID+"/plan/1").Publish
+		if p == nil {
+			t.Fatal("the plan's page offers no publish")
+		}
+		var got []string
+		for _, task := range p.Tasks {
+			got = append(got, task.Title)
+		}
+		if !slices.Equal(got, titles) {
+			t.Errorf("the plan's page lists %v, want %v", got, titles)
+		}
+		return model.TaskPublishInput{Plan: plan.ID, SHA256: p.SHA256}
+	}
+	const planChanged = "nothing was published, because the draft tasks of WL-PLAN-1 changed after you read them"
+	old1 := listed("One")
+	two := draft("Two")
+	wantStale(t, "publish with a new draft task", publish(old1), "WL-PLAN-1", planChanged)
+	old2 := listed("One", "Two")
+	edit(two, map[string]any{"title": "Two more"})
+	wantStale(t, "publish with one of two retitled", publish(old2), "WL-PLAN-1", planChanged)
+	wantDraft(one, two)
+	now := listed("One", "Two more")
+	wantOK(t, "publish "+one+" and "+two, publish(now))
+	wantStale(t, "publish of tasks someone published", publish(now), "WL-PLAN-1", planChanged)
 }

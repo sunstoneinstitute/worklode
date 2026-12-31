@@ -12,9 +12,9 @@ import { Refusal } from "./refusal"
  * button, in place, into the act named in full with Confirm and Cancel.
  * Cancel, Escape or a click elsewhere restores it. While the write is in
  * flight it is busy and ignores clicks. It never applies the result itself:
- * `onConfirm` writes and refreshes the queries. A refusal restores the button
- * and shows the reason beside it. `useRefusal` keeps the reason on the page when
- * the button has left it.
+ * `onConfirm` writes and refreshes the queries. A failure restores the button
+ * and shows the reason beside it. `useRefusal` keeps the reason when the button
+ * has left the page.
  *
  * The second click of a double click, or a key still held, never answers the
  * question the first one asked (`useAimed`).
@@ -103,9 +103,9 @@ export function TwoStepButton({
     setStep("idle")
   }
 
-  const refused = refusal.error ? (
+  const refused = refusal.failed ? (
     <Refusal
-      error={refusal.error}
+      error={refusal.failed}
       onDismiss={() => {
         refusal.clear()
         trigger.current?.focus()

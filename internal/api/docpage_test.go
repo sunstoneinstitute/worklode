@@ -535,7 +535,7 @@ func TestDocPageActsJourney(t *testing.T) {
 	createProject(t, st, "proj")
 	session := func(name string) string {
 		return sessionFor(t, h, iss, map[string]any{
-			"preferred_username": name, "name": name, "groups": []string{"user"}, "githubUsername": name + "h",
+			"preferred_username": name, "name": name + " Berg", "groups": []string{"user"}, "githubUsername": name + "h",
 		})
 	}
 	dana, erin := session("dana"), session("erin")
@@ -561,7 +561,7 @@ func TestDocPageActsJourney(t *testing.T) {
 	if a := as(dana).Accept; a == nil || !a.Allowed || a.Reason != "" {
 		t.Errorf("the owner's Accept = %+v", a)
 	}
-	if a := as(erin).Accept; a == nil || a.Allowed || a.Reason != plan.FormatRef()+" is owned by dana" {
+	if a := as(erin).Accept; a == nil || a.Allowed || a.Reason != plan.FormatRef()+" is owned by dana Berg" {
 		t.Errorf("another reader's Accept = %+v", a)
 	}
 	accept := docPath(plan.ID, "/accept")
@@ -583,7 +583,7 @@ func TestDocPageActsJourney(t *testing.T) {
 			t.Fatalf("link %s to the plan = %d, body %s", id, rr.Code, rr.Body.String())
 		}
 	}
-	if p := as(erin).Publish; p == nil || !p.Allowed || p.Tasks != 2 {
+	if p := as(erin).Publish; p == nil || !p.Allowed || len(p.Tasks) != 2 {
 		t.Errorf("Publish = %+v, want 2 tasks any signed-in reader may publish", p)
 	}
 }

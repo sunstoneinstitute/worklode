@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { focusManager } from "@tanstack/react-query"
 import { http, HttpResponse } from "msw"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ActivityRow } from "@/api/task"
@@ -178,6 +179,52 @@ describe("Publish (WL-REQ-1337)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Confirm" }))
     await waitFor(() => expect(screen.queryByRole("button", { name: "Publish" })).not.toBeInTheDocument())
     expect(screen.getByText("ready")).toBeInTheDocument()
+  })
+
+  it("does not publish a task someone changed since, and shows its new title and text", async () => {
+    const says = (text: string) => [{ id: "b", type: "paragraph", content: [{ type: "text", text }] }]
+    Object.assign(taskDb.tasks["WL-6"], { blocks: says("Write one post.") })
+    await renderApp("/projects/p1/chore/6")
+    expect(await screen.findByText("Write one post.")).toBeInTheDocument()
+    const publish = async () => {
+      await userEvent.click(await screen.findByRole("button", { name: "Publish" }))
+      await userEvent.click(screen.getByRole("button", { name: "Confirm" }))
+    }
+
+    Object.assign(taskDb.tasks["WL-6"], { title: "Plan three posts", blocks: says("Write three posts.") })
+    await publish()
+    expect(await screen.findByRole("alert")).toHaveTextContent("Nothing was published, because someone changed WL-6 after you read it. The page now has the newest version.")
+    expect(screen.getByRole("heading", { level: 1, name: "WL-6: Plan three posts" })).toBeInTheDocument()
+    expect(await screen.findByText("Write three posts.")).toBeInTheDocument()
+    expect(taskDb.tasks["WL-6"].state).toBe("draft")
+
+    await publish()
+    await waitFor(() => expect(taskDb.tasks["WL-6"].state).toBe("ready"))
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Publish" })).not.toBeInTheDocument())
+  })
+
+  it("keeps the draft a reader has read when they come back to it, and reads any other task again", async () => {
+    const back = async (path: string, id: string) => {
+      const { unmount } = await renderApp(path)
+      await screen.findByRole("heading", { level: 1, name: new RegExp(id) })
+      Object.assign(taskDb.tasks[id], { title: "Another title" })
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 60_000 })
+      const reads = vi.fn()
+      server.events.on("request:start", ({ request }) => void (request.url.endsWith("/page?as=blocks&reading=true") && reads()))
+      act(() => {
+        focusManager.setFocused(false)
+        focusManager.setFocused(true)
+      })
+      await act(() => new Promise((done) => setTimeout(done, 50)))
+      const read = reads.mock.calls.length
+      focusManager.setFocused(undefined)
+      server.events.removeAllListeners()
+      vi.useRealTimers()
+      unmount()
+      return read
+    }
+    expect(await back("/projects/p1/chore/2", "WL-2")).toBe(1)
+    expect(await back("/projects/p1/chore/6", "WL-6")).toBe(0)
   })
 
   it("is drawn disabled, with the reason, for a viewer who is not signed in", async () => {

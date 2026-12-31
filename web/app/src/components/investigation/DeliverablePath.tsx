@@ -462,7 +462,7 @@ function ExplainImpact({ question, revision, onDone }: { question: Question; rev
           aria-expanded={open}
           aria-controls={id}
           onClick={() => setOpen(!open)}
-          className={`cursor-pointer rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${linkClass}`}
+          className={`cursor-pointer rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/80 ${linkClass}`}
         >
           Change the explanation
         </button>

@@ -26,6 +26,12 @@ export class HttpError extends Error {
   }
 }
 
+/** Nobody knows whether this write was recorded: its answer was lost, or was a server's error. Only a 4xx is the server's own no. */
+export const isUnanswered = (error: unknown) => !(error instanceof HttpError && error.status < 500)
+
+/** The session had ended, so the server did nothing */
+export const isSignedOut = (error: unknown) => error instanceof HttpError && error.status === 401
+
 /** Thrown after starting the login redirect, so no error page renders meanwhile. A 4xx, so never retried. */
 export class LoginRedirect extends HttpError {
   constructor() {
@@ -45,17 +51,29 @@ export function failure(error: ErrorResponse | object, response: Response) {
   return new HttpError(response.status, reason, e.fields, e.changed)
 }
 
+/** Reads what is on screen under `keys` again. False when some of it could not be read. */
+async function reread(queryClient: QueryClient, keys: readonly QueryKey[]) {
+  await Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })))
+  return !keys.some((queryKey) => queryClient.getQueryCache().findAll({ queryKey, type: "active" }).some(({ state }) => state.isInvalidated))
+}
+
 /**
  * Reads what is on screen under `keys` again, after a write that sent what the
  * page showed (WL-REQ-1925). A refusal of what changed since then also says
  * whether the page has the newest version now, and so does the answer.
  */
 export async function readAgain(queryClient: QueryClient, error: Error | null, keys: readonly QueryKey[] = [[]]) {
-  await Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })))
-  const behind = keys.some((queryKey) => queryClient.getQueryCache().findAll({ queryKey, type: "active" }).some(({ state }) => state.isInvalidated))
-  const now = behind ? "The page could not load the newest version. Load the page again to see it." : "The page now has the newest version."
+  const now = (await reread(queryClient, keys)) ? "The page now has the newest version." : "The page could not load the newest version. Load the page again to see it."
   if (error instanceof HttpError && error.changed) error.message = `${asSentence(error.message)} ${now}`
   return now
+}
+
+/** After a write that nobody knows the outcome of: reads everything on screen again, so the reader sees how things stand, and says so in the error */
+export async function lookAgain(queryClient: QueryClient, error: Error) {
+  const now = (await reread(queryClient, [[]]))
+    ? "The page has been read again, so look there before you try again."
+    : "The page could not be read again either, so it may show how things stood before."
+  error.message = `${asSentence(error.message)} ${now}`
 }
 
 /**
@@ -96,9 +114,10 @@ export const queryKeys = {
 
 export const meQueryOptions = queryOptions({
   queryKey: queryKeys.me,
-  queryFn: async () => {
+  queryFn: async ({ client, queryKey }) => {
     const { data, error, response } = await api.GET("/api/v1/whoami")
-    if (response.status === 401) {
+    // Once a page is open it stays, with what was typed on it: SessionNotice offers the way to sign in
+    if (response.status === 401 && client.getQueryData(queryKey) === undefined) {
       // WL-REQ-1308: no session sends the browser to log in and come back here
       browser.assign(`/auth/login?next=${encodeURIComponent(location.pathname + location.search)}`)
       throw new LoginRedirect()

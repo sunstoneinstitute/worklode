@@ -887,7 +887,7 @@ describe("submitting a version", () => {
     await user.type(report.getByLabelText("Exact version"), "Draft 2")
     server.use(http.post("/api/v1/deliverables/:id/versions", () => HttpResponse.error()))
     await user.click(report.getByRole("button", { name: "Submit this version" }))
-    expect(await report.findByRole("alert")).toHaveTextContent(/^The server did not answer. Check on this page whether it was saved, then try again.$/)
+    expect(await report.findByRole("alert")).toHaveTextContent("The server did not answer, so it is not known whether this was recorded. The page has been read again, so look there before you try again.")
     expect(report.getByLabelText("Exact version")).toHaveValue("Draft 2")
     expect(report.getByRole("button", { name: "Submit this version" })).toHaveFocus()
   })

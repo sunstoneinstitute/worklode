@@ -136,6 +136,8 @@ export interface DataTableProps<T> {
    * navigation that narrows what the table shows.
    */
   toolbarBelow?: ReactNode
+  /** The sentence under a table that shows no rows. `filtered` tells whether a filter or a search is on. */
+  empty?: (filtered: boolean) => string | undefined
   /**
    * Narrows which rows the table shows, on top of its own search/filters.
    * Mutations (edit, delete, add) still apply to the full data set, so

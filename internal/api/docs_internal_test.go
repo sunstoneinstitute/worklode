@@ -81,11 +81,11 @@ func TestDocOwnerAct(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct{ owner, viewer, reason string }{
 		"the owner":        {"alice", "alice", ""},
-		"another actor":    {"alice", "bob", "WL-PLAN-9 is owned by alice"},
+		"another actor":    {"alice", "bob", "WL-PLAN-9 is owned by Alice"},
 		"nobody signed in": {"alice", "", "sign in to accept"},
 		"no owner":         {"", "bob", "WL-PLAN-9 has no owner to accept it"},
 	} {
-		got := docOwnerAct(model.Doc{ProjectKey: "WL", Kind: "plan", Number: 9, Owner: tc.owner}, tc.viewer)
+		got := docOwnerAct(model.Doc{ProjectKey: "WL", Kind: "plan", Number: 9, Owner: tc.owner}, "Alice", tc.viewer)
 		if want := (model.DocAct{Allowed: tc.reason == "", Reason: tc.reason}); got != want {
 			t.Errorf("%s: %+v, want %+v", name, got, want)
 		}

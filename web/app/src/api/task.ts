@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "./client"
-import { failure, queryKeys } from "./queries"
+import { failure, queryKeys, readAgain } from "./queries"
 import type { components } from "./schema"
 
 // The task page's reads and its one write (WL-REQ-1755). The page's key starts
@@ -18,6 +18,8 @@ export type ActivityRow = Schemas["TaskActivityRow"]
 export function useTaskPage(id: string) {
   return useQuery({
     queryKey: [...queryKeys.tasks.all, "page", id],
+    // A reader publishes the draft they have read, so it does not change under them
+    refetchOnWindowFocus: ({ state }) => state.data?.state !== "draft",
     queryFn: async () => {
       const { data, error, response } = await api.GET("/api/v1/tasks/{id}/page", { params: { path: { id }, query: { as: "blocks", reading: true } } })
       if (error) throw failure(error, response)
@@ -26,16 +28,16 @@ export function useTaskPage(id: string) {
   })
 }
 
-/** Moves a draft task to ready, then reads tasks again */
-export function usePublishTask(project: string, task: string) {
+/** Moves a draft task to ready, as the page shows it (WL-REQ-1925), and resolves once the page shows the result */
+export function usePublishTask({ project = "", id, text_sha256 }: TaskPage) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async () => {
-      const { data, error, response } = await api.POST("/api/v1/projects/{id}/tasks/publish", { params: { path: { id: project } }, body: { task } })
+      const { data, error, response } = await api.POST("/api/v1/projects/{id}/tasks/publish", { params: { path: { id: project } }, body: { task: id, sha256: text_sha256 } })
       if (error) throw failure(error, response)
       return data
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all }),
+    onSettled: (_, error) => readAgain(queryClient, error, [queryKeys.tasks.all]),
   })
 }
 

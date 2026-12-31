@@ -1,4 +1,4 @@
-import { useRef } from "react"
+import { type ReactNode, useRef } from "react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 import { CloseIcon } from "@/components/icons"
 import { Dialog, DialogDescription, DialogOverlay, DialogPortal, DialogTitle } from "@/components/ui/dialog"
@@ -28,7 +28,7 @@ export function UnsavedChangesDialog({
   open: boolean
   saving: boolean
   /** Why the last Save & leave failed, shown above the buttons */
-  error?: string
+  error?: ReactNode
   onSave: () => void
   onDiscard: () => void
   onKeepEditing: () => void

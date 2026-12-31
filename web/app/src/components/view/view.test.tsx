@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import { AppLink } from "@/components/view/app-link"
+import { Chip } from "@/components/view/chip"
 import { Page } from "@/components/view/page"
 import { Time, formatAge, formatTime } from "@/components/view/time"
 import { TwoStepButton } from "@/components/view/two-step-button"
@@ -64,6 +65,20 @@ describe("time", () => {
   it("shows nothing for the server's zero time", () => {
     const { container } = render(<Time value="0001-01-01T00:00:00Z" />)
     expect(container).toBeEmptyDOMElement()
+  })
+})
+
+describe("Chip", () => {
+  it("shows a long name whole on hover, beside its own hover text (WL-REQ-335)", () => {
+    const name = "Rheinufer".repeat(12)
+    render(
+      <>
+        <Chip title="The owner">{name}</Chip>
+        <Chip title="A state">ready</Chip>
+      </>,
+    )
+    expect(screen.getByTitle(`${name} · The owner`)).toHaveTextContent(name)
+    expect(screen.getByTitle("A state")).toHaveTextContent("ready")
   })
 })
 

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "./client"
-import { failure, readAgain } from "./queries"
+import { HttpError, failure, readAgain } from "./queries"
 import type { components, paths } from "./schema"
 
 export type Approval = components["schemas"]["AwaitingApproval"]
@@ -84,7 +84,7 @@ export function useAddSignOff() {
         body: { entity_kind: "deliverable", entity_id: deliverable, lane: name, ...who },
       })
       if (error) throw failure(error, response)
-      if (response.status === 200) throw new Error(`this deliverable already has a sign-off called “${name}”: choose another name`)
+      if (response.status === 200) throw new HttpError(409, `this deliverable already has a sign-off called “${name}”: choose another name`)
       return data
     },
     onSettled: (_, error) => readAgain(queryClient, error),

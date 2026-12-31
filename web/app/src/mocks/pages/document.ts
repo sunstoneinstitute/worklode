@@ -136,7 +136,7 @@ function seed(): DocPage[] {
       path: "/projects/p1/plan/7",
       edit_path: "/projects/p1/plan/7/edit",
       accept: { allowed: true },
-      publish: { allowed: true, tasks: 2, task_ids: ["WL-8", "WL-9"] },
+      publish: { allowed: true, tasks: [{ id: "WL-8", title: "Order the cake", state: "draft" }, { id: "WL-9", title: "Write the speech", state: "draft" }] },
       approvals: [
         {
           id: 31, entity_kind: "doc", entity_id: "doc:7", entity_ref: "WL-PLAN-7", title: "Launch party", url: "/projects/p1/plan/7", project: "p1", project_name: "Website",
@@ -192,11 +192,12 @@ const inForce = (page: DocPage, body = page.body) => shaOf(page.drafts ? [body, 
 /** The page with what each act on it sends back, and the drafts an accept takes along */
 function hashed(page: DocPage): DocPage {
   const drafts = page.drafts?.rules?.map(({ rule }) => rule!)
-  const { accept, candidate } = page
+  const { accept, candidate, publish } = page
   return {
     ...page,
     accept: accept && { drafts, ...accept, sha256: inForce(page) },
     candidate: candidate && { ...candidate, accept: { drafts, ...candidate.accept, sha256: inForce(page, candidateOf(page)) } },
+    publish: publish && { ...publish, sha256: shaOf(publish.tasks) },
     approvals: page.approvals?.map((approval) => ({ ...approval, text_sha256: shaOf(page.body) })),
   }
 }
@@ -313,10 +314,10 @@ export const handlers = [
     return HttpResponse.json({ rules: sent.map((s) => s.rule!), specs: [{ ref: page.ref!, version: page.version! }] })
   }),
   http.post("/api/v1/projects/:id/tasks/publish", async ({ request }) => {
-    const { plan, tasks } = (await request.clone().json()) as components["schemas"]["TaskPublishInput"]
+    const { plan, sha256 } = (await request.clone().json()) as components["schemas"]["TaskPublishInput"]
     const page = docPages.find((p) => p.id === plan)
     if (!page) return undefined
-    if (`${tasks}` !== `${page.publish?.task_ids}`) return refuseChanged("published", page.ref!, `the draft tasks of ${page.ref} changed after you read them`)
+    if (sha256 !== shaOf(page.publish?.tasks)) return refuseChanged("published", page.ref!, `the draft tasks of ${page.ref} changed after you read them`)
     page.publish = undefined
     return ok()
   }),

@@ -11,6 +11,9 @@ type TaskPage struct {
 	// for a task whose id does not carry its project's key.
 	Path     string `json:"path"`
 	EditPath string `json:"edit_path,omitempty"`
+	// TextSHA256 is the hash of the title and the body, which publishing the
+	// task sends back (TaskPublishInput).
+	TextSHA256 string `json:"text_sha256"`
 	// DisplayState is the state to show: "blocked" for a ready task that
 	// something holds, else the stored state (DisplayState).
 	DisplayState string `json:"display_state"`

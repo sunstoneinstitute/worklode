@@ -40,8 +40,7 @@ function ideaColumns(me: string, users: DataTableUser[], onEdit: (id: string) =>
         <Link
           to="/ideas/$ideaId/intake"
           params={{ ideaId: idea.id ?? "" }}
-          // A long title wraps, so the row actions stay on screen
-          className="whitespace-normal underline-offset-2 transition-colors hover:text-highlight hover:underline"
+          className="underline-offset-2 transition-colors hover:text-highlight hover:underline"
         >
           {idea.title}
         </Link>
@@ -54,7 +53,12 @@ function ideaColumns(me: string, users: DataTableUser[], onEdit: (id: string) =>
       width: "w-50",
       render: (idea) => {
         const user = users.find((u) => u.id === idea.author)
-        return user ? userHandle(user) : idea.author
+        const author = user ? userHandle(user) : idea.author
+        return (
+          <span title={author} className="block max-w-50 truncate">
+            {author}
+          </span>
+        )
       },
     },
     { key: "type", label: "Type", type: "select", width: "w-40", options: IDEA_TYPE_OPTIONS, render: badge("type", IDEA_TYPE_OPTIONS) },
@@ -159,6 +163,7 @@ export function IdeaList() {
         onUpdateRow={onUpdateRow}
         onRemoveRow={onRemoveRow}
         title="Ideas"
+        empty={(filtered) => (filtered ? "No ideas match." : "You have no ideas yet.")}
         {...urlState}
         toolbarActions={
           <Button asChild variant="outline" size="sm" className="rounded-full border border-text-primary bg-transparent px-4 text-text-primary hover:bg-text-primary hover:text-background dark:hover:border-highlight dark:hover:bg-highlight dark:hover:text-text-dark">

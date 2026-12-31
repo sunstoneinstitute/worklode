@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react"
+import { screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 import { db } from "@/mocks/db"
 import { renderApp } from "@/test/render"
@@ -22,13 +22,13 @@ describe("/projects/$projectId/reviews/$reviewId", () => {
   it("shows the verdict, both threads with quote and section, and the policy skim, with no form", async () => {
     seedReview()
     await renderApp("/projects/p1/reviews/7")
-    expect(await screen.findByText(/Round 1: changes requested by stig/)).toBeInTheDocument()
+    await waitFor(() => expect(within(screen.getByRole("region", { name: "Rounds" })).getByRole("listitem")).toHaveTextContent("Round 1: changes requested by Stig Bakken (focused)"))
     const question = (await screen.findByText("ship it on Friday")).closest("li")!
     expect(within(question).getByText("Section sec-2")).toBeInTheDocument()
     expect(within(question).getByText("Why Friday?")).toBeInTheDocument()
     const obsolete = screen.getByText("removed paragraph").closest("li")!
     expect(obsolete).toHaveClass("line-through")
-    expect(await screen.findByText("Lines 1-40: skimmed by policy")).toBeInTheDocument()
+    expect(await screen.findByText(/Lines 1-40: skimmed by/)).toHaveTextContent("Lines 1-40: skimmed by policy")
     const main = screen.getByRole("main")
     expect(within(main).queryByRole("button")).not.toBeInTheDocument()
     expect(within(main).queryByRole("textbox")).not.toBeInTheDocument()

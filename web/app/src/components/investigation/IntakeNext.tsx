@@ -21,7 +21,7 @@ import { type LaunchProposal, type PlanErrors, checkPlan, list, oneOfRole, roleL
 import { DossierSignOffs, Quote } from "./DossierSignOffs"
 import { LaunchFields } from "./LaunchFields"
 import { Moment } from "./Moment"
-import { PROBLEM_TEXT } from "@/components/view/act-problem"
+import { PROBLEM_TEXT } from "@/components/view/why"
 import { More } from "./More"
 import { NextStep, type NextStepHandle } from "./NextStep"
 import { ActForm, type Choice, Choices, PersonField, TextArea, TextField } from "./fields"

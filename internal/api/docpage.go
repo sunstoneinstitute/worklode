@@ -280,7 +280,7 @@ func (s *server) docActs(ctx context.Context, page *model.DocPage, d *model.DocD
 	if d.Tombstone != nil {
 		return
 	}
-	accept := docOwnerAct(d.Doc, viewer)
+	accept := docOwnerAct(d.Doc, s.actorName(ctx, d.Owner), viewer)
 	if d.Status == "draft" {
 		page.Accept = &model.DocAccept{DocAct: accept, SHA256: store.TextSHA256(text)}
 		if page.Drafts != nil {
@@ -303,14 +303,14 @@ func (s *server) docActs(ctx context.Context, page *model.DocPage, d *model.DocD
 	if d.Kind != "plan" {
 		return
 	}
-	drafts, err := s.st.ListTasks(ctx, store.TaskFilter{Project: d.Project, PlanDoc: d.ID, States: []string{"draft"}})
+	drafts, err := s.st.ListTasks(ctx, store.TaskFilter{Project: d.Project, PlanDoc: d.ID, States: []string{"draft"}, OmitBody: true})
 	if err != nil {
 		s.log.Warn("plan page without Publish: draft tasks unreadable", "doc", d.ID, "err", err)
 	}
 	if len(drafts) > 0 {
-		page.Publish = &model.DocPublish{DocAct: model.DocAct{Allowed: viewer != ""}, Tasks: len(drafts)}
+		page.Publish = &model.DocPublish{DocAct: model.DocAct{Allowed: viewer != ""}, SHA256: store.DraftTasksSHA256(drafts)}
 		for _, t := range drafts {
-			page.Publish.TaskIDs = append(page.Publish.TaskIDs, t.ID)
+			page.Publish.Tasks = append(page.Publish.Tasks, model.TaskLink{ID: t.ID, Title: string(t.Title), State: t.State})
 		}
 		if viewer == "" {
 			page.Publish.Reason = "sign in to publish"
@@ -319,9 +319,9 @@ func (s *server) docActs(ctx context.Context, page *model.DocPage, d *model.DocD
 }
 
 // docOwnerAct is whether viewer may accept d or its candidate, which only its
-// owner may (WL-REQ-170).
-func docOwnerAct(d model.Doc, viewer string) model.DocAct {
-	reason := offerAccept(d.FormatRef(), d.Owner, "", viewer).Reason
+// owner may (WL-REQ-170). ownerName is what the reason calls the owner.
+func docOwnerAct(d model.Doc, ownerName, viewer string) model.DocAct {
+	reason := offerAccept(d.FormatRef(), d.Owner, ownerName, viewer).Reason
 	return model.DocAct{Allowed: reason == "", Reason: reason}
 }
 

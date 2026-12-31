@@ -54,7 +54,7 @@ export function More({
     <details ref={ref} open={plain || open} onToggle={(event) => plain || setOpen(event.currentTarget.open)} className="min-w-0">
       <summary
         hidden={plain}
-        className={`w-fit cursor-pointer list-none rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden ${linkClass}`}
+        className={`w-fit cursor-pointer list-none rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/80 [&::-webkit-details-marker]:hidden ${linkClass}`}
       >
         {title}
       </summary>
