@@ -206,7 +206,7 @@ func merged(_ *Facts, a *Attempt) {
 // begins is whether an action starts something, which no run may do after its
 // end.
 func begins(a Action) bool {
-	return slices.Contains([]ActionKind{ActNext, ActLaunch, ActMerge, ActRebase, ActRerun}, a.Kind) || a.State == model.AttemptMerging
+	return slices.Contains([]ActionKind{ActNext, ActLaunch, ActMerge, ActRebase, ActRerun, ActRedeploy}, a.Kind) || a.State == model.AttemptMerging
 }
 
 // short writes an action as a word or two, for tables.
@@ -620,9 +620,9 @@ func TestDecideTogether(t *testing.T) {
 		{"a live sandbox takes a slot", []edit{agents(1), running("build", 1), other(2, ran("build", "crashed", 1))}, ""},
 		{"stopping comes first", []edit{pushed, other(2, running("build", 30)), other(3, pushed, queued, set(func(a *Attempt) { a.Taken = true })), other(4, running("build", 1), dead, says("done", ""))},
 			"3 unqueue, 2 kill hung, 4 settle done, 1 state merging, 1 merge"},
-		{"a failed deploy holds the repository's merges", []edit{pushed, other(2, pushed, merged, set(func(a *Attempt) { a.Deploy = DeployFailed }))}, "2 park deploy"},
-		{"another repository merges", []edit{pushed, other(2, pushed, merged, set(func(a *Attempt) { a.Deploy, a.Repo = DeployFailed, "acme/site" }))}, "2 park deploy, 1 state merging, 1 merge"},
-		{"agents go on building", []edit{ran("build", "crashed", 1), other(2, pushed, merged, set(func(a *Attempt) { a.Deploy = DeployFailed }))}, "2 park deploy, 1 launch resume"},
+		{"a failed deploy holds the repository's merges", []edit{pushed, other(2, pushed, merged, set(func(a *Attempt) { a.Deploy = DeployFailed }))}, ""},
+		{"another repository merges", []edit{pushed, other(2, pushed, merged, set(func(a *Attempt) { a.Deploy, a.Repo = DeployFailed, "acme/site" }))}, "1 state merging, 1 merge"},
+		{"agents go on building", []edit{ran("build", "crashed", 1), other(2, pushed, merged, set(func(a *Attempt) { a.Deploy = DeployFailed }))}, "1 launch resume"},
 		{"one of two retries a shared failure", []edit{red(oddLog, 1, 12), other(2, red(oddLog, 1, 11))}, "1 rerun"},
 		{"not before ten minutes", []edit{red(oddLog, 1, 9), other(2, red(oddLog, 1, 11))}, ""},
 		{"the other waits for the first", []edit{pushed, set(func(a *Attempt) { a.PR.ChecksDone, a.PR.Checks[1].Conclusion = false, "" }), other(2, red(oddLog, 1, 20)),
