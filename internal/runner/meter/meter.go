@@ -63,6 +63,10 @@ type Config struct {
 	// a tunnel needs the key as the proxy's password.
 	Listen string
 
+	// NoModel makes a meter that passes on no model calls, for agents whose
+	// program runs outside of their sandbox. The next three are then not used, and
+	// Listen may not be: the agents have no keys that mean anything.
+	NoModel bool
 	// ProviderURL is the model provider's address, as in ANTHROPIC_BASE_URL.
 	ProviderURL string
 	// ProviderKey is the real credential. The agents' keys are derived from
@@ -172,14 +176,7 @@ func New(cfg Config) (*Meter, error) {
 	if m.cfg.Proxy == nil {
 		m.cfg.Proxy = http.ProxyFromEnvironment
 	}
-	if len(cfg.ProviderKey) < 8 || strings.ContainsAny(cfg.ProviderKey, " \t\r\n\"\\") {
-		return nil, errors.New("the meter needs the model provider's key")
-	}
-	if cfg.Prices == nil {
-		return nil, errors.New("the meter needs prices")
-	}
-	var err error
-	if m.provider, err = providerURL(cfg.ProviderURL); err != nil {
+	if err := m.checkModel(); err != nil {
 		return nil, err
 	}
 	if err := cfg.Plain.check(); err != nil {
@@ -225,6 +222,24 @@ func New(cfg Config) (*Meter, error) {
 	}
 	cfg.Metrics.watch(m)
 	return m, nil
+}
+
+// checkModel looks at what the meter needs for model calls.
+func (m *Meter) checkModel() (err error) {
+	if m.cfg.NoModel {
+		if m.cfg.Listen != "" || m.cfg.ProviderKey != "" {
+			return errors.New("a meter without a model listens on sockets only, and holds no provider key")
+		}
+		return nil
+	}
+	if key := m.cfg.ProviderKey; len(key) < 8 || strings.ContainsAny(key, " \t\r\n\"\\") {
+		return errors.New("the meter needs the model provider's key")
+	}
+	if m.cfg.Prices == nil {
+		return errors.New("the meter needs prices")
+	}
+	m.provider, err = providerURL(m.cfg.ProviderURL)
+	return err
 }
 
 func providerURL(raw string) (*url.URL, error) {

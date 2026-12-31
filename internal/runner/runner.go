@@ -215,6 +215,10 @@ type Spec struct {
 	// server is, its key for the meter, and nothing else that is secret. A
 	// launcher refuses a name it does not know.
 	Env map[string]string
+	// OnlyTools is set when the agent's program runs outside of the sandbox. The
+	// sandbox then enters the task, and offers its tools until the agent's result
+	// is there.
+	OnlyTools bool
 }
 
 // Status is what a launcher knows about one sandbox.
