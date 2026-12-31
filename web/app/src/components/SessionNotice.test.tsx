@@ -74,10 +74,10 @@ async function typedByMona() {
   return { ...page, user, row }
 }
 
-function expectStartedOver() {
+/** `drafts` is whose the browser still has: Zoe can have one in the tab where she signed in, until a 401 deletes them all */
+function expectStartedOver(drafts: string[]) {
   expect(reload).toHaveBeenCalledTimes(1)
-  // Zoe can have a draft in the tab where she signed in
-  expect(Object.keys(localStorage).filter((key) => key.includes(":draft:"))).toEqual(["worklode:v1:draft:zoe:idea"])
+  expect(Object.keys(localStorage).filter((key) => key.includes(":draft:"))).toEqual(drafts)
   expect(sessionStorage.getItem("worklode:v1:progress-open:p1")).toBeNull()
   // Nothing of hers shows on the page that is on its way out
   expect(document.body).not.toHaveTextContent(/Zoe|\bZN\b/)
@@ -87,11 +87,11 @@ it("loads the page again when somebody else is signed in, and tells them why", a
   const { unmount } = await typedByMona()
   window.dispatchEvent(new Event("focus"))
   await waitFor(() => expect(reload).toHaveBeenCalled())
-  expectStartedOver()
+  expectStartedOver(["worklode:v1:draft:zoe:idea"])
 
   unmount()
   pageSession.reset()
-  // A closing form can have written its draft once more
+  // Another tab of Mona's can have written her draft once more
   localStorage.setItem("worklode:v1:draft:actor-1:idea", "{}")
   await renderApp("/reviews")
   const note = (await corner().findByText("You are signed in as Zoe Newcomer now")).closest("li")!
@@ -104,7 +104,7 @@ it("records nothing under the new name when the button is pressed before the pag
   const { user, row } = await typedByMona()
   await user.click(row.getByRole("button", { name: "Request changes" }))
   await waitFor(() => expect(reload).toHaveBeenCalled())
-  expectStartedOver()
+  expectStartedOver([])
   expect(approvals.rows[0]).toMatchObject({ state: "awaiting" })
   expect(approvals.rows[0].decision_note).toBeUndefined()
 })

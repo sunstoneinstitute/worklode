@@ -17,6 +17,13 @@ const writeHeaders: Middleware = {
 }
 
 const WHOAMI = "/api/v1/whoami"
+/**
+ * The requests that whoever is signed in may make on this page: asking who that
+ * is, and giving a body lock back. The lock's own session, which only this page
+ * knows, guards the second, and the page sends it on its way out.
+ */
+const isForAnyone = (request: Request, schemaPath: string) =>
+  schemaPath === WHOAMI || (request.method === "DELETE" && schemaPath === "/api/v1/locks/{kind}/{id}")
 const numbers = new WeakMap<Request, number>()
 
 /**
@@ -29,21 +36,18 @@ const watchSession: Middleware = {
   onRequest({ request, schemaPath }) {
     numbers.set(request, pageSession.sends())
     const reader = pageSession.reader()
-    if (reader && schemaPath !== WHOAMI) request.headers.set("X-Lode-Actor", encodeURIComponent(reader))
+    if (reader && !isForAnyone(request, schemaPath)) request.headers.set("X-Lode-Actor", encodeURIComponent(reader))
     return request
   },
   async onResponse({ request, response, schemaPath }) {
     const number = numbers.get(request) ?? 0
-    if (response.status === 401) {
-      // Who is signed in is asked again and again until somebody is: that nobody is yet is no news
-      if (schemaPath !== WHOAMI || pageSession.refusals() === 0) pageSession.refused(number)
-    }
+    if (response.status === 401) pageSession.refused(number, { asked: schemaPath === WHOAMI })
     if (!response.ok) return
     if (schemaPath === WHOAMI) {
       const { id = "" } = (await response.clone().json()) as components["schemas"]["WhoAmI"]
       // The page is being loaded again for somebody else: this answer never arrives on it
       if (!pageSession.isFor(id)) await new Promise(() => {})
-    }
+    } else if (isForAnyone(request, schemaPath)) return // whoever that is
     pageSession.works(number)
   },
 }

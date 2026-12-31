@@ -1,4 +1,4 @@
-import { clearDrafts } from "@/hooks/use-draft"
+import { clearDrafts } from "@/lib/drafts"
 
 /** Full-page navigation, behind an object so tests can spy on it. */
 export const browser = {
@@ -18,10 +18,14 @@ let sent = 0
 let refusedSent = 0
 const watchers = new Set<() => void>()
 
+function tell() {
+  for (const watcher of [...watchers]) watcher()
+}
+
 function count(now: number) {
   if (now === refusals) return
   refusals = now
-  for (const watcher of [...watchers]) watcher()
+  tell()
 }
 
 /**
@@ -34,16 +38,19 @@ export const pageSession = {
   reader: () => reader,
   /** How many answers since the last good one said that nobody is signed in. 0 while the session lasts. */
   refusals: () => refusals,
+  /** Whether the reader is still signed in, as far as the page knows. What they type may be kept in the browser only then. */
+  lasts: () => refusals === 0 && !leaving,
   subscribe(watcher: () => void) {
     watchers.add(watcher)
     return () => void watchers.delete(watcher)
   },
   /** A request goes out. Its number goes with its answer. */
   sends: () => ++sent,
-  /** The answer to that request was a 401 */
-  refused(request: number) {
-    // WL-REQ-1813: drafts can hold unpublished work, so they end with their session
-    clearDrafts({ of: reader })
+  /** The answer to that request was a 401. `asked` is for the question who is signed in, which goes out again and again until somebody is: that nobody is yet is no news. */
+  refused(request: number, { asked = false } = {}) {
+    // WL-REQ-1813: drafts can hold unpublished work, so none outlives its session
+    clearDrafts()
+    if (asked && refusals > 0) return
     refusedSent = Math.max(refusedSent, request)
     count(refusals + 1)
   },
@@ -58,13 +65,11 @@ export const pageSession = {
    */
   isFor(actor: string) {
     reader ??= actor
-    if (reader === actor) {
-      clearDrafts({ except: actor })
-      return true
-    }
+    clearDrafts({ except: actor })
+    if (reader === actor) return true
     if (!leaving) {
       leaving = true
-      clearDrafts({ of: reader })
+      tell()
       try {
         // Which rows the last reader had open, and the like
         sessionStorage.clear()

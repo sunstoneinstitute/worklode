@@ -276,7 +276,9 @@ another. `src/api/client.ts` words them, `isUnanswered` and `isSignedOut` in
 
 A form that stays on the page after its write, such as the one on an approval, has
 to close when the write was recorded and only its answer was lost. The hooks in
-`src/api/approvals.ts` read the approval to find out (`sendSurely`).
+`src/api/approvals.ts` read the approval to find out (`sendSurely`). When it
+cannot be read yet they throw a `LostAnswer`, whose `recorded` settles once a later
+read shows the write. `useRefusal` then takes back what it said about it.
 
 Show the error where the write was made, with `Why` (`components/view/why.tsx`),
 which adds the way to sign in. A write from a list, or one whose own place may
@@ -388,8 +390,8 @@ Every read goes through `src/api/`:
   every write, which the server requires of a cookie-authorized write
   (WL-REQ-1770); the browser adds `Sec-Fetch-Site`. It names whom the page was
   loaded for in `X-Lode-Actor`, on reads as well, so make every request with
-  `api`. An `EventSource` sends no headers: let its events name what to read
-  again, and read that with `api`.
+  `api`. `isForAnyone` lists the two that go without it. An `EventSource` sends
+  no headers: let its events name what to read again, and read that with `api`.
 - `queries.ts`: read hooks (`useMe`, `useProjects`, `useProjectCrew`, `useTasks`, `useProjectSummary`, ...).
 - `mutations.ts`: write hooks (crew add/remove, lead handoff request/cancel, task create/update/delete), each invalidating the queries it changes. An error body is
   `ErrorResponse` (`{ "error": string }`); a hook throws it as an
@@ -444,8 +446,9 @@ A form keeps its values and field errors in React state (WL-REQ-1810);
 `UnsavedChangesDialog` ask before leaving with unsaved changes
 (WL-REQ-1812). `useDraft` (`src/hooks/use-draft.ts`) keeps the unsent
 values in `localStorage` under `worklode:v1:draft:<actor>:<form>[:<id>]`;
-a 401 deletes the drafts of whoever the page was loaded for, and a page that
-loads deletes everybody else's (WL-REQ-1813).
+every 401 deletes all of them (WL-REQ-1813). While its reader is signed out the
+hook writes nothing: the values stay in the form, and are written again once the
+same person is back. A page that loads deletes everybody else's drafts.
 
 A form with more than a few fields, a `showWhen`, a `rows` field or a
 `richtext` field is config-built (WL-REQ-1886): `src/forms/SchemaForm.tsx`

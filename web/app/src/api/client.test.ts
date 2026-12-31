@@ -51,6 +51,29 @@ describe("api", () => {
     expect(named).toEqual([null, null, "%C3%A5se%3A2", "%C3%A5se%3A2", null])
   })
 
+  it("deletes every draft in the browser each time a request is answered with a 401", async () => {
+    const drafts = () => {
+      for (const who of ["ada", "zoe"]) localStorage.setItem(`worklode:v1:draft:${who}:idea`, "{}")
+      localStorage.setItem("worklode.theme", "dark")
+    }
+    pageSession.isFor("ada")
+    server.use(http.all("/api/v1/*", () => HttpResponse.json({ error: "unauthorized" }, { status: 401 })))
+    for (const path of ["/api/v1/projects", "/api/v1/whoami", "/api/v1/whoami"] as const) {
+      drafts()
+      await api.GET(path)
+      expect(Object.keys(localStorage)).toEqual(["worklode.theme"])
+    }
+    localStorage.clear()
+  })
+
+  it("does not take the answer to a request that anyone may make for the end of being signed out", async () => {
+    pageSession.isFor("ada")
+    pageSession.refused(pageSession.sends())
+    server.use(http.delete("/api/v1/locks/rule/7", () => new HttpResponse(null, { status: 204 })))
+    await api.DELETE("/api/v1/locks/{kind}/{id}", { params: { path: { kind: "rule", id: "7" }, query: { session: "s" } } })
+    expect(pageSession.lasts()).toBe(false)
+  })
+
   it("names nobody on an instance without sign-in", async () => {
     pageSession.isFor("")
     server.use(http.get("/api/v1/projects", ({ request }) => HttpResponse.json({ projects: [{ name: String(request.headers.has("X-Lode-Actor")) }] })))

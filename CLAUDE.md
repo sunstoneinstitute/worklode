@@ -246,8 +246,9 @@ request without a bearer token acts as the session's actor, or the open
 subject on a `LODE_WEB_OPEN` instance; its writes must also send
 `Sec-Fetch-Site: same-origin`, `X-Requested-With: lode-web` and a JSON
 content type (WL-REQ-1307, WL-REQ-1770). The SPA also sends `X-Lode-Actor`
-with every request but `whoami`. The SPA's types come from the OpenAPI
-document: `make web-gen` regenerates
+with every request but three: `whoami`, the release of a body lock, and the live
+streams, since an `EventSource` sends no headers. The SPA's types come from the
+OpenAPI document: `make web-gen` regenerates
 `web/app/src/api/schema.d.ts`, which is never edited by hand, and CI fails
 when it drifts (`scripts/check-openapi-client.sh`, WL-REQ-1309). The MSW
 mocks are typed from it, so a mock shaped unlike the Go type fails

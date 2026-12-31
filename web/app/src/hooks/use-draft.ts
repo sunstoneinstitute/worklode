@@ -1,30 +1,8 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { pageSession } from "@/api/session"
+import { draftKey } from "@/lib/drafts"
 
-const PREFIX = "worklode:v1:draft:"
 const WRITE_DELAY_MS = 500
-
-/**
- * Deletes form drafts, which must not outlive their session (WL-REQ-1813): the
- * ones `of` one actor, or everybody's but the one in `except`, or all. Another
- * tab of this browser can be the next person's already.
- */
-export function clearDrafts({ of, except }: { of?: string; except?: string } = {}) {
-  const isBy = (key: string, actor: string) => key.startsWith(draftKey(actor, ""))
-  try {
-    for (const key of Object.keys(localStorage)) {
-      if (!key.startsWith(PREFIX)) continue
-      if (of !== undefined && !isBy(key, of)) continue
-      if (except !== undefined && isBy(key, except)) continue
-      localStorage.removeItem(key)
-    }
-  } catch {
-    // Blocked storage holds no drafts
-  }
-}
-
-function draftKey(actor: string, form: string, recordId?: string) {
-  return `${PREFIX}${actor}:${form}${recordId ? `:${recordId}` : ""}`
-}
 
 type Values = Record<string, unknown>
 type Older = { values: Values; saved_at: string }
@@ -53,9 +31,10 @@ function readStored(key: string): Stored | null {
   }
 }
 
+/** Writes the draft, or deletes the key when there is none, or nobody signed in to keep it for */
 function writeStored(key: string, stored: Stored) {
   try {
-    if (stored.values || stored.older) localStorage.setItem(key, JSON.stringify(stored))
+    if (pageSession.lasts() && (stored.values || stored.older)) localStorage.setItem(key, JSON.stringify(stored))
     else localStorage.removeItem(key)
   } catch {
     // Blocked or full storage: the form still works, without a draft
@@ -102,6 +81,9 @@ function openDraft<T extends Values>(key: string, initial: T, base?: string, loc
  * writes changes 500 ms after typing stops, and deletes it on `clear` (a
  * successful submit) and `discard`. A field in `locked` is not restored.
  * `disabled` keeps no draft at all.
+ *
+ * A 401 deletes the draft, which must not outlive its session. The values stay
+ * in the form, and are written again once its reader is back.
  */
 export function useDraft<T extends Values>({
   actor,
@@ -126,6 +108,7 @@ export function useDraft<T extends Values>({
   const [restored, setRestored] = useState(start.values !== null)
   const [older, setOlder] = useState<Older | null>(start.older)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const signedIn = useSyncExternalStore(pageSession.subscribe, pageSession.lasts)
   const unchanged = !differs(values, initial)
   const stored = (next?: T): Stored => ({
     ...(next ? { values: next, base, saved_at: new Date().toISOString() } : {}),
@@ -133,14 +116,14 @@ export function useDraft<T extends Values>({
   })
 
   useEffect(() => {
-    if (disabled) return
+    if (disabled || !signedIn) return
     timer.current = setTimeout(() => {
       // Values back at the start are no draft
       writeStored(key, stored(unchanged ? undefined : values))
     }, WRITE_DELAY_MS)
     return () => clearTimeout(timer.current)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `stored` reads what these name
-  }, [key, values, unchanged, older, base, disabled])
+  }, [key, values, unchanged, older, base, disabled, signedIn])
 
   return {
     values,
