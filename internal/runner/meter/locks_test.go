@@ -6,16 +6,37 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sunstoneinstitute/worklode/internal/run"
 )
 
 func TestIsLockFile(t *testing.T) {
 	for path, want := range map[string]bool{
 		"go.sum": true, "tools/go.sum": true, "go.work.sum": true, "web/app/pnpm-lock.yaml": true, "py/uv.lock": true,
-		"requirements.txt": true, "a/requirements-dev.txt": true, "dev-requirements.txt": true, "requirements/base.txt": false,
+		"requirements.txt": true, "a/requirements-dev.txt": true, "dev-requirements.txt": false, "requirements/base.txt": false,
 		"go.mod": false, "package.json": false, "my-go.sum": false, "uv.lock/x": false, "requirements.md": false,
 	} {
 		if IsLockFile(path) != want {
 			t.Errorf("%s: %v", path, !want)
+		}
+	}
+}
+
+// TestLockFilesNeedAPerson compares the meter with the rules for what a run may
+// merge on its own. An agent that could land a lock file the meter reads would
+// choose what the next one may fetch.
+func TestLockFilesNeedAPerson(t *testing.T) {
+	for _, name := range []string{
+		"go.sum", "go.work.sum", "pnpm-lock.yaml", "uv.lock", "requirements.txt", "requirements-dev.txt", "requirements_test.txt",
+		"dev-requirements.txt", "test_requirements.txt", "my.requirements.txt",
+	} {
+		for _, dir := range []string{"", "docs/", "a/b/testdata/"} {
+			for _, status := range []string{"A", "M"} {
+				d := run.Diff{Files: []run.DiffFile{{Path: dir + name, Status: status, Added: []string{"# more"}}}}
+				if IsLockFile(dir+name) && run.ReviewReason(d) == "" {
+					t.Errorf("a run may merge %s (%s), which the meter reads", dir+name, status)
+				}
+			}
 		}
 	}
 }
