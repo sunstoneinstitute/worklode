@@ -216,7 +216,7 @@ export function guide(host, { personas, version, keeps, start, close }) {
 }
 
 const NOT_YET = [
-  "In the last hidden run, 8,280 of 8,282 made-up projects went exactly as the process says. No forbidden step was accepted. In the other two, an allowed step was refused. Both depend on your answer about pieces that have to be signed off again, under “Are these choices right?”. This page has newer fixes than the version those tests used, so they run once more.",
+  "In the last hidden run, 9,554 of 9,556 made-up projects went exactly as the process says. No forbidden step was accepted. In the other two, an allowed step was refused. Both depend on your answer about pieces that have to be signed off again, under “Are these choices right?”. This page has a few newer fixes than the version those tests used, so they run once more.",
   "No real past project has been replayed, and no colleague has tried it.",
   "This is not in production. Nothing here is connected to your real Worklode.",
 ]
