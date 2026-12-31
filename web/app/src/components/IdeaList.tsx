@@ -165,6 +165,7 @@ export function IdeaList() {
   return (
     <div className="flex flex-col gap-4">
       <DataTable
+        stackOnPhones
         columns={columns}
         data={ideas.data}
         getRowId={getIdeaId}

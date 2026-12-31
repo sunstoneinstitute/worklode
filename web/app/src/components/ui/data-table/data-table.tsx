@@ -7,6 +7,7 @@ import {
   getSortedRowModel,
   useReactTable,
 } from "@tanstack/react-table"
+import { cn } from "cn"
 import { SwapVerticalIcon } from "@/components/icons"
 import {
   Table,
@@ -20,13 +21,30 @@ import { Empty } from "@/components/view/page"
 import { buildColumns, displayText } from "./build-columns"
 import { ColumnFilter, DataTableToolbar } from "./toolbar"
 import { EMPTY_VIEW_STATE, resolveUpdater } from "./view-state"
-import type { DataTableColumn, DataTableProps, TableViewState } from "./types"
+import type { DataTableColumn, DataTableProps, DataTableUser, TableViewState } from "./types"
+
+// A stacked table's rows on a phone: each a block of its own, its text on
+// full lines, every other value behind its column's name. The header becomes
+// a strip of the sort and filter buttons.
+const STACKED = {
+  table: "max-md:block max-md:min-w-0",
+  section: "max-md:block",
+  headerRow: "max-md:flex max-md:flex-wrap max-md:gap-x-5 max-md:gap-y-2 max-md:px-5 max-md:pb-3",
+  head: "max-md:static max-md:h-auto max-md:w-auto max-md:max-w-none max-md:p-0",
+  row: "max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-5 max-md:gap-y-2 max-md:px-5 max-md:py-4",
+  cell: "max-md:static max-md:max-w-none max-md:p-0 max-md:wrap-anywhere max-md:whitespace-normal max-md:empty:hidden",
+  line: "max-md:basis-full",
+  labelled: "max-md:flex max-md:items-center max-md:gap-1.5 max-md:before:text-text-primary/75 max-md:before:content-[attr(data-label)]",
+}
+
+// One array for every render: a new one would rebuild the columns, and so every cell
+const NO_USERS: DataTableUser[] = []
 
 export function DataTable<T>({
   columns,
   data,
   getRowId,
-  users = [],
+  users = NO_USERS,
   pickableUsers,
   title,
   titleAs,
@@ -36,6 +54,7 @@ export function DataTable<T>({
   toolbarBelow,
   empty,
   rowFilter,
+  stackOnPhones = false,
   viewState: controlledViewState,
   onViewStateChange,
   onUpdateRow,
@@ -174,10 +193,10 @@ export function DataTable<T>({
           odd flush against the viewport edge. Desktop: back to the normal
           70px-margin-respecting, rounded box. */}
       <div className="-mx-5 w-[calc(100%+40px)] max-w-none overflow-hidden rounded-none lg:mx-0 lg:w-full lg:rounded-lg">
-        <Table className="w-full min-w-250">
-          <TableHeader>
+        <Table className={cn("w-full min-w-250", stackOnPhones && STACKED.table)}>
+          <TableHeader className={cn(stackOnPhones && STACKED.section)}>
             {table.getHeaderGroups().map((headerGroup) => (
-              <TableRow key={headerGroup.id} className="border-b border-text-primary">
+              <TableRow key={headerGroup.id} className={cn("border-b border-text-primary", stackOnPhones && STACKED.headerRow)}>
                 {headerGroup.headers.map((header, headerIndex) => {
                   const canSort = header.column.getCanSort()
                   const sortState = header.column.getIsSorted()
@@ -205,8 +224,9 @@ export function DataTable<T>({
                         // scrolls horizontally on mobile — desktop has no
                         // horizontal scroll to begin with, so it's inert there.
                         headerIndex === 0
-                          ? "sticky left-0 z-10 bg-background lg:static lg:bg-transparent"
+                          ? "sticky left-0 z-10 bg-background max-lg:max-w-45 lg:static lg:bg-transparent"
                           : "",
+                        stackOnPhones ? STACKED.head : "",
                       ]
                         .filter(Boolean)
                         .join(" ")}
@@ -214,10 +234,7 @@ export function DataTable<T>({
                       <span className="flex items-center gap-2.5 text-sm font-semibold text-text-primary">
                         {canSort ? (
                           // Its click reaches the header cell, which sorts; the button is there for the keyboard
-                          <button
-                            type="button"
-                            className="flex cursor-pointer items-center gap-2.5 rounded-sm"
-                          >
+                          <button type="button" className="flex cursor-pointer items-center gap-2.5 rounded-sm text-left">
                             {flexRender(header.column.columnDef.header, header.getContext())}
                             <span
                               data-sort-state={sortState || "none"}
@@ -232,8 +249,10 @@ export function DataTable<T>({
                               <SwapVerticalIcon size={20} />
                             </span>
                           </button>
-                        ) : (
+                        ) : header.column.columnDef.header ? (
                           flexRender(header.column.columnDef.header, header.getContext())
+                        ) : (
+                          <span className="sr-only">Actions</span>
                         )}
                         {header.column.getCanFilter() ? (
                           <ColumnFilter
@@ -252,34 +271,44 @@ export function DataTable<T>({
               </TableRow>
             ))}
           </TableHeader>
-          <TableBody>
+          <TableBody className={cn(stackOnPhones && STACKED.section)}>
             {table.getRowModel().rows.map((row) => (
               // data-row-id / data-column-id let consumers find a specific
               // cell on screen (e.g. TaskList's done-status star burst).
-              <TableRow key={row.id} data-row-id={row.id} className="border-b border-divider-line/40">
-                {row.getVisibleCells().map((cell, cellIndex) => (
+              <TableRow key={row.id} data-row-id={row.id} className={cn("border-b border-divider-line/40", stackOnPhones && STACKED.row)}>
+                {row.getVisibleCells().map((cell, cellIndex) => {
+                  const schema = (cell.column.columnDef.meta as { column: DataTableColumn<T> }).column
+                  const labelled = stackOnPhones && cellIndex > 0 && schema.type !== "text" && schema.label !== ""
+                  return (
                   <TableCell
                     key={cell.id}
                     data-column-id={cell.column.id}
+                    data-label={labelled ? schema.label : undefined}
                     className={[
                       "px-4 py-3.5 text-sm text-text-primary",
                       cellIndex === 0
-                        ? "sticky left-0 z-10 bg-background lg:static lg:bg-transparent"
+                        ? // On a phone a long value wraps: pinned at its full
+                          // length it would cover the columns beside it
+                          "sticky left-0 z-10 bg-background max-lg:max-w-45 max-lg:whitespace-normal lg:static lg:bg-transparent"
                         : "",
+                      stackOnPhones ? STACKED.cell : "",
+                      stackOnPhones && (cellIndex === 0 || schema.type === "text") ? STACKED.line : "",
+                      labelled ? STACKED.labelled : "",
                     ]
                       .filter(Boolean)
                       .join(" ")}
                   >
-                    {(cell.column.columnDef.meta as { column: DataTableColumn<T> }).column.type === "text" ? (
+                    {schema.type === "text" ? (
                       // One line, until it is so long that it would push the other columns out of sight
-                      <div className="w-max max-w-62 whitespace-normal lg:max-w-150">
+                      <div className={cn("w-max max-w-62 whitespace-normal lg:max-w-150", stackOnPhones && "max-md:w-auto max-md:max-w-none")}>
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </div>
                     ) : (
                       flexRender(cell.column.columnDef.cell, cell.getContext())
                     )}
                   </TableCell>
-                ))}
+                  )
+                })}
               </TableRow>
             ))}
           </TableBody>
