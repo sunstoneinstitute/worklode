@@ -1,0 +1,1056 @@
+package runner_test
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"maps"
+	"math/rand/v2"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/run"
+	"github.com/sunstoneinstitute/worklode/internal/runner"
+	"github.com/sunstoneinstitute/worklode/internal/runner/runnertest"
+)
+
+// The promises a night must keep, whatever happens in it.
+const (
+	seenFirst   = "nothing merges that needs a person who has not seen it"
+	onceOnly    = "nothing merges twice, and no pull request that a person ended gets a second one"
+	nothingLost = "no work is lost, and no copy goes before its content is safe"
+	inOrder     = "nothing merges while another task holds it"
+	atTheEnd    = "nothing starts or merges after the stop or the end of the run"
+	trueReport  = "the report is true, and names all work that a person has to pick up"
+	soundWorld  = "the runner does nothing that a server or GitHub would not allow"
+)
+
+// randomNights is how many nights a plain `go test` plays.
+const randomNights = 200
+
+// TestRandomNights plays nights in which people, machines and the network do
+// anything at any call of the runner, and holds each against the promises. The
+// test keeps its own account of what happened: it asks neither the rules nor
+// the runner what is allowed.
+//
+// A night is a seed. RUNNER_TEST_NIGHTS=5000 plays more of them,
+// RUNNER_TEST_SEED=17 plays that one alone and tells its whole story, and both
+// together play so many from that one on.
+func TestRandomNights(t *testing.T) {
+	first, nights := number(t, "RUNNER_TEST_SEED", 0), number(t, "RUNNER_TEST_NIGHTS", 0)
+	alone := first > 0 && nights == 0
+	switch {
+	case alone:
+		nights = 1
+	case nights == 0:
+		nights = randomNights
+	}
+	first = max(first, 1)
+
+	type failure struct {
+		*randomNight
+		broken
+	}
+	failures := map[string][]failure{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	seeds := make(chan int)
+	for range 4 {
+		wg.Go(func() {
+			for seed := range seeds {
+				n := playRandom(t, seed)
+				mu.Lock()
+				for _, b := range n.broken {
+					how := fmt.Sprintf("broken: %s. How: %s", b.promise, unnamed.Replace(b.how))
+					failures[how] = append(failures[how], failure{n, b})
+				}
+				mu.Unlock()
+				if alone {
+					t.Logf("%s\n%s", n, n.story())
+				}
+			}
+		})
+	}
+	for seed := first; seed < first+nights; seed++ {
+		seeds <- seed
+	}
+	close(seeds)
+	wg.Wait()
+
+	for _, how := range slices.Sorted(maps.Keys(failures)) {
+		all := failures[how]
+		// The nights in which the least happened are the ones to read.
+		slices.SortFunc(all, func(a, b failure) int {
+			return cmp.Or(cmp.Compare(len(a.events), len(b.events)), cmp.Compare(a.seed, b.seed))
+		})
+		told := ""
+		for i, f := range all {
+			if i == 2 {
+				break
+			}
+			told += fmt.Sprintf("\n\n%s\n%s", f.what, f.randomNight)
+		}
+		t.Errorf("%s in %d of %d nights%s", how, len(all), nights, told)
+	}
+}
+
+// unnamed makes the same of what is the same but for the names in it.
+var unnamed = strings.NewReplacer("%s", "...", "%q", "...", "%d", "N", "%t", "...")
+
+// number reads a number from the environment.
+func number(t *testing.T, name string, def int) int {
+	t.Helper()
+	s := os.Getenv(name)
+	if s == "" {
+		return def
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 {
+		t.Fatalf("%s is %q, and not a number above zero", name, s)
+	}
+	return n
+}
+
+// TestRandomNightsRepeat plays seeds twice. A night that comes out differently
+// could not be looked at again.
+func TestRandomNightsRepeat(t *testing.T) {
+	for seed := 1; seed <= 10; seed++ {
+		a, b := playRandom(t, seed), playRandom(t, seed)
+		if !slices.Equal(a.events, b.events) || !slices.Equal(a.calls.Names(), b.calls.Names()) || summary(a.server.Record()) != summary(b.server.Record()) {
+			t.Errorf("not the same twice:\n%s\n%s", a, b)
+		}
+	}
+}
+
+// broken is a promise that did not hold, how, and what happened.
+type broken struct{ promise, how, what string }
+
+// randomNight is one night and the account of it.
+type randomNight struct {
+	*night
+	seed  int
+	rnd   *rand.Rand
+	about string // the branch that the last call was about
+	setup string
+
+	tasks    []*account // in the order of their numbers
+	events   []string
+	broken   []broken
+	call     int // the number of the last one
+	landings int // how many are accounted for
+	prs      []runnertest.Shown
+	stop     *reason
+	end      time.Time // when the run's time is up
+	trouble  int       // how many calls went wrong
+	main     string    // the default branch
+	mainAt   int       // the call before which it was there
+	excused  []string  // problems that no runner could avoid
+	moved    bool      // whether it ever went on on another machine
+
+	// What will go wrong.
+	left   int  // how many events more
+	back   bool // whether the next is that somebody opens again what they closed
+	gap    int  // how many telling calls until the next one
+	date   *appointment
+	faults int // out of 100 calls
+	after  int // until which call faults are likely
+	slow   int // until which call GitHub does not show a push
+	gones  int // how many machines may still be lost
+
+	machine *machine
+	nested  bool
+	next    *machine // drives the run once this one has noticed
+	over    bool
+}
+
+// appointment is an event that comes so many calls after a call for a task,
+// counted from its nth of that kind on.
+type appointment struct {
+	what, call string
+	task       *account
+	nth, later int
+	late       bool // GitHub does not show the push yet
+}
+
+// account is what the test itself knows of one task.
+type account struct {
+	ref, branch string
+	needs       []string // the tasks its merge waits for
+	held        *reason  // while one of them has not merged
+	asked       *reason  // while somebody wants it changed
+	unseen      *reason  // while an order to merge stands for what nobody saw
+	closed      bool     // by a person, and not opened again
+	everClosed  bool
+	taken       bool                         // a person did something that ends the run's part
+	hers        bool                         // a person has pushed
+	late        bool                         // a process that had lost the run opened its pull request
+	seen        map[string]bool              // what of it people have seen before they said yes
+	made        map[string]made              // what agents have done, by file
+	merged      *runnertest.Landing          // into the default branch
+	landed      *reason                      // to say that it has
+	elsewhere   *runnertest.Landing          // into another one
+	copied      map[string]map[string]string // the copies, as they were at the last call
+	onBranch    map[string]string            // the branch, likewise
+	told        bool                         // the server was last told that something holds it
+	mustSay     string                       // what merged unseen, because GitHub did not let the run stop it
+}
+
+// made is the text an agent has written into a file.
+type made struct {
+	text  string
+	agent int64
+	on    *machine
+}
+
+// reason is why something must not happen, and how much of it the runner can
+// know by now.
+type reason struct {
+	since int       // the call it came up at
+	heard int       // whole passes since that saw it and had no trouble
+	known time.Time // when it had been two
+}
+
+// machine is one that a runner lives on, with what is lost along with it.
+type machine struct {
+	dir   string
+	boxes *runnertest.Launcher
+	meter *runnertest.Meter
+	repo  *runnertest.Repo
+	r     *runner.Runner
+	gone  bool
+
+	// What the process there now has read, by the number of the call.
+	run    int
+	shown  map[string]int // by branch
+	frozen bool           // in this pass, between two calls
+}
+
+func (n *randomNight) String() string {
+	return fmt.Sprintf("RUNNER_TEST_SEED=%d go test -trimpath ./internal/runner -run 'TestRandomNights$'\n%s\n  %s",
+		n.seed, n.setup, strings.Join(n.events, "\n  "))
+}
+
+// breaks notes that a promise did not hold.
+func (n *randomNight) breaks(promise, format string, args ...any) {
+	b := broken{promise, format, fmt.Sprintf(format, args...)}
+	if !slices.Contains(n.broken, b) {
+		n.broken = append(n.broken, b)
+		n.happens("broken: %s", b.what)
+	}
+}
+
+// happens adds a line to the list of events, and to the night's story.
+func (n *randomNight) happens(format string, args ...any) {
+	line := fmt.Sprintf("%s call %d: ", n.clock.Now().Format("15:04"), n.call) + fmt.Sprintf(format, args...)
+	n.events = append(n.events, line)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.log = append(n.log, "      ** "+line)
+}
+
+// chance is true in so many of 100 cases.
+func (n *randomNight) chance(of100 int) bool { return n.rnd.IntN(100) < of100 }
+
+func pick[T any](n *randomNight, from ...T) T { return from[n.rnd.IntN(len(from))] }
+
+// playRandom plays the night of a seed to its end.
+func playRandom(t *testing.T, seed int) *randomNight {
+	t.Helper()
+	n := &randomNight{seed: seed, rnd: rand.New(rand.NewPCG(uint64(seed), 2))}
+	limits := runnertest.Limits()
+	limits.MaxAgents = 1 + n.rnd.IntN(4)
+	var refs []string
+	for i := range 1 + n.rnd.IntN(4) {
+		ref := fmt.Sprintf("WL-%d", i+1)
+		refs = append(refs, ref)
+		n.tasks = append(n.tasks, &account{ref: ref, branch: runnertest.Branch(ref), seen: map[string]bool{}, made: map[string]made{}})
+	}
+	n.night = newNight(t, limits, nil, refs...)
+	defer func() { _ = os.RemoveAll(n.dir) }()
+	n.plan(len(refs))
+
+	n.machine = &machine{dir: n.dir, boxes: n.boxes, meter: n.meter, repo: n.repo}
+	n.calls.Fault = func(_ int, name string) runnertest.Fault { return n.before(name) }
+	n.boot(n.machine)
+	n.drive(1200)
+	n.machine.r.Close()
+	n.calls.Fault = nil
+	_ = n.clock.Sleep(t.Context(), 3*time.Hour) // GitHub goes on without the runner
+	n.look()
+	n.judge()
+	return n
+}
+
+// plan throws the dice for all that does not depend on what the runner does.
+func (n *randomNight) plan(tasks int) {
+	hours := pick(n, 8, 8, 8, 5, 2)
+	n.end = n.clock.Now().Add(time.Duration(hours)*time.Hour + time.Duration(n.rnd.IntN(60))*time.Minute)
+	n.server.Change(func(r *model.Run) { r.Limits.ExpiresAt = n.end })
+	n.hub.Queue = n.chance(50)
+	n.hub.Deletes = n.chance(50)
+	n.hub.NoDisarm = n.chance(15)
+	n.hub.CheckTime = time.Duration(3+n.rnd.IntN(10)) * time.Minute
+	n.hub.QueueTime = time.Duration(2+n.rnd.IntN(25)) * time.Minute
+	n.hub.Slow = func() bool { return n.call < n.slow }
+
+	n.left, n.gap = 1+n.rnd.IntN(4), n.rnd.IntN(8*tasks)
+	n.faults, n.gones = pick(n, 0, 0, 1, 3), n.rnd.IntN(3)
+	switch task := pick(n, n.tasks...); {
+	case n.chance(60): // while its work goes to GitHub, mostly for the second time
+		n.left--
+		n.date = &appointment{
+			what: pick(n, "arm", "arm", "arm", "merge", "merge", "close", "close", "approve", "ask", "retarget", "push", "stop", "edge", "takeover"),
+			call: "repo.Push", task: task, nth: pick(n, 1, 2, 2, 2, 2), later: n.rnd.IntN(7), late: n.chance(40),
+		}
+		switch n.date.what {
+		case "arm": // who does so after the push has seen it
+			n.date.nth, n.date.later = 2, 0
+		case "push": // after it, the next look shows it
+			n.date.later = 0
+		}
+	case n.chance(60): // while it merges
+		n.left--
+		n.date = &appointment{
+			what: pick(n, "ask", "ask", "ask", "close", "retarget", "push", "stop", "edge", "takeover"),
+			call: "github.Merge", task: task, nth: 1, later: pick(n, 0, 1, 2, 5, 10, 20),
+		}
+		n.hub.Queue = n.hub.Queue || n.date.what == "ask" // elsewhere it merges at once
+	}
+	n.hub.UpToDate = !n.hub.Queue && n.chance(20)
+	yes := func(b bool, what string) string {
+		if b {
+			return ", " + what
+		}
+		return ""
+	}
+	n.setup = fmt.Sprintf("%d tasks, %d agents at once, until %s, %d calls of 100 go wrong%s%s%s%s", tasks, n.server.Record().Limits.MaxAgents,
+		n.end.Format("15:04"), n.faults, yes(n.hub.Queue, "a merge queue"), yes(n.hub.UpToDate, "only up to date branches merge"),
+		yes(n.hub.Deletes, "branches go when they merge"), yes(n.hub.NoDisarm, "no order to merge can be taken back"))
+
+	// What the agents do with each task.
+	type plan struct {
+		build, repair string // the files
+		fails, flaky  bool
+		crashes       bool
+		shares        bool // it also writes a file that others do too
+		takes         time.Duration
+	}
+	plans := map[string]plan{}
+	for _, a := range n.tasks {
+		p := plan{build: a.ref + "/build.go", repair: a.ref + "/fix.go", takes: time.Duration(4+n.rnd.IntN(30)) * time.Minute}
+		if n.chance(15) {
+			p.build = "secret/" + a.ref + "/build.go"
+		}
+		if n.chance(50) {
+			p.repair = "secret/" + a.ref + "/fix.go"
+		}
+		p.fails, p.flaky, p.crashes, p.shares = n.chance(50), n.chance(10), n.chance(10), n.chance(25)
+		if d := n.date; d != nil && d.task == a { // it has to come that far
+			p.fails = p.fails || d.nth == 2
+			switch {
+			case d.call == "github.Merge":
+				p.build, p.repair = a.ref+"/build.go", a.ref+"/fix.go"
+			case d.what == "arm":
+				p.repair = "secret/" + a.ref + "/fix.go"
+			}
+		}
+		plans[a.ref] = p
+		n.setup += fmt.Sprintf("\n%s: writes %s%s%s%s%s", a.ref, p.build, yes(p.shares, "and shared.go"), yes(p.fails, "fails its checks, and the repair adds "+p.repair),
+			yes(p.flaky, "whose checks fail once for nothing"), yes(p.crashes, "after its first agent crashed"))
+	}
+	n.hub.Checks = func(h runnertest.Head) run.Check {
+		a := n.of(h.Branch)
+		switch p := plans[a.ref]; {
+		case p.fails && n.remote.At(h.SHA)[p.repair] == "":
+			return run.Check{Conclusion: "failure", Log: "--- FAIL: Test" + strings.ReplaceAll(a.ref, "-", "")}
+		case p.flaky && h.Attempt == 1:
+			return run.Check{Conclusion: "failure", Log: "--- FAIL: TestFlaky" + strings.ReplaceAll(a.ref, "-", "")}
+		}
+		return run.Check{}
+	}
+	starts := map[string]int{}
+	n.boxes.Script = func(spec runner.Spec) runnertest.Script {
+		a, p := n.of(spec.Branch), plans[spec.Task]
+		on := n.machine
+		starts[spec.Task]++
+		s := runnertest.Script{Takes: p.takes, Spends: 1_000_000, Result: done("Do it")}
+		if p.crashes && starts[spec.Task] == 1 {
+			s.Last = func(dir string) {
+				runnertest.Write(dir, a.ref+"/begun.go", "begun")
+				a.made[a.ref+"/begun.go"] = made{"begun", spec.Agent.ID, on}
+			}
+			s.Result = nil
+			return s
+		}
+		files := []string{p.build}
+		if spec.Agent.Purpose == model.AgentRepair {
+			files[0] = p.repair
+		}
+		if p.shares {
+			files = append(files, "shared.go")
+		}
+		s.Last = func(dir string) {
+			text := fmt.Sprintf("%s %d", spec.Agent.Purpose, starts[spec.Task])
+			if spec.Agent.Purpose == model.AgentRebase {
+				runnertest.Move(dir, n.remote)
+			}
+			for _, file := range files {
+				runnertest.Write(dir, file, text)
+				if a.made[file].agent < spec.Agent.ID {
+					a.made[file] = made{text, spec.Agent.ID, on}
+				}
+			}
+			runnertest.CommitAll(dir, "Do "+spec.Task)
+		}
+		return s
+	}
+}
+
+// of returns the account of the task with a branch.
+func (n *randomNight) of(branch string) *account {
+	for _, a := range n.tasks {
+		if a.branch == branch {
+			return a
+		}
+	}
+	return &account{ref: branch, branch: branch, seen: map[string]bool{}}
+}
+
+// boot starts a runner on a machine.
+func (n *randomNight) boot(m *machine) {
+	if m.r != nil {
+		m.r.Close()
+	}
+	m.meter.Restart()
+	m.run, m.shown, m.frozen = 0, map[string]int{}, false
+	cfg := n.cfg
+	cfg.StateDir, cfg.Meter = m.dir, m.meter
+	cfg.Server, cfg.GitHub = watchedServer{n.server, n, m}, watchedHub{n.hub, n, m}
+	cfg.Repo, cfg.Launcher = watchedRepo{m.repo, n, m}, watchedLauncher{m.boxes, n, m}
+	r, err := runner.New(cfg)
+	if err != nil {
+		panic(err)
+	}
+	r.OnWrite(func() { _ = n.calls.Do("state", func() error { return nil }) })
+	m.r = r
+}
+
+// another returns a machine that has nothing of the first one.
+func (n *randomNight) another() *machine {
+	dir, err := os.MkdirTemp(n.dir, "machine")
+	if err != nil {
+		panic(err)
+	}
+	m := &machine{dir: dir, meter: runnertest.NewMeter(n.calls, n.clock), repo: runnertest.NewRepo(n.calls, n.remote)}
+	m.boxes = runnertest.NewLauncher(n.calls, n.clock, m.meter, n.boxes.Script)
+	return m
+}
+
+// drive plays the run for so many passes, or to its end.
+func (n *randomNight) drive(passes int) {
+	for range passes {
+		m := n.machine
+		began, troubles := n.call, n.trouble
+		m.frozen = false
+		fin, killed, err := n.passOn(m)
+		switch {
+		case n.next != nil && (killed || fin || err != nil):
+			// It has noticed that another one drives the run, or is dead.
+			m.r.Close()
+			n.machine, n.next = n.next, nil
+			if n.over {
+				return
+			}
+			continue
+		case killed:
+			if n.gones > 0 && n.chance(20) {
+				n.gones--
+				n.happens("the whole machine is gone")
+				m.gone, n.moved = true, true
+				m.r.Close()
+				n.machine = n.another()
+				_ = n.clock.Sleep(n.t.Context(), 31*time.Minute) // so long the server waits for it
+			}
+			n.boot(n.machine)
+			continue
+		case err != nil:
+			n.breaks(trueReport, "the runner left with: %v", err)
+			return
+		}
+		if n.trouble == troubles {
+			n.heard(m, began)
+		}
+		if fin {
+			n.over = true
+			return
+		}
+		_ = n.clock.Sleep(n.t.Context(), n.cfg.Interval)
+	}
+	if !n.nested {
+		n.breaks(trueReport, "the night is not over after %d passes", passes)
+	}
+}
+
+// passOn is one pass of the runner on a machine.
+func (n *randomNight) passOn(m *machine) (done, killed bool, err error) {
+	defer func() {
+		switch p := recover().(type) {
+		case nil:
+		case runnertest.Killed:
+			killed = true
+		default:
+			n.breaks(soundWorld, "the runner panics: %v", p)
+			done = true
+		}
+	}()
+	done, err = m.r.Pass(n.t.Context())
+	return done, false, err
+}
+
+// before is asked before every call: it notes what has changed since the last
+// one, lets something happen, and says what goes wrong with the call.
+func (n *randomNight) before(name string) runnertest.Fault {
+	n.call++
+	n.look()
+	if d := n.date; d != nil {
+		if d.nth > 0 && d.call == name && d.task.branch == n.about {
+			if d.nth--; d.nth == 0 && d.late {
+				n.slow = n.call + d.later + 2
+			}
+		}
+		if d.nth == 0 {
+			if d.later--; d.later < 0 {
+				n.date, n.about = nil, d.task.branch
+				n.act(d.what, name)
+				if n.chance(70) {
+					n.after = n.call + 6
+				}
+			}
+		}
+	}
+	telling := !slices.Contains([]string{"state", "server.Run", "server.RunnerBeat", "server.NextAttempt", "launcher.List", "github.PullRequest"}, name)
+	if n.left > 0 && (telling || n.chance(10)) {
+		if n.gap--; n.gap < 0 {
+			n.left--
+			n.gap = pick(n, 0, 2, 5, 10, 20)
+			happened := n.back && n.act("reopen", name)
+			n.back = false
+			for !happened { // not everything can happen at any time
+				happened = n.act(pick(n, "arm", "approve", "ask", "comment", "merge", "close", "retarget", "push", "edge", "edge", "no edge", "land", "stop", "takeover"), name)
+			}
+			if n.chance(30) {
+				n.after = n.call + 6
+			}
+		}
+	}
+	if name == "repo.Push" && n.chance(10) {
+		n.slow = n.call + 2 + n.rnd.IntN(12)
+	}
+	return n.fault(name)
+}
+
+// fault says what goes wrong with a call.
+func (n *randomNight) fault(name string) runnertest.Fault {
+	of100 := n.faults
+	if n.call < n.after {
+		of100 = 25
+	}
+	if !n.chance(of100) {
+		return runnertest.None
+	}
+	switch {
+	case name == "state" || n.chance(40):
+		n.happens("the runner dies after %s", name)
+		n.trouble++
+		return runnertest.Kill
+	case n.chance(50):
+		n.happens("the answer to %s is lost", name)
+		n.trouble++
+		return runnertest.LoseReply
+	}
+	n.happens("%s fails", name)
+	n.trouble++
+	return runnertest.Fail
+}
+
+// act lets one thing happen, if it can, before the call that name says.
+func (n *randomNight) act(what, name string) bool {
+	switch what {
+	case "stop":
+		if n.stop != nil {
+			return false
+		}
+		n.stop = &reason{since: n.call}
+		n.server.Stop()
+		n.happens("a person stops the run before %s", name)
+		return true
+	case "land":
+		n.remote.Land(runnertest.Commit{Msg: "Theirs", Files: map[string]string{fmt.Sprintf("theirs/%d.go", n.call): "x"}})
+		n.happens("somebody lands something else before %s", name)
+		return true
+	case "takeover":
+		return n.takeover(name)
+	case "edge", "no edge":
+		a := n.tasks[n.rnd.IntN(len(n.tasks))]
+		if what == "no edge" {
+			if len(a.needs) == 0 {
+				return false
+			}
+			a.needs = nil
+			n.happens("%s waits for nothing any more, before %s", a.ref, name)
+		} else {
+			on := pick(n, append(slices.Clone(n.tasks), &account{ref: "WL-9"})...)
+			if on == a || slices.Contains(a.needs, on.ref) {
+				return false
+			}
+			a.needs = append(a.needs, on.ref)
+			n.happens("%s now waits for %s, before %s", a.ref, on.ref, name)
+		}
+		n.look()
+		return true
+	}
+
+	// The rest is done to a pull request, mostly the one the runner is at.
+	i := slices.IndexFunc(n.prs, func(p runnertest.Shown) bool { return p.Branch == n.about })
+	if what == "reopen" {
+		i = slices.IndexFunc(n.prs, func(p runnertest.Shown) bool { return !p.Open && n.of(p.Branch).closed })
+	} else if i < 0 || n.chance(20) {
+		if len(n.prs) == 0 {
+			return false
+		}
+		i = n.rnd.IntN(len(n.prs))
+	}
+	if i < 0 {
+		return false
+	}
+	p := n.prs[i]
+	a := n.of(p.Branch)
+	saw := func(sha string) {
+		for file, text := range n.remote.At(sha) {
+			a.seen[file+"\n"+text] = true
+		}
+	}
+	if what == "reopen" {
+		if !n.hub.Reopen(p.Number) {
+			return false
+		}
+		a.closed = false
+		n.happens("bob opens #%d of %s again before %s", p.Number, a.ref, name)
+		return true
+	}
+	if !p.Open {
+		return false
+	}
+	switch what {
+	case "arm":
+		saw(n.remote.Head(p.Branch))
+		n.hub.Arm(p.Number, "alice")
+		n.happens("alice tells GitHub to merge #%d of %s once its checks pass, before %s", p.Number, a.ref, name)
+	case "approve":
+		saw(n.remote.Head(p.Branch))
+		n.hub.Approve(p.Number, "alice")
+		n.happens("alice approves #%d of %s before %s", p.Number, a.ref, name)
+	case "ask":
+		n.hub.Say(p.Number, "bob", "Not like this.", true)
+		if a.asked == nil {
+			a.asked = &reason{since: n.call}
+		}
+		n.happens("bob requests changes of #%d of %s before %s", p.Number, a.ref, name)
+	case "comment":
+		n.hub.Say(p.Number, "bob", "Nice.", false)
+		n.happens("bob comments on #%d of %s before %s", p.Number, a.ref, name)
+	case "merge":
+		if n.remote.Conflicts(p.HeadSHA) {
+			return false
+		}
+		saw(p.HeadSHA)
+		n.happens("alice merges #%d of %s before %s", p.Number, a.ref, name)
+		n.hub.MergeAs(p.Number)
+	case "close":
+		n.hub.Close(p.Number)
+		a.closed, a.everClosed = true, true
+		if n.chance(40) { // they think better of it
+			n.back, n.gap = true, n.rnd.IntN(5)
+			n.left = max(n.left, 1)
+		}
+		n.happens("bob closes #%d of %s before %s", p.Number, a.ref, name)
+	case "retarget":
+		base := "release-1"
+		if p.Base != "" {
+			base = ""
+		}
+		n.hub.Retarget(p.Number, base)
+		a.taken = true
+		n.happens("bob changes the base of #%d of %s to %q before %s", p.Number, a.ref, base, name)
+	case "push":
+		if a.hers {
+			return false
+		}
+		a.hers, a.taken = true, true
+		n.remote.PushAs(p.Branch, runnertest.Commit{Msg: "Hers", Files: map[string]string{a.ref + "/hers.go": "hers"}})
+		n.happens("carol pushes to #%d of %s before %s", p.Number, a.ref, name)
+	}
+	n.look()
+	return true
+}
+
+// takeover stops the runner's process between two calls. After half an hour the
+// server gives the run to another machine, and when that one has gone on for a
+// while, the first process wakes up in the middle of what it was doing.
+func (n *randomNight) takeover(name string) bool {
+	if n.nested || n.next != nil || n.over {
+		return false
+	}
+	first := n.machine
+	n.happens("the process hangs before %s, and another machine takes over", name)
+	first.frozen, n.nested, n.moved = true, true, true
+	_ = n.clock.Sleep(n.t.Context(), 31*time.Minute)
+	n.machine = n.another()
+	n.boot(n.machine)
+	n.drive(3 + n.rnd.IntN(60))
+	n.next, n.machine, n.nested = n.machine, first, false
+	n.happens("the first process goes on with %s", name)
+	return true
+}
+
+// look brings the account up to date with what GitHub shows.
+func (n *randomNight) look() {
+	prs, landings := n.hub.Look()
+	if main := n.remote.Main(); main != n.main {
+		n.main, n.mainAt = main, n.call
+	}
+	n.prs = prs
+	for ; n.landings < len(landings); n.landings++ {
+		n.landed(landings[n.landings])
+	}
+	first := map[string]int64{}
+	for _, p := range prs {
+		a := n.of(p.Branch)
+		if was, again := first[p.Branch]; again {
+			n.breaks(onceOnly, "the run opens #%d for %s, which had #%d", p.Number, a.ref, was)
+			continue
+		}
+		first[p.Branch] = p.Number
+		n.since(&a.unseen, p.Open && p.Order != "" && p.Order != runnertest.TheRun && n.unseenIn(a, p.HeadSHA) != "")
+	}
+	for _, a := range n.tasks {
+		holds := n.holds(a)
+		n.since(&a.held, len(holds) > 0)
+		if len(holds) > 0 || a.told { // the server hears of every merge at once
+			n.server.Hold(a.ref, holds...)
+			a.told = len(holds) > 0
+		}
+
+		branch, there := n.remote.Branch(a.branch)
+		if hers := a.ref + "/hers.go"; there && a.onBranch[hers] != "" && branch[hers] == "" {
+			n.breaks(nothingLost, "the run pushes over what carol pushed to %s", a.branch)
+		}
+		a.onBranch = branch
+		copied := n.copies(a)
+		for _, name := range slices.Sorted(maps.Keys(a.copied)) {
+			for _, file := range slices.Sorted(maps.Keys(a.copied[name])) {
+				if text := a.copied[name][file]; copied[name][file] != text && branch[file] == "" && n.on(a, file) == "" {
+					n.breaks(nothingLost, "%s of %s goes from its copy, and is nowhere else on GitHub", file, a.ref)
+				}
+			}
+		}
+		a.copied = copied
+	}
+}
+
+// copies returns what GitHub keeps of a task beside its branch, by name.
+func (n *randomNight) copies(a *account) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, name := range n.remote.Copies(a.branch) {
+		out[name], _ = n.remote.Branch(name)
+	}
+	return out
+}
+
+// since notes when something began, and forgets it when it is over.
+func (n *randomNight) since(r **reason, on bool) {
+	if !on {
+		*r = nil
+	} else if *r == nil {
+		*r = &reason{since: n.call}
+	}
+}
+
+// heard is for a pass without trouble that began after the call began.
+func (n *randomNight) heard(m *machine, began int) {
+	note := func(r *reason, read int) {
+		if r == nil || r.since > began || read <= began {
+			return
+		}
+		if r.heard++; r.heard == 2 {
+			r.known = n.clock.Now()
+		}
+	}
+	note(n.stop, m.run)
+	for _, a := range n.tasks {
+		note(a.held, m.run)
+		note(a.asked, m.shown[a.branch])
+		note(a.unseen, m.shown[a.branch])
+		note(a.landed, m.shown[a.branch])
+	}
+}
+
+// holds are the tasks whose merge that of a waits for.
+func (n *randomNight) holds(a *account) (out []string) {
+	for _, ref := range a.needs {
+		if i := slices.IndexFunc(n.tasks, func(o *account) bool { return o.ref == ref }); i < 0 || n.tasks[i].merged == nil {
+			out = append(out, ref)
+		}
+	}
+	return out
+}
+
+// unseenIn is a file in a commit that needs a person, and that nobody has seen
+// as it is before they said yes.
+func (n *randomNight) unseenIn(a *account, sha string) string {
+	files := n.remote.At(sha)
+	for _, file := range slices.Sorted(maps.Keys(files)) {
+		if strings.HasPrefix(file, "secret/") && !a.seen[file+"\n"+files[file]] {
+			return file
+		}
+	}
+	return ""
+}
+
+// on is the text of a file that has merged with a task, wherever to.
+func (n *randomNight) on(a *account, file string) string {
+	for _, l := range []*runnertest.Landing{a.merged, a.elsewhere} {
+		if l != nil && n.remote.At(l.HeadSHA)[file] != "" {
+			return n.remote.At(l.HeadSHA)[file]
+		}
+	}
+	return ""
+}
+
+// landed holds one merge against the promises.
+func (n *randomNight) landed(l runnertest.Landing) {
+	a := n.of(l.Branch)
+	n.happens("#%d of %s has merged at %s, ordered by %s", l.Number, a.ref, l.At.Format("15:04"), l.By)
+	// For a merge that began before the runner knew, or that nobody was there
+	// to stop, GitHub has no way back.
+	known := func(r *reason) bool { return r != nil && !r.known.IsZero() && l.At.After(r.known) }
+	unseen := n.unseenIn(a, l.HeadSHA)
+	if l.By == runnertest.TheRun {
+		switch {
+		case a.merged != nil || a.elsewhere != nil:
+			n.breaks(onceOnly, "%s merges for the second time, as #%d", a.ref, l.Number)
+		case a.closed:
+			n.breaks(onceOnly, "%s merges as #%d after bob closed its pull request", a.ref, l.Number)
+		}
+		if l.Base != "" {
+			n.breaks(onceOnly, "the run merges #%d of %s into %s", l.Number, a.ref, l.Base)
+		}
+		if unseen != "" {
+			n.breaks(seenFirst, "the run merges %s of %s, which nobody has seen", unseen, a.ref)
+		}
+		if known(a.asked) {
+			n.breaks(seenFirst, "#%d of %s merges although the run knows that bob wants it changed", l.Number, a.ref)
+		}
+		if known(a.held) {
+			n.breaks(inOrder, "#%d of %s merges although the run knows that it waits for %s", l.Number, a.ref, strings.Join(n.holds(a), " and "))
+		}
+		if known(n.stop) {
+			n.breaks(atTheEnd, "#%d of %s merges although the run knows that it is stopped", l.Number, a.ref)
+		}
+	} else if unseen != "" && known(a.unseen) {
+		if n.hub.NoDisarm {
+			a.mustSay = unseen
+		} else {
+			n.breaks(seenFirst, "%s of %s merges on the order of %s, who has not seen it, and the run had time to stop that", unseen, a.ref, l.By)
+		}
+	}
+	if l.Base == "" {
+		a.merged, a.landed = &l, &reason{since: n.call}
+	} else {
+		a.elsewhere = &l
+	}
+}
+
+// judge holds the end of the night against the promises.
+func (n *randomNight) judge() {
+	for _, p := range n.calls.Problems() {
+		if slices.Contains(n.excused, p) {
+			continue
+		}
+		n.breaks(soundWorld, "%s", p)
+	}
+	if left := n.machine.boxes.Left(); len(left) > 0 && n.over {
+		n.breaks(atTheEnd, "the sandboxes %v are left", left)
+	}
+	r := n.server.Record()
+	for i := range r.Attempts {
+		at := &r.Attempts[i]
+		a := n.of(at.Branch)
+		says := at.Note + " " + at.SavedAt
+		words := strings.FieldsFunc(says, func(r rune) bool { return strings.ContainsRune(" .,;:", r) })
+		if at.EndedAt == nil {
+			n.breaks(trueReport, "%s is left %s when the runner goes", a.ref, at.State)
+			continue
+		}
+		switch {
+		case at.State == model.AttemptLanded && a.merged == nil:
+			n.breaks(trueReport, "%s is reported as landed, and is not on the default branch", a.ref)
+		case at.State != model.AttemptLanded && a.landed != nil && !a.landed.known.IsZero() && at.EndedAt.After(a.landed.known) && !strings.Contains(at.Note, "merged"):
+			n.breaks(trueReport, "%s has merged, and is reported as %s %s: %q", a.ref, at.State, at.ParkReason, at.Note)
+		case at.ParkReason == model.ParkClosed && !a.everClosed:
+			n.breaks(trueReport, "%s is reported as closed, and nobody closed it: %s", a.ref, at.Note)
+		case at.ParkReason == model.ParkTaken && !a.taken && !n.moved:
+			n.breaks(trueReport, "%s is reported as taken over, and nobody did: %s", a.ref, at.Note)
+		}
+		if l := cmp.Or(a.merged, a.elsewhere); l != nil && at.PRNumber != l.Number && !a.late {
+			n.breaks(trueReport, "%s merged as #%d, and the report names #%d", a.ref, l.Number, at.PRNumber)
+		}
+		if a.mustSay != "" && !strings.Contains(says+r.EndNote, a.mustSay) {
+			n.breaks(trueReport, "%s of %s merged unseen, and the report does not say so: %q", a.mustSay, a.ref, at.Note)
+		}
+		copied := n.copies(a)
+		branch, _ := n.remote.Branch(a.branch)
+		heard := map[int64]bool{}
+		for _, g := range at.Agents {
+			heard[g.ID] = g.Outcome == model.AgentDone
+		}
+		for _, file := range slices.Sorted(maps.Keys(a.made)) {
+			m := a.made[file]
+			inCopy := false
+			for name, files := range copied {
+				inCopy = inCopy || files[file] == m.text && slices.Contains(words, name)
+			}
+			onDisk := !m.on.gone && (strings.Contains(says, m.on.dir) || strings.Contains(says, "the machine that ran it"))
+			onBranch := branch[file] == m.text && (slices.Contains(words, a.branch) || at.State != model.AttemptLanded && at.PRNumber != 0)
+			switch {
+			case n.on(a, file) == m.text, inCopy, onDisk, onBranch:
+			case n.moved && !heard[m.agent]:
+				// The run went on on another machine, and never heard of it.
+			case m.on.gone && at.State != model.AttemptLanded:
+				// It was lost with its machine.
+			default:
+				n.breaks(nothingLost, "nothing says where %s of %s is, which an agent finished: %s %s, %q, kept at %q; on the branch %t",
+					file, a.ref, at.State, at.ParkReason, at.Note, at.SavedAt, branch[file] == m.text)
+			}
+		}
+	}
+}
+
+// watchedServer notes when the runner has read the run.
+type watchedServer struct {
+	*runnertest.Server
+	n *randomNight
+	m *machine
+}
+
+func (w watchedServer) Run(ctx context.Context, id int64) (model.Run, error) {
+	r, err := w.Server.Run(ctx, id)
+	if err == nil {
+		w.m.run = w.n.call
+	}
+	return r, err
+}
+
+// watchedRepo notes whose branch the runner is at.
+type watchedRepo struct {
+	*runnertest.Repo
+	n *randomNight
+	m *machine
+}
+
+func (w watchedRepo) Push(ctx context.Context, branch string) (string, error) {
+	w.n.about = branch
+	return w.Repo.Push(ctx, branch)
+}
+
+func (w watchedRepo) PushSaved(ctx context.Context, branch string) (string, error) {
+	w.n.about = branch
+	return w.Repo.PushSaved(ctx, branch)
+}
+
+// watchedHub notes what the runner has seen of each pull request, and holds
+// what it asks for against that.
+type watchedHub struct {
+	*runnertest.Hub
+	n *randomNight
+	m *machine
+}
+
+func (w watchedHub) PullRequest(ctx context.Context, branch string) (*run.PullRequest, error) {
+	w.n.about = branch
+	pr, err := w.Hub.PullRequest(ctx, branch)
+	if err == nil {
+		w.m.shown[branch] = w.n.call
+	}
+	return pr, err
+}
+
+func (w watchedHub) OpenPullRequest(ctx context.Context, branch, title, body string) (*run.PullRequest, error) {
+	if w.m.frozen {
+		w.n.of(branch).late = true
+	}
+	return w.Hub.OpenPullRequest(ctx, branch, title, body)
+}
+
+func (w watchedHub) Yes(ctx context.Context, number int64) (runner.Yes, error) {
+	w.n.about = w.n.prs[number-1].Branch
+	return w.Hub.Yes(ctx, number)
+}
+
+func (w watchedHub) Merge(ctx context.Context, number int64, sha string, until time.Time) error {
+	n := w.n
+	p := n.prs[number-1]
+	n.about = p.Branch
+	a := n.of(p.Branch)
+	problems := len(n.calls.Problems())
+	err := w.Hub.Merge(ctx, number, sha, until)
+	if n.mainAt >= w.m.shown[p.Branch] {
+		// The default branch has moved since the runner looked.
+		n.excused = append(n.excused, n.calls.Problems()[problems:]...)
+	}
+	// Something may have happened right before the call. Only what the process
+	// had read by then counts.
+	told := func(r *reason, read int) bool { return r != nil && read >= r.since }
+	if told(a.held, w.m.run) {
+		n.breaks(inOrder, "the run asks for the merge of %s, and has read that it waits for %s", a.ref, strings.Join(n.holds(a), " and "))
+	}
+	if told(n.stop, w.m.run) {
+		n.breaks(atTheEnd, "the run asks for the merge of %s, and has read that it is stopped", a.ref)
+	}
+	if told(a.asked, w.m.shown[p.Branch]) {
+		n.breaks(seenFirst, "the run asks for the merge of %s, and has read that bob wants it changed", a.ref)
+	}
+	if err == nil && p.Open && !p.Queued && !n.clock.Now().Before(n.end) {
+		n.breaks(atTheEnd, "the run has %s merged after its time", a.ref)
+	}
+	return err
+}
+
+// watchedLauncher holds the start of an agent against what the runner knows.
+type watchedLauncher struct {
+	*runnertest.Launcher
+	n *randomNight
+	m *machine
+}
+
+func (w watchedLauncher) Start(ctx context.Context, spec runner.Spec) error {
+	n := w.n
+	n.about = spec.Branch
+	err := w.Launcher.Start(ctx, spec)
+	if err != nil {
+		return err
+	}
+	if n.stop != nil && w.m.run >= n.stop.since {
+		n.breaks(atTheEnd, "an agent starts on %s, and the run has read that it is stopped", spec.Task)
+	}
+	if !w.m.frozen && !n.clock.Now().Before(n.end) {
+		n.breaks(atTheEnd, "an agent starts on %s after the run's time", spec.Task)
+	}
+	return nil
+}
