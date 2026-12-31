@@ -183,6 +183,41 @@ func TestMergedAtAnOlderCommit(t *testing.T) {
 	}
 }
 
+// TestMergedAtAnOlderCommitAndALostMachine is that, and the machine that knew of
+// the later work is lost with it.
+func TestMergedAtAnOlderCommitAndALostMachine(t *testing.T) {
+	for _, call := range []string{"repo.Push", "github.OpenPullRequest", "server.UpdateAttempt"} {
+		n := repaired(t, "more.txt", false, nil)
+		branch, pushes, over := runnertest.Branch("WL-1"), 0, false
+		n.calls.Fault = func(_ int, name string) runnertest.Fault {
+			if name == "repo.Push" {
+				if pushes++; pushes == 2 {
+					n.hub.MergeAs(1)
+				}
+			}
+			if pushes == 2 && !over && name == call {
+				over = true
+				return runnertest.Kill
+			}
+			return runnertest.None
+		}
+		n.start()
+		for killed := false; !killed; {
+			_, killed, _ = n.pass()
+			_ = n.clock.Sleep(t.Context(), n.cfg.Interval)
+		}
+		n.gone()
+		n.play()
+		a := n.attempt("WL-1")
+		if n.remote.Files(branch)["more.txt"] == "" {
+			t.Fatalf("killed after %s: the later work is not on GitHub, and nothing is tested", call)
+		}
+		if a.State != model.AttemptLanded || n.hub.PRs() != 1 || !strings.Contains(a.Note, "Work that did not land is in "+branch) || !strings.Contains(a.SavedAt, "branch "+branch) {
+			t.Errorf("killed after %s: it came to %s, %q, kept at %q\n%s", call, a.State, a.Note, a.SavedAt, n.story())
+		}
+	}
+}
+
 // TestPointedElsewhere has a person point the pull request at another branch,
 // also right before the merge that the rules have allowed.
 func TestPointedElsewhere(t *testing.T) {

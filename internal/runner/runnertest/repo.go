@@ -566,12 +566,19 @@ func (r *Repo) DropLanded(_ context.Context, branch, head, _ string) (out runner
 		r.Remote.mu.Lock()
 		defer r.Remote.mu.Unlock()
 		landed := slices.Concat(r.Remote.main, r.Remote.known[head].Commits)
-		for _, name := range r.Remote.copies(branch) {
-			more := false
+		names := r.Remote.copies(branch)
+		if tip, ok := r.Remote.branches[branch]; ok && tip.sha() != head {
+			names = append(names, branch)
+		}
+		for _, name := range names {
+			more, tip := false, r.Remote.branches[name].sha()
 			for _, c := range r.Remote.branches[name].Commits {
 				for file, text := range c.Files {
 					more = more || !slices.ContainsFunc(landed, func(l Commit) bool { got, ok := l.Files[file]; return ok && got == text })
 				}
+			}
+			if name == branch && (!more || slices.ContainsFunc(out.More, func(c string) bool { return r.Remote.branches[c].sha() == tip })) {
+				continue
 			}
 			switch {
 			case more:
