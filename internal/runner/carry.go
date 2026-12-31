@@ -1398,7 +1398,11 @@ func (r *Runner) saveDead(ctx context.Context, a model.RunAttempt, box Status) e
 }
 
 func (r *Runner) workspaceOf(agent int64) string {
-	return fmt.Sprintf("the workspace of agent %d (%s) on %s", agent, r.st.workspace(agent), hostname())
+	at := ""
+	if r.cfg.WorkspaceAt != nil {
+		at = r.cfg.WorkspaceAt(agent)
+	}
+	return fmt.Sprintf("the workspace of agent %d (%s) on %s", agent, cmp.Or(at, r.st.workspace(agent)), hostname())
 }
 
 // giveUpSaving leaves the last work of an agent where it is, for a person. What
