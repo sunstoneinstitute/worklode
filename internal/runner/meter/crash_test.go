@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -329,4 +330,32 @@ func TestRestartKeepsTheDirectory(t *testing.T) {
 		t.Errorf("the directory was replaced: %v", err)
 	}
 	b.want(b.call(1, key, hello), 200, "message")
+}
+
+// TestSocketsGroup lets the user of another Docker daemon pass the directory, and
+// takes that back.
+func TestSocketsGroup(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("only root is in every group")
+	}
+	b := newBed(t, nil, nil)
+	for _, group := range []int{4711, 0} {
+		b.m.crash()
+		b.cfg.SocketsGroup = group
+		b.start()
+		info, err := os.Stat(b.cfg.Sockets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := os.FileMode(0o700)
+		if group != 0 {
+			want = 0o710
+			if got := info.Sys().(*syscall.Stat_t).Gid; got != uint32(group) {
+				t.Errorf("the directory's group is %d, want %d", got, group)
+			}
+		}
+		if info.Mode().Perm() != want {
+			t.Errorf("group %d: the directory's mode is %o, want %o", group, info.Mode().Perm(), want)
+		}
+	}
 }
