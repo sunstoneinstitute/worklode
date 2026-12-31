@@ -3,6 +3,7 @@ package runner_test
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand/v2"
@@ -481,6 +482,11 @@ func (n *randomNight) drive(passes int) {
 			}
 			n.boot(n.machine)
 			continue
+		case n.moved && errors.Is(err, runner.ErrFenced):
+			// The other machine had the run last, and does not come back.
+			_ = n.clock.Sleep(n.t.Context(), 31*time.Minute)
+			n.boot(m)
+			continue
 		case err != nil:
 			n.breaks(trueReport, "the runner left with: %v", err)
 			return
@@ -917,11 +923,14 @@ func (n *randomNight) judge() {
 			n.breaks(trueReport, "%s of %s merged unseen, and the report does not say so: %q", a.mustSay, a.ref, at.Note)
 		}
 		if at.State == model.AttemptLanded && strings.Contains(says, "the machine that ran it") {
-			missing := false
+			missing, elsewhere := false, false
 			for file, m := range a.made {
 				missing = missing || n.on(a, file) != m.text
+				elsewhere = elsewhere || m.on != n.machine
 			}
-			if !missing {
+			// Only a runner that did not see the agent end may say it does not know.
+			unsure := elsewhere && strings.Contains(says, "obody here knows whether")
+			if !missing && !unsure {
 				n.breaks(trueReport, "all that agents made of %s has merged, and the report sends a person to look for more: %q", a.ref, at.Note)
 			}
 		}
