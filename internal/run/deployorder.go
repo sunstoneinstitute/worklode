@@ -27,7 +27,7 @@ const (
 // then.
 func (p *pass) order(a Attempt) string {
 	switch o := a.MergeOrder; {
-	case o == nil || p.RunAt.IsZero() || p.Now.Sub(p.RunAt) > orderFresh:
+	case o == nil || p.Now.Sub(p.RunAt) > orderFresh:
 		return "Worklode did not say whether another task has to be deployed first"
 	case len(o.WaitsFor) > 0:
 		var needs []string
