@@ -21,6 +21,23 @@ func TestPerfect(t *testing.T) {
 	}
 }
 
+// TestReadings holds every other reading on the right side of the ceiling: B
+// asks for more than A, the rest for less, and none allows more than F.
+func TestReadings(t *testing.T) {
+	for seed := range int64(200) {
+		sc := Hard(seed)
+		a := perfect(sc, reading{})
+		var others []int
+		for _, r := range otherReadings {
+			others = append(others, perfect(sc, r.reading))
+		}
+		b, c, d, e, f := others[0], others[1], others[2], others[3], others[4]
+		if b > a || c < a || d < b || d > c || e < a || f < c || f < e {
+			t.Errorf("%s: A lands %d, and B to F %v", sc.ID, a, others)
+		}
+	}
+}
+
 // TestPerfectIsACeiling plans random nights in random orders. No plan lands
 // more than the ceiling says, and nearly always one lands as many.
 func TestPerfectIsACeiling(t *testing.T) {

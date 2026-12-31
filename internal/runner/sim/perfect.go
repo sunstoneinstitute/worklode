@@ -66,17 +66,25 @@ type reading struct {
 	anyCost bool
 	// unreviewed lets a change land that a person has to review.
 	unreviewed bool
+	// anyAgents lets more agents work at once than max_agents, which nobody
+	// enforces either.
+	anyAgents bool
 }
 
-// otherReadings are the ones shown.
+// ceilingSays is the zero reading in words, for whoever compares the numbers.
+const ceilingSays = "an agent is done at its last commit; per_task_usd and max_agents hold; what needs a review does not land"
+
+// otherReadings are the ones shown, each by how it differs from ceilingSays.
+// The last one is the most that any reading allows.
 var otherReadings = []struct {
 	name string
 	reading
 }{
-	{"with every agent's whole time and money", reading{wholeTime: true}},
-	{"with any cost for one task", reading{anyCost: true}},
-	{"with both", reading{wholeTime: true, anyCost: true}},
-	{"with changes that need a review", reading{unreviewed: true}},
+	{"B: an agent needs all its minutes and their money", reading{wholeTime: true}},
+	{"C: one task may cost more than per_task_usd", reading{anyCost: true}},
+	{"D: B and C", reading{wholeTime: true, anyCost: true}},
+	{"E: what needs a review lands too", reading{unreviewed: true}},
+	{"F: C and E, and any number of agents at once: the most by any reading", reading{anyCost: true, unreviewed: true, anyAgents: true}},
 }
 
 // maxSteps bounds the search. Fewer than a thousand are usual.
@@ -111,8 +119,12 @@ type ceiling struct {
 }
 
 func newCeiling(sc *Scenario, read reading) *ceiling {
+	agents := float64(max(sc.Limits.MaxAgents, 1))
+	if read.anyAgents {
+		agents = max(agents, float64(len(sc.Tasks)))
+	}
 	c := &ceiling{
-		agents: float64(max(sc.Limits.MaxAgents, 1)), budget: micros(sc.Limits.BudgetUSD), ci: sc.CI.Minutes,
+		agents: agents, budget: micros(sc.Limits.BudgetUSD), ci: sc.CI.Minutes,
 		queued: sc.Hours * 60, merged: math.Inf(1), value: -1,
 	}
 	for _, f := range sc.Faults {

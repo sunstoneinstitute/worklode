@@ -503,7 +503,7 @@ func (pr *PullRequest) green() bool {
 func (h *Hub) rerunFailed(runID int64) error {
 	s := h.suites[runID]
 	if s == nil {
-		return fmt.Errorf("no workflow run %d", runID)
+		return h.redeploy(runID)
 	}
 	if s.dropped && s.queue {
 		// The queue's branch is gone, so there is nothing to check out.

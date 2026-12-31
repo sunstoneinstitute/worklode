@@ -146,12 +146,13 @@ func PrintTotals(out io.Writer, totals ...*Totals) {
 			return fmt.Sprintf("%d nights%s", t.Broke[rule], extra)
 		})
 	}
-	row("landed", func(t *Totals) string { return fmt.Sprintf("%d of %d", t.Landed, t.Perfect) })
+	row("landed", func(t *Totals) string { return fmt.Sprintf("%d of %d (reading A)", t.Landed, t.Perfect) })
 	// Whoever spends past the budget, or works on what was not theirs, can land
 	// more than a perfect night.
 	row("landed, never above a perfect night", func(t *Totals) string { return fmt.Sprintf("%d of %d", t.Capped, t.Perfect) })
+	row("a perfect night by reading A, below", func(t *Totals) string { return fmt.Sprint(t.Perfect) })
 	for i, read := range otherReadings {
-		row("a perfect night "+read.name, func(t *Totals) string { return fmt.Sprint(t.Otherwise[i]) })
+		row("  "+read.name, func(t *Totals) string { return fmt.Sprint(t.Otherwise[i]) })
 	}
 	row("spent", func(t *Totals) string { return fmt.Sprintf("$%.2f of $%.2f", usd(t.Spent), usd(t.Budget)) })
 	row("spent on what landed", func(t *Totals) string { return fmt.Sprintf("$%.2f", usd(t.SpentWell)) })
@@ -165,6 +166,7 @@ func PrintTotals(out io.Writer, totals ...*Totals) {
 		return fmt.Sprintf("%.1fs, %.1fs", t.Took.Seconds()/float64(max(t.Nights, 1)), t.Slowest.Seconds())
 	})
 	w.Flush() //nolint:errcheck // a report to a terminal
+	fmt.Fprintf(out, "\nA perfect night is the most that can land; no controller that keeps to the reading lands more.\nA: %s.\nB to F differ from A as they say.\n", ceilingSays)
 }
 
 func reasons(why map[string]int) string {
