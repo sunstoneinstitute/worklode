@@ -1,0 +1,11 @@
+[
+  { "username": "nora", "name": "Nora Lind", "role": "Journalist", "groups": ["journalists"] },
+  { "username": "emil", "name": "Emil Hart", "role": "Editor", "groups": ["editors"] },
+  { "username": "sofia", "name": "Sofia Reyes", "role": "Science lead", "groups": ["science-leads"] },
+  { "username": "david", "name": "David Okoro", "role": "Data scientist", "groups": ["data-scientists"] },
+  { "username": "ingrid", "name": "Ingrid Moe", "role": "Domain expert", "groups": ["domain-experts"] },
+  { "username": "paula", "name": "Paula Novak", "role": "Publisher", "groups": ["publishers"] },
+  { "username": "ben", "name": "Ben Carter", "role": "Report buddy", "groups": ["report-buddies", "analysis-reviewers"] },
+  { "username": "lena", "name": "Lena Fischer", "role": "Project lead", "groups": [] },
+  { "username": "admin", "name": "Ada Admin", "role": "Administrator", "groups": ["admin"] }
+]
