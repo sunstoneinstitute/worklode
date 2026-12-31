@@ -68,7 +68,7 @@ describe("/approvals/$approvalId", () => {
     const user = userEvent.setup()
     const { queryClient } = await renderApp("/approvals/6")
     const row = approvals.rows[5]
-    const decide = (note: string) => Object.assign(row, { state: "changes_requested", decision_note: note, resolving_actor_name: "Ada Lovelace", resolved_at: "2026-10-20T10:00:00Z" })
+    const decide = (note: string) => Object.assign(row, { state: "changes_requested", decision_note: note, resolving_actor: "ada", resolving_actor_name: "Ada Lovelace", resolved_at: "2026-10-20T10:00:00Z" })
     const decision = within(await section("Decision"))
     const reread = () => act(() => queryClient.refetchQueries({ queryKey: ["approvals"] }))
 

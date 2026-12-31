@@ -589,7 +589,8 @@ var ErrNoDecisionNote = fmt.Errorf("%w: a request for changes and a rejection ea
 
 // DecideApproval records a decision on an open approval: CheckDecision over
 // the row and its DecisionFacts, then ResolveApproval. A decision the rules
-// refuse returns their sentinel; an unknown approval is ErrNotFound. An
+// refuse returns their sentinel; an unknown approval is ErrNotFound; one that
+// ActorID recorded already is an AlreadyDecidedError. An
 // allowed self-decision stamps the author as exception_authorized_by, so the
 // row records that it was self-reviewed.
 //
@@ -619,19 +620,17 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 		return nil, err
 	}
 	selfReview, err := CheckDecision(a, facts[a.ID], in.Groups, in.HumanSession)
-	if errors.Is(err, ErrApprovalResolved) {
-		// Whoever still offers a decision did not see whose decision it was
-		if changed := checkReviewSeen(tx, a, in); changed != nil {
-			return nil, changed
+	if err == nil || errors.Is(err, ErrApprovalResolved) {
+		// First, because a decision that is recorded already stays so, whatever
+		// became of the text since
+		if seen := checkReviewSeen(tx, a, in); seen != nil {
+			return nil, seen
 		}
 	}
 	if err != nil {
 		return nil, err
 	}
 	if err := checkApprovalSeen(tx, a, in); err != nil {
-		return nil, err
-	}
-	if err := checkReviewSeen(tx, a, in); err != nil {
 		return nil, err
 	}
 	var note *string
