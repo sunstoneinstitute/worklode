@@ -61,6 +61,36 @@ describe("/approvals/$approvalId", () => {
     expect(within(decision).queryByRole("button")).toBeNull()
   })
 
+  it("replaces a decision its reader has seen, and not one that came in while they were writing", async () => {
+    const user = userEvent.setup()
+    const { queryClient } = await renderApp("/approvals/6")
+    const row = approvals.rows[5]
+    const decide = (note: string) => Object.assign(row, { state: "changes_requested", decision_note: note, resolving_actor_name: "Ada Lovelace", resolved_at: "2026-10-20T10:00:00Z" })
+    const decision = within(await section("Decision"))
+    const reread = () => act(() => queryClient.refetchQueries({ queryKey: ["approvals"] }))
+
+    // One that the page shows before they start
+    decide("Cite the source")
+    await reread()
+    expect(await decision.findByText("Cite the source")).toBeInTheDocument()
+    await user.click(decision.getByRole("button", { name: "Request changes" }))
+    await user.type(decision.getByRole("textbox"), "Cite both")
+    await user.click(decision.getByRole("button", { name: "Request changes" }))
+    await waitFor(() => expect(row.decision_note).toBe("Cite both"))
+
+    // One that the page reads while they write
+    await user.click(await decision.findByRole("button", { name: "Request changes" }))
+    await user.type(decision.getByRole("textbox"), "Cite three")
+    decide("Cite nothing")
+    await reread()
+    await user.click(decision.getByRole("button", { name: "Request changes" }))
+    expect(await decision.findByRole("alert")).toHaveTextContent("Nothing was recorded, because Ada Lovelace asked for changes to DP-SPEC-1 after you read it: “Cite nothing”. The page now has the newest version.")
+    expect(row.decision_note).toBe("Cite nothing")
+    expect(decision.getByRole("textbox")).toHaveValue("Cite three")
+    await user.click(decision.getByRole("button", { name: "Request changes" }))
+    await waitFor(() => expect(row.decision_note).toBe("Cite three"))
+  })
+
   it("says what an impact review is about, keeps its note, and reopens with a reason", async () => {
     const user = userEvent.setup()
     await renderApp("/approvals/5")

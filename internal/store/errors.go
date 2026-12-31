@@ -174,3 +174,18 @@ func requireOneAffected(res sql.Result, what string, notFound error) error {
 	}
 	return nil
 }
+
+// plainError is a refusal whose text is written for the person who reads it:
+// the sentinel decides the HTTP status and stays out of the sentence.
+type plainError struct {
+	kind error
+	msg  string
+}
+
+func (e *plainError) Error() string { return e.msg }
+func (e *plainError) Unwrap() error { return e.kind }
+
+// plainly refuses with kind's status and only the given sentence.
+func plainly(kind error, format string, args ...any) error {
+	return &plainError{kind: kind, msg: fmt.Sprintf(format, args...)}
+}

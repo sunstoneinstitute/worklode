@@ -279,8 +279,10 @@ each of its rules along (WL-REQ-1296): its hash is of the text with those drafts
 and the page names them where it asks. A page that shows the text sets
 `refetchOnWindowFocus: false` on its query, so the text a reader accepts is the
 one they read. A row about a text that is read elsewhere sends what it first
-showed, which `src/hooks/use-as-read.ts` keeps. The mocks refuse an act that
-does not say what it is about (`src/mocks/as-read.ts`).
+showed, which `src/hooks/use-as-read.ts` keeps. A decision on a review also sends
+the hash of the decision the page showed (`decision_sha256`), so it replaces
+another reviewer's only when its writer saw that one. The mocks refuse an act
+that does not say what it is about (`src/mocks/as-read.ts`).
 
 Show a missing fact as missing. A panel with no data is left out or says so in
 one line ("None."), and a page never makes up a count, a state or a record that
