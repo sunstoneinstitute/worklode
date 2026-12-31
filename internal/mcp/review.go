@@ -60,6 +60,7 @@ type approvalDecideArgs struct {
 	ID        int64  `json:"id"`
 	Verdict   string `json:"verdict"`
 	Note      string `json:"note"`
+	Revision  string `json:"revision"`
 	Confirmed bool   `json:"confirmed"`
 }
 
@@ -78,8 +79,8 @@ func (s *server) addReviewTools() {
 	s.addTool("approval_add", "Require an approval from one person on a document or task.",
 		`{"type":"object","properties":{`+projectProp+`,"entity":{"type":"string","description":"The document or task's ref, as written or spoken."},"approver":{"type":"string","description":"The actor id that decides."}},"required":["entity","approver"]}`,
 		s.approvalAdd)
-	s.addTool("approval_decide", "Record the user's verdict on an approval. The verdict is the user's call: never decide on their behalf. Pass confirmed=true only with the verdict the user gave.",
-		`{"type":"object","properties":{"id":{"type":"integer","description":"The approval's id."},"verdict":{"type":"string","enum":["approve","request changes","reject"]},"note":{"type":"string","description":"The user's note on the verdict: why. Required with request changes and reject."},"confirmed":{"type":"boolean","description":"The user gave this verdict."}},"required":["id"]}`,
+	s.addTool("approval_decide", "Record the user's verdict on an approval. The verdict is the user's call: never decide on their behalf. Pass confirmed=true only with the verdict the user gave, and the revision the user was shown.",
+		`{"type":"object","properties":{"id":{"type":"integer","description":"The approval's id."},"verdict":{"type":"string","enum":["approve","request changes","reject"]},"note":{"type":"string","description":"The user's note on the verdict: why. Required with request changes and reject."},"revision":{"type":"string","description":"The revision the user was shown, from the unconfirmed call."},"confirmed":{"type":"boolean","description":"The user gave this verdict."}},"required":["id"]}`,
 		s.approvalDecide)
 }
 
@@ -191,7 +192,38 @@ func (s *server) approvalAdd(ctx context.Context, c *cli.Client, req *mcp.CallTo
 	if err != nil {
 		return nil, err
 	}
-	return say(fmt.Sprintf("Approval %d on %s now waits on %s.", got.ID, name, a.Approver), nil), nil
+	return say(approvalAsked(got, name, a.Approver), nil), nil
+}
+
+// approvalAsked says what became of a request that approver decide on name.
+// The server answers a request it already has with the approval that is there,
+// so got may wait on somebody else, or be decided.
+func approvalAsked(got model.Approval, name, approver string) string {
+	mine := got.RequiredActor != nil && *got.RequiredActor == approver
+	if mine && got.State == "awaiting" {
+		return fmt.Sprintf("Approval %d on %s now waits on %s.", got.ID, name, approver)
+	}
+	who := "anybody but the author"
+	switch {
+	case got.RequiredActor != nil:
+		who = *got.RequiredActor
+	case got.RequiredRole != nil && *got.RequiredRole != "":
+		who = "somebody with the role " + *got.RequiredRole
+	}
+	who = " and waits on " + who
+	if got.State == "approved" || got.State == "rejected" {
+		who = ", and it is not on record by whom"
+		if got.ResolvingActor != nil {
+			who = " by " + *got.ResolvingActor
+		}
+	}
+	out := fmt.Sprintf("Approval %d on %s was already there. It is %s%s.",
+		got.ID, name, strings.ReplaceAll(got.State, "_", " "), who)
+	if !mine {
+		out += fmt.Sprintf(" %s was not asked. To ask them as well, use the lode tool with a lane of its own: approval add %s %s --lane <name> --actor %s",
+			approver, got.EntityKind, got.EntityID, approver)
+	}
+	return out
 }
 
 // approvalDecide records a verdict only when the user gave it: a confirmed
@@ -207,14 +239,14 @@ func (s *server) approvalDecide(ctx context.Context, c *cli.Client, req *mcp.Cal
 		return nil, err
 	}
 	if a.Confirmed && a.Verdict != "" {
-		return s.decide(ctx, c, row, a.Verdict, a.Note)
+		return s.decide(ctx, c, row, a.Verdict, a.Note, a.Revision)
 	}
 	if resp, answered := req.Params.InputResponses[elicitVerdict]; answered {
 		if er, ok := resp.(*mcp.ElicitResult); ok && er.Action == "accept" {
 			verdict, _ := er.Content[elicitVerdict].(string)
 			note, _ := er.Content[elicitNote].(string)
 			if verdict != "" {
-				return s.decide(ctx, c, row, verdict, note)
+				return s.decide(ctx, c, row, verdict, note, req.Params.RequestState)
 			}
 		}
 		return say(fmt.Sprintf("The user gave no verdict on approval %d; nothing was decided.", row.ID), nil), nil
@@ -230,7 +262,9 @@ func (s *server) approvalDecide(ctx context.Context, c *cli.Client, req *mcp.Cal
 			elicitVerdict: map[string]any{"type": "string", "title": "Your verdict", "enum": approvalChoices},
 			elicitNote:    map[string]any{"type": "string", "title": "Why (required to request changes or reject)"},
 		}})
-		return &mcp.CallToolResult{InputRequests: mcp.InputRequestMap{elicitVerdict: &mcp.ElicitParams{
+		// The state brings back the revision the user was shown, which the
+		// row may have left by the time they answer.
+		return &mcp.CallToolResult{RequestState: row.SubjectRevision, InputRequests: mcp.InputRequestMap{elicitVerdict: &mcp.ElicitParams{
 			Mode: "form", Message: facts, RequestedSchema: json.RawMessage(schema),
 		}}}, nil
 	}
@@ -269,12 +303,12 @@ func openApproval(ctx context.Context, c *cli.Client, id int64) (model.AwaitingA
 	return model.AwaitingApproval{}, &toolError{outcome: outcomeNotFound, msg: fmt.Sprintf("No approval %d is waiting on a decision.", id)}
 }
 
-func (s *server) decide(ctx context.Context, c *cli.Client, row model.AwaitingApproval, verdict, note string) (*mcp.CallToolResult, error) {
+func (s *server) decide(ctx context.Context, c *cli.Client, row model.AwaitingApproval, verdict, note, revision string) (*mcp.CallToolResult, error) {
 	verdict = strings.ReplaceAll(strings.TrimSpace(verdict), " ", "_")
 	if strings.TrimSpace(note) == "" && (verdict == "request_changes" || verdict == "reject") {
 		return nil, &toolError{outcome: outcomeInvalid, msg: fmt.Sprintf("Nothing was decided on approval %d. Ask the user why, and call approval_decide again with their reason as the note.", row.ID)}
 	}
-	got, _, err := c.DecideApproval(ctx, row.ID, model.DecideApprovalInput{Verdict: verdict, Note: note})
+	got, _, err := c.DecideApproval(ctx, row.ID, model.DecideApprovalInput{Verdict: verdict, Note: note, Revision: revision})
 	var ce *cli.ClientError
 	if errors.As(err, &ce) && ce.Status == http.StatusForbidden && strings.Contains(ce.Msg, "log in again") {
 		return nil, &toolError{outcome: outcomeRefused, msg: reconnectAnswer}

@@ -70,6 +70,9 @@ type DecisionFacts struct {
 	// PriorApprover is true when the actor approved this entity in an
 	// ordinary review. Impact rows prove nothing (WL-REQ-124).
 	PriorApprover bool
+	// note holds who may write the note on an impact review, nil on any other
+	// row.
+	note *noteRules
 }
 
 // SelfReviewable reports whether the decider is the entity's author and the
@@ -82,11 +85,12 @@ func (f DecisionFacts) SelfReviewable() bool {
 // the row is open (ErrApprovalResolved); it names a subject_revision
 // (ErrNoRevision); the decider holds the group required_role names
 // (ErrNotQualified); an impact review goes to someone who approved the entity
-// before (ErrNotPriorApprover); and nobody decides what they wrote
-// (ErrSelfApproval). That last has three exceptions: a plan, a kind the
-// project's flow leaves to its author, and a pull request a person's agent
-// opened under their account, decided from a human session while they hold no
-// lease on its task (WL-RULE-1321).
+// before (ErrNotPriorApprover), once its note says what the change means
+// (ErrProcess); and nobody decides what they wrote (ErrSelfApproval). That
+// last has three exceptions: a plan, a kind the project's flow leaves to its
+// author, and a pull request a person's agent opened under their account,
+// decided from a human session while they hold no lease on its task
+// (WL-RULE-1321).
 //
 // selfReview is true when the decision is one of the last two exceptions and
 // so must be recorded as a self-review. The queue and the approval page ask
@@ -106,7 +110,7 @@ func CheckDecision(a *Approval, f DecisionFacts, groups []string, humanSession b
 		if !f.PriorApprover {
 			return false, ErrNotPriorApprover
 		}
-		return false, nil
+		return false, f.note.required(a)
 	case !IsSelfApproval(f.Author, f.Decider), f.Plan:
 		return false, nil
 	case f.FlowSelfReview, humanSession && a.EntityKind == "pr" && !f.HoldsLease:

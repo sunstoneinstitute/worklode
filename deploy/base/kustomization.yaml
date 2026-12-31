@@ -119,3 +119,5 @@ configMapGenerator:
       - migrations/0149_event-type-index.down.sql
       - migrations/0150_userstory-rule-kind.up.sql
       - migrations/0150_userstory-rule-kind.down.sql
+      - migrations/NEW-editorial-path.up.sql
+      - migrations/NEW-editorial-path.down.sql

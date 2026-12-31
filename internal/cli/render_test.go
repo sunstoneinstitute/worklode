@@ -952,11 +952,16 @@ func TestApprovalTableNamesWhoItAwaits(t *testing.T) {
 			SubjectRevision: "3", RequiredActor: &actor, State: "awaiting", CreatedAt: at},
 			Title: "Approvals for documents", Project: "worklode"},
 		{Approval: model.Approval{ID: 3, EntityKind: "pr", EntityID: "acme/site#7",
-			SubjectRevision: "abc", RequiredRole: &role, State: "awaiting", CreatedAt: at},
+			SubjectRevision: "0123456789abcdef0123456789abcdef01234567", RequiredRole: &role, State: "awaiting", CreatedAt: at},
 			Title: "Fix the thing", Project: "worklode"},
+		{Approval: model.Approval{ID: 4, EntityKind: "deliverable", EntityID: "WL-DEL-2", Lane: "report/buddy",
+			SubjectRevision: "v1+WL-DEL-1@v2", State: "awaiting", CreatedAt: at},
+			Title: "Report", Project: "worklode"},
 	})
 	out := buf.String()
-	for _, want := range []string{"ID", "KIND", "AWAITING", "PROJECT", "REQUESTED", "TITLE",
+	// A decision names the revision exactly, so the table never cuts it.
+	for _, want := range []string{"LANE", "REVISION", "report/buddy", "v1+WL-DEL-1@v2", "0123456789abcdef0123456789abcdef01234567",
+		"ID", "KIND", "AWAITING", "PROJECT", "REQUESTED", "TITLE",
 		"doc", "pr", "Bob Reviewer", "carol", "reviewers", "worklode",
 		"Approvals for documents", "Fix the thing"} {
 		if !strings.Contains(out, want) {

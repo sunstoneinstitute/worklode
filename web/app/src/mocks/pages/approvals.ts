@@ -134,7 +134,7 @@ export const handlers = [
     found.resolving_actor_name = "Mona Reviewer"
     found.resolved_at = "2026-10-20T10:00:00Z"
     found.decision_source = "web"
-    const body: Ok<"/api/v1/approvals/{id}/decide", "post"> = found
+    const body: Ok<"/api/v1/approvals/{id}/decide", "post"> = { ...found, note: found.note ?? undefined }
     return HttpResponse.json(body)
   }),
 
@@ -144,7 +144,7 @@ export const handlers = [
     if (!found) return refuse("not found", 404)
     if (!note?.trim()) return refuse("an impact note needs text", 422)
     found.note = note
-    const body: Ok<"/api/v1/approvals/{id}/note", "post"> = found
+    const body: Ok<"/api/v1/approvals/{id}/note", "post"> = { ...found, note }
     return HttpResponse.json(body)
   }),
 ]

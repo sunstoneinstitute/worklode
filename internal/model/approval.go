@@ -13,6 +13,12 @@ import (
 // own spelling, and what DocEntityID's ids agree with.
 var ApprovalEntityKinds = []string{"doc", "deliverable", "task", "pr"}
 
+// ApprovalLaneByHand is the lane of a sign-off somebody asks for on a pull
+// request without naming a lane (WL-REQ-1607). The lane "" is that of the
+// review the GitHub ingest opens with the pull request, and two rows of one
+// lane can never be at the same commit.
+const ApprovalLaneByHand = "by-hand"
+
 // DocEntityID renders the approvals entity_id for a document: "doc:" plus the
 // docs id. Writer and reader share this one spelling, and it stays parseable
 // back to the id, which is what lets the queue query correlate a row to its
@@ -39,8 +45,10 @@ func DocIDFromEntityID(entityID string) (int64, bool) {
 // decision one entity revision is waiting on, or the settled record of one.
 // Lane names the flow requirement the row answers (WL-REQ-118): one revision
 // carries several independent lanes, and the row is unique on lane, so ""
-// is the no-lane row a PR ingest or an ad-hoc request writes. CreatedBy is
-// who put the requirement here, nil for rows that predate the column.
+// is the no-lane row a PR ingest writes, or an ad-hoc request on anything but
+// a pull request (ApprovalLaneByHand). CreatedBy is who put the requirement
+// here, nil for what the ingest or a reviewer list wrote and for rows that
+// predate the column.
 // ReviewKind separates an ordinary review row ("review", the zero value)
 // from a dependent-object impact review ("impact", WL-REQ-118) minted when an
 // upstream decision the dependent relied on gets reopened; its DB column
@@ -71,6 +79,11 @@ type Approval struct {
 	// impact note above. A later decision on the row replaces it; the
 	// approval.decided event keeps each one.
 	DecisionNote *string `json:"decision_note,omitempty"`
+	// DecisionSHA256 is the hash of the decision that stands on an open
+	// approval, "no decision yet" included; "" on a closed one. It is another
+	// one each time that an impact review opens the approval again. The next
+	// decision sends it back (DecideApprovalInput).
+	DecisionSHA256 string `json:"decision_sha256,omitempty"`
 }
 
 // AwaitingApproval is one row of the awaiting queue: the approval plus what a
@@ -101,13 +114,16 @@ type AwaitingApproval struct {
 	// Decide says whether the caller may decide the row now, by the same rules
 	// the decide route applies (WL-REQ-1766).
 	Decide *ApprovalAct `json:"decide,omitempty"`
+	// WriteNote says whether the caller may write the note on an impact
+	// review, by the rules the note route applies; nil on an ordinary review.
+	WriteNote *ApprovalAct `json:"write_note,omitempty"`
+	// NoteSHA256 is the hash of the note as it stands on an impact review, of
+	// the empty text while there is none. Writing the note sends it back
+	// (ApprovalNoteInput), and so does deciding (DecideApprovalInput).
+	NoteSHA256 string `json:"note_sha256,omitempty"`
 	// TextSHA256 is the hash of the document's text as it stands, on an open
 	// approval of a document. A decision sends it back (DecideApprovalInput).
 	TextSHA256 string `json:"text_sha256,omitempty"`
-	// DecisionSHA256 is the hash of the decision that stands on an open review
-	// of a document, a task or a pull request, "no decision yet" included. The
-	// next decision sends it back (DecideApprovalInput).
-	DecisionSHA256 string `json:"decision_sha256,omitempty"`
 }
 
 // ApprovalAct says whether the caller may take one act on an approval. Reason
@@ -149,9 +165,6 @@ type ApprovalDetail struct {
 	// subject_revision joins with the upstream.
 	Upstream         *GovernedReference `json:"upstream,omitempty"`
 	ReviewedRevision string             `json:"reviewed_revision,omitempty"`
-	// WriteNote says whether the caller may write the impact note, nil on an
-	// ordinary review.
-	WriteNote *ApprovalAct `json:"write_note,omitempty"`
 	// History is every approval of the entity, newest first, this one
 	// included.
 	History []ApprovalHistoryEntry `json:"history"`
@@ -183,9 +196,14 @@ type GovernedReference struct {
 // changes_requested are open: either can still be decided (WL-REQ-1608).
 var ApprovalStates = []string{"awaiting", "changes_requested", "approved", "rejected"}
 
+// ApprovalStateAll asks GET /api/v1/approvals for every state. It is a
+// filter, never a state a row holds.
+const ApprovalStateAll = "all"
+
 // ApprovalListParams is the query string of GET /api/v1/approvals.
 type ApprovalListParams struct {
-	// State is one of ApprovalStates; omitted for awaiting.
+	// State is one of ApprovalStates, or "all" for every state; omitted for
+	// awaiting.
 	State string `query:"state,omitempty"`
 	// Project, EntityKind and EntityID narrow the list to one project or one
 	// entity.
@@ -207,9 +225,10 @@ type ApprovalListResponse struct {
 // "repo#number" for a PR).
 //
 // Role and Actor are optional and mutually exclusive: a lane demands a group
-// or a person, never both. Lane defaults to "", the no-lane row. Revision
-// defaults to the document's current version for a 'doc' target and "" for
-// every other kind.
+// or a person, never both. Lane defaults to ApprovalLaneByHand on a pull
+// request and to "", the no-lane row, on anything else. Revision defaults to a
+// document's current version, a pull request's head commit, a task's
+// updated_at, and "" otherwise.
 type RequireApprovalInput struct {
 	EntityKind string `json:"entity_kind"`
 	EntityID   string `json:"entity_id"`
@@ -233,17 +252,23 @@ type SetDocReviewersInput struct {
 // (WL-REQ-1608). Verdict is approve, request_changes or reject. Note says why:
 // required to request changes or reject, optional to approve (WL-REQ-1847).
 //
-// Revision and TextSHA256 are what the caller was shown: the approval's
-// subject_revision, which moves with each new commit of a pull request, and on
-// a document its text_sha256. DecisionSHA256 is the row's decision_sha256, so a
-// decision replaces an earlier one only when its caller saw that one. The
-// decision is refused with a 409 when one of them has changed since. A field
-// left out is not checked.
+// Revision, TextSHA256 and NoteSHA256 are what the caller was shown: the
+// approval's subject_revision, which moves with each new commit of a pull
+// request, on a document its text_sha256, and on an impact review the
+// note_sha256 of the note the decision judges. DecisionSHA256 is the row's
+// decision_sha256, so a decision replaces an earlier one, or comes after it,
+// only when its caller saw that one. The decision is refused with a 409 when
+// one of them has changed since; the same decision by the same person is not,
+// and gets the answer it got the first time. A field left out is not checked.
 type DecideApprovalInput struct {
-	Verdict        string `json:"verdict"`
-	Note           string `json:"note,omitempty"`
-	Revision       string `json:"revision,omitempty"`
-	TextSHA256     string `json:"text_sha256,omitempty"`
+	Verdict string `json:"verdict"`
+	Note    string `json:"note,omitempty"`
+	// Revision is the exact version the approver saw: the row's
+	// subject_revision as they read it.
+	Revision   string `json:"revision,omitempty"`
+	TextSHA256 string `json:"text_sha256,omitempty"`
+	// NoteSHA256 is read on an impact review only.
+	NoteSHA256     string `json:"note_sha256,omitempty"`
 	DecisionSHA256 string `json:"decision_sha256,omitempty"`
 }
 
@@ -252,4 +277,12 @@ type DecideApprovalInput struct {
 // (WL-REQ-124).
 type ApprovalNoteInput struct {
 	Note Markdown `json:"note"`
+	// Revision is the row's subject_revision as the writer read it. When it is
+	// given, the note is refused with 409 once the question is about a newer
+	// change.
+	Revision string `json:"revision,omitempty"`
+	// NoteSHA256 is the note_sha256 the writer was shown with the approval.
+	// When it is given, the note is refused with 409 once somebody else has
+	// written or changed the note.
+	NoteSHA256 string `json:"note_sha256,omitempty"`
 }

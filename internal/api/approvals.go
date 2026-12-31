@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
@@ -109,9 +108,13 @@ func (s *server) requireApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	req.EntityKind = strings.TrimSpace(req.EntityKind)
 	req.EntityID = strings.TrimSpace(req.EntityID)
+	req.Lane, req.Role, req.Actor = strings.TrimSpace(req.Lane), strings.TrimSpace(req.Role), strings.TrimSpace(req.Actor)
 	if req.EntityID == "" {
 		writeErr(w, http.StatusUnprocessableEntity, "entity_id is required")
 		return
+	}
+	if req.EntityKind == "pr" && req.Lane == "" {
+		req.Lane = model.ApprovalLaneByHand
 	}
 	if req.Role != "" && req.Actor != "" {
 		writeErr(w, http.StatusUnprocessableEntity,
@@ -133,13 +136,10 @@ func (s *server) requireApproval(w http.ResponseWriter, r *http.Request) {
 		"actor":       actor,
 	}, func(tx *sql.Tx, eventID int64) error {
 		// The same call answers "does it exist" (ErrNotFound -> 404) and
-		// "what revision does an unqualified requirement bind to".
-		revision, err := store.DefaultSubjectRevision(tx, req.EntityKind, req.EntityID)
+		// "what revision does the requirement bind to".
+		revision, err := store.AdhocApprovalRevision(tx, req.EntityKind, req.EntityID, req.Revision)
 		if err != nil {
 			return err
-		}
-		if req.Revision != "" {
-			revision = req.Revision
 		}
 		inserted, err = store.InsertAwaitingApproval(tx, now, req.EntityKind,
 			req.EntityID, revision, req.Lane,
@@ -147,8 +147,7 @@ func (s *server) requireApproval(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		created, err = store.ApprovalByKey(tx, req.EntityKind, req.EntityID, revision, req.Lane)
-		if err != nil {
+		if created, err = store.ApprovalByKey(tx, req.EntityKind, req.EntityID, revision, req.Lane); err != nil {
 			return err
 		}
 		return store.AttributeEventToApproval(tx, eventID, created.ID)
@@ -175,12 +174,14 @@ func textPtr(s string) *string {
 }
 
 // listApprovals handles GET /api/v1/approvals: the approvals in one state, by
-// default the awaiting queue (WL-REQ-124), oldest first. Each row says who it
+// default the awaiting queue (WL-REQ-124), oldest first; state=all is every
+// state. project, entity_kind and entity_id narrow it. Each row says who it
 // waits on and whether the caller may decide it, so the Reviews page and any
-// other client show the answer the decide route would give. Excludes an open
-// row whose PR has since closed (WL-663): tasks carry no review requirement by
-// default (WL-REQ-124), so a closed, unreviewed PR is not an outstanding
-// requirement, just an ingest artifact nobody can act on any more.
+// other client show the answer the decide route would give. A list of open rows
+// leaves out one whose PR has since closed (WL-663): tasks carry no review
+// requirement by default (WL-REQ-124), so a closed, unreviewed PR is not an
+// outstanding requirement, just an ingest artifact nobody can act on any more.
+// state=all keeps it.
 //
 // No dedicated metric, on resolveDocRef's reasoning: every outcome this route
 // has is already a status code on http_requests_total's {route, code}.
@@ -193,9 +194,14 @@ func (s *server) listApprovals(w http.ResponseWriter, r *http.Request) {
 	if params.State == "" {
 		params.State = "awaiting"
 	}
-	if !slices.Contains(model.ApprovalStates, params.State) {
+	if params.State != model.ApprovalStateAll && !slices.Contains(model.ApprovalStates, params.State) {
 		writeErr(w, http.StatusUnprocessableEntity,
-			"state must be one of "+strings.Join(model.ApprovalStates, ", "))
+			"state must be one of "+strings.Join(model.ApprovalStates, ", ")+" or "+model.ApprovalStateAll)
+		return
+	}
+	if params.EntityKind != "" && !slices.Contains(model.ApprovalEntityKinds, params.EntityKind) {
+		writeErr(w, http.StatusUnprocessableEntity,
+			"entity_kind must be one of "+strings.Join(model.ApprovalEntityKinds, ", "))
 		return
 	}
 	rows, err := s.st.ListApprovals(r.Context(), params)
@@ -203,11 +209,7 @@ func (s *server) listApprovals(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	each := make([]*model.AwaitingApproval, len(rows))
-	for i := range rows {
-		each[i] = &rows[i]
-	}
-	if err := s.addCallerFacts(r, each); err != nil {
+	if err := s.addQueueFacts(r, rows); err != nil {
 		s.mapStoreErr(w, err)
 		return
 	}
@@ -233,15 +235,11 @@ func (s *server) getApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.CompareURL = approvalCompareURL(d)
-	if d.ReviewKind == "impact" {
-		note := noteAct(subjectFrom(r), &d.Approval)
-		d.WriteNote = &note
-	}
 	writeJSON(w, http.StatusOK, d)
 }
 
-// addCallerFacts fills WaitingOn and Decide on each row for r's subject, and
-// what a decision by them sends back.
+// addCallerFacts fills WaitingOn, Decide and WriteNote on each row for r's
+// subject, and what a decision or a note by them sends back.
 func (s *server) addCallerFacts(r *http.Request, rows []*model.AwaitingApproval) error {
 	sub := subjectFrom(r)
 	ids := make([]int64, len(rows))
@@ -264,10 +262,13 @@ func (s *server) addCallerFacts(r *http.Request, rows []*model.AwaitingApproval)
 		f := facts[a.ID]
 		if a.State == "awaiting" || a.State == "changes_requested" {
 			a.WaitingOn = waitingOn(sub, &a.Approval, f)
-			a.DecisionSHA256 = store.ReviewDecisionSHA256(&a.Approval)
 		}
 		act := decideAct(sub, &a.Approval, f, stale)
 		a.Decide = &act
+		if a.ReviewKind == "impact" {
+			note := noteAct(sub, &a.Approval, f)
+			a.WriteNote, a.NoteSHA256 = &note, store.NoteSHA256(&a.Approval)
+		}
 	}
 	return s.addTextHashes(r.Context(), rows)
 }
@@ -290,11 +291,30 @@ func (s *server) addTextHashes(ctx context.Context, rows []*model.AwaitingApprov
 	return nil
 }
 
+// addQueueFacts is addCallerFacts for a list.
+func (s *server) addQueueFacts(r *http.Request, rows []model.AwaitingApproval) error {
+	each := make([]*model.AwaitingApproval, len(rows))
+	for i := range rows {
+		each[i] = &rows[i]
+	}
+	return s.addCallerFacts(r, each)
+}
+
 // waitingOn is who an open approval waits on from sub's side (WL-REQ-1765):
 // "you" when it names them, names one of their groups, or is their own work
 // and the project's flow leaves the decision to its author; "nobody" when it
-// names neither a person nor a role; else "someone_else".
+// names neither a person nor a role; else "someone_else". An impact review
+// names nobody, but store.ImpactWaitsOn knows whose turn it is.
 func waitingOn(sub Subject, a *model.Approval, f store.DecisionFacts) string {
+	if a.ReviewKind == "impact" {
+		switch theirs, anybodys := store.ImpactWaitsOn(a, f); {
+		case theirs && sub.ActorID != "":
+			return "you"
+		case anybodys:
+			return "nobody"
+		}
+		return "someone_else"
+	}
 	switch {
 	case sub.ActorID != "" && a.RequiredActor != nil && *a.RequiredActor == sub.ActorID,
 		a.RequiredRole != nil && slices.Contains(sub.Groups, *a.RequiredRole),
@@ -331,10 +351,13 @@ func decideAct(sub Subject, a *model.Approval, f store.DecisionFacts, staleGroup
 }
 
 // noteAct is what the note route would answer sub about one impact review.
-func noteAct(sub Subject, a *model.Approval) model.ApprovalAct {
+func noteAct(sub Subject, a *model.Approval, f store.DecisionFacts) model.ApprovalAct {
+	err := store.CheckImpactNote(a, f)
 	switch {
-	case a.State != "awaiting" && a.State != "changes_requested":
-		_, msg := approvalRefusal(store.ErrApprovalResolved)
+	case errors.Is(err, store.ErrForbidden) && sub.ActorID == "":
+		return model.ApprovalAct{Reason: errSignInToAct}
+	case err != nil:
+		_, msg := approvalRefusal(err)
 		return model.ApprovalAct{Reason: msg}
 	case sub.Via != authSession:
 		return model.ApprovalAct{Reason: errSignInToAct}
@@ -378,7 +401,8 @@ func prCompareURL(prURL, prev, current string) string {
 // noteApprovalAPI handles POST /api/v1/approvals/{id}/note: the dependent
 // owner's note on an open impact review (WL-REQ-124), what the upstream change
 // means for this entity, written before a prior approver decides whether
-// their approval still holds. Session-only (WL-REQ-1771).
+// their approval still holds. store.CheckImpactNote says who that owner is.
+// Session-only (WL-REQ-1771).
 func (s *server) noteApprovalAPI(w http.ResponseWriter, r *http.Request) {
 	var req model.ApprovalNoteInput
 	if err := readJSON(w, r, &req); err != nil {
@@ -393,9 +417,12 @@ func (s *server) noteApprovalAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = s.recordEvent(r.Context(), "web", "approval.impact_noted", map[string]any{
-		"approval_id": id, "actor": actorIDFrom(r),
+		"approval_id": id, "actor": actorIDFrom(r), "note": req.Note, "revision": req.Revision,
 	}, func(tx *sql.Tx, eventID int64) error {
-		if err := store.SetImpactNote(tx, id, string(req.Note)); err != nil {
+		if err := store.CheckNoteSeen(tx, id, req); err != nil {
+			return err
+		}
+		if err := store.SetImpactNote(tx, id, actorIDFrom(r), string(req.Note)); err != nil {
 			return err
 		}
 		return store.AttributeEventToApproval(tx, eventID, id)
@@ -418,10 +445,6 @@ func roleGated(a *model.Approval) bool {
 	return a.RequiredRole != nil && *a.RequiredRole != ""
 }
 
-// groupsFreshFor is how old a token subject's group sync may be before it can
-// decide a role-gated approval (WL-REQ-1608).
-const groupsFreshFor = 24 * time.Hour
-
 // errGroupsStale is the WL-REQ-1608 refusal: the answer says to log in again.
 const errGroupsStale = "your group membership was last synced more than 24 hours ago: " +
 	"log in again (lode login, or reconnect the MCP connector) to decide this approval"
@@ -430,7 +453,7 @@ const errGroupsStale = "your group membership was last synced more than 24 hours
 // store.DecideApproval with the subject's
 // actor as the decider. A task-scoped token never reaches it (routeGuards).
 // A token subject deciding a role-gated row must have had its groups synced
-// within groupsFreshFor; a session subject is fresh by construction.
+// within store.GroupsFreshFor; a session subject is fresh by construction.
 func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var req model.DecideApprovalInput
@@ -473,50 +496,59 @@ func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// The event's source is where the decision was made: a browser session is
-	// the web app, a token is the CLI, the API or MCP.
-	source := "cli"
-	if sub.Via == authSession {
-		source = "web"
-	}
-	var decided *model.Approval
-	err = s.recordEvent(ctx, source, "approval.decided", map[string]any{
-		"approval_id": id, "decision": verdict, "actor": sub.ActorID, "note": req.Note,
-	}, func(tx *sql.Tx, eventID int64) error {
-		var err error
-		decided, err = store.DecideApproval(tx, store.DecideInput{
-			ApprovalID:     id,
-			Decision:       verdict,
-			ActorID:        sub.ActorID,
-			Groups:         sub.Groups,
-			HumanSession:   sub.humanSession(),
-			Note:           req.Note,
-			Revision:       req.Revision,
-			TextSHA256:     req.TextSHA256,
-			DecisionSHA256: req.DecisionSHA256,
-			Now:            s.st.Now(),
-		})
-		if err != nil {
-			return err
-		}
-		return store.AttributeEventToApproval(tx, eventID, id)
-	})
-	s.observeApprovalDecision(verdict, approvalDecisionOutcome(err))
-	if again := (*store.AlreadyDecidedError)(nil); errors.As(err, &again) {
-		decided, err = again.Approval, nil
-	}
+	out, err := s.recordDecision(ctx, writeSource(r), sub, id, verdict, req)
 	if err != nil {
 		s.approvalActAPIErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, decided)
+	writeJSON(w, http.StatusOK, out)
+}
+
+// recordDecision is the write both decide surfaces share: one event, the
+// decision, and what the decision sets in motion, in one transaction. source
+// names the surface. It counts the attempt on
+// worklode_approval_decisions_total. A decision its decider recorded already is
+// not written again and gets the answer it got the first time.
+func (s *server) recordDecision(ctx context.Context, source string, sub Subject,
+	id int64, decision string, req model.DecideApprovalInput) (decided *model.Approval, err error) {
+	err = s.recordEvent(ctx, source, "approval.decided", map[string]any{
+		"approval_id": id, "decision": decision, "actor": sub.ActorID, "note": req.Note, "revision": req.Revision,
+	}, func(tx *sql.Tx, eventID int64) error {
+		in := store.DecideInput{
+			ApprovalID:     id,
+			Decision:       decision,
+			ActorID:        sub.ActorID,
+			Groups:         sub.Groups,
+			HumanSession:   sub.humanSession(),
+			Now:            s.st.Now(),
+			Revision:       req.Revision,
+			TextSHA256:     req.TextSHA256,
+			DecisionSHA256: req.DecisionSHA256,
+			NoteSHA256:     req.NoteSHA256,
+			Note:           req.Note,
+			EventID:        eventID,
+		}
+		var err error
+		if decided, err = store.DecideApproval(tx, in); err != nil {
+			return err
+		}
+		return store.AttributeEventToApproval(tx, eventID, id)
+	})
+	s.observeApprovalDecision(decision, approvalDecisionOutcome(err))
+	if again := (*store.AlreadyDecidedError)(nil); errors.As(err, &again) {
+		return again.Approval, nil
+	}
+	return decided, err
 }
 
 // groupsStaleFor reports whether approval id is role-gated and actorID's
-// groups are stale. A row that names an actor or no role needs no group check
-// (WL-REQ-1608).
+// groups are stale. Only a roleGated row needs the check (WL-REQ-1608). An
+// approval there is none of is not stale: the decision says what became of it.
 func (s *server) groupsStaleFor(ctx context.Context, id int64, actorID string) (bool, error) {
 	a, err := s.st.GetApproval(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
 	if err != nil || !roleGated(a) {
 		return false, err
 	}
@@ -524,15 +556,18 @@ func (s *server) groupsStaleFor(ctx context.Context, id int64, actorID string) (
 }
 
 // groupsStale reports whether actorID's groups were synced longer than
-// groupsFreshFor ago, or never.
+// store.GroupsFreshFor ago, or never.
 func (s *server) groupsStale(ctx context.Context, actorID string) (bool, error) {
 	actor, err := s.st.GetActor(ctx, actorID)
 	if err != nil {
 		return false, err
 	}
-	return actor.GroupsSyncedAt == nil ||
-		s.st.Now().Sub(*actor.GroupsSyncedAt) > groupsFreshFor, nil
+	return !store.GroupsFresh(actor, s.st.Now()), nil
 }
+
+// errVersionMoved answers a decision on a version that is no longer the one
+// up for sign-off.
+const errVersionMoved = "this changed since you opened it: read the current version, then decide"
 
 // approvalRefusal is the status and sentence for a rule that refused an act
 // on an approval, each naming something the person can act on. status 0
@@ -543,6 +578,8 @@ func approvalRefusal(err error) (status int, msg string) {
 		return http.StatusConflict, "this approval has already been decided"
 	case errors.Is(err, store.ErrNoRevision):
 		return http.StatusUnprocessableEntity, "no version has been chosen for review yet"
+	case errors.Is(err, store.ErrStaleRevision):
+		return http.StatusConflict, errVersionMoved
 	case errors.Is(err, store.ErrNoDecisionNote):
 		return http.StatusUnprocessableEntity, "say why in a note: the author needs it to know what to do next"
 	case errors.Is(err, store.ErrSelfApproval):
@@ -552,6 +589,11 @@ func approvalRefusal(err error) (status int, msg string) {
 	case errors.Is(err, store.ErrNotPriorApprover):
 		return http.StatusForbidden,
 			"only someone who approved this before can say whether that decision still holds"
+	case errors.Is(err, store.ErrForbidden):
+		// The store words these for the person who reads them
+		return http.StatusForbidden, err.Error()
+	case errors.Is(err, store.ErrProcess):
+		return http.StatusConflict, err.Error()
 	}
 	return 0, ""
 }
@@ -568,7 +610,7 @@ func (s *server) approvalActAPIErr(w http.ResponseWriter, err error) {
 // approvalRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var approvalRouteDocs = map[string]routeDoc{
 	"GET /api/v1/approvals": {
-		summary:   "List the approvals in one state, by default the awaiting queue",
+		summary:   "List approvals by state, project and entity, by default the awaiting queue",
 		params:    model.ApprovalListParams{},
 		responses: map[int]any{http.StatusOK: model.ApprovalListResponse{}},
 	},
@@ -577,10 +619,11 @@ var approvalRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.ApprovalDetail{}, http.StatusNotFound: model.ErrorResponse{}},
 	},
 	"POST /api/v1/approvals/{id}/note": {
-		summary: "Write the note on an open impact review",
+		summary: "Write the note on an open impact review, as the owner of what it is about; refused when the change or the note is no longer what the caller names",
 		request: model.ApprovalNoteInput{},
 		responses: map[int]any{
 			http.StatusOK:                  model.Approval{},
+			http.StatusForbidden:           model.ErrorResponse{},
 			http.StatusConflict:            model.ErrorResponse{},
 			http.StatusUnprocessableEntity: model.ErrorResponse{},
 		},
@@ -590,12 +633,13 @@ var approvalRouteDocs = map[string]routeDoc{
 		request: model.RequireApprovalInput{},
 		// 200 when the requirement already existed, 201 on a fresh insert.
 		responses: map[int]any{
-			http.StatusOK:      model.Approval{},
-			http.StatusCreated: model.Approval{},
+			http.StatusOK:                  model.Approval{},
+			http.StatusCreated:             model.Approval{},
+			http.StatusUnprocessableEntity: model.ErrorResponse{},
 		},
 	},
 	"POST /api/v1/approvals/{id}/decide": {
-		summary:   "Decide an approval: approve, request changes or reject; refused when what it is about is no longer what the caller names",
+		summary:   "Decide an approval: approve, request changes or reject; refused when what it is about, or the decision that stands on it, is no longer what the caller names; the same decision sent again gets the first answer",
 		request:   model.DecideApprovalInput{},
 		responses: map[int]any{http.StatusOK: model.Approval{}, http.StatusConflict: model.ErrorResponse{}, http.StatusUnprocessableEntity: model.ErrorResponse{}},
 	},

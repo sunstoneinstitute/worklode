@@ -1,12 +1,15 @@
 package api_test
 
 import (
+	"database/sql"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
 // requireApproval posts one ad-hoc requirement and returns the response
@@ -161,4 +164,50 @@ func TestAdHocRequirementRefiling(t *testing.T) {
 	if !strings.Contains(metrics, `worklode_approval_requirements_total{origin="adhoc"} 1`) {
 		t.Errorf("re-filing double-counted the requirement:\n%s", metrics)
 	}
+}
+
+// TestAdHocRequirementOnAPullRequest: a sign-off asked for on a pull request
+// without a commit is about its head, stands beside the pull request's own
+// review, and can be given without touching that one.
+func TestAdHocRequirementOnAPullRequest(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	own := seedAwaitingPRApproval(t, st, "acme/site#7", "Ship it")
+	head := queryString(t, st, `SELECT head_sha FROM github_pull_requests`)
+	in := model.RequireApprovalInput{EntityKind: "pr", EntityID: "acme/site#7", Role: "editors"}
+
+	a := requireApproval(t, h, token, in)
+	if a.ID == own.ID || a.SubjectRevision != head || a.Lane != model.ApprovalLaneByHand {
+		t.Fatalf("asked = %+v, want a row of its own in lane %q at %s", a, model.ApprovalLaneByHand, head)
+	}
+	again := func(want int64) {
+		t.Helper()
+		var got model.Approval
+		rr := doReq(t, h, "POST", "/api/v1/approvals", token, in)
+		if decodeInto(t, rr, &got); rr.Code != http.StatusOK || got.ID != want || got.Lane != model.ApprovalLaneByHand {
+			t.Fatalf("asked again = %d: %+v, want approval %d", rr.Code, got, want)
+		}
+	}
+	again(a.ID)
+
+	editor := humanToken(t, st, "eve", "evehub", []string{"user", "editors"})
+	if rr := decideAPI(t, h, editor, a.ID, "approve"); rr.Code != http.StatusOK {
+		t.Fatalf("approve = %d: %s", rr.Code, rr.Body)
+	}
+	if got := queryString(t, st, `SELECT state FROM approvals WHERE id = `+fmt.Sprint(own.ID)); got != "awaiting" {
+		t.Errorf("the pull request's own review = %q, want awaiting", got)
+	}
+
+	// One from before such a row had a lane of its own is found, not doubled.
+	in.Revision = "an-older-commit"
+	seedEvent(t, st, "before-the-lane", func(tx *sql.Tx, _ int64) error {
+		by := "alice"
+		_, err := store.InsertAwaitingApproval(tx, st.Now(), "pr", in.EntityID, in.Revision, "", &in.Role, nil, &by)
+		return err
+	})
+	older, err := strconv.ParseInt(queryString(t, st, `SELECT max(id)::text FROM approvals`), 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again(older)
 }
