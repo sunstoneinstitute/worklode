@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { http, HttpResponse } from "msw"
 import { beforeAll, expect, test, vi } from "vitest"
 import { charToPos } from "@/editor/threads"
+import { shaOf } from "@/mocks/as-read"
 import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
 import { cut, docPages, openCandidate, openDrafts } from "@/mocks/pages/document"
@@ -308,7 +309,7 @@ test("a draft someone changed since is not accepted, and the page names the rule
   Object.assign(docPages[0].drafts!.rules![1], { sha256: "b2" })
   await confirm("Accept 2 drafts", "Accept 2 drafts of rules in WL-SPEC-4")
   const alert = await screen.findByRole("alert")
-  expect(alert).toHaveTextContent("Nothing was accepted, because someone changed this rule after the page showed you the text. The page now has the newest text.")
+  expect(alert).toHaveTextContent("Nothing was accepted, because someone changed this rule after the page showed you the text. The page now has the newest version.")
   expect(within(alert).getByRole("link", { name: "2.1 Sizes" })).toHaveAttribute("href", "#rule-12")
   await confirm("Accept 2 drafts", "Accept 2 drafts of rules in WL-SPEC-4")
   expect(await screen.findByText("Accepted 2 drafts. WL-SPEC-4 is now version 3.")).toBeInTheDocument()
@@ -331,6 +332,123 @@ test("the owner accepts a draft plan and publishes its draft tasks", async () =>
   await confirm("Publish 2 draft tasks", "Publish 2 draft tasks of WL-PLAN-7")
   await waitFor(() => expect(screen.queryByRole("button", { name: /Publish/ })).not.toBeInTheDocument())
   expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument()
+})
+
+/** What someone else does to the plan behind its open page */
+function editPlan(was: string, now: string) {
+  const plan = docPages[1]
+  plan.body = plan.body!.replace(was, now)
+  plan.text = JSON.parse(JSON.stringify(plan.text).replace(was, now))
+}
+const NEWEST = "The page now has the newest version."
+
+test("a plan someone changed since is not accepted, and the page shows its new text", async () => {
+  await renderApp(PLAN)
+  expect(await screen.findByText("Cake, then speeches.")).toBeInTheDocument()
+  editPlan("Cake, then speeches.", "Speeches, no cake.")
+  await confirm("Accept", "Accept WL-PLAN-7")
+  expect(await screen.findByRole("alert")).toHaveTextContent(`Nothing was accepted, because someone changed WL-PLAN-7 after you read it. ${NEWEST}`)
+  expect(screen.getByText("Speeches, no cake.")).toBeInTheDocument()
+  expect(docPages[1].status).toBe("draft")
+  await confirm("Accept", "Accept WL-PLAN-7")
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument())
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+})
+
+test("a candidate revision someone changed since does not land, and the page compares with the new one", async () => {
+  openCandidate()
+  await renderApp(SPEC)
+  const body = await part("Body")
+  await waitFor(() => expect(body.querySelector("ins.bn-inserted")).toHaveTextContent("32"))
+  docPages[0].body = docPages[0].body!.replace("Every page draws", "Every page now draws")
+  await confirm("Accept revision", "Accept the candidate revision of WL-SPEC-4")
+  expect(await screen.findByRole("alert")).toHaveTextContent(`Nothing was accepted, because someone changed WL-SPEC-4 after you read it. ${NEWEST}`)
+  await waitFor(() => expect(body).toHaveTextContent("Every page now draws"))
+  await confirm("Accept revision", "Accept the candidate revision of WL-SPEC-4")
+  await waitFor(() => expect(screen.queryByText("A candidate revision is open")).not.toBeInTheDocument())
+})
+
+/** Makes the spec a draft one, whose rules `owns` its viewer may accept */
+function draftSpec(rules = docPages[0].drafts?.rules) {
+  openDrafts()
+  if (rules) docPages[0].drafts!.rules = rules
+  Object.assign(docPages[0], { status: "draft", accept: { allowed: true } })
+}
+
+test("accepting a draft spec names the newer drafts it takes along and leads to them", async () => {
+  draftSpec()
+  const { router } = await renderApp(SPEC)
+  const review = await part("Review")
+  expect(review).toHaveTextContent("Accepting this spec also accepts the newer drafts of WL-RULE-11 and WL-REQ-12. Show the drafts")
+  await userEvent.click(within(review).getByRole("link", { name: "Show the drafts" }))
+  expect(await screen.findByText(/Every page must draw/)).toBeInTheDocument()
+  expect(router.state.location.href).toBe(`${SPEC}?view=drafts#rule-11`)
+  expect(within(review).queryByRole("link", { name: "Show the drafts" })).not.toBeInTheDocument()
+
+  // Someone rewrites one of them behind the page
+  Object.assign(docPages[0].drafts!.rules![1], { sha256: "b2" })
+  await confirm("Accept", "Accept WL-SPEC-4 and the newer drafts of WL-RULE-11 and WL-REQ-12")
+  expect(await screen.findByRole("alert")).toHaveTextContent(`Nothing was accepted, because someone changed WL-SPEC-4 after you read it. ${NEWEST}`)
+  expect(docPages[0].status).toBe("draft")
+  await confirm("Accept", "Accept WL-SPEC-4 and the newer drafts of WL-RULE-11 and WL-REQ-12")
+  await waitFor(() => expect(within(review).queryByRole("button", { name: "Accept" })).not.toBeInTheDocument())
+  expect(review).not.toHaveTextContent("also accepts")
+})
+
+test("a draft spec that takes more than five newer drafts along counts them", async () => {
+  openDrafts()
+  const [draft] = docPages[0].drafts!.rules!
+  draftSpec([...Array(6).keys()].map((n) => ({ ...draft, rule: `WL-REQ-${20 + n}` })))
+  await renderApp(SPEC)
+  expect(await part("Review")).toHaveTextContent("Accepting this spec also accepts the newer drafts of 6 rules. Show the drafts")
+  await confirm("Accept", "Accept WL-SPEC-4 and the newer drafts of 6 rules")
+  await waitFor(() => expect(docPages[0].status).toBe("accepted"))
+})
+
+test("a candidate names the newer drafts it takes along, also of a rule the spec does not arrange yet", async () => {
+  openDrafts()
+  openCandidate()
+  docPages[0].candidate!.accept = { allowed: true, drafts: ["WL-REQ-12", "WL-REQ-30"] }
+  await renderApp(SPEC)
+  const line = await screen.findByText(/^Accepting the revision also accepts/)
+  expect(line).toHaveTextContent("Accepting the revision also accepts the newer drafts of WL-REQ-12 and WL-REQ-30. See WL-REQ-30. Show the drafts")
+  expect(within(line).getByRole("link", { name: "Show the drafts" })).toHaveAttribute("href", `${SPEC}?view=drafts#rule-12`)
+  expect(within(line).getByRole("link", { name: "WL-REQ-30" })).toHaveAttribute("href", "/rules/WL-REQ-30")
+  await confirm("Accept revision", "Accept the candidate revision of WL-SPEC-4 and the newer drafts of WL-REQ-12 and WL-REQ-30")
+  await waitFor(() => expect(screen.queryByText("A candidate revision is open")).not.toBeInTheDocument())
+})
+
+test("a refusal does not say the page has the newest version when it could not be read again", async () => {
+  const unread = "The page could not load the newest version. Load the page again to see it."
+  const fail = () => server.use(http.get("/api/v1/docs/page", () => new HttpResponse(null, { status: 503 })))
+  const first = await renderApp(PLAN)
+  expect(await screen.findByText("Cake, then speeches.")).toBeInTheDocument()
+  editPlan("Cake, then speeches.", "Speeches, no cake.")
+  fail()
+  await confirm("Accept", "Accept WL-PLAN-7")
+  expect(await screen.findByRole("alert")).toHaveTextContent(`Nothing was accepted, because someone changed WL-PLAN-7 after you read it. ${unread}`)
+  first.unmount()
+
+  server.resetHandlers()
+  openDrafts({ view: "drafts" })
+  await renderApp(SPEC)
+  await screen.findByRole("button", { name: "Accept 1 draft" })
+  Object.assign(docPages[0].drafts!.rules![0], { sha256: "a2" })
+  fail()
+  await confirm("Accept 1 draft", "Accept 1 draft of rules in WL-SPEC-4")
+  const alert = await screen.findByRole("alert")
+  expect(alert).toHaveTextContent(`after the page showed you the text. ${unread}`)
+  expect(alert).not.toHaveTextContent(NEWEST)
+})
+
+test("a plan's draft tasks are published only as the page counts them", async () => {
+  await renderApp(PLAN)
+  await screen.findByRole("button", { name: "Publish 2 draft tasks" })
+  Object.assign(docPages[1].publish!, { tasks: 3, task_ids: ["WL-8", "WL-9", "WL-10"] })
+  await confirm("Publish 2 draft tasks", "Publish 2 draft tasks of WL-PLAN-7")
+  expect(await screen.findByRole("alert")).toHaveTextContent(`Nothing was published, because the draft tasks of WL-PLAN-7 changed after you read them. ${NEWEST}`)
+  await confirm("Publish 3 draft tasks", "Publish 3 draft tasks of WL-PLAN-7")
+  await waitFor(() => expect(screen.queryByRole("button", { name: /Publish/ })).not.toBeInTheDocument())
 })
 
 test("an act the viewer may not make is disabled with the server's reason", async () => {
@@ -356,16 +474,23 @@ test("a reviewer decides an approval where the document is read", async () => {
   expect(approval).toHaveTextContent("Approval 31 of Launch party, version 1")
   expect(within(approval).getByRole("link", { name: "Approval 31" })).toHaveAttribute("href", "/approvals/31")
   expect(approval).toHaveTextContent("Waiting for Stig")
-  let sent: unknown
+  const sent: unknown[] = []
   server.events.on("request:start", async ({ request }) => {
-    if (request.url.endsWith("/api/v1/approvals/31/decide")) sent = await request.clone().json()
+    if (request.url.endsWith("/api/v1/approvals/31/decide")) sent.push(await request.clone().json())
   })
   await userEvent.click(within(approval).getByRole("button", { name: "Request changes" }))
   await userEvent.type(within(approval).getByLabelText("What has to change?"), "Name the cake.")
+  const read = shaOf(docPages[1].body)
+  editPlan("Cake, then speeches.", "Speeches, no cake.")
+  await userEvent.click(within(approval).getByRole("button", { name: "Request changes" }))
+  // Nothing is decided on a text they did not read, and their words stay
+  expect(await within(approval).findByRole("alert")).toHaveTextContent(`Nothing was decided, because someone changed WL-PLAN-7 after you read it. ${NEWEST}`)
+  expect(within(approval).getByLabelText("What has to change?")).toHaveValue("Name the cake.")
   await userEvent.click(within(approval).getByRole("button", { name: "Request changes" }))
   expect(await screen.findByText("No approvals open.")).toBeInTheDocument()
   server.events.removeAllListeners()
-  expect(sent).toEqual({ verdict: "request_changes", note: "Name the cake." })
+  const decision = { verdict: "request_changes", note: "Name the cake.", revision: "1" }
+  expect(sent).toEqual([{ ...decision, text_sha256: read }, { ...decision, text_sha256: shaOf(docPages[1].body) }])
 })
 
 test("an approval with no version chosen has nothing to decide", async () => {

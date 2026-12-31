@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "./client"
-import { failure, queryKeys } from "./queries"
+import { failure, queryKeys, readAgain } from "./queries"
 import type { components } from "./schema"
 
 // The rule page's reads and its one write (WL-REQ-1756). Every key starts with
@@ -17,6 +17,8 @@ const READING = { as: "blocks", reading: true }
 export function useRule(ref: string) {
   return useQuery({
     queryKey: ["rules", "detail", ref],
+    // A reader accepts the draft they have read, so it does not change under them
+    refetchOnWindowFocus: false,
     queryFn: async () => {
       const { data, error, response } = await api.GET("/api/v1/rules/{id}", { params: { path: { id: ref }, query: READING } })
       if (error) throw failure(error, response)
@@ -50,20 +52,16 @@ export function useRuleVersions(ref: string) {
   })
 }
 
-/** Accepts a rule's draft (WL-REQ-1296), and resolves once the page shows the result */
-export function useAcceptRule(ref: string) {
+/** Accepts the draft of a rule the page shows (WL-REQ-1296), and resolves once the page shows the result */
+export function useAcceptRule({ ref = "", version, accept }: RuleDetail) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async (substantive: boolean) => {
-      const { data, error, response } = await api.POST("/api/v1/rules/{id}/accept", { params: { path: { id: ref } }, body: { substantive } })
+      const { data, error, response } = await api.POST("/api/v1/rules/{id}/accept", { params: { path: { id: ref } }, body: { substantive, version, sha256: accept?.sha256 } })
       if (error) throw failure(error, response)
       return data
     },
     // Accepting as substantive can mint a review task
-    onSettled: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["rules"] }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all }),
-      ]),
+    onSettled: (_, error) => readAgain(queryClient, error, [["rules"], queryKeys.tasks.all]),
   })
 }
