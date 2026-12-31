@@ -477,17 +477,16 @@ func checkActorExists(tx *sql.Tx, id string) error {
 }
 
 // approvalColumns is the SELECT list scanApproval expects, in order.
-// review_kind, note and exception_authorized_by are migration 0075's columns.
 const approvalColumns = `id, entity_kind, entity_id, subject_revision, lane,
 	required_role, required_actor, resolving_actor, state, review_kind, note,
-	exception_authorized_by, created_at, created_by, resolved_at`
+	exception_authorized_by, created_at, created_by, resolved_at, decision_note`
 
 func scanApproval(row rowScanner) (*Approval, error) {
 	var a Approval
 	err := row.Scan(&a.ID, &a.EntityKind, &a.EntityID, &a.SubjectRevision,
 		&a.Lane, &a.RequiredRole, &a.RequiredActor, &a.ResolvingActor, &a.State,
 		&a.ReviewKind, &a.Note, &a.ExceptionAuthorizedBy,
-		&a.CreatedAt, &a.CreatedBy, &a.ResolvedAt)
+		&a.CreatedAt, &a.CreatedBy, &a.ResolvedAt, &a.DecisionNote)
 	if err != nil {
 		return nil, err
 	}
@@ -533,16 +532,25 @@ func OpenApprovalsForEntity(tx *sql.Tx, entityKind, entityID string) ([]Approval
 		byValue(scanApproval))
 }
 
-// ResolveApproval stamps state, resolving_actor, resolved_at. Shared by the
-// review ingest and the web act, so the two resolution paths cannot drift.
-// There is no state guard here: callers reach the row through
-// OpenApprovalForLane (or their own open-state check) first.
+// ResolveApproval stamps state, resolving_actor and resolved_at for a verdict
+// given outside Worklode, as the pull request review ingest does. It carries
+// no decision note and drops the one an earlier decision left. There is no
+// state guard here: callers reach the row through OpenApprovalForLane (or
+// their own open-state check) first.
 func ResolveApproval(tx *sql.Tx, id int64, state string,
 	resolvingActor *string, at time.Time) error {
+	return resolveApproval(tx, id, state, resolvingActor, nil, at)
+}
+
+// resolveApproval is the one write of a decision's columns, shared by
+// ResolveApproval and DecideApproval so the two paths cannot drift.
+func resolveApproval(tx *sql.Tx, id int64, state string,
+	resolvingActor, note *string, at time.Time) error {
 	_, err := tx.Exec(
-		`UPDATE approvals SET state = $1, resolving_actor = $2, resolved_at = $3
-		 WHERE id = $4`,
-		state, resolvingActor, at.UTC(), id)
+		`UPDATE approvals SET state = $1, resolving_actor = $2, resolved_at = $3,
+		   decision_note = $4
+		 WHERE id = $5`,
+		state, resolvingActor, at.UTC(), note, id)
 	if err != nil {
 		return fmt.Errorf("resolve approval %d: %w", id, err)
 	}
@@ -561,25 +569,21 @@ type DecideInput struct {
 	// HumanSession is true when a human decides on their own credential: a
 	// cockpit session or a `lode login` token, never a task-scoped one.
 	HumanSession bool
-	Now          time.Time
+	// Note says why. A decision that sends the work back or refuses it must
+	// carry one (WL-REQ-1847).
+	Note string
+	Now  time.Time
 }
 
-// DecideApproval records a decision on an open approval, composing the pure
-// rules in approval_rules.go with ResolveApproval. It enforces, in order:
-// the row exists (ErrNotFound); it is open — awaiting or changes_requested
-// (ErrApprovalResolved); it names a subject_revision (ErrNoRevision); the
-// decider holds the group required_role names (ErrNotQualified); and the
-// decider did not author the thing under review (ErrSelfApproval). Then it
-// resolves the row.
-//
-// Self-approval is refused by default (WL-REQ-124), except on a plan
-// and where the project's flow allows self-review of the entity's kind
-// (SelfReviewAllowed). A person may also decide a PR their agent opened under
-// their account, from a human session while they hold no live lease on the
-// PR's task (WL-RULE-1321, agentPRReviewAllowed). An allowed self-decision
-// stamps the author as exception_authorized_by, so the row records that it
-// was self-reviewed. An unknown author on either side proves nothing, so it
-// does not refuse — see IsSelfApproval.
+// ErrNoDecisionNote refuses a request for changes or a rejection that does not
+// say why (WL-REQ-1847).
+var ErrNoDecisionNote = fmt.Errorf("%w: a request for changes and a rejection each need a note saying why", ErrInvalidInput)
+
+// DecideApproval records a decision on an open approval: CheckDecision over
+// the row and its DecisionFacts, then ResolveApproval. A decision the rules
+// refuse returns their sentinel; an unknown approval is ErrNotFound. An
+// allowed self-decision stamps the author as exception_authorized_by, so the
+// row records that it was self-reviewed.
 //
 // The row is locked FOR UPDATE, so two concurrent decisions serialize and the
 // second sees the resolved state rather than overwriting it: ResolveApproval
@@ -602,58 +606,31 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load approval %d: %w", in.ApprovalID, err)
 	}
-	if a.State != "awaiting" && a.State != "changes_requested" {
-		return nil, ErrApprovalResolved
+	facts, err := decisionFacts(context.Background(), tx, in.ActorID, []int64{a.ID})
+	if err != nil {
+		return nil, err
 	}
-	if a.SubjectRevision == "" {
-		return nil, ErrNoRevision
+	selfReview, err := CheckDecision(a, facts[a.ID], in.Groups, in.HumanSession)
+	if err != nil {
+		return nil, err
 	}
-	if !QualifiedForRole(a.RequiredRole, in.Groups) {
-		return nil, ErrNotQualified
+	var note *string
+	if n := strings.TrimSpace(in.Note); n != "" {
+		note = &n
 	}
-	if a.ReviewKind == "impact" {
-		// WL-REQ-124 puts the impact question to a qualified prior approver:
-		// the person whose own approval is at stake. Self-approval does not
-		// apply — the decider is deciding their own past decision by design.
-		history, err := ListApprovalsForEntity(tx, a.EntityKind, a.EntityID)
-		if err != nil {
-			return nil, err
+	if note == nil && state != "approved" {
+		return nil, ErrNoDecisionNote
+	}
+	if selfReview {
+		if _, err := tx.Exec(
+			`UPDATE approvals SET exception_authorized_by = $2 WHERE id = $1`,
+			a.ID, in.ActorID); err != nil {
+			return nil, fmt.Errorf("record self-review on approval %d: %w", a.ID, err)
 		}
-		if !PriorApprover(history, in.ActorID) {
-			return nil, ErrNotPriorApprover
-		}
-	} else {
-		author, decider, err := authorAndActorForEntity(tx, a.EntityKind, a.EntityID, in.ActorID)
-		if err != nil {
-			return nil, err
-		}
-		selfPlan := false
-		if IsSelfApproval(author, decider) {
-			if selfPlan, err = isPlanDoc(tx, a.EntityKind, a.EntityID); err != nil {
-				return nil, err
-			}
-		}
-		if IsSelfApproval(author, decider) && !selfPlan {
-			allowed, err := SelfReviewAllowed(tx, a.EntityKind, a.EntityID)
-			if err == nil && !allowed && in.HumanSession && a.EntityKind == "pr" {
-				allowed, err = agentPRReviewAllowed(tx, a.EntityID, in.ActorID)
-			}
-			if err != nil {
-				return nil, err
-			}
-			if !allowed {
-				return nil, ErrSelfApproval
-			}
-			if _, err := tx.Exec(
-				`UPDATE approvals SET exception_authorized_by = $2 WHERE id = $1`,
-				a.ID, in.ActorID); err != nil {
-				return nil, fmt.Errorf("record self-review on approval %d: %w", a.ID, err)
-			}
-			a.ExceptionAuthorizedBy = &in.ActorID
-		}
+		a.ExceptionAuthorizedBy = &in.ActorID
 	}
 
-	if err := ResolveApproval(tx, a.ID, state, &in.ActorID, in.Now); err != nil {
+	if err := resolveApproval(tx, a.ID, state, &in.ActorID, note, in.Now); err != nil {
 		return nil, err
 	}
 	if err := clearPatchedOnFullApproval(tx, a, state); err != nil {
@@ -668,6 +645,7 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 	a.ResolvingActor = &in.ActorID
 	resolvedAt := in.Now.UTC()
 	a.ResolvedAt = &resolvedAt
+	a.DecisionNote = note
 	return a, nil
 }
 
@@ -695,7 +673,7 @@ func reopenDependentReview(tx *sql.Tx, now time.Time, impact *Approval) error {
 	}
 	if _, err := tx.Exec(
 		`UPDATE approvals SET state = 'awaiting', resolving_actor = NULL,
-		   resolved_at = NULL
+		   resolved_at = NULL, decision_note = NULL
 		 WHERE id = $1`, approved.ID); err != nil {
 		return fmt.Errorf("reopen review %d after an impact decision: %w", approved.ID, err)
 	}
@@ -742,108 +720,67 @@ func clearPatchedOnFullApproval(tx *sql.Tx, a *Approval, state string) error {
 }
 
 // prEntityIDSQL renders a pull_requests row's approvals entity_id in SQL,
-// unaliased (no "pr." table prefix); prAuthorForEntity uses it directly.
+// unaliased (no "pr." table prefix).
 const prEntityIDSQL = `repo || '#' || number`
 
-// prAuthorForEntity returns the GitHub login that opened the pull request
-// entityID names; "" when the column is NULL (a row ingested before the
-// column existed) or no PR matches. "" never counts as a match, so an unknown
-// author cannot be read as self-approval.
-func prAuthorForEntity(tx *sql.Tx, entityID string) (string, error) {
-	var author string
-	err := tx.QueryRow(
-		`SELECT coalesce(author, '') FROM github_pull_requests WHERE `+prEntityIDSQL+` = $1`,
-		entityID).Scan(&author)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("pr author for %s: %w", entityID, err)
-	}
-	return author, nil
+// ApprovalDecisionFacts reads the DecisionFacts of each approval in ids for
+// actorID, in one query, so a whole queue can say what its reader may decide.
+// An empty actorID matches nothing.
+func (s *Store) ApprovalDecisionFacts(ctx context.Context, actorID string, ids []int64) (map[int64]DecisionFacts, error) {
+	return decisionFacts(ctx, s.db, actorID, ids)
 }
 
-// authorActorForEntity returns the actor id that created what entityID names
-// under kind: docs, deliverables and tasks all record it as created_by. "" on
-// no row, a NULL column, or a kind with no created_by to read — and "" never
-// counts as a match, so an unknown author cannot be read as self-approval.
+// decisionFacts is ApprovalDecisionFacts on any connection, so DecideApproval
+// reads the same facts under its row lock. An author no row names comes back
+// "", which IsSelfApproval never matches.
 //
-// Each arm matches entity_id the way the writer spelled it (DocEntityID's
-// "doc:<id>", a bare id elsewhere), the same correlation approvalEntityJoins
-// states for the queue readers.
-func authorActorForEntity(tx *sql.Tx, kind, entityID string) (string, error) {
-	var query string
-	switch kind {
-	case "doc":
-		query = `SELECT coalesce(created_by, '') FROM docs WHERE 'doc:' || id = $1`
-	case "deliverable":
-		query = `SELECT coalesce(created_by, '') FROM deliverables WHERE id = $1`
-	case "task":
-		query = `SELECT coalesce(created_by, '') FROM tasks WHERE id = $1`
-	default:
-		return "", nil
+// WL-RULE-1321 refuses the lease holder and the agent session that authored
+// the round; no row records the session behind a request, so the lease holder
+// stands in for it.
+// ponytail: an agent using its person's `lode login` token after the lease
+// ended passes; recording the calling session on the request would close it.
+func decisionFacts(ctx context.Context, db rowsQueryer, actorID string, ids []int64) (map[int64]DecisionFacts, error) {
+	out := make(map[int64]DecisionFacts, len(ids))
+	if len(ids) == 0 {
+		return out, nil
 	}
-	var author string
-	err := tx.QueryRow(query, entityID).Scan(&author)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
+	rows, err := db.QueryContext(ctx,
+		`SELECT a.id,
+		        CASE WHEN a.entity_kind = 'pr' THEN coalesce(pr.author, '')
+		             ELSE coalesce(d.created_by, del.created_by, tk.created_by, '') END,
+		        CASE WHEN a.entity_kind = 'pr' THEN coalesce(me.github_username, '')
+		             ELSE $1::text END,
+		        coalesce(d.kind = 'plan', false),
+		        coalesce(p.approval_flow->'flow'->'self_review' ? a.entity_kind, false),
+		        EXISTS (SELECT 1 FROM leases l
+		                 WHERE l.task_id = pr.task_id AND l.actor_id = $1 AND l.released_at IS NULL),
+		        EXISTS (SELECT 1 FROM approvals h
+		                 WHERE h.entity_kind = a.entity_kind AND h.entity_id = a.entity_id
+		                   AND h.review_kind <> 'impact' AND h.state = 'approved'
+		                   AND h.resolving_actor = $1)
+		 FROM approvals a
+		 `+approvalEntityJoins+`
+		 LEFT JOIN projects p ON p.id = `+approvalProjectID+`
+		 LEFT JOIN actors me ON me.id = $1
+		 WHERE a.id = ANY($2)`,
+		actorID, ids)
 	if err != nil {
-		return "", fmt.Errorf("author for %s %s: %w", kind, entityID, err)
+		return nil, fmt.Errorf("decision facts for %s: %w", actorID, err)
 	}
-	return author, nil
-}
-
-// gitHubLoginForActor returns actorID's github_username; "" when the
-// actor names none. The inverse of ActorIDForGitHubLogin.
-func gitHubLoginForActor(tx *sql.Tx, actorID string) (string, error) {
-	var login string
-	err := tx.QueryRow(
-		`SELECT coalesce(github_username, '') FROM actors WHERE id = $1`,
-		actorID).Scan(&login)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("github login for actor %s: %w", actorID, err)
-	}
-	return login, nil
-}
-
-// authorAndActorForEntity returns the entity's author and actorID rendered in
-// the same namespace, so IsSelfApproval can compare them: a 'pr' row records
-// its author as the GitHub login that opened it, every other kind records an
-// actor id. Either side may come back "" — an unknown author proves nothing,
-// and IsSelfApproval refuses to match on it.
-func authorAndActorForEntity(tx *sql.Tx, kind, entityID, actorID string) (string, string, error) {
-	if kind == "pr" {
-		author, err := prAuthorForEntity(tx, entityID)
-		if err != nil {
-			return "", "", err
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var f DecisionFacts
+		if err := rows.Scan(&id, &f.Author, &f.Decider, &f.Plan, &f.FlowSelfReview,
+			&f.HoldsLease, &f.PriorApprover); err != nil {
+			return nil, fmt.Errorf("decision facts for %s: %w", actorID, err)
 		}
-		login, err := gitHubLoginForActor(tx, actorID)
-		return author, login, err
+		out[id] = f
 	}
-	author, err := authorActorForEntity(tx, kind, entityID)
-	return author, actorID, err
-}
-
-// isPlanDoc reports whether an approval governs a plan document. A plan's
-// author may approve it: plans are often written by an agent under the
-// author's own credentials (WL-REQ-104).
-func isPlanDoc(tx *sql.Tx, kind, entityID string) (bool, error) {
-	if kind != "doc" {
-		return false, nil
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("decision facts for %s: %w", actorID, err)
 	}
-	var plan bool
-	err := tx.QueryRow(`SELECT kind = 'plan' FROM docs WHERE 'doc:' || id = $1`, entityID).Scan(&plan)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("doc kind for %s: %w", entityID, err)
-	}
-	return plan, nil
+	return out, nil
 }
 
 // projectForApproval returns the project owning what an approval governs; ""
@@ -892,31 +829,14 @@ func SelfReviewAllowed(tx *sql.Tx, kind, entityID string) (bool, error) {
 	return slices.Contains(snap.Flow.SelfReview, kind), nil
 }
 
-// agentPRReviewAllowed reports whether actorID holds no live lease on the
-// task PR entityID correlates to. WL-RULE-1321 refuses the lease holder and
-// the agent session that authored the round; no row records the session
-// behind a request, so the lease holder stands in for it.
-// ponytail: an agent using its person's `lode login` token after the lease
-// ended passes; recording the calling session on the request would close it.
-func agentPRReviewAllowed(tx *sql.Tx, entityID, actorID string) (bool, error) {
-	var held bool
-	if err := tx.QueryRow(
-		`SELECT EXISTS (SELECT 1 FROM github_pull_requests p
-		                  JOIN leases l ON l.task_id = p.task_id AND l.released_at IS NULL
-		                 WHERE `+prEntityIDSQL+` = $1 AND l.actor_id = $2)`,
-		entityID, actorID).Scan(&held); err != nil {
-		return false, fmt.Errorf("lease on the task of %s: %w", entityID, err)
-	}
-	return !held, nil
-}
-
 // ReopenApproval flips changes_requested back to awaiting (WL-REQ-124's
-// re-request edge), clearing resolving_actor and resolved_at. No-op on any
+// re-request edge), clearing resolving_actor, resolved_at and the decision's
+// note. No-op on any
 // other state, including approved.
 func ReopenApproval(tx *sql.Tx, id int64) error {
 	_, err := tx.Exec(
 		`UPDATE approvals SET state = 'awaiting', resolving_actor = NULL,
-		   resolved_at = NULL
+		   resolved_at = NULL, decision_note = NULL
 		 WHERE id = $1 AND state = 'changes_requested'`,
 		id)
 	if err != nil {
@@ -1043,7 +963,7 @@ func scanAwaitingApproval(row rowScanner) (*AwaitingApproval, error) {
 	err := row.Scan(&aa.ID, &aa.EntityKind, &aa.EntityID, &aa.SubjectRevision,
 		&aa.Lane, &aa.RequiredRole, &aa.RequiredActor, &aa.ResolvingActor,
 		&aa.State, &aa.ReviewKind, &aa.Note, &aa.ExceptionAuthorizedBy,
-		&aa.CreatedAt, &aa.CreatedBy, &aa.ResolvedAt,
+		&aa.CreatedAt, &aa.CreatedBy, &aa.ResolvedAt, &aa.DecisionNote,
 		&title, &url, &author, &taskID, &projectID, &projectName, &actorName)
 	if err != nil {
 		return nil, err
@@ -1060,35 +980,40 @@ func scanAwaitingApproval(row rowScanner) (*AwaitingApproval, error) {
 	return &aa, nil
 }
 
-// ListAwaitingApprovals returns every awaiting approval with the entity it
-// governs, oldest first, excluding a pr-kind row whose PR has closed
-// (approvalPROpen — WL-663). Title/URL come from whichever entity join
-// matched (approvalEntityTitle/URL); Author is the PR's login where there is
-// one and otherwise the actor that filed the requirement.
+// awaitingApprovalSelect is the SELECT list and joins scanAwaitingApproval
+// reads. Title/URL come from whichever entity join matched
+// (approvalEntityTitle/URL); Author is the PR's login where there is one and
+// otherwise the actor that filed the requirement.
+var awaitingApprovalSelect = `SELECT ` + qualifyColumns(approvalColumns, "a") + `,
+	        ` + approvalEntityTitle + `, ` + approvalEntityURL + `,
+	        coalesce(pr.author, a.created_by), t.id,
+	        ` + approvalProjectID + `, p.name, ra.display_name
+	 FROM approvals a
+	 ` + approvalEntityJoins + `
+	 LEFT JOIN projects p ON p.id = ` + approvalProjectID + `
+	 LEFT JOIN actors ra ON ra.id = a.required_actor`
+
+// ListAwaitingApprovals is ListApprovals for the whole awaiting queue.
 func (s *Store) ListAwaitingApprovals(ctx context.Context) ([]AwaitingApproval, error) {
-	return s.ListApprovals(ctx, "awaiting")
+	return s.ListApprovals(ctx, model.ApprovalListParams{State: "awaiting"})
 }
 
-// ListApprovals is ListAwaitingApprovals for any one state. The closed-PR
-// exclusion (WL-663) applies to the open states only: a decided row on a
-// merged PR is still a record of that decision.
-func (s *Store) ListApprovals(ctx context.Context, state string) ([]AwaitingApproval, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+qualifyColumns(approvalColumns, "a")+`,
-		        `+approvalEntityTitle+`, `+approvalEntityURL+`,
-		        coalesce(pr.author, a.created_by), t.id,
-		        `+approvalProjectID+`, p.name, ra.display_name
-		 FROM approvals a
-		 `+approvalEntityJoins+`
-		 LEFT JOIN projects p ON p.id = `+approvalProjectID+`
-		 LEFT JOIN actors ra ON ra.id = a.required_actor
+// ListApprovals returns the approvals in one state with the entity each
+// governs, oldest first, narrowed to one project or one entity. An open row whose PR
+// has closed is left out (approvalPROpen, WL-663); a decided row on a merged
+// PR is still a record of that decision.
+func (s *Store) ListApprovals(ctx context.Context, p model.ApprovalListParams) ([]AwaitingApproval, error) {
+	rows, err := s.db.QueryContext(ctx, awaitingApprovalSelect+`
 		 WHERE a.state = $1
+		   AND ($2 = '' OR `+approvalProjectID+` = $2)
+		   AND ($3 = '' OR a.entity_kind = $3)
+		   AND ($4 = '' OR a.entity_id = $4)
 		   AND (a.state NOT IN ('awaiting', 'changes_requested') OR `+approvalPROpen+`)
-		 ORDER BY a.created_at, a.id`, state)
+		 ORDER BY a.created_at, a.id`, p.State, p.Project, p.EntityKind, p.EntityID)
 	if err != nil {
-		return nil, fmt.Errorf("list %s approvals: %w", state, err)
+		return nil, fmt.Errorf("list %s approvals: %w", p.State, err)
 	}
-	return collectRows(rows, "list "+state+" approvals", byValue(scanAwaitingApproval))
+	return collectRows(rows, "list "+p.State+" approvals", byValue(scanAwaitingApproval))
 }
 
 // ApprovalCount is one project's tally of awaiting approvals that name an
@@ -1412,6 +1337,98 @@ func (s *Store) GovernedRefsForCtx(ctx context.Context, kind, id, revision strin
 		return nil, fmt.Errorf("governed references from %s %s: %w", kind, from, err)
 	}
 	return collectRows(rows, fmt.Sprintf("governed references from %s %s", kind, from), scanGovernedRef)
+}
+
+// GetApprovalDetail loads one approval with everything a person needs to
+// trust or revisit it (WL-REQ-1766): the entity it governs, named and linked
+// as the queue does, the full decision history newest first, and the governed
+// references its own designation recorded. ErrNotFound when absent. The
+// fields that depend on the caller are the API's to fill.
+func (s *Store) GetApprovalDetail(ctx context.Context, id int64) (*model.ApprovalDetail, error) {
+	row, err := scanAwaitingApproval(s.db.QueryRowContext(ctx, awaitingApprovalSelect+` WHERE a.id = $1`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get approval %d: %w", id, err)
+	}
+	d := &model.ApprovalDetail{AwaitingApproval: *row}
+	history, err := s.ListApprovalsForEntityCtx(ctx, row.EntityKind, row.EntityID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(history)+3)
+	for _, h := range append([]Approval{row.Approval}, history...) {
+		for _, a := range []*string{h.ResolvingActor, h.ExceptionAuthorizedBy, h.CreatedBy} {
+			if a != nil && !slices.Contains(ids, *a) {
+				ids = append(ids, *a)
+			}
+		}
+	}
+	names, err := s.ActorDisplayNames(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	name := func(id *string) string {
+		if id == nil {
+			return ""
+		}
+		return names[*id]
+	}
+	d.ResolvingActorName = name(row.ResolvingActor)
+	d.ExceptionAuthorizedByName = name(row.ExceptionAuthorizedBy)
+	d.CreatedByName = name(row.CreatedBy)
+	d.History = make([]model.ApprovalHistoryEntry, 0, len(history))
+	for _, h := range history {
+		d.History = append(d.History, model.ApprovalHistoryEntry{Approval: h, ResolvingActorName: name(h.ResolvingActor)})
+	}
+	refs, err := s.GovernedRefsForCtx(ctx, row.EntityKind, row.EntityID, row.SubjectRevision)
+	if err != nil {
+		return nil, err
+	}
+	d.Governed = make([]model.GovernedReference, 0, len(refs))
+	for _, g := range refs {
+		d.Governed = append(d.Governed, model.GovernedReference(g))
+	}
+	if row.Project != "" {
+		if err := s.db.QueryRowContext(ctx,
+			`SELECT coalesce(approval_flow_name, ''), coalesce(approval_flow_rev, '')
+			   FROM projects WHERE id = $1`, row.Project).Scan(&d.FlowName, &d.FlowRev); err != nil {
+			return nil, fmt.Errorf("approval flow of project %s: %w", row.Project, err)
+		}
+	}
+	if d.DecisionSource, err = s.decisionSource(ctx, &row.Approval); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// decisionSource says where a decision was made (WL-REQ-1766): the source of
+// the approval.decided event that recorded it, or "github" for a pull
+// request's row the review webhook resolved, which records no such event. ""
+// for a row nobody has decided and for one whose event is not on file.
+func (s *Store) decisionSource(ctx context.Context, a *Approval) (string, error) {
+	if a.ResolvedAt == nil {
+		return "", nil
+	}
+	var source string
+	// The time bound tells this decision from one on the same row before it
+	// was reopened. received_at is stamped just before the decision itself.
+	err := s.db.QueryRowContext(ctx,
+		`SELECT source FROM events
+		  WHERE type = 'approval.decided' AND payload->'approval_id' = to_jsonb($1::bigint)
+		    AND received_at BETWEEN $2::timestamptz - interval '1 minute' AND $2::timestamptz + interval '1 minute'
+		  ORDER BY id DESC LIMIT 1`, a.ID, *a.ResolvedAt).Scan(&source)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		if a.EntityKind == "pr" {
+			return "github", nil
+		}
+		return "", nil
+	case err != nil:
+		return "", fmt.Errorf("decision source of approval %d: %w", a.ID, err)
+	}
+	return source, nil
 }
 
 // EntityTitleURL resolves the title and URL for one approval's governed

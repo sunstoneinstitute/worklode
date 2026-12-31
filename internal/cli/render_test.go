@@ -963,6 +963,17 @@ func TestApprovalTableNamesWhoItAwaits(t *testing.T) {
 			t.Errorf("ApprovalTable output missing %q:\n%s", want, out)
 		}
 	}
+	if strings.Contains(out, "NOTE") {
+		t.Errorf("ApprovalTable has a NOTE column with no decision to explain:\n%s", out)
+	}
+
+	why := "cite the source"
+	buf.Reset()
+	ApprovalTable(&buf, []model.AwaitingApproval{{Approval: model.Approval{ID: 4, EntityKind: "doc", EntityID: "doc:9",
+		State: "changes_requested", CreatedAt: at, DecisionNote: &why}, Title: "Approvals for documents"}})
+	if out := buf.String(); !strings.Contains(out, "NOTE") || !strings.Contains(out, why) {
+		t.Errorf("ApprovalTable does not say why a row was sent back:\n%s", out)
+	}
 }
 
 func TestBriefRenderReviewSection(t *testing.T) {
