@@ -521,9 +521,12 @@ func TestYes(t *testing.T) {
 		"one that a person opened": {func(h *hub) {
 			h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"open","user":{"login":"carol"}`)
 		}, runner.Yes{Number: 7, Open: true, HeadSHA: headSHA, OpenedBy: "carol"}},
-		"one that an App opened": {func(h *hub) {
-			h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"open","user":{"login":"our-app[bot]"}`)
-		}, runner.Yes{Number: 7, Open: true, HeadSHA: headSHA}},
+		"one that another App opened": {func(h *hub) {
+			h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"open","user":{"login":"another-app[bot]"}`)
+		}, runner.Yes{Number: 7, Open: true, HeadSHA: headSHA, OpenedBy: "another-app[bot]"}},
+		"one that nobody opened": {func(h *hub) {
+			h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"open","user":null`)
+		}, runner.Yes{Number: 7, Open: true, HeadSHA: headSHA, OpenedBy: "somebody"}},
 		"one that a person with the runner's login opened": {func(h *hub) {
 			h.reply["POST /graphql"] = `{"data":{"viewer":{"login":"carol"}}}`
 			h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"open","user":{"login":"carol"}`)
@@ -535,7 +538,6 @@ func TestYes(t *testing.T) {
 	} {
 		t.Run(what, func(t *testing.T) {
 			h := newHub(t)
-			h.reply["POST /graphql"] = `{"data":{"viewer":{"login":"our-app[bot]"}}}`
 			for _, who := range []string{"alice", "bob"} {
 				h.reply["GET "+repoPath+"/collaborators/"+who+"/permission"] = `{"permission":"write"}`
 			}

@@ -172,7 +172,7 @@ func TestStandingOfAMergedPullRequest(t *testing.T) {
 	} {
 		t.Run(what, func(t *testing.T) {
 			h := newHub(t)
-			h.reply["POST /graphql"], h.reply[pull] = `{"data":{"viewer":{"login":"our-app[bot]"}}}`, body("main")
+			h.reply[pull] = body("main")
 			tc.set(h)
 			got, err := h.client("").Standing(t.Context(), 7)
 			if (err != nil) != tc.bad || got.MergeSHA != tc.want || !tc.bad && (got.Open || !got.Merged || got.Branch != "b") {

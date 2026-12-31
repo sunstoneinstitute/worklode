@@ -629,7 +629,7 @@ func untested(mine, theirs []string) bool {
 func (h *Hub) Unqueue(_ context.Context, number int64) error {
 	return h.do("github.Unqueue", func() error {
 		p, err := h.byNumber(number)
-		if err == nil && h.NoUnqueue {
+		if err == nil && h.NoUnqueue && p.Queued {
 			return &runner.RefusedError{What: "take it out of the merge queue", Err: errors.New("Resource not accessible by integration")} //nolint:staticcheck // GitHub's own words
 		}
 		if err == nil && p.Queued {

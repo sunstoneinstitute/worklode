@@ -108,7 +108,8 @@ func (g *GitHubREST) Ready(ctx context.Context) error {
 		}
 	}
 	if len(missing) == 0 {
-		return cmp.Or(g.draftsThere(ctx), g.deployWorkflowThere(ctx))
+		_, err := g.whoami(ctx) // else its own pull requests look like those of others
+		return cmp.Or(err, g.draftsThere(ctx), g.deployWorkflowThere(ctx))
 	}
 	return &RefusedError{
 		What: "GitHub does not let the runner do what a night needs on " + g.cfg.Repository,

@@ -177,7 +177,7 @@ func (n *serveRuns) github(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(path, "/check-runs"), strings.HasSuffix(path, "/check-suites"), path == "/actions/runs":
 		reply = "{}"
 	case path == "/graphql":
-		reply = `{"data":{"repository":{"planFeatures":{"draftPullRequests":true}}}}`
+		reply = `{"data":{"viewer":{"login":"night[bot]"},"repository":{"planFeatures":{"draftPullRequests":true}}}}`
 	}
 	_, _ = io.WriteString(w, reply)
 }

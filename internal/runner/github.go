@@ -651,8 +651,7 @@ func (g *GitHubREST) queueFacts(ctx context.Context, pr *run.PullRequest, base s
 	return nil
 }
 
-// whoami returns the login the runner's own writes show, or none when GitHub
-// does not tell.
+// whoami returns the login the runner's own writes show.
 func (g *GitHubREST) whoami(ctx context.Context) (string, error) {
 	g.mu.Lock()
 	login := g.login
@@ -665,8 +664,11 @@ func (g *GitHubREST) whoami(ctx context.Context) (string, error) {
 			Login string `json:"login"`
 		} `json:"viewer"`
 	}
-	if err := g.graphQL(ctx, "ask who the runner is", `query{viewer{login}}`, nil, &out); err != nil && !refused(err) {
+	if err := g.graphQL(ctx, "ask who the runner is", `query{viewer{login}}`, nil, &out); err != nil {
 		return "", err
+	}
+	if out.Viewer.Login == "" {
+		return "", &RefusedError{What: "ask who the runner is", Err: errors.New("GitHub names nobody")}
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -868,13 +870,39 @@ func (g *GitHubREST) enqueue(ctx context.Context, p pull, headSHA string) error 
 	if err == nil || !refused(err) {
 		return err
 	}
-	if msg := strings.ToLower(err.Error()); strings.Contains(msg, "already") && strings.Contains(msg, "queue") {
-		return nil
-	}
-	if now, rerr := g.pull(ctx, p.Number); rerr == nil && now.Head.SHA != headSHA {
+	switch now, qerr := g.queued(ctx, p.Number); {
+	case qerr != nil:
+	case now.Head != headSHA:
 		return ErrHeadMoved
+	case now.In:
+		return nil // since before
 	}
 	return err
+}
+
+// inQueue is a pull request as the merge queue has it.
+type inQueue struct {
+	ID   string `json:"id"`
+	Head string `json:"headRefOid"`
+	In   bool   `json:"isInMergeQueue"`
+}
+
+// queued asks whether a pull request is in the merge queue now. What a refusal
+// says about that is written down nowhere.
+func (g *GitHubREST) queued(ctx context.Context, number int64) (inQueue, error) {
+	var out struct {
+		Repository struct {
+			PullRequest inQueue `json:"pullRequest"`
+		} `json:"repository"`
+	}
+	owner, name, _ := strings.Cut(g.cfg.Repository, "/")
+	err := g.graphQL(ctx, "ask whether it is in the merge queue",
+		`query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id headRefOid isInMergeQueue}}}`,
+		map[string]any{"owner": owner, "name": name, "number": number}, &out)
+	if err == nil && out.Repository.PullRequest.ID == "" {
+		err = fmt.Errorf("GitHub shows no pull request #%d", number)
+	}
+	return out.Repository.PullRequest, err
 }
 
 // Unqueue takes a pull request out of the merge queue. See GitHub.
@@ -883,17 +911,11 @@ func (g *GitHubREST) Unqueue(ctx context.Context, number int64) error {
 	if err != nil || !rules.queue {
 		return err
 	}
-	p, err := g.pull(ctx, number)
-	if err != nil || p.State != "open" {
+	p, err := g.queued(ctx, number)
+	if err != nil || !p.In {
 		return err
 	}
-	err = g.graphQL(ctx, "take it out of the merge queue", `mutation($id:ID!){dequeuePullRequest(input:{id:$id}){clientMutationId}}`, map[string]any{"id": p.NodeID}, nil)
-	if err != nil && refused(err) {
-		if msg := strings.ToLower(err.Error()); strings.Contains(msg, "not in") || strings.Contains(msg, "not queued") || strings.Contains(msg, "no longer") {
-			return nil
-		}
-	}
-	return err
+	return g.graphQL(ctx, "take it out of the merge queue", `mutation($id:ID!){dequeuePullRequest(input:{id:$id}){clientMutationId}}`, map[string]any{"id": p.ID}, nil)
 }
 
 // DefaultBranchHead returns the newest commit on the default branch.

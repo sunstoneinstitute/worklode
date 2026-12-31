@@ -2,6 +2,7 @@ package runner_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -139,7 +140,7 @@ func TestStillInTheQueue(t *testing.T) {
 		return runnertest.None
 	}
 	n.play()
-	if a := n.attempt("WL-1"); a.ParkReason != model.ParkTaken || !strings.HasPrefix(a.Note, "It may still be in the merge queue: the run could not take it out. "+theirDraft) {
+	if a := n.attempt("WL-1"); a.ParkReason != model.ParkTaken || !strings.HasPrefix(a.Note, "It may still be in the merge queue: GitHub does not let the run take it out. "+theirDraft) {
 		t.Errorf("it came to %s, %q\n%s", a.ParkReason, a.Note, n.story())
 	}
 }
@@ -191,6 +192,72 @@ func TestQueueNotListed(t *testing.T) {
 				if a := n.attempt("WL-1"); len(landings) > 0 || prs[0].Queued || a.ParkReason != tc.park && !gone {
 					t.Errorf("%s after %d minutes, gone %t: %d merges, in the queue %t, %s %q\n%s", what, minutes, gone, len(landings), prs[0].Queued, a.ParkReason, a.Note, n.story())
 				}
+			}
+		}
+	}
+}
+
+// noWayOut refuses to take a pull request out of a merge queue that it is not in.
+// Something that conflicts lands right before the first order to merge one, which it
+// refuses too when it is told so.
+type noWayOut struct {
+	*runnertest.Hub
+	lands   func() (first bool)
+	refuses bool
+}
+
+func (h noWayOut) Unqueue(ctx context.Context, number int64) error {
+	if prs, _ := h.Look(); !prs[number-1].Queued {
+		return &runner.RefusedError{What: "take it out of the merge queue", Err: errors.New("Pull request is not eligible")} //nolint:staticcheck // GitHub's own words
+	}
+	return h.Hub.Unqueue(ctx, number)
+}
+
+func (h noWayOut) Merge(ctx context.Context, number int64, sha string, until time.Time) error {
+	if h.lands() && h.refuses {
+		return &runner.RefusedError{What: "put it in the merge queue", Err: errors.New("Pull request has merge conflicts")} //nolint:staticcheck // GitHub's own words
+	}
+	return h.Hub.Merge(ctx, number, sha, until)
+}
+
+// TestNotInTheQueue has the merge queue throw out what the run has put into it, or
+// never take it. Then there is nothing to take it out of before the repair.
+func TestNotInTheQueue(t *testing.T) {
+	for _, refuses := range []bool{false, true} {
+		n, landed := moves(t), false
+		n.hub.Queue, n.cfg.GitHub = true, noWayOut{n.hub, func() bool {
+			if landed {
+				return false
+			}
+			landed = true
+			n.remote.Land(runnertest.Commit{Msg: "Theirs", Files: map[string]string{"same.txt": "theirs"}})
+			return true
+		}, refuses}
+		n.play()
+		if a := n.attempt("WL-1"); a.State != model.AttemptLanded || len(a.Agents) != 2 {
+			t.Errorf("never in there %t: it came to %s %q\n%s", refuses, a.State, a.Note, n.story())
+		}
+	}
+}
+
+// TestQueuedAndLate has a person make a draft of what the run has put into the merge
+// queue, and GitHub list that late. The draft must not merge until then.
+func TestQueuedAndLate(t *testing.T) {
+	for _, queue := range []time.Duration{5 * time.Minute, 20 * time.Minute} {
+		for _, late := range []time.Duration{0, 2 * time.Minute, 10 * time.Minute} {
+			n, until := one(t, nil, good), time.Time{}
+			n.hub.Queue, n.hub.QueueTime = true, queue
+			n.hub.Late = func() bool { return n.clock.Now().Before(until) }
+			n.calls.Fault = func(int, string) runnertest.Fault {
+				if prs, _ := n.hub.Look(); until.IsZero() && len(prs) > 0 && prs[0].Queued {
+					until = n.clock.Now().Add(late)
+					n.hub.SetDraftAs(1, true)
+				}
+				return runnertest.None
+			}
+			n.play()
+			if a := n.attempt("WL-1"); until.IsZero() || len(n.hub.Merges()) > 0 || a.Note != theirDraft {
+				t.Errorf("a queue of %s, %s late: %d merges, and it came to %s %q\n%s", queue, late, len(n.hub.Merges()), a.ParkReason, a.Note, n.story())
 			}
 		}
 	}
@@ -432,6 +499,46 @@ func TestOwnDraftOnAnOldAnswer(t *testing.T) {
 		n.play()
 		if a := n.attempt("WL-1"); a.State != model.AttemptLanded {
 			t.Errorf("one login %t: it came to %s %q\n%s", oneLogin, a.ParkReason, a.Note, n.story())
+		}
+	}
+}
+
+// slowHub is a GitHub whose clock is behind the runner's.
+type slowHub struct {
+	*runnertest.Hub
+	by time.Duration
+}
+
+func (h slowHub) Turned(ctx context.Context, number int64) (runner.Turned, error) {
+	last, err := h.Hub.Turned(ctx, number)
+	if !last.At.IsZero() {
+		last.At = last.At.Add(-h.by)
+	}
+	return last, err
+}
+
+// TestOwnDraftListedLate has GitHub list a moment late that the run has made its pull
+// request a draft again, or by a clock that is behind. Nobody else touches it.
+func TestOwnDraftListedLate(t *testing.T) {
+	for _, oneLogin := range []bool{false, true} {
+		for _, behind := range []time.Duration{0, 5 * time.Second, 5 * time.Minute} {
+			n, landed, until := moves(t), false, time.Time{}
+			n.hub.UpToDate, n.hub.OneLogin, n.cfg.GitHub = true, oneLogin, slowHub{n.hub, behind}
+			n.hub.Late = func() bool { return n.clock.Now().Before(until) }
+			n.calls.Fault = func(_ int, name string) runnertest.Fault {
+				if name == "github.Merge" && !landed {
+					landed = true
+					n.remote.Land(runnertest.Commit{Msg: "Theirs", Files: map[string]string{"same.txt": "theirs"}})
+				}
+				if name == "github.SetDraft" && landed {
+					until = n.clock.Now().Add(time.Second)
+				}
+				return runnertest.None
+			}
+			n.play()
+			if a := n.attempt("WL-1"); a.State != model.AttemptLanded {
+				t.Errorf("one login %t, a clock %s behind: it came to %s %q\n%s", oneLogin, behind, a.ParkReason, a.Note, n.story())
+			}
 		}
 	}
 }
@@ -755,7 +862,7 @@ func TestTurned(t *testing.T) {
 		return fmt.Sprintf(`{"event":%q,"created_at":"2026-01-02T0%d:00:00Z","actor":{"login":%q,"type":"User"}}`, what, hour, who)
 	}
 	at := func(hour int) time.Time { return time.Date(2026, 1, 2, hour, 0, 0, 0, time.UTC) }
-	const ours = "our-app[bot]"
+	const ours = ourApp
 	for what, tc := range map[string]struct {
 		us, events string
 		want       runner.Turned
@@ -765,11 +872,10 @@ func TestTurned(t *testing.T) {
 			runner.Turned{Draft: true, At: at(3), By: "ann"}},
 		"a person, and then the run": {ours, event("convert_to_draft", "ann", 1) + "," + event("ready_for_review", "ann", 2) + "," + event("convert_to_draft", ours, 3) + "," + event("labeled", "ann", 4),
 			runner.Turned{Draft: true, At: at(3), By: ours, Us: true}},
-		"it is ready":       {ours, event("convert_to_draft", "ann", 1) + "," + event("ready_for_review", ours, 2), runner.Turned{At: at(2), By: ours, Us: true}},
-		"a person's login":  {"ann", event("convert_to_draft", "ann", 1), runner.Turned{Draft: true, At: at(1), By: "ann", Us: true, Shared: true}},
-		"another App":       {"ann", event("convert_to_draft", ours, 1), runner.Turned{Draft: true, At: at(1), By: ours, Us: true}},
-		"nobody knows ours": {"", event("convert_to_draft", "ann", 1), runner.Turned{Draft: true, At: at(1), By: "ann"}},
-		"one who is gone":   {ours, `{"event":"convert_to_draft","created_at":"2026-01-02T01:00:00Z","actor":null}`, runner.Turned{Draft: true, At: at(1), By: "?"}},
+		"it is ready":      {ours, event("convert_to_draft", "ann", 1) + "," + event("ready_for_review", ours, 2), runner.Turned{At: at(2), By: ours, Us: true}},
+		"a person's login": {"ann", event("convert_to_draft", "ann", 1), runner.Turned{Draft: true, At: at(1), By: "ann", Us: true, Shared: true}},
+		"another App":      {"new-app[bot]", event("convert_to_draft", ours, 1), runner.Turned{Draft: true, At: at(1), By: ours}},
+		"one who is gone":  {ours, `{"event":"convert_to_draft","created_at":"2026-01-02T01:00:00Z","actor":null}`, runner.Turned{Draft: true, At: at(1), By: "?"}},
 	} {
 		t.Run(what, func(t *testing.T) {
 			h := newHub(t)
@@ -792,7 +898,6 @@ func TestTurned(t *testing.T) {
 		// ETag. Only the Link header tells of the next one.
 		h, more := newHub(t), false
 		page := "[" + strings.TrimSuffix(strings.Repeat(event("labeled", "ann", 1)+",", 100), ",") + "]"
-		h.reply["POST /graphql"] = `{"data":{"viewer":{"login":"` + ours + `"}}}`
 		h.extra = func(w http.ResponseWriter, r *http.Request) bool {
 			switch {
 			case !strings.HasSuffix(r.URL.Path, "/issues/7/events"):

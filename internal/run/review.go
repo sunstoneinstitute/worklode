@@ -96,7 +96,7 @@ func DefaultPolicy() Policy {
 				// exceptions in themselves.
 				"filerule_test.go", "**/deps_test.go", "internal/disttest/**", "internal/model/*rule_test.go", "internal/api/queryrule_test.go",
 				"internal/cmd/completionrule_test.go", "internal/cmd/namerule_test.go", "internal/cmd/renderrule_test.go",
-				"internal/cmd/agentsurfaces_test.go", "internal/kg/iri/rule_test.go"}},
+				"internal/cmd/agentsurfaces_test.go", "internal/kg/iri/rule_test.go", "internal/cli/clean_test.go", "internal/cmd/cleanoutput_test.go"}},
 			{"what developers' tools start by themselves", []string{
 				".vscode/**", ".idea/**", ".devcontainer/**", "**/.envrc", "**/mise.toml", "**/.mise.toml", ".air.toml"}},
 			{"the dependencies", dependencyGlobs},

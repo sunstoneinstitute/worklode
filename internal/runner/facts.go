@@ -291,7 +291,17 @@ func (r *Runner) pullRequestFacts(ctx context.Context, s *seen) {
 			}
 		}
 		if err == nil && pr != nil {
-			pr.Theirs, err = r.theirs(ctx, s, Yes{Number: pr.Number, OpenedBy: pr.OpenedBy, Draft: pr.Draft}, false)
+			if pr.Open && pr.Draft && r.st.attempt(&s.RunAttempt).Ordered != "" {
+				// The run makes nothing a draft that it has ordered to merge. One
+				// merges from the queue too, however long GitHub takes to say whose
+				// it is.
+				out := r.takeOut(ctx, s, Yes{Number: pr.Number, HeadSHA: pr.HeadSHA})
+				if r.sayErr(s.Task+" queue", out); out == nil {
+					s.unknown = "it was in the merge queue as a draft"
+					return
+				}
+			}
+			pr.Theirs, err = r.theirs(ctx, s, Yes{Number: pr.Number, OpenedBy: pr.OpenedBy, Draft: pr.Draft})
 			if r.askedGitHub(ctx, "read whose the pull request of "+s.Task+" is", err); err != nil {
 				p = nil
 			}
@@ -419,6 +429,8 @@ func (r *Runner) reconcile(ctx context.Context, s *seen, pr *run.PullRequest) {
 	if pr.Dequeued && (old || st.QueuedHead == "" || pr.HeadSHA != st.QueuedHead) {
 		pr.Dequeued, pr.TakenOut = false, false
 		pr.Checks = slices.DeleteFunc(pr.Checks, func(c run.Check) bool { return c.FromQueue })
+	} else if pr.Dequeued && !pr.Queued && st.Ordered == pr.HeadSHA {
+		r.sayErr("state", r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Ordered = "" }))
 	}
 }
 

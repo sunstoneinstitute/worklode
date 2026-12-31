@@ -23,6 +23,7 @@ const (
 	ghToken  = "ghs_nobodymayseethis"
 	headSHA  = "1111111111111111111111111111111111111111"
 	mainSHA  = "2222222222222222222222222222222222222222"
+	ourApp   = "our-app[bot]"
 )
 
 // hub answers with canned bodies, by "METHOD path" or "METHOD path?query",
@@ -43,7 +44,8 @@ func newHub(t *testing.T) *hub {
 	h := &hub{
 		t: t, code: map[string]int{}, sent: map[string]string{}, now: time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC),
 		reply: map[string]any{
-			"GET " + repoPath:                                                  `{"default_branch":"main","allow_squash_merge":true,"allow_merge_commit":true}`,
+			"POST /graphql":   `{"data":{"viewer":{"login":"` + ourApp + `"}}}`,
+			"GET " + repoPath: `{"default_branch":"main","allow_squash_merge":true,"allow_merge_commit":true}`,
 			"GET " + repoPath + "/rules/branches/main":                         `[]`,
 			"GET " + repoPath + "/pulls":                                       `[{"number":7}]`,
 			"GET " + repoPath + "/pulls/7":                                     pullBody(`"state":"open"`),
@@ -63,7 +65,11 @@ func newHub(t *testing.T) *hub {
 	return h
 }
 
+// pullBody is a pull request of the run, unless fields names another user.
 func pullBody(fields string) string {
+	if !strings.Contains(fields, `"user":`) {
+		fields += `,"user":{"login":"` + ourApp + `"}`
+	}
 	return fmt.Sprintf(`{"number":7,"node_id":"PR_7","title":"T","body":"B","mergeable":true,"mergeable_state":"clean",
 		"updated_at":"2026-01-02T03:00:00Z","head":{"sha":%q},"base":{"ref":"main"},%s}`, headSHA, fields)
 }
@@ -385,7 +391,6 @@ func TestMergeQueueFacts(t *testing.T) {
 			h := newHub(t)
 			queueRules(h)
 			h.reply["GET "+repoPath+"/issues/7/events"] = "[" + tc.events + "]"
-			h.reply["POST /graphql"] = `{"data":{"viewer":{"login":"our-app[bot]"}}}`
 			h.reply["GET "+repoPath+"/actions/runs"] = `{"workflow_runs":[
 				{"head_branch":"gh-readonly-queue/main/pr-77-aaa","head_sha":"7777"},
 				{"head_branch":"gh-readonly-queue/main/pr-7-bbb","head_sha":"3333"},
@@ -504,13 +509,14 @@ func TestOpenPullRequest(t *testing.T) {
 		t.Errorf("update: %v, sent %s", err, h.sent[patch])
 	}
 	sent := h.sent[patch]
-	h.reply["POST /graphql"] = `{"data":{"viewer":{"login":"our-app[bot]"}}}`
-	h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"open","user":{"login":"carol"}`)
-	if pr, err := g.OpenPullRequest(t.Context(), "b", "Newer", "B", runner.Own{}); err != nil || pr.OpenedBy != "carol" || h.sent[pulls]+h.sent[patch] != sent {
-		t.Errorf("one that carol has opened: %+v, %v, sent %s", pr, err, h.sent[patch])
-	}
-	if pr := h.pr(g); pr.OpenedBy != "carol" || len(pr.Checks) > 0 {
-		t.Errorf("one that carol has opened is %+v", pr)
+	for by, want := range map[string]string{`{"login":"carol"}`: "carol", `{"login":"another-app[bot]"}`: "another-app[bot]", `null`: "somebody"} {
+		h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"open","user":` + by)
+		if pr, err := g.OpenPullRequest(t.Context(), "b", "Newer", "B", runner.Own{}); err != nil || pr.OpenedBy != want || h.sent[pulls]+h.sent[patch] != sent {
+			t.Errorf("one that %s has opened: %+v, %v, sent %s", want, pr, err, h.sent[patch])
+		}
+		if pr := h.pr(g); pr.OpenedBy != want || len(pr.Checks) > 0 {
+			t.Errorf("one that %s has opened is %+v", want, pr)
+		}
 	}
 	h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"closed"`)
 	if _, err := g.OpenPullRequest(t.Context(), "b", "T", "B", runner.Own{}); err != nil || !strings.Contains(h.sent[pulls], `"head":"b"`) || !strings.Contains(h.sent[pulls], `"base":"main"`) || !strings.Contains(h.sent[pulls], `"draft":true`) {
@@ -664,21 +670,42 @@ func TestMergeWithQueue(t *testing.T) {
 	if s := h.sent[post]; !strings.Contains(s, "enqueuePullRequest") || !strings.Contains(s, `"head":"`+headSHA) || !strings.Contains(s, "PR_7") {
 		t.Errorf("sent %s", s)
 	}
-	h.reply[post] = `{"errors":[{"message":"Pull request is already in the queue"}]}`
-	if err := g.Merge(t.Context(), 7, headSHA, h.now.Add(time.Second)); err != nil {
-		t.Errorf("queued before: %v", err)
+
+	// GitHub refuses both in words that nobody knows. Only what it shows counts.
+	head, in, changes := headSHA, false, 0
+	h.extra = func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case r.URL.Path != "/graphql":
+			return false
+		case strings.Contains(h.sent[post], "isInMergeQueue"):
+			fmt.Fprintf(w, `{"data":{"repository":{"pullRequest":{"id":"PR_7","headRefOid":%q,"isInMergeQueue":%t}}}}`, head, in)
+		default:
+			changes++
+			fmt.Fprint(w, `{"errors":[{"message":"Pull request is not eligible"}]}`)
+		}
+		return true
 	}
-	h.reply[post] = `{"errors":[{"message":"Required status checks are failing"}]}`
-	if err := g.Merge(t.Context(), 7, headSHA, h.now.Add(time.Second)); !isRefused(err) {
+	merge := func() error { return g.Merge(t.Context(), 7, headSHA, h.now.Add(time.Second)) }
+	if err := merge(); !isRefused(err) {
 		t.Errorf("refused: %v", err)
 	}
-	h.reply[post] = `{"data":{}}`
-	if err := g.Unqueue(t.Context(), 7); err != nil || !strings.Contains(h.sent[post], "dequeuePullRequest") {
-		t.Errorf("unqueue: %v, sent %s", err, h.sent[post])
+	if in = true; merge() != nil {
+		t.Errorf("queued before: %v", merge())
 	}
-	h.reply[post] = `{"errors":[{"message":"The pull request is not in the merge queue"}]}`
-	if err := g.Unqueue(t.Context(), 7); err != nil {
-		t.Errorf("unqueue what is not queued: %v", err)
+	if head = mainSHA; !errors.Is(merge(), runner.ErrHeadMoved) {
+		t.Errorf("something else is queued: %v", merge())
+	}
+	if err := g.Unqueue(t.Context(), 7); !isRefused(err) {
+		t.Errorf("it may not take it out: %v", err)
+	}
+	in, changes = false, 0
+	if err := g.Unqueue(t.Context(), 7); err != nil || changes != 0 {
+		t.Errorf("unqueue what is not queued: %v, after %d changes", err, changes)
+	}
+	in, h.extra = true, nil
+	h.reply[post] = `{"data":{"repository":{"pullRequest":{"id":"PR_7","isInMergeQueue":true}}}}`
+	if err := g.Unqueue(t.Context(), 7); err != nil || !strings.Contains(h.sent[post], "dequeuePullRequest") || !strings.Contains(h.sent[post], "PR_7") {
+		t.Errorf("unqueue: %v, sent %s", err, h.sent[post])
 	}
 	if h.asked("PUT ") != 0 {
 		t.Error("it merged past the queue")

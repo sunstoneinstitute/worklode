@@ -804,6 +804,9 @@ func (r *Runner) merge(ctx context.Context, s *seen, head string) error {
 	err := r.cfg.GitHub.Merge(sctx, s.PR.Number, head, r.current().Limits.ExpiresAt)
 	cancel()
 	over()
+	if refused(err) || errors.Is(err, ErrHeadMoved) { // so nothing merges it
+		err = errors.Join(err, r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Ordered = "" }))
+	}
 	if errors.Is(err, ErrTooLate) {
 		return err
 	}
@@ -1013,6 +1016,9 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 				return err
 			}
 			first = "It may still be in the merge queue: the run could not take it out."
+			if refused(err) {
+				first = "It may still be in the merge queue: GitHub does not let the run take it out."
+			}
 		}
 	}
 	place, err := r.keepRest(ctx, s)

@@ -3,6 +3,8 @@ package runner_test
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +15,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/runner/runnertest"
 )
 
-const draftsAllowed = `{"data":{"repository":{"planFeatures":{"draftPullRequests":true}}}}`
+const draftsAllowed = `{"data":{"viewer":{"login":"` + ourApp + `"},"repository":{"planFeatures":{"draftPullRequests":true}}}}`
 
 // readyHub answers everything Ready asks for.
 func readyHub(t *testing.T) *hub {
@@ -77,11 +79,18 @@ func TestReadyNamesTheMissingPermission(t *testing.T) {
 func TestReadyWantsDrafts(t *testing.T) {
 	for what, answer := range map[string]string{
 		"allows no draft pull requests": strings.Replace(draftsAllowed, "true", "false", 1),
-		"not accessible":                `{"errors":[{"message":"Resource not accessible by integration"}]}`,
+		"draft pull requests, which a run needs: github: status 422: Resource not accessible": `{"errors":[{"message":"Resource not accessible by integration"}]}`,
+		"who the runner is: GitHub names nobody":                                              strings.Replace(draftsAllowed, ourApp, "", 1),
 	} {
 		h := readyHub(t)
-		h.reply["POST /graphql"] = answer
-		if err := h.client("").Ready(t.Context()); !isRefused(err) || !strings.Contains(err.Error(), what) || !strings.Contains(err.Error(), "draft") {
+		h.extra = func(w http.ResponseWriter, r *http.Request) bool {
+			if r.URL.Path != "/graphql" || strings.Contains(h.sent["POST /graphql"], "viewer") && strings.HasPrefix(answer, `{"errors`) {
+				return false
+			}
+			_, _ = io.WriteString(w, answer)
+			return true
+		}
+		if err := h.client("").Ready(t.Context()); !isRefused(err) || !strings.Contains(err.Error(), what) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}

@@ -158,10 +158,12 @@ type attemptState struct {
 	Agreed  *agreed `json:"agreed,omitempty"`
 	Ordered string  `json:"ordered,omitempty"`
 	// DraftBy is the person who has made the pull request a draft (Runner.theirs).
-	// Turned is when the run itself last made it a draft or ready. A list of
-	// events that ends before that is behind.
+	// Turned is when the run itself last made it one, as GitHub lists it, and
+	// Turning is "draft" or "ready" when the run has made it that since. A list of
+	// events with nothing newer is behind then.
 	DraftBy string    `json:"draft_by,omitempty"`
 	Turned  time.Time `json:"turned,omitzero"`
+	Turning string    `json:"turning,omitempty"`
 	// Moved is whether another machine had the attempt before this one.
 	Moved bool `json:"moved,omitempty"`
 	// Behind is whether an agent had finished on another machine when this runner
