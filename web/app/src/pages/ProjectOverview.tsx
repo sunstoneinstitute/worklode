@@ -5,23 +5,35 @@ import { DecisionRail } from "@/components/DecisionRail"
 import { ProjectDirection } from "@/components/ProjectDirection"
 import { ProjectSummary } from "@/components/ProjectSummary"
 import { TaskList } from "@/components/TaskList"
+import { ProjectPath, ProjectStages } from "@/components/investigation/ProjectPath"
 import { Main } from "@/components/view/main"
 import { usePageTitle } from "@/hooks/use-page-title"
+import { isInvestigation } from "@/lib/signoffs"
 
 /**
  * A project's Overview (WL-REQ-1804, WL-REQ-336). The main column says where
  * the project is heading, then what is late and in hand; the side column holds
- * the decisions and exceptions. The stage panel goes first in the main column.
+ * the decisions and exceptions. An investigation starts with its path to
+ * publication.
  */
 export function ProjectOverview() {
   const { projectId } = useParams({ from: "/projects/$projectId/" })
-  const { name } = useProject(projectId).data ?? {}
+  const project = useProject(projectId).data
+  const { name } = project ?? {}
   usePageTitle(name)
 
   return (
     <div className="flex flex-col gap-10 px-5 pb-5 lg:grid lg:flex-1 lg:grid-cols-12 lg:items-stretch lg:gap-0 lg:p-0">
       <Main className="flex min-w-0 flex-col gap-8 lg:col-span-8 lg:p-page">
         <h1 className="sr-only">{name}</h1>
+        {isInvestigation(project) ? (
+          <div className="flex min-w-0 flex-col gap-8 text-text-primary">
+            <div className="min-w-0 text-sm">
+              <ProjectStages projectId={projectId} />
+            </div>
+            <ProjectPath projectId={projectId} />
+          </div>
+        ) : null}
         <ProjectDirection projectId={projectId} />
         <ProjectSummary projectId={projectId} />
         <AgentsAtWork projectId={projectId} />

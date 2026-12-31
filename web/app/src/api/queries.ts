@@ -176,6 +176,7 @@ export function useProjects() {
 export function useProject(id: string) {
   return useQuery({
     queryKey: queryKeys.projects.detail(id),
+    enabled: id !== "",
     queryFn: async () => {
       const { data, error, response } = await api.GET("/api/v1/projects/{id}", { params: { path: { id } } })
       if (error) throw failure(error, response)
