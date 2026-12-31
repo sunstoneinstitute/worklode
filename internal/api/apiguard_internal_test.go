@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/sunstoneinstitute/worklode/internal/oidc"
 	"github.com/sunstoneinstitute/worklode/internal/oidc/oidctest"
@@ -177,4 +178,89 @@ func TestSessionOnlyRefusesOpenSubject(t *testing.T) {
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "signed-in browser session") {
 		t.Fatalf("open subject on sessionOnly: %d %s", rec.Code, rec.Body)
 	}
+}
+
+// TestSessionOnlyAnswers401WithNobodySignedIn: a page whose session has ended
+// must be able to tell that from a refusal, on every session-only route as on
+// any other. The web app offers to sign in on a 401 only.
+func TestSessionOnlyAnswers401WithNobodySignedIn(t *testing.T) {
+	t.Parallel()
+	_, h := newAPIGuardTestServer(t, false, oidctest.NewIssuer(t))
+	asked := 0
+	for pattern, g := range routeGuards {
+		if !g.session {
+			continue
+		}
+		asked++
+		method, path, _ := strings.Cut(pattern, " ")
+		req := httptest.NewRequest(method, strings.ReplaceAll(path, "{id}", "1"), strings.NewReader("{}"))
+		pageWrite(req)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s with nobody signed in: %d %s, want 401", pattern, rec.Code, rec.Body)
+		}
+	}
+	if asked == 0 {
+		t.Fatal("no session-only route in routeGuards")
+	}
+}
+
+// TestPageActorHeader: a request that names the actor its page was loaded for
+// is refused once somebody else is signed in, reads and writes alike, and one
+// that names nobody is not checked.
+func TestPageActorHeader(t *testing.T) {
+	t.Parallel()
+	iss := oidctest.NewIssuer(t)
+	s, h := newAPIGuardTestServer(t, false, iss)
+	s.initMetrics(prometheus.NewRegistry())
+	token := seedBearerToken(t, s.st, "robot", false)
+	cookie := internalLoginSession(t, h, iss, "alice")
+
+	for _, tc := range []struct {
+		name, method, header string
+		bearer, refused      bool
+	}{
+		{name: "a read without the header", method: http.MethodGet},
+		{name: "a write without the header", method: http.MethodPost},
+		{name: "a read of her own page", method: http.MethodGet, header: "alice"},
+		{name: "a write of her own page", method: http.MethodPost, header: "alice"},
+		{name: "her id percent-encoded", method: http.MethodPost, header: "al%69ce"},
+		{name: "a read of bob's page", method: http.MethodGet, header: "bob", refused: true},
+		{name: "a write of bob's page", method: http.MethodPost, header: "bob", refused: true},
+		{name: "no id at all", method: http.MethodPost, header: "%zz", refused: true},
+		{name: "a token, which has no page", method: http.MethodGet, header: "bob", bearer: true},
+	} {
+		before := testutil.ToFloat64(s.apiSessionRequests.WithLabelValues("refused_actor"))
+		path, body := "/api/v1/projects", ""
+		if tc.method == http.MethodPost {
+			path, body = "/api/v1/tasks", "{}"
+		}
+		req := httptest.NewRequest(tc.method, path, strings.NewReader(body))
+		if tc.bearer {
+			req.Header.Set("Authorization", "Bearer "+token)
+		} else {
+			req.AddCookie(cookie)
+			pageWrite(req)
+		}
+		if tc.header != "" {
+			req.Header.Set(pageActorHeader, tc.header)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if got := rec.Code == http.StatusUnauthorized; got != tc.refused {
+			t.Errorf("%s: %d %s, want refused = %v", tc.name, rec.Code, rec.Body, tc.refused)
+		}
+		counted := testutil.ToFloat64(s.apiSessionRequests.WithLabelValues("refused_actor")) - before
+		if counted != 0 != tc.refused {
+			t.Errorf("%s: counted %v refusals, want one only when refused", tc.name, counted)
+		}
+	}
+}
+
+// pageWrite gives req the headers the web app's own writes carry.
+func pageWrite(req *http.Request) {
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	req.Header.Set("X-Requested-With", "lode-web")
+	req.Header.Set("Content-Type", "application/json")
 }

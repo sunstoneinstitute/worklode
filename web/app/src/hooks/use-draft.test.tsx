@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { browser, pageSession } from "@/api/session"
 import { useDraft } from "./use-draft"
 
 const KEY = "worklode:v1:draft:ada:task:WL-1"
@@ -71,6 +72,39 @@ describe("useDraft", () => {
     const { result } = open({ base: "t1", locked: { kind: "kind cannot change once set" } })
     expect(result.current.values).toMatchObject({ title: "mine", kind: "feature" })
     expect(result.current.notRestored).toEqual([["kind", "kind cannot change once set"]])
+  })
+
+  it("writes nothing while its reader is signed out, and goes on when they are back", () => {
+    vi.useFakeTimers()
+    pageSession.isFor("ada")
+    const { result } = open({ base: "t1" })
+    act(() => result.current.setValues((v) => ({ ...v, title: "one" })))
+    act(() => vi.advanceTimersByTime(500))
+    expect(stored().values.title).toBe("one")
+
+    act(() => pageSession.refused(pageSession.sends()))
+    expect(localStorage).toHaveLength(0)
+    act(() => result.current.setValues((v) => ({ ...v, title: "two" })))
+    act(() => vi.advanceTimersByTime(5_000))
+    act(() => result.current.flush({ ...initial, title: "three" }))
+    expect(localStorage).toHaveLength(0)
+    expect(result.current.values.title).toBe("three")
+
+    act(() => pageSession.works(pageSession.sends()))
+    act(() => vi.advanceTimersByTime(500))
+    expect(stored().values.title).toBe("three")
+  })
+
+  it("writes nothing on a page that is being loaded again for somebody else", () => {
+    vi.useFakeTimers()
+    vi.spyOn(browser, "reload").mockImplementation(() => {})
+    pageSession.isFor("ada")
+    const { result } = open()
+    act(() => result.current.setValues((v) => ({ ...v, title: "one" })))
+    act(() => void pageSession.isFor("zoe"))
+    act(() => vi.advanceTimersByTime(5_000))
+    act(() => result.current.flush({ ...initial, title: "two" }))
+    expect(localStorage).toHaveLength(0)
   })
 
   it("ignores a malformed draft", () => {
