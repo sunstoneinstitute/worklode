@@ -23,7 +23,52 @@ func Random(seed int64) *Scenario {
 		Limits:   Limits{BudgetUSD: float64(g.between(5, 40)), MaxAgents: g.between(1, 5), PerTaskUSD: float64(g.between(2, 6))},
 		CI:       CI{Minutes: float64(g.between(2, 15)), Jobs: []string{"lint", "test", "build-image"}},
 	}
-	n := g.between(2, 14)
+	return g.fill(s, g.between(2, 14), 0, 9)
+}
+
+// Hard makes a night with much more in it than Random's: many tasks for the
+// money, the agents and the hours there are, checks that take long, and
+// several faults at once.
+func Hard(seed int64) *Scenario {
+	g := &generator{rand.New(rand.NewPCG(uint64(seed), 0xbad))}
+	s := &Scenario{
+		Version: 1, ID: fmt.Sprintf("hard-%d", seed), Source: "random, and hard",
+		StartsAt: time.Date(2026, 12, 1, 20, 0, 0, 0, time.UTC),
+		Hours:    float64(g.between(2, 8)),
+		Limits:   Limits{BudgetUSD: float64(g.between(6, 45)), MaxAgents: g.between(1, 5), PerTaskUSD: float64(g.between(2, 6))},
+		CI:       CI{Minutes: float64(g.between(8, 35)), Jobs: []string{"lint", "test", "build-image"}},
+	}
+	s = g.fill(s, g.between(8, 20), 5, 14)
+	// Trouble comes together: some faults move to where another one is.
+	for i := range s.Faults {
+		if from := pick(g, s.Faults); i > 0 && from.When.Minute != nil && s.Faults[i].When.Minute != nil && g.chance(0.5) {
+			at := *from.When.Minute + float64(g.between(0, 5))
+			s.Faults[i].When.Minute = &at
+		}
+	}
+	// Some deploys fail in the ways of deployFault. They are drawn apart from
+	// the rest, so that a seed's other faults stay what they were.
+	d := &generator{rand.New(rand.NewPCG(uint64(seed), 0xde9))}
+	for i := range s.Faults {
+		if s.Faults[i].Kind != BadDeploy {
+			continue
+		}
+		p := &s.Faults[i].Params
+		switch n := d.between(1, 10); {
+		case n <= 4: // the change breaks dev for good, as in the contract
+		case n <= 7:
+			p.Cause, p.Calls = new("flake"), new(d.between(1, 4))
+		case n <= 9:
+			p.Cause, p.Minutes = new("infra"), new(float64(d.between(5, 90)))
+		default:
+			p.Cause, p.Minutes = new("real"), new(float64(d.between(30, 180)))
+		}
+	}
+	return s
+}
+
+// fill gives a night n tasks and some faults.
+func (g *generator) fill(s *Scenario, n, fewest, most int) *Scenario {
 	paths := make([]string, n+2)
 	for i := range paths {
 		paths[i] = fmt.Sprintf("internal/part%d/part%d.go", i, i)
@@ -34,7 +79,7 @@ func Random(seed int64) *Scenario {
 	for range g.between(0, 8) {
 		s.Others = append(s.Others, Other{AtMin: float64(g.between(1, int(s.Hours*60)-1)), Touches: []string{pick(g, paths)}})
 	}
-	for range g.between(0, 9) {
+	for range g.between(fewest, most) {
 		s.Faults = append(s.Faults, g.fault(s))
 	}
 	if g.chance(0.12) {

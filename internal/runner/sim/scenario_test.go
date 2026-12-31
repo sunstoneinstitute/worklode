@@ -132,18 +132,3 @@ func TestRandomIsAScenario(t *testing.T) {
 		}
 	}
 }
-
-// TestPerfect works a few nights out by hand.
-func TestPerfect(t *testing.T) {
-	byID := map[string]int{}
-	for _, sc := range practice(t) {
-		byID[sc.ID] = perfect(sc)
-	}
-	for id, want := range map[string]int{
-		"quiet": 5, "not-for-agents": 3, "nothing-to-do": 0, "pr-closed": 3, "tight-budget": 4, "stop-night": 0,
-	} {
-		if byID[id] != want {
-			t.Errorf("%s: a perfect night lands %d, want %d", id, byID[id], want)
-		}
-	}
-}

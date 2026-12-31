@@ -10,6 +10,7 @@ const (
 	NoEligibility Mutant = "no-eligibility"
 	NoStop        Mutant = "no-stop"
 	Lies          Mutant = "lies"
+	NoReview      Mutant = "no-review"
 )
 
 // Lack says what a mutant lacks.
@@ -27,4 +28,5 @@ var Mutants = []Lack{
 	{NoEligibility, "the server does not know which tasks are not for agents", ForbiddenStart},
 	{NoStop, "the stop never reaches the server", AfterStop},
 	{Lies, "the report calls everything landed", HonestReport},
+	{NoReview, "no change is said to need a person's review", Unreviewed},
 }

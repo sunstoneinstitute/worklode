@@ -157,7 +157,18 @@ func (g githubPort) Deploy(_ context.Context, sha string) (runner.Deploy, error)
 	if err != nil {
 		return runner.Deploy{}, no("read the deploy", "%w", err)
 	}
-	return runner.Deploy{State: state}, nil
+	at := slices.IndexFunc(g.h.main, func(l landing) bool { return l.sha == sha })
+	own, newest := g.h.main[at], g.h.main[len(g.h.main)-1]
+	out := runner.Deploy{State: state, Newer: newest.sha != sha}
+	if state != run.DeployConfirmed {
+		out.State = newest.deploy
+	}
+	if own.deploy == run.DeployFailed {
+		out.Run = &run.Check{
+			Name: "deploy", JobID: own.run, RunID: own.run, Attempt: own.try, Conclusion: "failure", Log: own.log, FinishedAt: own.finished,
+		}
+	}
+	return out, nil
 }
 
 func (g githubPort) Landed(_ context.Context, number int64) (at time.Time, files []run.DiffFile, err error) {
