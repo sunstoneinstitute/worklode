@@ -518,7 +518,7 @@ func TestRunPlanRender(t *testing.T) {
 	p.Left = append(p.Left, model.RunLeftOut{Task: "WL-6", Reason: "it is not yours"}, model.RunLeftOut{Task: "WL-60", Reason: "it is not yours"})
 	waiting := testRun()
 	got = renderRun(func(w io.Writer) { RunPlanRender(w, l, p, "ada", []model.Run{waiting}) })
-	wantAll(t, got, "counted at list price on your Claude plan, not billed", "any ready task that you filed or are assigned to and that needs no person",
+	wantAll(t, got, "counted at list price on your Claude plan, not billed", "any ready task that you filed or are assigned by the start and that needs no person",
 		"it is not yours (2 tasks): WL-6, WL-60", "the budget or the plan is used up",
 		"It takes the place of run 12, which ada started at "+LocalTime(waiting.CreatedAt)+" and no night machine has taken up.")
 	if strings.Contains(got, "billed per token") || strings.Contains(got, "money") {

@@ -336,6 +336,9 @@ var ErrNotYet = errorString("no task is taken yet")
 // drop the token of its task there and be allowed more, so no run is driven.
 var ErrOpenServer = errorString("the server answers without a token (LODE_WEB_OPEN), and an agent could then do more than its task allows")
 
+// ErrMayNotDrive means the server does not let this machine take up the run.
+var ErrMayNotDrive = errorString("the Worklode token of this machine may not take up the run")
+
 // RefusedError is an answer that repeating the call will not change: the other
 // side understood it and said no. Anything else is worth another try.
 type RefusedError struct {

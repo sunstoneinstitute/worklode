@@ -55,8 +55,8 @@ type RunLimits struct {
 	// OnPlan is how the run is paid for, which its starter says and nobody
 	// changes. True draws on the starter's own Claude subscription: every amount
 	// is then at list price and nobody is billed for it, and the run takes only
-	// tasks that its starter filed, is assigned to, or named in Tasks. False is
-	// billed per token. A runner drives only runs of its own kind.
+	// tasks that its starter filed, was assigned before it started, or named in
+	// Tasks. False is billed per token. A runner drives only runs of its own kind.
 	OnPlan bool `json:"on_plan,omitempty"`
 }
 
@@ -399,7 +399,8 @@ type EndRunInput struct {
 
 // RunnerInput is the body of POST /api/v1/runs/{id}/runner. Epoch 0 asks to
 // take the run over, which succeeds when no runner has been seen for a while
-// or Runner is the same as before. Any other epoch is a heartbeat: it renews
+// or Runner is the same as before. A person may do that only with a run that
+// they started, and a bot or a service account with every run. Any other epoch is a heartbeat: it renews
 // the lease of every open attempt.
 type RunnerInput struct {
 	Runner string `json:"runner"`

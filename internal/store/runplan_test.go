@@ -28,7 +28,7 @@ func TestRunIsPaidAsItsStarterSaid(t *testing.T) {
 				t.Fatalf("StartRun = %+v, %v", r, err)
 			}
 			beat := func(epoch int64, onPlan bool) (*model.Run, error) {
-				return f.s.RunnerBeat(t.Context(), r.ID, model.RunnerInput{Runner: "r1", Epoch: epoch, OnPlan: onPlan})
+				return f.s.RunnerBeat(t.Context(), r.ID, "stig", model.RunnerInput{Runner: "r1", Epoch: epoch, OnPlan: onPlan})
 			}
 			_, err = beat(0, !plan)
 			wantErr(t, "the first runner pays another way", err, ErrRunConflict)
@@ -216,7 +216,7 @@ func TestNewRunReplacesOneNobodyTookUp(t *testing.T) {
 		t.Errorf("%d events say so, want 1", n)
 	}
 	// A runner that comes for the old one finds it over, and gets no work.
-	got, err := f.s.RunnerBeat(t.Context(), old.ID, model.RunnerInput{Runner: "late"})
+	got, err := f.s.RunnerBeat(t.Context(), old.ID, "ann", model.RunnerInput{Runner: "late"})
 	if err != nil || got.State != model.RunEnded {
 		t.Fatalf("a runner that comes too late gets %+v, %v", got, err)
 	}
@@ -224,7 +224,7 @@ func TestNewRunReplacesOneNobodyTookUp(t *testing.T) {
 		t.Errorf("and gets %+v, %v", n, err)
 	}
 
-	if _, err := f.s.RunnerBeat(t.Context(), r.ID, model.RunnerInput{Runner: "r1"}); err != nil {
+	if _, err := f.s.RunnerBeat(t.Context(), r.ID, "stig", model.RunnerInput{Runner: "r1"}); err != nil {
 		t.Fatal(err)
 	}
 	*f.now = f.now.Add(2 * time.Hour) // a silent runner may come back

@@ -52,8 +52,9 @@ one.
 
 A run is billed per token. With --on-plan it draws on your own Claude
 subscription: the budget is then counted at list price, and nobody is billed for
-it. Such a run takes only tasks that you filed, are assigned to, or name with
---task.
+it. Such a run takes only tasks that you filed, that were assigned to you before
+it started, or that you name with --task. An agent reads each one as it is then,
+and anybody in Worklode may have changed its text.
 
 Nothing happens until a night machine of the same kind (lode run serve, with or
 without --on-plan) takes the run up. A run that none has taken up ends when you

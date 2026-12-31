@@ -60,9 +60,11 @@ const leftWaiting = leftPullRequest + ` AND la.park_reason = 'waits'`
 //     since, or by claiming and releasing it.
 //
 // A subscription is for the work of the person it belongs to. A run on one takes
-// only tasks that this person filed, is assigned to, or named. It is the last
-// rule but one, so that the preview counts what the run would else take. Paid
-// per token, a run leaves every assigned task to the person who has it.
+// only tasks that this person filed, was assigned before it started, or named.
+// Anybody may assign a task to anybody, so one that is assigned later waits for
+// the next run, whose preview shows it. It is the last rule but one, so that the
+// preview counts what the run would else take. Paid per token, a run leaves
+// every assigned task to the person who has it.
 var runRefusal = `CASE
 	WHEN t.deleted_at IS NOT NULL THEN 'deleted'
 	WHEN EXISTS (SELECT 1 FROM run_attempts ra WHERE ra.task_id = t.id AND ra.run_id = $4) THEN 'tried'
@@ -111,7 +113,10 @@ var runRefusal = `CASE
 	                AND NOT EXISTS (SELECT 1 FROM run_tasks rt JOIN runs nr ON nr.id = rt.run_id
 	                      WHERE rt.task_id = t.id AND nr.created_at >= l.released_at)
 	              ) THEN 'unsaved'
-	WHEN $8 <> '' AND $8 NOT IN (coalesce(t.created_by, ''), coalesce(t.assignee, '')) AND t.id <> ALL ($3::text[]) THEN 'not-yours'
+	WHEN $8 <> '' AND t.id <> ALL ($3::text[]) AND coalesce(t.created_by, '') <> $8
+	     AND (coalesce(t.assignee, '') <> $8 OR EXISTS (SELECT 1 FROM state_log sl JOIN runs r ON r.id = $4
+	              WHERE sl.entity_kind = 'task' AND sl.entity_id = t.id AND sl.change->>'field' = 'assignee'
+	                AND sl.change->>'new' = $8 AND sl.change->>'old' <> $8 AND sl.at > r.created_at)) THEN 'not-yours'
 	WHEN (SELECT count(*) FROM project_repos r WHERE r.project_id = t.project_id) <> 1 THEN 'repository'
 END`
 
@@ -141,7 +146,7 @@ var runRefusals = map[string]string{
 	"pull-request":        "it has an open pull request",
 	"parked":              "an earlier run left it to a person; name it to try again",
 	"unsaved":             "somebody lost its lease without releasing it and may have unsaved work; ask them, then name it",
-	"not-yours":           "a run on your Claude plan takes only what you filed, are assigned to, or name",
+	"not-yours":           "a run on your Claude plan takes only what you filed, what was assigned to you before it started, and what you name",
 	"repository":          "its project does not have exactly one repository",
 }
 

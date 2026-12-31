@@ -7397,7 +7397,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Take a run over as its runner, or report that the runner is alive, which renews the run's leases */
+        /** Take a run over as its runner, which of all people only its starter may, or report that the runner is alive, which renews the run's leases */
         post: {
             parameters: {
                 query?: never;

@@ -148,7 +148,7 @@ func RunPlanRender(w io.Writer, l model.RunLimits, p model.RunPreview, person st
 	}
 	whose, gone, left := "", "the money is gone", "that cannot be done without you, or not yet"
 	if l.OnPlan {
-		whose, gone, left = "you filed or are assigned to and that ", "the budget or the plan is used up", "that are not yours, or cannot be done without you, or not yet"
+		whose, gone, left = "you filed or are assigned by the start and that ", "the budget or the plan is used up", "that are not yours, or cannot be done without you, or not yet"
 	}
 	tasks := "any ready task that " + whose + "needs no person, and first the pull requests of earlier runs on which somebody " +
 		"who may write to the repository requests changes, or that only waited for another task"

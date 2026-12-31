@@ -59,7 +59,7 @@ func (f *runFixture) start(change func(*model.RunLimits)) *model.Run {
 	if err != nil {
 		f.Fatalf("StartRun: %v", err)
 	}
-	if r, err = f.s.RunnerBeat(f.Context(), r.ID, model.RunnerInput{Runner: "r1", OnPlan: l.OnPlan}); err != nil {
+	if r, err = f.s.RunnerBeat(f.Context(), r.ID, "stig", model.RunnerInput{Runner: "r1", OnPlan: l.OnPlan}); err != nil {
 		f.Fatalf("take over: %v", err)
 	}
 	return r
@@ -652,7 +652,7 @@ func TestRunnerTakeover(t *testing.T) {
 	r := f.start(nil)
 	n := f.mustNext(r)
 	beat := func(name string, epoch int64) (*model.Run, error) {
-		return f.s.RunnerBeat(t.Context(), r.ID, model.RunnerInput{Runner: name, Epoch: epoch})
+		return f.s.RunnerBeat(t.Context(), r.ID, "stig", model.RunnerInput{Runner: name, Epoch: epoch})
 	}
 	_, err := beat("r2", 0)
 	wantErr(t, "a second runner while the first is alive", err, ErrNotRunner)
@@ -712,7 +712,7 @@ func TestRunnerTakeoverRace(t *testing.T) {
 	errs := make([]error, 10)
 	for i := range errs {
 		wg.Go(func() {
-			_, errs[i] = f.s.RunnerBeat(t.Context(), r.ID, model.RunnerInput{Runner: fmt.Sprint("r", i)})
+			_, errs[i] = f.s.RunnerBeat(t.Context(), r.ID, "stig", model.RunnerInput{Runner: fmt.Sprint("r", i)})
 		})
 	}
 	wg.Wait()
@@ -745,7 +745,7 @@ func TestRunExpires(t *testing.T) {
 		t.Errorf("run = %+v, want ended as expired", got)
 	}
 	// The runner still puts its work away, and ending again changes nothing.
-	if _, err := f.s.RunnerBeat(t.Context(), r.ID, model.RunnerInput{Runner: "r1", Epoch: 1}); err != nil {
+	if _, err := f.s.RunnerBeat(t.Context(), r.ID, "stig", model.RunnerInput{Runner: "r1", Epoch: 1}); err != nil {
 		t.Errorf("beat after the end: %v", err)
 	}
 	f.settle(r, n.Agent.ID, usd, model.AgentKilled)
@@ -905,7 +905,7 @@ func TestPersonStopsAnEndedRun(t *testing.T) {
 			}
 			// The runner learns it on its next heartbeat, and its own reason
 			// does not take the person's away.
-			beat, err := f.s.RunnerBeat(t.Context(), r.ID, model.RunnerInput{Runner: "r1", Epoch: 1})
+			beat, err := f.s.RunnerBeat(t.Context(), r.ID, "stig", model.RunnerInput{Runner: "r1", Epoch: 1})
 			if err != nil || beat.EndReason != model.RunEndStopped {
 				t.Errorf("beat = %+v, %v, want the stop", beat, err)
 			}

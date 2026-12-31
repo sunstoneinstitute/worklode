@@ -135,7 +135,7 @@ func (s *server) runnerBeat(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	run, err := s.st.RunnerBeat(r.Context(), id, in)
+	run, err := s.st.RunnerBeat(r.Context(), id, actorIDFrom(r), in)
 	answer(s, w, http.StatusOK, run, err)
 }
 
@@ -223,7 +223,7 @@ var runRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.Run{}},
 	},
 	"POST /api/v1/runs/{id}/runner": {
-		summary:   "Take a run over as its runner, or report that the runner is alive, which renews the run's leases",
+		summary:   "Take a run over as its runner, which of all people only its starter may, or report that the runner is alive, which renews the run's leases",
 		request:   model.RunnerInput{},
 		responses: map[int]any{http.StatusOK: model.Run{}},
 	},

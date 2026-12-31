@@ -26,15 +26,16 @@ type serveRuns struct {
 	t     *testing.T
 	clock *runnertest.Clock
 
-	mu    sync.Mutex
-	runs  map[int64]*runnertest.Server
-	down  bool
-	no    string // the part of GitHub's paths that it refuses
-	busy  bool   // says that it cannot hand out a task now, so that no run ends
-	mute  string // the path that it cannot answer
-	taken func() // called when a runner takes a run, before the answer
-	token string // what it lets in
-	asked int    // how often for the list
+	mu     sync.Mutex
+	runs   map[int64]*runnertest.Server
+	down   bool
+	no     string // the part of GitHub's paths that it refuses
+	busy   bool   // says that it cannot hand out a task now, so that no run ends
+	mute   string // the path that it cannot answer
+	taken  func() // called when a runner takes a run, before the answer
+	theirs int64  // the run that this machine's token may not take up
+	token  string // what it lets in
+	asked  int    // how often for the list
 
 	wanted int           // how often a runner wanted a task
 	behind time.Duration // how far its clock is behind this machine's
@@ -132,6 +133,11 @@ func (n *serveRuns) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "runner":
 		var in model.RunnerInput
 		_ = json.Unmarshal(body, &in)
+		if in.Epoch == 0 && id == n.theirs {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"error":"ann started it: forbidden"}`)
+			return
+		}
 		if in.Epoch == 0 && n.taken != nil {
 			n.taken()
 		}
@@ -302,6 +308,21 @@ func TestRunServeWithoutARun(t *testing.T) {
 	}
 	if strings.Contains(story, "secret") || strings.Contains(story, "wl_") {
 		t.Errorf("it printed a credential:\n%s", story)
+	}
+}
+
+// TestRunServeOnAPersonsLogin skips a run that the server lets only somebody
+// else take up, and drives the next one.
+func TestRunServeOnAPersonsLogin(t *testing.T) {
+	n, _, _, start := serviceBed(t)
+	n.theirs = 6
+	n.add(6, nil)
+	n.add(7, nil)
+	s := start("m")
+	s.until("run 7", func() bool { return n.state(7) == model.RunEnded && strings.Contains(s.story(), "Waiting") })
+	s.leave(syscall.SIGTERM)
+	if got := strings.Count(s.story(), "Run 6 is skipped: report to the server: the Worklode token of this machine may not take up the run"); got != 1 || !strings.Contains(s.story(), "ann started it") {
+		t.Errorf("run 6 is named %d times:\n%s", got, s.story())
 	}
 }
 

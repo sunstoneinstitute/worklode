@@ -400,7 +400,7 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	switch err := r.beat(ctx); {
 	case errors.Is(err, ErrFenced):
 		return false, r.leave(ctx)
-	case errors.Is(err, ErrOpenServer):
+	case errors.Is(err, ErrOpenServer), errors.Is(err, ErrMayNotDrive) && !r.drove():
 		return false, err
 	case refused(err):
 		if err := CheckPayment(r.current(), r.onPlan()); err != nil {
@@ -564,6 +564,13 @@ func (r *Runner) beat(ctx context.Context) error {
 		r.say("", fmt.Sprintf("This runner (%s) drives run %d now.", r.st.name, r.cfg.RunID))
 	}
 	return nil
+}
+
+// drove reports whether this machine has driven the run before, so that it may
+// have agents of it to look after.
+func (r *Runner) drove() (yes bool) {
+	r.st.read(func(s *state) { yes = s.Epoch != 0 })
+	return yes
 }
 
 // spends is what the agents have spent for certain, and the most they can have

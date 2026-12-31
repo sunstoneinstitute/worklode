@@ -141,11 +141,14 @@ one of three places: a variable, a file that the same variable with _FILE after
 it names, or a file in $CREDENTIALS_DIRECTORY, where systemd's LoadCredential
 puts it.
 
-  LODE_TOKEN                  lode-token       this machine's Worklode token; a login works too
+  LODE_TOKEN                  lode-token       the Worklode token of this machine's own account
   LODE_RUNNER_PROVIDER_KEY    provider-key     the model provider's key
   LODE_RUNNER_CLAUDE_TOKEN    claude-token     with --on-plan, in place of that key: what claude setup-token printed
   LODE_RUNNER_GITHUB_APP_KEY  github-app-key   the private key of the GitHub App named by --github-app
   LODE_RUNNER_GITHUB_TOKEN    github-token     an App's own token (ghs_...) instead of its key
+
+A person's login works too in place of the machine's own account, but only for
+the runs that this person started.
 
 It takes them out of its environment, so no program that it starts has them.
 Files are safer: every program of the same user can read the environment that a
@@ -173,8 +176,9 @@ does not say what kind of subscription it belongs to.
 
 Such a runner needs exactly one --allow-starter: the owner of the login. It
 drives only the runs that this person started with lode run start --on-plan, and
-they take only tasks which that person filed, is assigned to or named. Nothing
-can check that the login belongs to that person: that is your word.
+they take only tasks which that person filed, named, or was assigned before the
+run started. Nothing can check that the login belongs to that person: that is
+your word.
 
 Extra usage must be switched off for that account, at claude.ai under Settings,
 Usage. The runner asks with one small request before the first task. When the
@@ -782,7 +786,12 @@ func (c *closedServer) RunnerBeat(ctx context.Context, runID int64, in model.Run
 		}
 		c.closed = true
 	}
-	return c.Client.RunnerBeat(ctx, runID, in)
+	run, err := c.Client.RunnerBeat(ctx, runID, in)
+	var no *cli.ClientError
+	if in.Epoch == 0 && errors.As(err, &no) && no.Status == http.StatusForbidden {
+		err = fmt.Errorf("%w: %w", runner.ErrMayNotDrive, err)
+	}
+	return run, err
 }
 
 // wantsToken returns runner.ErrOpenServer when the server lets anybody read.

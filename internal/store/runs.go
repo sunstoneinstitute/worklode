@@ -10,6 +10,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -544,9 +545,12 @@ func (s *Store) ListRuns(ctx context.Context, p model.RunListParams) ([]model.Ru
 // run that has ended, whose open attempts still have to be put away. A run
 // whose time is up is ended first.
 //
-// The runner has to pay the way the run's starter said (RunLimits.OnPlan).
-// Another one is refused, and leaves no trace on the run.
-func (s *Store) RunnerBeat(ctx context.Context, runID int64, in model.RunnerInput) (run *model.Run, err error) {
+// actorID is who the runner is. Only the person who started a run may take it
+// up on their own login, or anybody could hold up everybody's night. A bot or a
+// service account may take up every run. The runner also has to pay the way the
+// run's starter said (RunLimits.OnPlan). One that is refused leaves no trace on
+// the run.
+func (s *Store) RunnerBeat(ctx context.Context, runID int64, actorID string, in model.RunnerInput) (run *model.Run, err error) {
 	op := "beat"
 	if in.Epoch == 0 {
 		op = "takeover"
@@ -566,7 +570,7 @@ func (s *Store) RunnerBeat(ctx context.Context, runID int64, in model.RunnerInpu
 				if err != nil {
 					return err
 				}
-				if err := paysAs(r, runner, in.OnPlan); err != nil {
+				if err := cmp.Or(mayTakeUp(tx, r, actorID), paysAs(r, runner, in.OnPlan)); err != nil {
 					return err
 				}
 				now := s.nowFn().UTC()
@@ -615,6 +619,22 @@ func (s *Store) RunnerBeat(ctx context.Context, runID int64, in model.RunnerInpu
 	}
 	run.PullRequests, err = runPullRequests(ctx, s.db, run)
 	return run, err
+}
+
+// mayTakeUp refuses a person who did not start the run.
+func mayTakeUp(tx *sql.Tx, r *model.Run, actorID string) error {
+	if actorID == r.AuthorizedBy {
+		return nil
+	}
+	var kind string
+	if err := tx.QueryRow(`SELECT kind FROM actors WHERE id = $1`, actorID).Scan(&kind); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read actor %s: %w", actorID, err)
+	}
+	if kind == "agent" || kind == "service" {
+		return nil
+	}
+	return fmt.Errorf("%s started run %d: a machine on the login of somebody else may not take it up, and one with an account of its own may: %w",
+		r.AuthorizedBy, r.ID, ErrForbidden)
 }
 
 // paysAs refuses a runner whose agents are not paid for as the run's starter
