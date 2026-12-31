@@ -44,6 +44,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/runner"
@@ -550,6 +551,10 @@ func listenSocket(dir string) (net.Listener, error) {
 		return nil, fmt.Errorf("remove an old socket: %w", err)
 	}
 	ln, err := net.Listen("unix", path)
+	if errors.Is(err, syscall.EINVAL) {
+		// No agent can ever start here, and the system's own words do not say why.
+		return nil, fmt.Errorf("listen for an agent: a socket's path may have about 100 characters, and this one has %d, so give the runner a shorter --state-dir: %w", len(path), err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("listen for an agent: %w", err)
 	}
