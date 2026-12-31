@@ -5,6 +5,8 @@ import { ruleAnchor } from "@/components/document/use-doc-address"
 import { useLanding } from "@/components/document/use-landing"
 import { AppLink, RefLink } from "@/components/view/app-link"
 import { Chip, StateChip } from "@/components/view/chip"
+import { People } from "@/components/view/names"
+import { usePersonName } from "@/hooks/use-person-name"
 import { listed } from "@/lib/sentence"
 import type { Blocks } from "@/editor/BodyEditor"
 import { ONE_STOP } from "@/editor/BodyKeys"
@@ -94,7 +96,7 @@ const SectionView = memo(function SectionView({
               <AppLink href={rule.path ?? ""}>
                 Version {rule.draft} of {rule.ref} is a draft
               </AppLink>
-              {rule.authors?.length ? ` by ${listed(rule.authors)}` : null} and is not shown here.
+              {rule.authors?.length ? <> by <People ids={rule.authors} /></> : null} and is not shown here.
             </Aside>
           ) : null}
           {(section.pending ?? []).map((amender) => (
@@ -115,7 +117,8 @@ type Rule = NonNullable<DocTextSection["rule"]>
 
 /** The mark in the margin beside a section that shows a draft. It names the draft and who wrote it, and leads to the rule's page (WL-REQ-1924). */
 function DraftBar({ rule }: { rule: Rule }) {
-  const name = `Draft v${rule.draft} of ${rule.ref}${rule.authors?.length ? `, written by ${listed(rule.authors)}` : ""}`
+  const person = usePersonName()
+  const name = `Draft v${rule.draft} of ${rule.ref}${rule.authors?.length ? `, written by ${listed(rule.authors.map(person))}` : ""}`
   return (
     <AppLink href={rule.path ?? ""} aria-label={name} className="group absolute inset-y-0 -left-4 z-10 w-3 no-underline outline-none">
       <span className="absolute inset-y-0 left-1 w-1 rounded-full bg-highlight group-hover:left-0.5 group-hover:w-2 group-focus-visible:left-0.5 group-focus-visible:w-2 group-focus-visible:ring-2 group-focus-visible:ring-ring" />
@@ -136,7 +139,7 @@ function RuleLine({ rule }: { rule: Rule }) {
       <RefLink refId={rule.ref ?? ""} href={rule.path} />
       {rule.kind ? <span>{rule.kind}</span> : null}
       {rule.shows_draft ? (
-        rule.authors?.length ? <span>draft by {listed(rule.authors)}</span> : null
+        rule.authors?.length ? <span>draft by <People ids={rule.authors} /></span> : null
       ) : rule.status === "accepted" ? (
         <span>accepted</span>
       ) : rule.status ? (
