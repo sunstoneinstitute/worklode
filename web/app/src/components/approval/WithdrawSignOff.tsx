@@ -1,9 +1,10 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { useNavigate } from "@tanstack/react-router"
 import { toast } from "sonner"
 import { type Approval, useWithdrawApproval } from "@/api/approvals"
 import { Button } from "@/components/ui/button"
 import { Section } from "@/components/view/page"
+import { type FreeFocus, watchFocus } from "@/lib/focus"
 import { asSentence } from "@/lib/sentence"
 import { ReasonForm } from "./ReasonForm"
 
@@ -12,10 +13,11 @@ import { ReasonForm } from "./ReasonForm"
  * steps, with a reason. The server names it on the approval (`withdraw`) only
  * where it can be taken back; someone who may not reads who can.
  */
-export function WithdrawSignOff({ approval, onWithdrawn }: { approval: Approval; onWithdrawn?: () => unknown }) {
+export function WithdrawSignOff({ approval, onWithdrawn }: { approval: Approval; onWithdrawn?: (free: FreeFocus) => unknown }) {
+  const free = useRef<FreeFocus>(() => true)
   const withdraw = useWithdrawApproval(() => {
     toast.success(`Withdrew the sign-off ${approval.lane ? `“${approval.lane}” ` : ""}of ${approval.title || approval.entity_ref}`)
-    return onWithdrawn?.()
+    return onWithdrawn?.(free.current)
   })
   const [step, setStep] = useState<"idle" | "asking" | "cancelled">("idle")
 
@@ -27,7 +29,10 @@ export function WithdrawSignOff({ approval, onWithdrawn }: { approval: Approval;
         label="Why is this sign-off no longer needed?"
         submit="Withdraw it"
         autoFocus
-        onSubmit={(reason) => withdraw.mutateAsync({ id: approval.id ?? 0, reason })}
+        onSubmit={(reason) => {
+          free.current = watchFocus()
+          return withdraw.mutateAsync({ id: approval.id ?? 0, reason })
+        }}
         onCancel={() => setStep("cancelled")}
       />
     )

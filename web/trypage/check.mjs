@@ -158,8 +158,11 @@ try {
     await list.getByText(title).waitFor()
   })
   const row = list.locator("tr", { hasText: title })
-  const confirm = () =>
-    page.getByRole("dialog").or(page.getByRole("alertdialog")).getByRole("button", { name: /share|confirm|yes/i }).click()
+  const confirm = async () => {
+    // A click right after the dialog opened does not count: it could be half a double click
+    await page.waitForTimeout(700)
+    await page.getByRole("dialog").or(page.getByRole("alertdialog")).getByRole("button", { name: /share|confirm|yes/i }).click()
+  }
   await step("the journalist shares it", async () => {
     await row.hover()
     await row.getByRole("button", { name: "Share idea" }).click()

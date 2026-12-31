@@ -1,10 +1,11 @@
 import { type ReactNode, type Ref, useImperativeHandle, useRef } from "react"
 import { Chip } from "@/components/view/chip"
 import { KeepRefusals } from "@/components/view/kept-refusal"
+import type { FreeFocus } from "@/lib/focus"
 
 export interface NextStepHandle {
-  /** Moves the focus here after an act, so the new state is read out */
-  focus: () => void
+  /** Moves the focus here after an act, so the new state is read out. `free` may say no (`watchFocus`). */
+  focus: (free?: FreeFocus) => void
 }
 
 /**
@@ -27,7 +28,7 @@ export function NextStep({
   ref?: Ref<NextStepHandle>
 }) {
   const heading = useRef<HTMLHeadingElement>(null)
-  const focus = () => requestAnimationFrame(() => heading.current?.focus())
+  const focus = (free: FreeFocus = () => true) => requestAnimationFrame(() => free() && heading.current?.focus())
   useImperativeHandle(ref, () => ({ focus }))
   return (
     <section
@@ -43,7 +44,7 @@ export function NextStep({
           {title}
         </h2>
       </div>
-      <KeepRefusals words={refusalWords} onKept={focus}>{children}</KeepRefusals>
+      <KeepRefusals words={refusalWords} onKept={() => focus()}>{children}</KeepRefusals>
     </section>
   )
 }

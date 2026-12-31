@@ -25,6 +25,7 @@ import { Chip } from "@/components/view/chip"
 import { Disclosure, Empty, Fact, Page, QueryPage, QueryPart, Section } from "@/components/view/page"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { STORY_TYPE_OPTIONS } from "@/lib/content-types"
+import { takeLostFocus } from "@/lib/focus"
 import { type Candidate, adopterOf, decisionNote, isEarlierRound } from "@/lib/intake"
 import { type LaunchProposal, type WayStage, checkPlan, formatDay, roleLabel } from "@/lib/investigation"
 
@@ -79,7 +80,7 @@ function Dossier({ idea }: { idea: Idea }) {
   useEffect(() => {
     if (!justShared || !c) return
     setJustShared(false)
-    next.current?.focus()
+    if (document.activeElement === document.body) next.current?.focus()
   }, [justShared, c])
 
   return (
@@ -106,7 +107,7 @@ function Dossier({ idea }: { idea: Idea }) {
           {(data) => (
             <>
               <StagePath current={PHASES[data.phase ?? ""]?.stage ?? "discovery"} finished={data.phase === "promoted"} stopped={data.phase === "killed"} />
-              <IntakeNext ref={next} candidate={data} onDone={() => next.current?.focus()} />
+              <IntakeNext ref={next} candidate={data} onDone={(free) => next.current?.focus(free)} />
             </>
           )}
         </QueryPart>
@@ -392,7 +393,7 @@ function Sources({ idea, version, canChange, finished, signing }: SourcesProps) 
             toolbarActions={
               adding === "yes" ? null : (
                 // Closing the form puts the focus back where it came from
-                <Button autoFocus={adding === "closed"} variant="outline" size="sm" onClick={() => setAdding("yes")} className={OUTLINED_BUTTON}>
+                <Button ref={adding === "closed" ? takeLostFocus : undefined} variant="outline" size="sm" onClick={() => setAdding("yes")} className={OUTLINED_BUTTON}>
                   Add source
                 </Button>
               )

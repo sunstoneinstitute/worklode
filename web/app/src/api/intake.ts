@@ -1,4 +1,5 @@
 import { type UseMutationResult, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { type FreeFocus, watchFocus } from "@/lib/focus"
 import { api } from "./client"
 import { HttpError, failure, queryKeys } from "./queries"
 import type { components } from "./schema"
@@ -65,10 +66,15 @@ export function useAct<V, R>(write: (vars: V) => Promise<R>, refresh: readonly (
  * the page shows that state. The act often takes its own form off the page, and
  * mutate's onSuccess does not run after that. A refusal that does so (somebody
  * else was faster) is for the KeepRefusals around the act.
+ *
+ * The next step can be on screen well before the rest of the page is read. So
+ * `done` gets `free`, which says at the moment of the move whether the reader
+ * has gone on to something else by then (`watchFocus`).
  */
-export async function perform<R, V>(act: UseMutationResult<R, Error, V>, vars: V, done: () => void) {
+export async function perform<R, V>(act: UseMutationResult<R, Error, V>, vars: V, done: (free: FreeFocus) => void) {
+  const free = watchFocus()
   await act.mutateAsync(vars)
-  requestAnimationFrame(done)
+  requestAnimationFrame(() => done(free))
 }
 
 const REFRESH = [queryKeys.ideas.all, queryKeys.projects.all, queryKeys.tasks.all]

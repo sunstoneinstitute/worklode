@@ -1,6 +1,8 @@
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
+import { actAnswered, useAimed } from "@/hooks/use-aimed"
+import { watchFocus } from "@/lib/focus"
 import { asSentence } from "@/lib/sentence"
 import { ActProblem } from "./act-problem"
 import { useKeptRefusal } from "./kept-refusal"
@@ -12,6 +14,9 @@ import { useKeptRefusal } from "./kept-refusal"
  * flight it is busy and ignores clicks. It never applies the result itself:
  * `onConfirm` writes and refreshes the queries. A refusal restores the button
  * and shows the server's reason beside it.
+ *
+ * The second click of a double click, or a key still held, never answers the
+ * question the first one asked (`useAimed`).
  *
  * `disabledReason` draws it disabled, never hidden. A mouse reads the reason as
  * hover text, a touch screen and a narrow window as a line under the button, and
@@ -54,6 +59,7 @@ export function TwoStepButton({
   const refocus = useRef(false)
   const ownReasonId = useId()
   const { acting, refused } = useKeptRefusal(error)
+  const aimed = useAimed(`${step} ${confirm} ${subject ?? ""}`)
 
   // Why it cannot be used now says more than why it was refused before
   if (disabledReason && error) setError(undefined)
@@ -91,6 +97,7 @@ export function TwoStepButton({
   }, [step])
 
   async function send() {
+    const free = watchFocus()
     setStep("sending")
     setError(undefined)
     try {
@@ -99,7 +106,8 @@ export function TwoStepButton({
       setError(e instanceof Error ? e : new Error())
       refused(e)
     }
-    refocus.current = true
+    actAnswered()
+    refocus.current = free()
     setStep("idle")
   }
 
@@ -147,6 +155,7 @@ export function TwoStepButton({
           // must not be a transition: a button still turning visible takes no focus.
           className={cn(overlay && "transition-colors", step !== "idle" && "invisible max-sm:hidden")}
           onClick={() => {
+            if (!aimed()) return
             setError(undefined)
             acting()
             setStep("armed")
@@ -167,7 +176,19 @@ export function TwoStepButton({
           )}
         >
           <span>{confirm}?</span>
-          <Button type="button" size="sm" variant={variant === "destructive" ? "destructive" : "default"} autoFocus disabled={step === "sending"} onClick={() => void send()}>
+          <Button
+            type="button"
+            size="sm"
+            variant={variant === "destructive" ? "destructive" : "default"}
+            autoFocus
+            disabled={step === "sending"}
+            onKeyDown={(event) => {
+              if (event.repeat) event.preventDefault()
+            }}
+            onClick={() => {
+              if (aimed()) void send()
+            }}
+          >
             {step === "sending" ? "Working…" : "Confirm"}
           </Button>
           <Button
@@ -176,6 +197,7 @@ export function TwoStepButton({
             variant="outline"
             disabled={step === "sending"}
             onClick={() => {
+              if (!aimed()) return
               refocus.current = true
               setStep("idle")
             }}

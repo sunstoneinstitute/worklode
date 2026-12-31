@@ -28,7 +28,7 @@ export function DecisionForm({
   paused?: string
   error: Error | null
   /** Sends the decision; returns the act's promise */
-  onDecide: (verdict: "approve" | "refuse", note: string) => unknown
+  onDecide: (verdict: "approve" | "refuse", note: string) => Promise<unknown>
 }) {
   const [note, setNote] = useState("")
   const [missing, setMissing] = useState(false)
@@ -52,13 +52,13 @@ export function DecisionForm({
           disabled={paused !== ""}
           aria-disabled={pending || undefined}
           className="px-4 aria-disabled:opacity-50"
-          onClick={() => {
-            if (pending) return
-            const empty = !note.trim()
-            setMissing(empty)
-            if (empty) form.current?.focusProblem()
-            else form.current?.send(onDecide("refuse", note.trim()))
-          }}
+          onClick={() =>
+            form.current?.take(() => {
+              const empty = !note.trim()
+              setMissing(empty)
+              return empty ? undefined : onDecide("refuse", note.trim())
+            })
+          }
         >
           {refuse}
         </Button>

@@ -112,7 +112,7 @@ function Person({
               error={link.error}
               onSubmit={() => {
                 setChecked(true)
-                if (actor) link.mutate({ invitation: i.id ?? 0, actor })
+                return actor ? link.mutateAsync({ invitation: i.id ?? 0, actor }) : undefined
               }}
             >
               <PersonField
@@ -172,15 +172,10 @@ function AddPerson({
         onSubmit={() => {
           setChecked(true)
           if (noName || noEmail) return
-          invite.mutate(
-            { ...person, display_name: person.display_name.trim(), email: person.email.trim() },
-            {
-              onSuccess: () => {
-                setPerson(EMPTY)
-                setChecked(false)
-              },
-            },
-          )
+          return invite.mutateAsync({ ...person, display_name: person.display_name.trim(), email: person.email.trim() }).then(() => {
+            setPerson(EMPTY)
+            setChecked(false)
+          })
         }}
       >
         <p>{children}</p>

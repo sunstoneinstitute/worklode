@@ -9,6 +9,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea"
 import { PROBLEM_TEXT } from "@/components/view/act-problem"
 import { Refused, useKeptRefusal } from "@/components/view/kept-refusal"
+import { actAnswered, useAimed } from "@/hooks/use-aimed"
+import { useSend } from "@/hooks/use-send"
+import { watchFocus } from "@/lib/focus"
 
 // The form parts of an investigation's acts: each field says what it is for,
 // and what is wrong with it, to screen readers too.
@@ -126,7 +129,7 @@ export function PersonField({ except = [], ...props }: Omit<Parameters<typeof Se
     <SelectField
       placeholder={crew.isPending ? "Loading people…" : "Pick a person"}
       {...props}
-      error={props.error ?? (crew.isError ? "Couldn't load the list of people. Reload the page to try again." : undefined)}
+      error={props.error ?? (crew.isError && !crew.data ? "Couldn't load the list of people. Reload the page to try again." : undefined)}
       options={options}
     />
   )
@@ -193,16 +196,17 @@ export async function sent(act: unknown) {
 }
 
 export interface ActFormHandle {
-  /** Moves the focus to the first invalid field */
-  focusProblem: () => void
-  /** Waits for an act that another button of the form took */
-  send: (act: unknown) => void
+  /** Takes an act that another button of the form stands for, as the main button takes `onSubmit` */
+  take: (act: () => Promise<unknown> | undefined) => void
 }
 
 /**
  * One act as a form: its fields, its button, and the refusal beside it.
  * `onSubmit` checks the fields first; the first invalid field takes the focus.
- * It returns the act's promise (`perform`), whose refusal comes in as `error`.
+ * It returns the act's promise (`perform`), whose refusal comes in as `error`,
+ * or nothing when a field stopped it. The form sends one act at a time, and
+ * takes no click that was meant for the act before (`useAimed`): so `label` has
+ * to name this act and no other.
  */
 export function ActForm({
   label,
@@ -216,13 +220,14 @@ export function ActForm({
   children,
   ref,
 }: {
-  /** Names the form for screen readers */
+  /** Names the act, for screen readers too */
   label: string
   submit?: string
+  /** An act that shares this one's mutation is running */
   pending: boolean
   disabled?: boolean
   error?: Error | null
-  onSubmit: () => unknown
+  onSubmit: () => Promise<unknown> | undefined
   /** More buttons beside the main one */
   extra?: ReactNode
   /** Replaces the main button, for an act that asks before it is taken */
@@ -232,15 +237,26 @@ export function ActForm({
 }) {
   const form = useRef<HTMLFormElement>(null)
   const focusProblem = () => {
+    const free = watchFocus()
     // After the errors have rendered
-    requestAnimationFrame(() => form.current?.querySelector<HTMLElement>("[aria-invalid=true], fieldset[aria-describedby] input")?.focus())
+    requestAnimationFrame(() => free() && form.current?.querySelector<HTMLElement>("[aria-invalid=true], fieldset[aria-describedby] input")?.focus())
   }
   const { acting, refused } = useKeptRefusal(error)
-  const send = (act: unknown) => {
+  const { sending, send } = useSend()
+  const aimed = useAimed(label)
+  const busy = pending || sending
+  const take = (start: () => Promise<unknown> | undefined) => {
+    if (busy || disabled || !aimed()) return
     acting()
-    void Promise.resolve(act).catch(refused)
+    const act = start()
+    if (act) void send(() => act.catch(tell)).then(actAnswered)
+    focusProblem()
   }
-  useImperativeHandle(ref, () => ({ focusProblem, send }))
+  const tell = (thrown: unknown) => {
+    refused(thrown)
+    throw thrown
+  }
+  useImperativeHandle(ref, () => ({ take }))
   return (
     <form
       ref={form}
@@ -248,9 +264,7 @@ export function ActForm({
       noValidate
       onSubmit={(event: FormEvent) => {
         event.preventDefault()
-        if (pending || disabled) return
-        send(onSubmit())
-        focusProblem()
+        take(onSubmit)
       }}
       className="flex min-w-0 flex-col gap-4"
     >
@@ -259,8 +273,8 @@ export function ActForm({
       <div className="flex flex-wrap items-center gap-2.5">
         {act ?? (
           // A disabled button loses the focus, and a refusal would leave it nowhere
-          <Button type="submit" disabled={disabled} aria-disabled={pending || undefined} className="px-4 aria-disabled:opacity-50">
-            {pending ? "Working…" : submit}
+          <Button type="submit" disabled={disabled} aria-disabled={busy || undefined} className="px-4 aria-disabled:opacity-50">
+            {busy ? "Working…" : submit}
           </Button>
         )}
         {extra}

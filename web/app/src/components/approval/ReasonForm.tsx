@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { ActProblem, PROBLEM_TEXT } from "@/components/view/act-problem"
 import { useKeptRefusal } from "@/components/view/kept-refusal"
+import { actAnswered, useAimed } from "@/hooks/use-aimed"
 import { asSentence } from "@/lib/sentence"
 
 /**
@@ -33,10 +34,11 @@ export function ReasonForm({
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<Error>()
   const { acting, refused } = useKeptRefusal(error)
+  const aimed = useAimed(label)
 
   async function send(event: FormEvent) {
     event.preventDefault()
-    if (sending) return
+    if (sending || !aimed()) return
     setSending(true)
     setError(undefined)
     acting()
@@ -47,6 +49,7 @@ export function ReasonForm({
       setError(e instanceof Error ? e : new Error())
       refused(e)
     }
+    actAnswered()
     setSending(false)
   }
 

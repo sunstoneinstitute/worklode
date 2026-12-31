@@ -10,6 +10,7 @@ import { Refused } from "@/components/view/kept-refusal"
 import { Disclosure, Empty, QueryPart, Section } from "@/components/view/page"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { useHashTarget } from "@/hooks/use-hash-target"
+import { type FreeFocus } from "@/lib/focus"
 import { type WayStage, stageLabel } from "@/lib/investigation"
 import { PROJECT_STAGES, type ProjectStage, liveOf, opensIn, waitsForMe } from "@/lib/signoffs"
 import { DeliverablePath } from "./DeliverablePath"
@@ -54,7 +55,7 @@ function Standing({ projectId, stage }: { projectId: string; stage: ProjectStage
   useHashTarget(reported.isFetched)
   return (
     <div className="flex min-w-0 flex-col gap-6 text-sm text-text-primary">
-      <StageNext ref={next} projectId={projectId} stage={stage} onDone={() => next.current?.focus()} />
+      <StageNext ref={next} projectId={projectId} stage={stage} onDone={(free) => next.current?.focus(free)} />
       <Section title="What the project delivers" count={gates.length}>
         {crew.data && !onCrew && !closed && gates.length ? (
           <p className="text-text-primary/75">
@@ -91,7 +92,7 @@ function Standing({ projectId, stage }: { projectId: string; stage: ProjectStage
 interface StageProps {
   projectId: string
   stage: ProjectStage
-  onDone: () => void
+  onDone: (free: FreeFocus) => void
 }
 
 /** What the project waits for, and the lead's confirm, go back and close */

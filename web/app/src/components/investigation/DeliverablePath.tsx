@@ -8,6 +8,7 @@ import { Chip, type Tone } from "@/components/view/chip"
 import { KeepRefusals } from "@/components/view/kept-refusal"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { useSeenVersion } from "@/hooks/use-seen-version"
+import { type FreeFocus } from "@/lib/focus"
 import { type Approval, decisionNote } from "@/lib/intake"
 import { list, oneOfRole, roleLabel, sentence, stageLabel } from "@/lib/investigation"
 import {
@@ -82,7 +83,7 @@ export function DeliverablePath({
         : ""
   const { tone, label } = standing(gate, live, opens)
   // After an act the card itself is read out, with its new state
-  const settle = () => requestAnimationFrame(() => heading.current?.focus())
+  const settle = (free: FreeFocus = () => true) => requestAnimationFrame(() => free() && heading.current?.focus())
 
   return (
     <li id={`deliverable-${id}`} className="flex min-w-0 scroll-mt-24 flex-col gap-4 rounded-card bg-surface p-5">
@@ -94,7 +95,7 @@ export function DeliverablePath({
         {gate.published && gate.impact?.length ? <Chip tone="bad">Approval in doubt</Chip> : null}
       </div>
 
-      <KeepRefusals onKept={settle}>
+      <KeepRefusals onKept={() => settle()}>
         {gate.version ? <CurrentVersion gate={gate} version={current} /> : <NothingYet gate={gate} opens={opens} />}
 
         {gate.version && !current && versions.isError ? (
@@ -142,9 +143,9 @@ export function DeliverablePath({
               deliverable={id}
               name={name}
               needsCommit={!!gate.needs_commit}
-              onDone={() => {
+              onDone={(free) => {
                 if (submitting.current) submitting.current.open = false
-                settle()
+                settle(free)
               }}
             />
           </More>
@@ -203,7 +204,7 @@ function ExactId({ id }: { id: string }) {
 }
 
 /** Who has signed this version off, and the act for whoever still has to */
-function SignOffs({ gate, submitter, closed, paused, onDone }: { gate: PublishGate; submitter: string; closed: boolean; paused: string; onDone: () => void }) {
+function SignOffs({ gate, submitter, closed, paused, onDone }: { gate: PublishGate; submitter: string; closed: boolean; paused: string; onDone: (free: FreeFocus) => void }) {
   const rows = gate.sign_offs ?? []
   if (rows.length === 0) return otherReasons(gate).length ? null : <p>No sign-off is required for this one.</p>
   return (
@@ -215,7 +216,7 @@ function SignOffs({ gate, submitter, closed, paused, onDone }: { gate: PublishGa
   )
 }
 
-function SignOff({ approval: a, gate, submitter, closed, paused, onDone }: { approval: Approval; gate: PublishGate; submitter: string; closed: boolean; paused: string; onDone: () => void }) {
+function SignOff({ approval: a, gate, submitter, closed, paused, onDone }: { approval: Approval; gate: PublishGate; submitter: string; closed: boolean; paused: string; onDone: (free: FreeFocus) => void }) {
   const me = useMe()
   const name = useNames()
   const who = useWho()
@@ -334,7 +335,7 @@ function ImpactQuestion({
   closed: boolean
   /** Why nothing on this version can be decided now */
   paused: string
-  onDone: () => void
+  onDone: (free: FreeFocus) => void
 }) {
   const me = useMe()
   const name = useNames()
@@ -431,7 +432,7 @@ function ImpactQuestion({
  * stays, and with it what was typed. `revision` is the change its writer has
  * read; the server refuses a note about an older one.
  */
-function ExplainImpact({ question, revision, onDone }: { question: Question; revision: string; onDone: () => void }) {
+function ExplainImpact({ question, revision, onDone }: { question: Question; revision: string; onDone: (free: FreeFocus) => void }) {
   const explain = useExplainImpact()
   const id = useId()
   const [typed, setTyped] = useState<string>()
@@ -488,7 +489,7 @@ function ExplainImpact({ question, revision, onDone }: { question: Question; rev
 }
 
 /** Whether the current version may go out, is out, or what is missing */
-function PublishState({ gate, live, closed, onDone }: { gate: PublishGate; live: Live | undefined; closed: boolean; onDone: () => void }) {
+function PublishState({ gate, live, closed, onDone }: { gate: PublishGate; live: Live | undefined; closed: boolean; onDone: (free: FreeFocus) => void }) {
   const report = useReportPublished(gate.deliverable ?? "")
   const reasons = otherReasons(gate)
   const older = live && gate.version && live.version && live.version !== gate.version

@@ -1,8 +1,9 @@
 import { act, screen, waitFor, within } from "@testing-library/react"
+import { QueryObserver } from "@tanstack/react-query"
 import userEvent, { type UserEvent } from "@testing-library/user-event"
 import { http, HttpResponse } from "msw"
 import { afterEach, describe, expect, it } from "vitest"
-import { candidates, closeCandidate, decideEditorial, parkCandidate, recordFact, startSelection } from "@/mocks/candidates"
+import { assign, candidates, closeCandidate, decideEditorial, parkCandidate, recordFact, recordLitmus, startSelection } from "@/mocks/candidates"
 import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
 import { PEOPLE, actAs } from "@/mocks/people"
@@ -56,6 +57,9 @@ function holdBack(path: string) {
   return () => act(async () => release())
 }
 
+/** Long enough for a focus move that waits for the page to be drawn */
+const frames = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve)))))
+
 describe("a private idea", () => {
   it("shows its pitch and Share only, and asks for nothing else", async () => {
     const urls: string[] = []
@@ -93,6 +97,48 @@ describe("a shared idea before Selection", () => {
     expect(await card.findByRole("alert")).toHaveTextContent("somebody else adopted this idea")
     await act(() => new Promise(requestAnimationFrame))
     expect(card.getByRole("button", { name: "Adopt this idea" })).toHaveFocus()
+  })
+
+  /** The new idea at Gate 1, adopted by the signed-in person */
+  function atGate1() {
+    const c = candidates.get("WL-5")!
+    assign(c, "actor-1")
+    startSelection(c)
+    recordLitmus(c, { date: "2026-10-20", summary: "It matters to every parent." })
+  }
+
+  it("leaves the focus with somebody who already writes in the next step", async () => {
+    const user = userEvent.setup()
+    atGate1()
+    const { queryClient } = await open(NEW)
+    // Other pages were open before: an act reads what they show again too
+    await queryClient.fetchQuery({ queryKey: ["projects"], queryFn: () => fetch("/api/v1/projects").then((r) => r.json()) })
+    await queryClient.fetchQuery({ queryKey: ["tasks"], queryFn: () => fetch("/api/v1/tasks").then((r) => r.json()) })
+    new QueryObserver(queryClient, { queryKey: ["projects"] }).subscribe(() => {})
+    new QueryObserver(queryClient, { queryKey: ["tasks"] }).subscribe(() => {})
+    const releases = ["/api/v1/projects", "/api/v1/tasks"].map(holdBack)
+    let card = await next(/^Gate 1/)
+    await user.click(card.getByRole("radio", { name: /^Yes/ }))
+    await user.click(card.getByRole("button", { name: "Record the answer" }))
+    card = await next("Add what pre-research found")
+    const found = card.getByLabelText("What did you find?")
+    await user.type(found, "Every town")
+    for (const release of releases) await release()
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0))
+    await frames()
+    expect(found).toHaveFocus()
+    await user.keyboard(" publishes its inspections.")
+    expect(found).toHaveValue("Every town publishes its inspections.")
+  })
+
+  it("moves the focus to the new state when nobody moved it meanwhile", async () => {
+    const user = userEvent.setup()
+    atGate1()
+    await open(NEW)
+    const card = await next(/^Gate 1/)
+    await user.click(card.getByRole("radio", { name: /^Not sure yet/ }))
+    await user.click(card.getByRole("button", { name: "Record the answer" }))
+    await waitFor(() => expect(card.getByRole("heading", { level: 2 })).toHaveFocus())
   })
 
   it("goes from adopting to Gate 1, Gate 2 and Editorial Evaluation without a reload", async () => {
@@ -849,6 +895,23 @@ describe("the dossier", () => {
     await user.click(plan.getByRole("button", { name: "Cancel" }))
     await user.click(source.getByRole("button", { name: "Cancel" }))
     expect(screen.queryByRole("button", { name: /Change the plan|Add source/ })).not.toBeInTheDocument()
+  })
+
+  it("leaves the focus where the reader writes when a new source is in", async () => {
+    const user = userEvent.setup()
+    actAs("ingerid")
+    await open(EDITORIAL)
+    await user.click(await screen.findByRole("button", { name: "Change the plan" }))
+    await user.click(screen.getByRole("button", { name: "Add source" }))
+    const source = within(screen.getByRole("form", { name: "Add a source" }))
+    await user.type(source.getByLabelText("Title"), "Rent index")
+    await user.click(source.getByRole("button", { name: "Add the source" }))
+    await user.click(source.getByRole("button", { name: "Confirm" }))
+    const project = screen.getByLabelText("Project name")
+    project.focus()
+    expect(await screen.findByRole("button", { name: "Add source" })).toBeInTheDocument()
+    await frames()
+    expect(project).toHaveFocus()
   })
 
   it("says that both approvals are asked for again before a source is added while they are open", async () => {

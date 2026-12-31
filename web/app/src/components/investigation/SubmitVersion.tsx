@@ -4,6 +4,7 @@ import { useSubmitVersion } from "@/api/stage"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { PROBLEM_TEXT } from "@/components/view/act-problem"
+import { type FreeFocus } from "@/lib/focus"
 import { commitIn, fingerprint } from "@/lib/signoffs"
 import { ActForm, TextArea, TextField } from "./fields"
 
@@ -14,7 +15,7 @@ const SHORTENED = "This link has a shortened commit hash. Open the commit on Git
  * version they sign off. A GitHub commit link fills in its full hash; a file
  * gives its fingerprint without leaving the computer.
  */
-export function SubmitVersion({ deliverable, name, needsCommit, onDone }: { deliverable: string; name: string; needsCommit: boolean; onDone: () => void }) {
+export function SubmitVersion({ deliverable, name, needsCommit, onDone }: { deliverable: string; name: string; needsCommit: boolean; onDone: (free: FreeFocus) => void }) {
   const submit = useSubmitVersion(deliverable)
   const [url, setUrl] = useState("")
   // undefined until typed: then the link's commit hash fills it in
@@ -46,12 +47,12 @@ export function SubmitVersion({ deliverable, name, needsCommit, onDone }: { deli
       onSubmit={() => {
         setChecked(true)
         if (problem || urlProblem) return
-        return perform(submit, { ref: refCommit.hash && needsCommit ? refCommit.hash : ref, url: url.trim(), note: note.trim() }, () => {
+        return perform(submit, { ref: refCommit.hash && needsCommit ? refCommit.hash : ref, url: url.trim(), note: note.trim() }, (free) => {
           setUrl("")
           setTypedRef(undefined)
           setNote("")
           setChecked(false)
-          onDone()
+          onDone(free)
         })
       }}
     >

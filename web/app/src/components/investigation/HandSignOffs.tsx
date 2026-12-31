@@ -11,6 +11,7 @@ import { StateChip } from "@/components/view/chip"
 import { KeepRefusals } from "@/components/view/kept-refusal"
 import { Section } from "@/components/view/page"
 import { Row, RowList } from "@/components/view/row-list"
+import { type FreeFocus, watchFocus } from "@/lib/focus"
 import { type PublishGate, isInvestigation } from "@/lib/signoffs"
 import { Moment } from "./Moment"
 import { More } from "./More"
@@ -31,22 +32,23 @@ export function HandSignOffs({ projectId }: { projectId: string }) {
 
 function AddedByHand({ projectId, gates }: { projectId: string; gates: PublishGate[] }) {
   const approvals = useApprovals({ project: projectId, entity_kind: "deliverable", state: "all" })
+  const unread = approvals.isError && !approvals.data
   const rows = (approvals.data ?? []).filter((a) => a.withdraw)
   const open = gates.filter((g) => g.add_sign_off?.allowed)
   const box = useRef<HTMLDivElement>(null)
   const adding = useRef<HTMLDetailsElement>(null)
   // A new form after each sign-off, so nothing of the last one stays in it
   const [round, setRound] = useState(0)
-  const settle = () => requestAnimationFrame(() => box.current?.focus())
+  const settle = (free: FreeFocus = () => true) => requestAnimationFrame(() => free() && box.current?.focus())
 
-  if (!rows.length && !open.length && !approvals.isError) return null
+  if (!rows.length && !open.length && !unread) return null
   return (
     <div ref={box} tabIndex={-1} className="outline-none">
       <Section title="Sign-offs added by hand" count={rows.length || undefined}>
         <p className="max-w-prose text-text-primary/75">
           Beside the sign-offs the review flow asks for, one more can be added by hand. The deliverable cannot be published before that one is given too.
         </p>
-        {approvals.isError ? <p>The sign-offs added by hand could not be read. Reload the page to see them.</p> : null}
+        {unread ? <p>The sign-offs added by hand could not be read. Reload the page to see them.</p> : null}
         <KeepRefusals>
           {rows.length ? (
             <RowList label="Sign-offs added by hand">
@@ -63,10 +65,10 @@ function AddedByHand({ projectId, gates }: { projectId: string; gates: PublishGa
             <AddSignOff
               key={round}
               gates={open}
-              onDone={() => {
+              onDone={(free) => {
                 if (adding.current) adding.current.open = false
                 setRound(round + 1)
-                settle()
+                settle(free)
               }}
             />
           </More>
@@ -95,7 +97,7 @@ function Added({ approval: a }: { approval: Approval }) {
 }
 
 /** One more sign-off: on which deliverable, of a role or a person, and what it is called */
-function AddSignOff({ gates, onDone }: { gates: PublishGate[]; onDone: () => void }) {
+function AddSignOff({ gates, onDone }: { gates: PublishGate[]; onDone: (free: FreeFocus) => void }) {
   const add = useAddSignOff()
   const [deliverable, setDeliverable] = useState(gates.length === 1 ? (gates[0].deliverable ?? "") : "")
   const [name, setName] = useState("")
@@ -118,15 +120,11 @@ function AddSignOff({ gates, onDone }: { gates: PublishGate[]; onDone: () => voi
     setChecked(true)
     if (Object.values(missing).some(Boolean)) return
     const title = gates.find((g) => g.deliverable === deliverable)?.name
-    add.mutate(
-      { deliverable, name: name.trim(), ...(of === "role" ? { role: typed } : { actor: person }) },
-      {
-        onSuccess: () => {
-          toast.success(`${title} now also waits for the sign-off “${name.trim()}”`)
-          onDone()
-        },
-      },
-    )
+    const free = watchFocus()
+    return add.mutateAsync({ deliverable, name: name.trim(), ...(of === "role" ? { role: typed } : { actor: person }) }).then(() => {
+      toast.success(`${title} now also waits for the sign-off “${name.trim()}”`)
+      onDone(free)
+    })
   }
 
   return (

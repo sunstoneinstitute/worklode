@@ -32,7 +32,7 @@ export function AskForHandoff({ projectId, crew, lead }: { projectId: string; cr
           error={ask.error}
           onSubmit={() => {
             setChecked(true)
-            if (to) ask.mutate(to)
+            return to ? ask.mutateAsync(to) : undefined
           }}
         >
           <SelectField

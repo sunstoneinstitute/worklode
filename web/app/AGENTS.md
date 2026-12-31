@@ -374,8 +374,19 @@ Rules they share:
   groups for this; the server still decides.
 - An act's hook is `useAct` (`src/api/intake.ts`): it refreshes the queries on
   success and on refusal. Forms are `ActForm`, which keeps what was typed.
+  Its `onSubmit` returns the act's promise, so the form sends one act at a time.
   Take the act with `perform`, which moves the focus once the page shows the
   new state: `mutate`'s `onSuccess` does not run when the act removes its form.
+- A focus move that comes later than its act asks `watchFocus`
+  (`src/lib/focus.ts`) first. An act is over only once the pages it changes are
+  read again. By then the reader may be writing in the next field, and stays
+  there.
+- A click counts only for an act that has stood on the page for a moment
+  (`useAimed`, `src/hooks/use-aimed.ts`), so the second half of a double click
+  never takes the next act. `ActForm`, `ReasonForm`, `TwoStepButton` and
+  `ConfirmDialog` do this by themselves. Name the act in an `ActForm`'s `label`,
+  and give the next act another label. Tests set the wait to 0
+  (`src/test/setup.ts`); a script that drives a browser has to wait for it.
 - What went wrong is worded by `ActProblem` (`src/components/view/`). Only a
   4xx says that nothing was recorded. A lost connection or a 5xx says to look
   first, and a 401 offers to sign in again.
@@ -399,9 +410,11 @@ Rules they share:
   something is typed.
 - An act that somebody else's act can take off the page stands inside
   `KeepRefusals` (`NextStep` and a deliverable's card have one). Its refusal then
-  stays until the reader acts again, and the focus moves to the card. `ActForm`, `ReasonForm` and `TwoStepButton`
-  hand theirs over by themselves. Do not key them by a version or a stage: give
-  `TwoStepButton` the version as `subject`.
+  stays until the reader acts again, and the focus moves to the card. `ActForm`,
+  `ReasonForm` and `TwoStepButton` hand theirs over by themselves. Do not key
+  them by a version or a stage: give `TwoStepButton` the version as `subject`.
+- A read that fails later on takes nothing away. Look at a query's `data` before
+  its `isError`, as `QueryPage` and `QueryPart` do.
 
 MSW answers `/api/v1/*` with dummy data in `pnpm dev`
 (`src/mocks/browser.ts`) and in tests (`src/mocks/node.ts`). `pnpm dev` shows

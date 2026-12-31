@@ -143,18 +143,13 @@ function AddMember({ projectId, crew, offerDeputy }: { projectId: string; crew: 
           onSubmit={() => {
             setChecked(true)
             if (!actor || has) return
-            add.mutate(
-              { actor, role, lead: leadless && lead, ...(asDeputy && deputy ? { deputy } : {}) },
-              {
-                onSuccess: () => {
-                  setActor("")
-                  setRole("member")
-                  setLead(false)
-                  setDeputy(false)
-                  setChecked(false)
-                },
-              },
-            )
+            return add.mutateAsync({ actor, role, lead: leadless && lead, ...(asDeputy && deputy ? { deputy } : {}) }).then(() => {
+              setActor("")
+              setRole("member")
+              setLead(false)
+              setDeputy(false)
+              setChecked(false)
+            })
           }}
         >
           <p>Someone who is on the Crew already gets one more role.</p>

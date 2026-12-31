@@ -17,6 +17,7 @@ import {
   signOffBlock,
   signersOf,
 } from "@/lib/intake"
+import { type FreeFocus } from "@/lib/focus"
 import { factLabel, list, oneOfRole, roleLabel, sentence } from "@/lib/investigation"
 import { DecisionForm } from "./DecisionForm"
 import { DossierVersion, Moment } from "./Moment"
@@ -58,7 +59,7 @@ function useOnScreen({ idea, revision }: Candidate) {
  * covers one exact version of the dossier: an approval of an earlier one stays
  * visible as outdated, with what changed since.
  */
-export function DossierSignOffs({ candidate, onDecided }: { candidate: Candidate; onDecided: () => void }) {
+export function DossierSignOffs({ candidate, onDecided }: { candidate: Candidate; onDecided: (free: FreeFocus) => void }) {
   const me = useMe()
   const version = candidate.revision ?? ""
   const { seen, changed, markSeen } = useSeenVersion(version, (since) => {
@@ -120,7 +121,7 @@ function SignOff({
   role: string
   /** Why deciding has to wait: what it would cover is not on screen, or not read yet */
   paused: string
-  onDecided: () => void
+  onDecided: (free: FreeFocus) => void
 }) {
   const me = useMe()
   const name = useNames()

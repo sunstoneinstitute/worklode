@@ -55,9 +55,10 @@ export function useKeptRefusal(error: Error | null | undefined) {
   const keep = use(Keep)
   const shown = useRef(error)
   const gone = useRef(false)
+  // Only when it changes: `refused` may know of one that `error` does not show yet
   useLayoutEffect(() => {
     shown.current = error
-  })
+  }, [error])
   useLayoutEffect(() => {
     gone.current = false
     return () => {

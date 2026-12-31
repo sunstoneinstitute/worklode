@@ -14,6 +14,7 @@ import {
 import { useCrew, useMe, usePreResearch, useProject, useProjects } from "@/api/queries"
 import { linkClass } from "@/components/view/app-link"
 import { TwoStepButton } from "@/components/view/two-step-button"
+import { type FreeFocus } from "@/lib/focus"
 import { type Candidate, EDITORIAL_LANES, type IntakeRefusal, adopterOf, canSignOff, decisionNote, holdsRole, sentBack, sentBackTitle, signersOf } from "@/lib/intake"
 import { type LaunchProposal, type PlanErrors, checkPlan, list, oneOfRole, roleLabel, suggestKey, today } from "@/lib/investigation"
 import { DossierSignOffs, Quote } from "./DossierSignOffs"
@@ -27,7 +28,7 @@ import { useNames } from "./people"
 
 interface ActProps {
   candidate: Candidate
-  onDone: () => void
+  onDone: (free: FreeFocus) => void
 }
 
 const taskOf = (c: Candidate) => c.task?.id ?? ""
