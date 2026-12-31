@@ -145,6 +145,10 @@ type EventAttribution struct {
 	// Tasks is every known task a "tasks" payload names, in payload order. The
 	// first is also ID, Project and State. Empty for every other payload.
 	Tasks []EventTask `json:"tasks,omitempty"`
+	// Rules is every known rule of an event that names more than its "rule", in
+	// payload order. The first is also ID and Project. Empty for every other
+	// payload.
+	Rules []EventRule `json:"rules,omitempty"`
 }
 
 // EventTask is one task an event names, with its project and state.
@@ -154,10 +158,16 @@ type EventTask struct {
 	State   string `json:"state"`
 }
 
+// EventRule is one rule an event names, by its ref, with its project.
+type EventRule struct {
+	ID      string `json:"id"`
+	Project string `json:"project"`
+}
+
 // AttributedTo applies the event stream's project and task filters
 // (WL-REQ-1917) to a. The server's stream and the local event bus
 // (WL-REQ-1923) both filter with it. An event that names several tasks
-// matches when any of them does.
+// or rules matches when any of them does.
 func (a EventAttribution) AttributedTo(project, task string) bool {
 	tasks := a.Tasks
 	if len(tasks) == 0 && a.Kind == EventEntityTask {
@@ -176,6 +186,11 @@ func (a EventAttribution) AttributedTo(project, task string) bool {
 	}
 	for _, t := range tasks {
 		if t.Project == project {
+			return true
+		}
+	}
+	for _, r := range a.Rules {
+		if r.Project == project {
 			return true
 		}
 	}

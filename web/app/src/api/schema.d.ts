@@ -12967,6 +12967,7 @@ export interface components {
             id?: string;
             kind?: string;
             project?: string;
+            rules?: components["schemas"]["EventRule"][];
             state?: string;
             tasks?: components["schemas"]["EventTask"][];
         };
@@ -12975,6 +12976,10 @@ export interface components {
             events?: components["schemas"]["Event"][] | null;
             /** Format: int64 */
             next_after?: number;
+        };
+        EventRule: {
+            id?: string;
+            project?: string;
         };
         EventStreamFrame: {
             attribution?: components["schemas"]["EventAttribution"];

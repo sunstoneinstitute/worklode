@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
@@ -19,8 +20,8 @@ import (
 // up: the kind, and the id in the form the payload wrote it.
 type eventKey struct {
 	kind   string
-	ids    []string // task ids ("task" is one, "tasks" any number), or the rule, idea or project id
-	many   bool     // the ids came from "tasks"
+	ids    []string // task ids ("task" is one, "tasks" any number), rule refs, or the idea or project id
+	many   bool     // the ids came from "tasks", or a "rules" beside "rule"
 	docID  int64
 	docIRI string
 }
@@ -59,7 +60,17 @@ func readEventKey(payload []byte) eventKey {
 	if iri := str("wl:subject"); iri != "" {
 		return eventKey{kind: model.EventEntityDoc, docIRI: iri}
 	}
-	for _, kind := range []string{model.EventEntityRule, model.EventEntityIdea, model.EventEntityProject} {
+	if id := str("rule"); id != "" {
+		// An event about several rules is attributed to its "rule", and names
+		// them all in "rules".
+		var rules []string
+		if json.Unmarshal(f["rules"], &rules) != nil || len(rules) == 0 {
+			return eventKey{kind: model.EventEntityRule, ids: []string{id}}
+		}
+		ids := append([]string{id}, slices.DeleteFunc(rules, func(r string) bool { return r == id })...)
+		return eventKey{kind: model.EventEntityRule, ids: ids, many: true}
+	}
+	for _, kind := range []string{model.EventEntityIdea, model.EventEntityProject} {
 		if id := str(kind); id != "" {
 			return eventKey{kind: kind, ids: []string{id}}
 		}
@@ -182,8 +193,16 @@ func (s *Store) AttributeEvents(ctx context.Context, events []Event) ([]model.Ev
 				a = model.EventAttribution{Kind: k.kind, ID: strconv.FormatInt(d.id, 10), Project: d.project}
 			}
 		case model.EventEntityRule:
-			if r, ok := rules[k.ids[0]]; ok {
-				a = model.EventAttribution{Kind: k.kind, ID: r.ref, Project: r.project}
+			for _, id := range k.ids {
+				if r, ok := rules[id]; ok {
+					a.Rules = append(a.Rules, model.EventRule{ID: r.ref, Project: r.project})
+				}
+			}
+			if len(a.Rules) > 0 {
+				a.Kind, a.ID, a.Project = k.kind, a.Rules[0].ID, a.Rules[0].Project
+			}
+			if !k.many {
+				a.Rules = nil
 			}
 		case model.EventEntityIdea:
 			if project, ok := ideas[k.ids[0]]; ok {
@@ -261,17 +280,7 @@ type attributedRule struct {
 // parse names no rule.
 func (s *Store) attributionRules(ctx context.Context, refs []string) (map[string]attributedRule, error) {
 	out := map[string]attributedRule{}
-	var keys []string
-	var numbers []int64
-	asWritten := map[designdoc.RuleRef][]string{}
-	for _, ref := range refs {
-		r, ok := designdoc.ParseRuleRef(ref)
-		if !ok {
-			continue
-		}
-		keys, numbers = append(keys, r.Key), append(numbers, r.Number)
-		asWritten[r] = append(asWritten[r], ref)
-	}
+	keys, numbers, asWritten := parseRuleRefs(refs)
 	if len(keys) == 0 {
 		return out, nil
 	}
@@ -294,6 +303,22 @@ SELECT p.key, r.number, `+ruleRefSQL("p", "r")+`, r.project_id
 		}
 	}
 	return out, rows.Err()
+}
+
+// parseRuleRefs splits rule refs into the project keys and numbers a query
+// unnests, and says which refs named each rule. A ref that does not parse is
+// left out.
+func parseRuleRefs(refs []string) (keys []string, numbers []int64, asWritten map[designdoc.RuleRef][]string) {
+	asWritten = map[designdoc.RuleRef][]string{}
+	for _, ref := range refs {
+		r, ok := designdoc.ParseRuleRef(ref)
+		if !ok {
+			continue
+		}
+		keys, numbers = append(keys, r.Key), append(numbers, r.Number)
+		asWritten[r] = append(asWritten[r], ref)
+	}
+	return keys, numbers, asWritten
 }
 
 // attributionIdeas maps each live idea to its project: its intake task's

@@ -889,20 +889,22 @@ type progressOrigin struct {
 }
 
 // progressFrames shapes one poll's attributed events into the frames this
-// project's stream sends. Attribution (store.AttributeEvents) says which task
-// or document each event names and its project; an event attributed outside
-// projectID, to another entity kind, or to nothing is dropped (WL-REQ-1339),
-// as is an event whose type this page does not model (progress.FrameKind).
-// The tasks and documents left are placed under their plan and specs in one
-// batched store.ProgressPlacements call, never one call per event.
+// project's stream sends. Attribution (store.AttributeEvents) says which task,
+// document or rule each event names and its project; a task or document outside
+// projectID, another entity kind, or nothing is dropped (WL-REQ-1339), as is an
+// event whose type this page does not model (progress.FrameKind). A rule of any
+// project stays, because a spec of projectID may arrange it.
+// What is left is placed under its plan and specs in one batched
+// store.ProgressPlacements call, never one call per event.
 //
 // A delivery event transitions a set of tasks, so its attribution lists them
-// in Tasks and it fans out into one frame per task. When several events in a
+// in Tasks and it fans out into one frame per task. A supersede fans out over
+// its Rules likewise. When several events in a
 // poll name the same entity, the latest one is the frame's event.
 func (s *server) progressFrames(ctx context.Context, projectID string, events []store.Event, attrs []model.EventAttribution) ([]progressFrame, error) {
-	var taskIDs []string
+	var taskIDs, ruleRefs []string
 	var docIDs []int64
-	taskOrigin := map[string]progressOrigin{}
+	taskOrigin, ruleOrigin := map[string]progressOrigin{}, map[string]progressOrigin{}
 	docOrigin := map[int64]progressOrigin{}
 	for i, e := range events {
 		if progress.FrameKind(e.Type) == "" {
@@ -935,13 +937,24 @@ func (s *server) progressFrames(ctx context.Context, projectID string, events []
 				docIDs = append(docIDs, id)
 			}
 			docOrigin[id] = o
+		case model.EventEntityRule:
+			rules := a.Rules
+			if len(rules) == 0 {
+				rules = []model.EventRule{{ID: a.ID, Project: a.Project}}
+			}
+			for _, r := range rules {
+				if _, seen := ruleOrigin[r.ID]; !seen {
+					ruleRefs = append(ruleRefs, r.ID)
+				}
+				ruleOrigin[r.ID] = o
+			}
 		}
 	}
-	if len(taskIDs) == 0 && len(docIDs) == 0 {
+	if len(taskIDs) == 0 && len(docIDs) == 0 && len(ruleRefs) == 0 {
 		return nil, nil
 	}
 
-	placements, err := s.st.ProgressPlacements(ctx, taskIDs, docIDs)
+	placements, err := s.st.ProgressPlacements(ctx, projectID, taskIDs, docIDs, ruleRefs)
 	if err != nil {
 		return nil, err
 	}
@@ -954,6 +967,8 @@ func (s *server) progressFrames(ctx context.Context, projectID string, events []
 		switch {
 		case p.Task != "":
 			o = taskOrigin[p.Task]
+		case p.Rule != "":
+			o = ruleOrigin[p.Rule]
 		case p.Plan != 0:
 			o = docOrigin[p.Plan]
 		case len(p.Specs) == 1:
