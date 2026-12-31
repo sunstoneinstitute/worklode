@@ -253,7 +253,7 @@ Flags: --server
   Flags: --limit, --live, --project, --repo
 - `lode run report` — What a run did: what needs you first, then what landed (default: the current project's newest run)
 - `lode run serve` — Drive one run, or each in turn, from this machine: start the agents, push their work, merge what passes
-  Flags: --allow-user-token, --author, --credentials-dir, --effort, --environment, --git-url, --github-app, --github-repo, --github-url, --image, --interval, --leave-agents, --max-output-tokens, --model, --parallel, --provider-url, --sandbox, --sandbox-cpus, --sandbox-disk-free-gib, --sandbox-disk-gib, --sandbox-memory-gib, --sandbox-pids, --state-dir, --stop-timeout
+  Flags: --allow-starter, --allow-user-token, --author, --credentials-dir, --effort, --environment, --git-url, --github-app, --github-repo, --github-url, --image, --interval, --leave-agents, --max-budget, --max-output-tokens, --model, --parallel, --provider-url, --sandbox, --sandbox-cpus, --sandbox-disk-free-gib, --sandbox-disk-gib, --sandbox-memory-gib, --sandbox-pids, --state-dir, --stop-timeout
 - `lode run show` — Show a run's limits, money and tasks (default: the current project's newest run)
 - `lode run start` — Start an unattended run, after showing what it may do and asking you
   Flags: --agents, --budget, --for, --kind, --merge, --preview, --project, --repairs, --restarts, --task, --task-budget, --yes

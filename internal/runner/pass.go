@@ -89,6 +89,9 @@ type Config struct {
 	// a run under one version (WL-REQ-1343), so the runner drives no run under
 	// another, except to wind down one that has ended. Empty asks for none.
 	PolicyVersion string
+	// Admit says why this machine does not drive a run that has not ended, by
+	// limits of its own. Optional.
+	Admit func(model.Run) error
 	// Prompt is what an agent is told to do.
 	Prompt func(p model.AgentPurpose, a model.RunAttempt, check *run.Check) (string, error)
 	// Env is Spec.Env for a launch with this task token and meter key.
@@ -413,6 +416,11 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	}
 	if err := CheckPolicy(cur, r.cfg.PolicyVersion); err != nil {
 		return false, err
+	}
+	if r.cfg.Admit != nil && cur.State != model.RunEnded {
+		if err := r.cfg.Admit(cur); err != nil {
+			return false, err
+		}
 	}
 
 	w := newView(cur, boxes)

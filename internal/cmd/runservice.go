@@ -230,10 +230,14 @@ func (s *service) ask(ctx context.Context) ([]model.Run, error) {
 func (s *service) pick(runs []model.Run, name string, now time.Time) (found []int64) {
 	var others []int64
 	for _, r := range runs {
+		no := runner.CheckPolicy(r, rules.PolicyVersion)
+		if no == nil && r.State != model.RunEnded {
+			no = s.o.admit(r)
+		}
 		switch {
 		case !runner.Free(r, name, now):
-		case runner.CheckPolicy(r, rules.PolicyVersion) != nil:
-			s.skip(r.ID, runner.CheckPolicy(r, rules.PolicyVersion))
+		case no != nil:
+			s.skip(r.ID, no)
 		case r.Runner == name:
 			found = append(found, r.ID)
 		default:

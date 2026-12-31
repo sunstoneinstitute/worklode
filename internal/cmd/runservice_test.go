@@ -206,7 +206,7 @@ func (s *serving) drove() (ids []string) {
 	return ids
 }
 
-func serviceBed(t *testing.T) (n *serveRuns, creds, state string, start func(model string) *serving) {
+func serviceBed(t *testing.T, starters ...string) (n *serveRuns, creds, state string, start func(model string) *serving) {
 	clearCredentials(t)
 	t.Setenv("HOME", t.TempDir())
 	n = &serveRuns{t: t, clock: runnertest.NewClock(), runs: map[int64]*runnertest.Server{}, token: "wl_runner"}
@@ -224,7 +224,7 @@ func serviceBed(t *testing.T) (n *serveRuns, creds, state string, start func(mod
 		// One credential comes from the environment, which is empty after that.
 		t.Setenv(credGitHubToken, "ghs_secret")
 		s := &serving{t: t, sigs: make(chan os.Signal, 4), done: make(chan error, 1)}
-		o := serveOptions{stateDir: state, githubRepo: "o/r", githubURL: hub.URL, gitURL: filepath.Join(state, "no-such-origin"), sandbox: "process", model: model, providerURL: "https://provider.example", askEvery: 20 * time.Millisecond,
+		o := serveOptions{stateDir: state, githubRepo: "o/r", githubURL: hub.URL, gitURL: filepath.Join(state, "no-such-origin"), sandbox: "process", model: model, providerURL: "https://provider.example", askEvery: 20 * time.Millisecond, maxBudget: 50_000_000, starters: starters,
 			author: "Agents <agents@example.com>", credentials: creds, parallel: 1, interval: 10 * time.Millisecond, stop: stopOptions{within: time.Minute}}
 		getenv := credentialVariables()
 		cmd := newRunServeCmd()
@@ -404,4 +404,30 @@ func TestRunServeWithoutAPermission(t *testing.T) {
 	n.set(func() { n.no = "" })
 	s.until("run 1", func() bool { return n.state(1) == model.RunEnded })
 	s.leave(os.Interrupt)
+}
+
+// TestRunServeWithinItsLimits skips what is too dear and what a stranger
+// started, and names each once. A run that is over is cleaned up all the same.
+func TestRunServeWithinItsLimits(t *testing.T) {
+	n, _, _, start := serviceBed(t, "alice", "bob")
+	by := func(who string, budget int64) func(*model.Run) {
+		return func(r *model.Run) { r.AuthorizedBy, r.Limits.BudgetMicros = who, budget }
+	}
+	n.add(1, by("alice", 1_000_000_000_000))
+	n.add(2, by("mallory", 10_000_000))
+	n.add(3, by("alice", 50_000_000))
+	n.add(4, by("bob", 1_000_000))
+	s := start("m")
+	s.until("wait", func() bool { return strings.Contains(s.story(), "Waiting") })
+	n.set(func() { n.asked = 0 })
+	s.until("questions", func() bool { n.mu.Lock(); defer n.mu.Unlock(); return n.asked > 2 })
+	s.leave(os.Interrupt)
+	if got := s.drove(); !slices.Equal(got, []string{"3", "4"}) || n.state(1) != model.RunActive || n.state(2) != model.RunActive {
+		t.Errorf("it drove %v\n%s", got, s.story())
+	}
+	for _, want := range []string{"Run 1 is skipped: its budget is $1000000.00", "Run 2 is skipped: mallory started it"} {
+		if strings.Count(s.story(), want) != 1 {
+			t.Errorf("it does not say once %q:\n%s", want, s.story())
+		}
+	}
 }

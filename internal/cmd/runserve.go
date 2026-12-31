@@ -73,6 +73,8 @@ type serveOptions struct {
 	credentials  string
 	parallel     int
 	interval     time.Duration
+	maxBudget    int64    // in millionths of a USD; 0 is no limit
+	starters     []string // who may start a run here; empty is everybody
 	stop         stopOptions
 
 	// Only tests change these.
@@ -89,6 +91,7 @@ type stopOptions struct {
 
 func newRunServeCmd() *cobra.Command {
 	o := serveOptions{askEvery: time.Minute}
+	var maxBudget string
 	cmd := &cobra.Command{
 		Use:         "serve [run]",
 		Annotations: local(),
@@ -102,6 +105,12 @@ with lode run start. It takes the oldest one whose projects work in
 itself before a restart. With nothing to do it asks the server once a minute.
 A run it has to refuse is named once and skipped. It reads its credentials
 again for each run.
+
+Whoever may start runs on the server decides what such a runner spends. So it
+needs --max-budget, the most that one run may cost, and takes the runs of
+everybody unless --allow-starter names who may start them here. A run with a
+larger budget, or by somebody else, is skipped. With a number both are optional,
+and hold when they are given.
 
 The runner holds the credentials that no agent may see. Each one comes from
 one of three places: a variable, a file that the same variable with _FILE after
@@ -151,13 +160,22 @@ need the model.`,
 		Example: `  lode run serve 12 --github-repo acme/shop --github-app 123456 --model <model> \
     --image <worker image> --author "Acme agents <agents@acme.example>"
   lode run serve --github-repo acme/shop --github-app 123456 --model <model> \
-    --image <worker image> --author "Acme agents <agents@acme.example>"`,
+    --image <worker image> --author "Acme agents <agents@acme.example>" \
+    --max-budget 50 --allow-starter alice --allow-starter bob`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			var err error
+			if maxBudget != "" {
+				if o.maxBudget, err = parseUSD("max-budget", maxBudget); err != nil {
+					return err
+				}
+			}
 			if len(args) == 0 {
+				if o.maxBudget == 0 {
+					return errors.New("without a number it drives runs that others start: say with --max-budget what one of them may cost at most, in USD")
+				}
 				return runServe(cmd, o)
 			}
-			var err error
 			if o.runID, err = strconv.ParseInt(args[0], 10, 64); err != nil || o.runID <= 0 {
 				return fmt.Errorf("a run is named by its number, not %q; see `lode run list`", args[0])
 			}
@@ -176,6 +194,8 @@ need the model.`,
 	f.StringVar(&o.effort, "effort", "", "the agents' reasoning effort (default: the model's own)")
 	f.IntVar(&o.outputTokens, "max-output-tokens", 32_000, "the longest answer an agent may ask the model for; each call holds back the money for it")
 	f.StringVar(&o.author, "author", "", `who the agents' commits are by, as "Name <address>" (required)`)
+	f.StringVar(&maxBudget, "max-budget", "", "drive no run with a larger budget than this, in USD, e.g. 50 (required without a number)")
+	f.StringArrayVar(&o.starters, "allow-starter", nil, "drive only runs that this person started, by the name lode run show prints; may be repeated")
 	f.StringVar(&o.providerURL, "provider-url", "https://api.anthropic.com", "the model provider's address")
 	f.StringVar(&o.credentials, "credentials-dir", "", "directory with the credential files (default $CREDENTIALS_DIRECTORY)")
 	f.IntVar(&o.parallel, "parallel", 4, "how many tasks it works on at the same time, so that a slow one holds nobody up")
@@ -316,6 +336,18 @@ func dropCredentials() {
 	}
 }
 
+// admit says why this machine does not drive a run, by its own flags.
+func (o serveOptions) admit(r model.Run) error {
+	switch {
+	case o.maxBudget > 0 && r.Limits.BudgetMicros > o.maxBudget:
+		return fmt.Errorf("its budget is %s, and this runner takes up to %s (--max-budget)",
+			cli.USD(r.Limits.BudgetMicros), cli.USD(o.maxBudget))
+	case len(o.starters) > 0 && !slices.Contains(o.starters, r.AuthorizedBy):
+		return fmt.Errorf("%s started it, and this runner only takes runs of %s (--allow-starter)", r.AuthorizedBy, strings.Join(o.starters, ", "))
+	}
+	return nil
+}
+
 // githubAccess is what the runner acts on GitHub with. granted is set for an
 // App: what it may do there, see runner.GitHubConfig.
 type githubAccess struct {
@@ -431,7 +463,7 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 		RunID: o.runID, StateDir: o.stateDir, Repository: o.githubRepo,
 		Server: &closedServer{Server: c, url: cfg.ServerURL}, GitHub: gh, Repo: repo, Launcher: launcher, Meter: s.meter,
 		Decide: rules.Decide, Remember: rules.Remember, Review: rules.ReviewReason, PRText: prText, Secrets: secrets,
-		PolicyVersion: rules.PolicyVersion,
+		PolicyVersion: rules.PolicyVersion, Admit: o.admit,
 		Prompt: func(p model.AgentPurpose, a model.RunAttempt, check *rules.Check) (string, error) {
 			main, err := repo.DefaultBranch(ctx)
 			if err != nil {
