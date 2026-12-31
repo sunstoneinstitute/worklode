@@ -67,6 +67,18 @@ func TestParseConstructs(t *testing.T) {
 		{"link with no text", "a [](http://x) b\n", "source", "a [](http://x) b", ""},
 		{"link with no text in a table", "| a |\n|---|\n| [](http://x) |\n", "source", "| a |\n|---|\n| [](http://x) |", ""},
 		{"quote of two paragraphs", "> a\n>\n> b\n", "source", "> a\n>\n> b", ""},
+		{"link of a hard break", "[\\\n](y)\n", "source", "[\\\n](y)", ""},
+		{"link of a hard break in text", "A [\\\n](y) b\n", "source", "A [\\\n](y) b", ""},
+		{"link of a hard break, two spaces", "A [  \n](y) b\n", "source", "A [  \n](y) b", ""},
+		{"link of two hard breaks", "A [\\\n\\\n](y) b\n", "source", "A [\\\n\\\n](y) b", ""},
+		{"link of a hard break in a list item", "- a [\\\n  ](y)\n", "source", "- a [\\\n  ](y)", ""},
+		{"link of a hard break in a quote", "> a [\\\n> ](y)\n", "source", "> a [\\\n> ](y)", ""},
+		{"link of a break in a table", "| a |\n|---|\n| [<br>](y) |\n", "source", "| a |\n|---|\n| [<br>](y) |", ""},
+		{"link of a break in a table with text", "| a |\n|---|\n| A [<br/>](y) b |\n", "source", "| a |\n|---|\n| A [<br/>](y) b |", ""},
+		{"styled link of breaks in a table", "| a |\n|---|\n| **[<br>*<br>*](y)** |\n", "source", "| a |\n|---|\n| **[<br>*<br>*](y)** |", ""},
+		{"link of text and a hard break", "A [x\\\ny](u) b\n", "paragraph", "A [x\\\ny](u) b", ""},
+		{"link of an emoji and a hard break", ":tada: [:tada:\\\n](u) b\n", "paragraph", ":tada: [:tada:\\\n](u) b", ""},
+		{"link of text and a break in a table", "| a |\n|---|\n| [x<br>`y`](u) |\n", "table", "| a |\n|---|\n| [x<br>`y`](u) |", ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

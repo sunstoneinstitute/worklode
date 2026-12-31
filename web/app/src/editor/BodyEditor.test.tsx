@@ -101,12 +101,27 @@ test.each([
   vi.unstubAllGlobals()
 })
 
+test.each([
+  ["text", { "text/plain": "Use `a __init__ **b** _c_ ~~d~~ https://x.io/a` here" }],
+  ["HTML", { "text/html": "<p>Use <code>a __init__ **b** _c_ ~~d~~ https://x.io/a</code> here</p>" }],
+])("pasting code as %s keeps its characters and adds no style or link", async (_name, data: Record<string, string>) => {
+  vi.stubGlobal("ClipboardEvent", class extends Event {})
+  let editor: BodyEditorInstance | null = null
+  await renderWithRouter(<BodyEditor blocks={paragraph("")} onChange={() => {}} onEditor={(e) => (editor ??= e)} />)
+  const clipboardData = { types: Object.keys(data), getData: (type: string) => data[type] ?? "" }
+  act(() => {
+    fireEvent(editor!.prosemirrorView!.dom, Object.assign(new Event("paste", { bubbles: true, cancelable: true }), { clipboardData }))
+  })
+  expect(editor!.document[0].content).toEqual([run("Use "), run("a __init__ **b** _c_ ~~d~~ https://x.io/a", "code"), run(" here")])
+  vi.unstubAllGlobals()
+})
+
 // Globbed, as in contract.test.ts
 const [emptyLink] = Object.values(
   import.meta.glob<{ blocks: Blocks }>("../../../../internal/mdblocks/testdata/golden/empty-link.blocks.json", { eager: true, import: "default" }),
 )
 
-test("a body with a link with no text renders, and an edit beside it keeps the link (WL-REQ-1867)", async () => {
+test("a body with links with no text or only a break renders, and an edit beside them keeps the links (WL-REQ-1867)", async () => {
   const onChange = vi.fn()
   let editor: BodyEditorInstance | null = null
   const blocks = [...emptyLink.blocks, ...paragraph("end")] as Blocks
@@ -114,5 +129,36 @@ test("a body with a link with no text renders, and an edit beside it keeps the l
   act(() => {
     editor!.updateBlock(editor!.document.at(-1)!, { content: "edited" })
   })
-  expect(JSON.stringify(onChange.mock.lastCall![0]).match(/\[\]\(http:\/\/x\)/g)).toHaveLength(2)
+  const saved = JSON.stringify(onChange.mock.lastCall![0])
+  expect(saved.match(/\[\]\(http:\/\/x\)/g)).toHaveLength(2)
+  expect(saved.match(/\]\(http:\/\/y\)/g)).toHaveLength(2)
+})
+
+const run = (text: string, ...styles: string[]) => ({ type: "text", text, styles: Object.fromEntries(styles.map((s) => [s, true])) })
+const link = (...content: ReturnType<typeof run>[]) => ({ type: "link", href: "http://x", content })
+
+// Each selector is the code as the page shows it
+test.each([
+  ["a link", [link(run("x", "code"))], "code a"],
+  ["bold", [run("x", "bold", "code")], "strong code"],
+  ["italic", [run("x", "italic", "code")], "em code"],
+  ["strikethrough", [run("x", "strike", "code")], "s code"],
+  ["part of a bold text", [run("a ", "bold"), run("x", "bold", "code"), run(" b", "bold")], "strong code"],
+  ["a link in every style", [link(run("a "), run("x", "bold", "italic", "strike", "code"))], "strong em s code a"],
+])("code in %s loads, and an edit beside it keeps both (WL-REQ-1867)", async (_name, content, selector) => {
+  const cell = { type: "tableContent", rows: [{ cells: [content] }] }
+  const blocks = [{ type: "paragraph", content }, { type: "table", content: cell }, ...paragraph("end")] as Blocks
+  const view = await renderWithRouter(<BodyView blocks={blocks} />)
+  expect(document.querySelectorAll(selector)).toHaveLength(2)
+  view.unmount()
+
+  const onChange = vi.fn()
+  let editor: BodyEditorInstance | null = null
+  await renderWithRouter(<BodyEditor blocks={blocks} onChange={onChange} onEditor={(e) => (editor ??= e)} />)
+  act(() => {
+    editor!.updateBlock(editor!.document.at(-1)!, { content: "edited" })
+  })
+  const [paragraphBlock, tableBlock] = onChange.mock.lastCall![0]
+  expect(paragraphBlock.content).toEqual(content)
+  expect(tableBlock.content.rows[0].cells[0].content).toEqual(content)
 })
