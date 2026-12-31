@@ -4198,10 +4198,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List shared ideas with their place in the pipeline */
+        /** List shared ideas with their place in the pipeline: those that still wait for something, or with ended those that do not */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    ended?: boolean;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -14268,7 +14270,30 @@ export interface components {
             reason?: string;
         };
         IntakeListResponse: {
-            candidates?: components["schemas"]["IntakeCandidate"][] | null;
+            candidates?: components["schemas"]["IntakeRow"][] | null;
+        };
+        IntakeRow: {
+            /** Format: date-time */
+            changed_at?: string;
+            ended?: components["schemas"]["IntakeEnd"];
+            idea?: components["schemas"]["IntakeRowIdea"];
+            phase?: string;
+            promoted_to?: string;
+            round?: number;
+            step?: string;
+            task?: components["schemas"]["IntakeRowTask"];
+            waits_for?: string[] | null;
+            your_turn?: boolean;
+        };
+        IntakeRowIdea: {
+            author?: string;
+            id?: string;
+            shared?: string;
+            title?: string;
+        };
+        IntakeRowTask: {
+            assignee?: string;
+            id?: string;
         };
         InviteCrewInput: {
             display_name?: string;

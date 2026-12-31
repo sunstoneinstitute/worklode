@@ -4,6 +4,8 @@ import { list, oneOfRole } from "./investigation"
 
 type Schemas = components["schemas"]
 export type Candidate = Schemas["IntakeCandidate"]
+/** One shared idea on the intake list */
+export type IntakeRow = Schemas["IntakeRow"]
 /** decision_note, what the decider wrote, joins the schema with the sign-off routes; it shows when the server sends it */
 export type Approval = Schemas["Approval"]
 export type DossierFact = Schemas["DossierFact"]
@@ -77,43 +79,35 @@ export function sentItBack(c: Candidate, me: WhoAmI) {
   return !!back && me.kind !== "agent" && (back.resolving_actor === me.id || !!me.groups?.includes(back.required_role ?? ""))
 }
 
-export interface Waiting {
-  /** One line: what the idea waits for and on whom */
-  text: string
-  /** The signed-in person can do it now */
-  mine: boolean
-}
-
-/** What a shared idea waits for, and on whom */
-export function waitingFor(c: Candidate, me: WhoAmI, name: Names): Waiting {
-  const adopter = adopterOf(c)
-  const mine = adopter !== "" && adopter === me.id
-  const who = mine ? "You" : name(adopter)
-  const act = (you: string, they: string) => ({ text: `${who} ${mine ? you : they}`, mine })
+/** One line: what a shared idea waits for, and on whom */
+export function waitingFor(c: IntakeRow, name: Names): string {
+  const act = (you: string, they: string) => (c.your_turn ? `You ${you}` : `${name(c.task?.assignee ?? "")} ${they}`)
   switch (c.step) {
     case "adopt":
-      return { text: "Someone has to adopt it", mine: false }
+      return "Someone has to adopt it"
     case "start_selection":
       return act("start Selection next", "starts Selection next")
     case "litmus":
-      return sentBack(c) ? act("start a new round with a litmus test", "starts a new round with a litmus test") : act("add the litmus test result", "adds the litmus test result")
+      return (c.round ?? 1) > 1 ? act("start a new round with a litmus test", "starts a new round with a litmus test") : act("add the litmus test result", "adds the litmus test result")
     case "gate1":
       return act("answer Gate 1: is it worth pre-research?", "answers Gate 1: is it worth pre-research?")
     case "pre_research":
       return act("add what pre-research found", "adds what pre-research found")
     case "gate2":
       return act("answer Gate 2: is it worth a project?", "answers Gate 2: is it worth a project?")
-    case "sign_off": {
-      const open = EDITORIAL_LANES.map((l) => openSignOff(c, l.lane)).filter((a) => a !== undefined)
-      const waiting = list(open.map((a) => oneOfRole(a.required_role ?? "")))
-      return {
-        text: open.length ? `Waiting for ${waiting} to approve it` : "Waiting for sign-off",
-        mine: open.some((a) => signOffBlock(c, a, me) === ""),
-      }
-    }
+    case "sign_off":
+      return c.waits_for?.length ? `Waiting for ${list(c.waits_for.map(oneOfRole))} to approve it` : "Waiting for sign-off"
     default:
-      return { text: c.phase === "promoted" ? "It became a project" : c.ended?.reason ? `It was stopped: ${c.ended.reason}` : "It was stopped", mine: false }
+      return c.phase === "promoted" ? "It became a project" : c.ended?.reason ? `It was stopped: ${c.ended.reason}` : "It was stopped"
   }
+}
+
+/** The signed-in person can give one of the open sign-offs */
+export function canSignOff(c: Candidate, me: WhoAmI) {
+  return EDITORIAL_LANES.some(({ lane }) => {
+    const open = openSignOff(c, lane)
+    return !!open && signOffBlock(c, open, me) === ""
+  })
 }
 
 /** The recorded facts that came after the version `revision` */

@@ -80,13 +80,41 @@ export function toCandidate(c: Candidate): Schemas["IntakeCandidate"] {
   }
 }
 
-/** Who can still give each sign-off that is not given yet; whoever takes part in the idea cannot */
+/** What the intake list says about it to the signed-in person */
+export function toRow(c: Candidate): Schemas["IntakeRow"] {
+  const { task, idea: i, phase, step, round, facts, promoted_to, ended } = toCandidate(c)
+  const open = step === "sign_off" ? c.approvals.filter(isOpen) : []
+  const mine = step === "sign_off" ? !involved(c).has(me()) && open.some((a) => db.me.groups?.includes(a.required_role ?? "")) : step !== "adopt" && step !== "done" && task?.assignee === me()
+  return {
+    task: { id: task?.id, assignee: task?.assignee },
+    idea: { id: i?.id, title: i?.title, author: i?.author, shared: i?.shared },
+    phase,
+    step,
+    round,
+    waits_for: open.map((a) => a.required_role ?? ""),
+    your_turn: mine,
+    changed_at: facts?.at(-1)?.at,
+    promoted_to,
+    ended,
+  }
+}
+
+/** The approvals already given on the dossier as it stands */
+function given(c: Candidate) {
+  return c.stage === "editorial" ? c.approvals.filter((a) => a.state === "approved" && a.subject_revision === revisionOf(c)) : []
+}
+
+/** Everybody who takes part in the idea and so cannot give a sign-off */
+function involved(c: Candidate) {
+  const author = db.ideas.find((i) => i.id === c.idea)?.author
+  return new Set([author, c.task.assignee, ...c.gates.map((g) => g.decided_by), ...given(c).map((a) => a.resolving_actor)])
+}
+
+/** Who can still give each sign-off that is not given yet */
 function signers(c: Candidate): Schemas["EditorialSigners"][] {
   if (c.stage === "promoted" || c.stage === "killed") return []
-  const given = c.stage === "editorial" ? c.approvals.filter((a) => a.state === "approved" && a.subject_revision === revisionOf(c)) : []
-  const author = db.ideas.find((i) => i.id === c.idea)?.author
-  const out = new Set([author, c.task.assignee, ...c.gates.map((g) => g.decided_by), ...given.map((a) => a.resolving_actor)])
-  return LANES.filter((l) => !given.some((a) => a.lane === l.lane)).map((l) => ({
+  const out = involved(c)
+  return LANES.filter((l) => !given(c).some((a) => a.lane === l.lane)).map((l) => ({
     ...l,
     people: PEOPLE.filter((p) => p.groups.includes(l.role) && !out.has(p.actor)).map(({ actor, display_name }) => ({ actor, display_name })),
   }))

@@ -96,48 +96,51 @@ func TestNewFactAsksForSignOffAgain(t *testing.T) {
 	}
 }
 
-// TestSourcesUnderSignOff: a source or a finding asks for both sign-offs again,
-// so while they are open only those who carry the idea can write one.
-func TestSourcesUnderSignOff(t *testing.T) {
+// TestAnybodyAddsFactsUnderSignOff: no rule says who may record what was found
+// (WL-REQ-1609, WL-REQ-1799, WL-REQ-1800). While the sign-offs are open a source
+// or a finding moves the dossier to a new revision and both are asked for again,
+// whoever recorded it.
+func TestAnybodyAddsFactsUnderSignOff(t *testing.T) {
 	t.Parallel()
 	it := newIntakeTest(t)
 	it.tokens["otto"] = humanToken(t, it.st, "otto", "Otto", nil)
-	c := it.adopted()
+	c := it.editorial("RIVERS")
 	id, idea := c.Task.ID, "/api/v1/ideas/"+c.Idea.ID
 	source := map[string]any{"name": "Dam list", "type": "link", "status": "draft"}
-
-	// Until then anybody can help.
-	var d model.ProjectDocument
-	decodeBody(t, it.do("otto", "POST", idea+"/sources", source), http.StatusCreated, &d)
-	c = it.atGate2(it.get(id))
-	it.ok(id, "otto", "POST", idea+"/litmus-tests", map[string]any{"date": "2026-10-03"})
-	c = it.ok(id, "sam", "POST", "/api/v1/intake/"+id+"/gate2", model.Gate2Input{Picked: "accept", Proposal: proposal("RIVERS")})
-	it.decided(c, "edda", "editor", "approve", "")
-
-	const says = "Only sam, who adopted it, its author ada and people on the Crew of its project"
-	document := "/api/v1/documents/" + d.ID
-	writes := []struct {
-		method, path string
-		body         any
-	}{
-		{"POST", idea + "/sources", source},
-		{"PATCH", document, map[string]any{"status": "final"}},
-		{"PATCH", document, map[string]any{}},
-		{"POST", idea + "/litmus-tests", map[string]any{"date": "2026-10-06"}},
-		{"PUT", idea + "/pre-research", map[string]any{"date": "2026-10-06"}},
-		{"DELETE", document, nil},
+	add := func() string {
+		t.Helper()
+		var d model.ProjectDocument
+		decodeBody(t, it.do("sam", "POST", idea+"/sources", source), http.StatusCreated, &d)
+		return "/api/v1/documents/" + d.ID
 	}
-	for _, who := range []string{"otto", "edda", "bot"} {
-		for _, w := range writes {
-			it.refused(id, who, w.method, w.path, w.body, 403, says)
-		}
-	}
-	if rr := openReq(it.h, "POST", idea+"/sources", `{"name":"x","type":"link","status":"draft"}`); rr.Code != 403 || !strings.Contains(errorText(rr), says) {
-		t.Errorf("somebody without a login adds a source = %d: %s", rr.Code, rr.Body)
-	}
-	for i, who := range []string{"ada", "sam", "rob", "ada", "sam", "rob"} {
-		if w := writes[i]; it.do(who, w.method, w.path, w.body).Code/100 != 2 {
-			t.Errorf("%s: %s %s is refused", who, w.method, w.path)
+	for n, who := range []string{"otto", "edda", "bot", "ada", "sam"} {
+		changed, removed := add(), add()
+		c = it.get(id)
+		for _, w := range []struct {
+			method, path string
+			body         any
+		}{
+			{"POST", idea + "/sources", source},
+			{"PATCH", changed, map[string]any{"status": "final"}},
+			{"DELETE", removed, nil},
+			{"POST", idea + "/litmus-tests", map[string]any{"date": "2026-10-06"}},
+			{"PUT", idea + "/pre-research", map[string]any{"date": fmt.Sprintf("2026-10-1%d", n)}},
+		} {
+			if rr := it.do(who, w.method, w.path, w.body); rr.Code/100 != 2 {
+				t.Fatalf("%s: %s %s = %d: %s", who, w.method, w.path, rr.Code, rr.Body)
+			}
+			after := it.get(id)
+			it.at(after, model.IntakeEditorial, model.StepSignOff)
+			open := 0
+			for _, a := range after.Approvals {
+				if a.State == "awaiting" && a.SubjectRevision == after.Revision {
+					open++
+				}
+			}
+			if after.Revision == c.Revision || open != 2 {
+				t.Errorf("%s: %s %s left %s -> %s with %d sign-offs open, want a new revision and both", who, w.method, w.path, c.Revision, after.Revision, open)
+			}
+			c = after
 		}
 	}
 }
