@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
@@ -123,6 +126,7 @@ func TestNextRunMergesWhatWaited(t *testing.T) {
 	t.Parallel()
 	f := newRunFixture(t)
 	pre := f.task()
+	f.s.metrics = newStoreMetrics(prometheus.NewRegistry())
 	f.exec(`UPDATE tasks SET human_only = true WHERE id = $1`, pre.ID)
 	_, left := f.leftPR(model.ParkWaits)
 	dep := &model.Task{ID: left.Task}
@@ -176,6 +180,9 @@ func TestNextRunMergesWhatWaited(t *testing.T) {
 	again, err := f.s.NextAttempt(t.Context(), r.ID, in)
 	if err != nil || again.Attempt == nil || again.Attempt.ID != a.ID || again.Agent != nil {
 		t.Errorf("the same request again = %+v, %v; want attempt %d", again, err, a.ID)
+	}
+	if got := testutil.ToFloat64(f.s.metrics.runs.ops.WithLabelValues("next", "finished")); got != 2 {
+		t.Errorf("counted %v answers with a finished change, want 2", got)
 	}
 	if got := f.run(r.ID); got.ReservedMicros != 0 {
 		t.Errorf("%d reserved for a change that is finished", got.ReservedMicros)

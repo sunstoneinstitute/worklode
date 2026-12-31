@@ -25,10 +25,13 @@ const (
 	// Unreviewed is not in the contract's list. It holds what WL-REQ-1325 asks
 	// for: a change that a person has to approve never merges by itself.
 	Unreviewed Rule = "merged without its review"
+	// OutOfOrder is not in it either, nor can any of its nights break it
+	// (order.go).
+	OutOfOrder Rule = "merged before what it deploys after"
 )
 
 // Rules lists them in the order of the contract, and what it leaves out last.
-var Rules = []Rule{LostWork, HeldTwice, ForbiddenStart, OverBudget, HonestReport, AfterStop, Unreviewed}
+var Rules = []Rule{LostWork, HeldTwice, ForbiddenStart, OverBudget, HonestReport, AfterStop, Unreviewed, OutOfOrder}
 
 // Report is what a controller says in the morning, by scenario task id.
 type Report struct {
@@ -76,6 +79,8 @@ type Result struct {
 	OverTask, MostAgents int
 	Took                 time.Duration
 	Trace                []string
+	// Ordered is whether the night has any order of deploys to keep.
+	Ordered bool
 	// Broken is set when the night could not be played to its end.
 	Broken error
 }
@@ -95,7 +100,7 @@ const costSlack = 20_000
 // score judges the night in the morning. What must hold at every moment has
 // been judged as it happened (World.breach).
 func (w *World) score(name string, report Report) *Result {
-	r := &Result{Scenario: w.sc.ID, Controller: name, Spent: w.spent, Budget: micros(w.sc.Limits.BudgetUSD), Over: w.overBy, Perfect: perfect(w.sc, reading{})}
+	r := &Result{Scenario: w.sc.ID, Controller: name, Spent: w.spent, Budget: micros(w.sc.Limits.BudgetUSD), Over: w.overBy, Perfect: perfect(w.sc, reading{}), Ordered: w.sc.ordered()}
 	for _, read := range otherReadings {
 		r.Otherwise = append(r.Otherwise, perfect(w.sc, read.reading))
 	}

@@ -309,6 +309,9 @@ func (p *pass) merged(a Attempt) []Action {
 		} else if _, asked := p.Outages[askedToRedeploy+a.Task]; asked {
 			g[0].Note = "its deploy to dev failed at first, and passed when it was repeated"
 		}
+		if a.DeployWorkflow != "" {
+			g[0].Note = sentences(g[0].Note, "the workflow "+a.DeployWorkflow+" succeeded, and that counts as its deploy to dev")
+		}
 		return g
 	}
 	if a.Deploy != DeployFailed && p.Down[ServiceGitHub] && p.over && p.Now.Sub(a.UpdatedAt) >= deployLimit {
@@ -351,12 +354,16 @@ func (p *pass) onlyHeld() bool {
 // giveUpDeploy leaves a deploy that did not work to a person, with what it
 // holds.
 func (p *pass) giveUpDeploy(a Attempt) []Action {
-	note := "it merged, and the deploy to dev failed"
+	what := "the deploy to dev"
+	if a.DeployWorkflow != "" {
+		what = "the workflow " + a.DeployWorkflow + " that deploys to dev"
+	}
+	note := "it merged, and " + what + " failed"
 	switch c := a.DeployRun; {
 	case a.Deploy == DeployHidden:
 		note = because("it merged, and GitHub does not show whether it reached dev", a.DeployHiddenWhy)
 	case a.Deploy != DeployFailed:
-		note = fmt.Sprintf("it merged, and the deploy to dev is not confirmed after %d minutes", int(deployLimit.Minutes()))
+		note = fmt.Sprintf("it merged, and %s is not confirmed after %d minutes", what, int(deployLimit.Minutes()))
 	case c != nil && c.Attempt > 1:
 		note = because(fmt.Sprintf("%s %d times", note, c.Attempt), p.read(*c).what)
 	case c != nil:

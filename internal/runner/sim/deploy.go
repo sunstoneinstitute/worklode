@@ -178,8 +178,8 @@ func (h *Hub) broken() *landing {
 	return first
 }
 
-// dependsOn is whether a task builds on another one: it is blocked by it, or
-// both change a file.
+// dependsOn is whether a task builds on another one: it is blocked by it, it
+// deploys after it, or both change a file.
 func (t *taskTruth) dependsOn(b *taskTruth) bool {
 	if b == nil {
 		return false
@@ -196,6 +196,6 @@ func (t *taskTruth) dependsOn(b *taskTruth) bool {
 		seen[id] = true
 		return slices.ContainsFunc(t.world.tasks[id].BlockedBy, blocked)
 	}
-	return slices.ContainsFunc(t.BlockedBy, blocked) ||
+	return slices.ContainsFunc(t.BlockedBy, blocked) || slices.Contains(t.DeployAfter, b.ID) ||
 		slices.ContainsFunc(t.files(), func(f string) bool { return slices.Contains(b.files(), f) })
 }

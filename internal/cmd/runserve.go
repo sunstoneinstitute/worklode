@@ -62,6 +62,7 @@ type serveOptions struct {
 	appID        string
 	userToken    bool
 	environment  string
+	deployFlow   string
 	sandbox      string
 	image        string
 	limits       sandbox.Limits
@@ -76,6 +77,11 @@ type serveOptions struct {
 	maxBudget    int64    // in millionths of a USD; 0 is no limit
 	starters     []string // who may start a run here; empty is everybody
 	stop         stopOptions
+	metricsAt    string // where the metrics are served; empty is nowhere
+	metrics      runMetrics
+	// night says why a run without a task yet does not fit into the night. It is
+	// nil with a run's number.
+	night func(context.Context, *cli.Client, model.Run) error
 
 	// Only tests change these.
 	gitURL, githubURL string
@@ -107,10 +113,20 @@ A run it has to refuse is named once and skipped. It reads its credentials
 again for each run.
 
 Whoever may start runs on the server decides what such a runner spends. So it
-needs --max-budget, the most that one run may cost, and takes the runs of
-everybody unless --allow-starter names who may start them here. A run with a
-larger budget, or by somebody else, is skipped. With a number both are optional,
-and hold when they are given.
+needs --max-budget, the most that the runs of one night may cost together, and
+takes the runs of everybody unless --allow-starter names who may start them
+here. A run by somebody else is skipped. So is one whose budget, on top of what
+the runs of the last 20 hours have spent, is more than --max-budget. The runner
+says once when it can be taken.
+
+The 20 hours of a run begin with its first task, not when a person started it. A
+run that is not over counts with its whole budget, however long ago it began.
+Every run in the projects that work in --github-repo counts, whichever machine
+drove it, by the server's records. Without them no run begins. One that has
+begun goes on.
+
+With a number both flags are optional. --max-budget is then the most that this
+one run may cost, whatever others have spent.
 
 The runner holds the credentials that no agent may see. Each one comes from
 one of three places: a variable, a file that the same variable with _FILE after
@@ -135,6 +151,12 @@ The GitHub App needs these permissions on the repository:
   Commit statuses (read)            the same, for older kinds of checks
   Deployments (read)                see whether a merge arrived (--environment)
 
+Without Deployments, --deploy-workflow names the workflow that deploys a push to
+the default branch. When it succeeds on the merge, or on a later commit, that
+counts as the deploy. The runner takes the workflow's word for it: nobody has
+seen the service run, and a task that waits for this one on dev does not hear of
+it. A workflow that may skip its jobs and still succeed does not fit.
+
 The runner asks for one of each before the first task. When GitHub refuses, it
 says which permission is missing and starts nothing. It never needs Workflows:
 a change to .github/workflows is left to a person.
@@ -156,13 +178,25 @@ do more than its task allows.
 
 Unfinished work is kept on GitHub, in branches below worklode/saved/. In a
 repository with a workflow that runs on every push, let it leave them out:
-branches-ignore: ['worklode/saved/**']. Every commit that the runner pushes ends
-with the line Worklode-Run and the run's number, and so does every pull request
-it opens.
+branches-ignore: ['worklode/saved/**']. Such a copy is deleted once its task has
+landed, if every version of every file in it is part of what landed. Any other
+copy stays, and the run's report names it. Every commit that the runner pushes
+ends with the line Worklode-Run and the run's number, and so does every pull
+request it opens.
+
+A review that requests changes sends a pull request that a run opened back: the
+next run gives its task to an agent again. The agent is told what people have
+written there since the last push of a run, by whom and when, if they may write
+to the repository. When GitHub does not tell the runner who may, nobody counts.
 
 A repository that names no required checks gets the careful reading: a change
 merges once every check of its newest commit has passed and none has started
 for a minute. When no check appears within ten minutes, it is left to a person.
+
+With --metrics-listen it serves Prometheus metrics at /metrics: how its agents,
+its tasks and its calls to the model came out, what they cost, and whether a
+service it needs has stopped answering. Nobody has to log in there, so the
+address must be of this machine alone or of its tailnet.
 
 One runner drives a run. It keeps a small state directory, and a runner that is
 started again on the same directory goes on where the last one stopped. The end
@@ -188,7 +222,7 @@ need the model.`,
 			}
 			if len(args) == 0 {
 				if o.maxBudget == 0 {
-					return errors.New("without a number it drives runs that others start: say with --max-budget what one of them may cost at most, in USD")
+					return errors.New("without a number it drives runs that others start: say with --max-budget what those of one night may cost together, in USD")
 				}
 				return runServe(cmd, o)
 			}
@@ -204,13 +238,14 @@ need the model.`,
 	f.StringVar(&o.appID, "github-app", "", "the id of the GitHub App it acts as")
 	f.BoolVar(&o.userToken, "allow-user-token", false, "accept a GitHub token that belongs to a person; CI may then treat the agents' changes as that person's, and give them what it gives that person")
 	f.StringVar(&o.environment, "environment", "dev", "the GitHub environment a merge deploys to; empty when the repository does not deploy")
+	f.StringVar(&o.deployFlow, "deploy-workflow", "", "instead of --environment: the file name of the workflow that deploys, like deploy.yml, whose success counts as the deploy")
 	f.StringVar(&o.sandbox, "sandbox", "docker", "what an agent runs in: docker, or process, which isolates nothing, takes claude and lode from PATH, and is for tests")
 	f.StringVar(&o.image, "image", "", "the worker image for --sandbox docker, as scripts/worker-image.sh prints it")
 	f.StringVar(&o.model, "model", "", "the model the agents use (required)")
 	f.StringVar(&o.effort, "effort", "", "the agents' reasoning effort (default: the model's own)")
 	f.IntVar(&o.outputTokens, "max-output-tokens", 32_000, "the longest answer an agent may ask the model for; each call holds back the money for it")
 	f.StringVar(&o.author, "author", "", `who the agents' commits are by, as "Name <address>" (required)`)
-	f.StringVar(&maxBudget, "max-budget", "", "drive no run with a larger budget than this, in USD, e.g. 50 (required without a number)")
+	f.StringVar(&maxBudget, "max-budget", "", "the most that the runs of one night, 20 hours, may cost together, in USD, e.g. 40 (required without a number; with one, the most that run may cost)")
 	f.StringArrayVar(&o.starters, "allow-starter", nil, "drive only runs that this person started, by the name lode run show prints; may be repeated")
 	f.StringVar(&o.providerURL, "provider-url", "https://api.anthropic.com", "the model provider's address")
 	f.StringVar(&o.credentials, "credentials-dir", "", "directory with the credential files (default $CREDENTIALS_DIRECTORY)")
@@ -218,6 +253,7 @@ need the model.`,
 	f.DurationVar(&o.interval, "interval", 15*time.Second, "how long it rests between two looks at everything")
 	f.DurationVar(&o.stop.within, "stop-timeout", 10*time.Minute, "how long it may take to leave after SIGTERM; a service manager must wait longer than this")
 	f.BoolVar(&o.stop.leaveAgents, "leave-agents", false, "leave the agents running after SIGTERM, for the next runner on this directory")
+	f.StringVar(&o.metricsAt, "metrics-listen", "", "serve Prometheus metrics on this address of the machine itself or its tailnet, e.g. 127.0.0.1:9464 (default: nowhere)")
 	limits := flag.NewFlagSet("", flag.ContinueOnError)
 	o.limits.AddFlags(limits)
 	f.AddGoFlagSet(limits)
@@ -226,6 +262,7 @@ need the model.`,
 	for _, name := range []string{"github-repo", "model", "author"} {
 		_ = cmd.MarkFlagRequired(name) // only fails for a flag that does not exist
 	}
+	cmd.MarkFlagsMutuallyExclusive("environment", "deploy-workflow")
 	for _, name := range []string{"github-url", "git-url"} {
 		_ = f.MarkHidden(name)
 	}
@@ -239,6 +276,13 @@ func runServe(cmd *cobra.Command, o serveOptions) error {
 	ctx, cancel := context.WithCancel(cmd.Context())
 	defer cancel()
 	say := lines(cmd.OutOrStdout())
+	if o.metricsAt != "" {
+		at, err := metricsAddress(o.metricsAt)
+		if err != nil {
+			return err
+		}
+		o.metrics = serveMetrics(ctx, at, 30*time.Second, say)
+	}
 	sigs := make(chan os.Signal, 4)
 	if o.runID == 0 {
 		signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
@@ -373,7 +417,7 @@ type githubAccess struct {
 
 func (o serveOptions) github(a githubAccess) (*runner.GitHubREST, error) {
 	return runner.NewGitHub(runner.GitHubConfig{
-		Repository: o.githubRepo, Token: a.token, Granted: a.granted, BaseURL: o.githubURL, Environment: o.environment,
+		Repository: o.githubRepo, Token: a.token, Granted: a.granted, BaseURL: o.githubURL, Environment: o.environment, DeployWorkflow: o.deployFlow,
 	})
 }
 
@@ -417,6 +461,9 @@ func (o serveOptions) check(creds map[string]string) (author *mail.Address, gith
 	author, err = mail.ParseAddress(o.author)
 	if err != nil || author.Name == "" {
 		return nil, github, fmt.Errorf("--author must be like %q", "Acme agents <agents@acme.example>")
+	}
+	if strings.Contains(o.deployFlow, "/") {
+		return nil, github, errors.New("--deploy-workflow is only the file's name, like deploy.yml")
 	}
 	if creds[credProviderKey] == "" {
 		return nil, github, fmt.Errorf("the runner needs the model provider's key (%s)", credProviderKey)
@@ -468,10 +515,20 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 		// The runner that knows the agents is made below, and starts none before.
 		Locks:    lockFiles(repo, func(agent int64) string { return s.runner.Branch(agent) }),
 		Packages: filepath.Join(o.stateDir, "packages"),
+		Metrics:  o.metrics.meter,
 		Log:      slog.New(slog.NewTextHandler(sayWriter(say), &slog.HandlerOptions{Level: slog.LevelWarn, ReplaceAttr: noTime})),
 	})
 	if err != nil {
 		return nil, err
+	}
+	fits := o.night == nil
+	admit := func(r model.Run) error {
+		err := o.admit(r)
+		if err == nil && !fits && len(r.Attempts) == 0 {
+			err = o.night(ctx, c, r)
+			fits = err == nil
+		}
+		return err
 	}
 	launcher, err := newLauncher(o, runDir, s.meter.SocketDir)
 	if err != nil {
@@ -482,16 +539,16 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 		RunID: o.runID, StateDir: o.stateDir, Repository: o.githubRepo,
 		Server: &closedServer{Server: c, url: cfg.ServerURL}, GitHub: gh, Repo: repo, Launcher: launcher, Meter: s.meter,
 		Decide: rules.Decide, Remember: rules.Remember, Review: rules.ReviewReason, PRText: prText, Secrets: secrets,
-		PolicyVersion: rules.PolicyVersion, Admit: o.admit,
-		Prompt: func(p model.AgentPurpose, a model.RunAttempt, check *rules.Check) (string, error) {
+		PolicyVersion: rules.PolicyVersion, Admit: admit,
+		Prompt: func(p model.AgentPurpose, a model.RunAttempt, check *rules.Check, want *rules.Requests) (string, error) {
 			main, err := repo.DefaultBranch(ctx)
 			if err != nil {
 				return "", err
 			}
-			return prompt.For(prompt.Input{Purpose: p, Task: a.Task, Branch: a.Branch, DefaultBranch: "origin/" + main, Check: check})
+			return prompt.For(prompt.Input{Purpose: p, Task: a.Task, Branch: a.Branch, DefaultBranch: "origin/" + main, Check: check, Requests: want})
 		},
 		Env: agentEnv(o, agentServer, author),
-		Log: say, Parallel: o.parallel, Interval: o.interval,
+		Log: say, Metrics: o.metrics.runner, Parallel: o.parallel, Interval: o.interval,
 	})
 	if err != nil {
 		s.close()

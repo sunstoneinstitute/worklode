@@ -18,6 +18,9 @@ type Options struct {
 	// Mutant takes one safeguard out of the new controller, to prove that the
 	// score sees it (mutant.go). Empty is the controller as it is.
 	Mutant Mutant
+	// NoWebhooks is a server that GitHub tells nothing. It knows only what the
+	// controller says.
+	NoWebhooks bool
 }
 
 // slowest is the longest a night may take in real time. A controller that goes
@@ -75,11 +78,12 @@ func play(sc *Scenario, opt Options, name string, run func(*World, *backend) (*R
 		return broken(err)
 	}
 	w.keepTrace = opt.Trace
-	b, err := newBackend(w, opt.Mutant)
+	b, err := newBackend(w, opt)
 	if err != nil {
 		return broken(err)
 	}
 	defer b.close() //nolint:errcheck // a database left behind is no result
+	w.armElsewhere(b)
 	result, err = run(w, b)
 	if err != nil {
 		result = broken(err)

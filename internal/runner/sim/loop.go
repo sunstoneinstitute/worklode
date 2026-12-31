@@ -374,6 +374,7 @@ func (l *loop) branch(t *taskTruth) string {
 
 func (l *loop) expireLease(t *taskTruth) bool     { return l.b.expireLease(t) }
 func (l *loop) personClaims(t *taskTruth) bool    { return l.b.personClaims(t) }
+func (l *loop) order(t, after *taskTruth) error   { return l.b.order(t, after) }
 func (l *loop) webhook(event string, payload any) { l.b.webhook(event, payload) }
 func (l *loop) telemetry(a *Agent, micros int64)  { l.cost[a] = micros }
 

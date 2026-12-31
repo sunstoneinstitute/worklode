@@ -25,12 +25,16 @@ type Deploy struct {
 	// Newer is whether a deploy of a later commit has started since. A repeat
 	// of Run would put the older commit back.
 	Newer bool
+	// Workflow is the workflow whose runs say all this, or empty when GitHub's
+	// deployments do.
+	Workflow string
 }
 
 // deploy is what GitHub last said about an attempt's deploy.
 type deploy struct {
 	Deploy
-	at time.Time
+	at  time.Time
+	why string // what GitHub says when it does not show it
 	// What the merge changed, and when it was. It is asked for once a deploy
 	// fails, since other changes may then have to wait for this one.
 	landed   bool
@@ -48,13 +52,18 @@ func (r *Runner) deployFacts(ctx context.Context, s *seen) {
 	var d *deploy
 	r.set(func() { d = r.deploys[s.ID] })
 	if (d == nil || now.Sub(d.at) >= r.cfg.PollEvery) && !r.skipGitHub() {
-		if got, err := r.askDeploy(ctx, sha); err == nil {
+		got, err := r.askDeploy(ctx, sha)
+		switch {
+		case err == nil:
 			next := &deploy{}
 			if d != nil {
 				*next = *d
 			}
-			next.Deploy, next.at = got, now
+			next.Deploy, next.at, next.why = got, now, ""
 			d = next
+			r.set(func() { r.deploys[s.ID] = d })
+		case refused(err) && (d == nil || d.State != run.DeployFailed):
+			d = &deploy{Deploy: Deploy{State: run.DeployHidden}, at: now, why: err.Error()}
 			r.set(func() { r.deploys[s.ID] = d })
 		}
 	}
@@ -62,9 +71,9 @@ func (r *Runner) deployFacts(ctx context.Context, s *seen) {
 		return
 	}
 	if d.State != run.DeployNone {
-		s.Deploy = d.State
+		s.Deploy, s.DeployHiddenWhy = d.State, d.why
 	}
-	s.DeployRun, s.DeployNewer = d.Run, d.Newer
+	s.DeployRun, s.DeployNewer, s.DeployWorkflow = d.Run, d.Newer, d.Workflow
 	if s.Deploy == run.DeployConfirmed || s.Deploy != run.DeployFailed && d.Run == nil {
 		return
 	}
@@ -144,13 +153,19 @@ type deployStatus struct {
 // A deployment that worked is the only proof that something arrived. But a
 // workflow makes its deployment late, after it has built what it deploys, so
 // whether a deploy goes on or has failed is also read from the workflow's runs.
+//
+// With DeployWorkflow the runs are all there is. They say that the workflow
+// went well, and whoever named it vouches that something has arrived then.
 func (g *GitHubREST) Deploy(ctx context.Context, sha string) (Deploy, error) {
-	if g.cfg.Environment == "" {
+	workflow := g.cfg.DeployWorkflow
+	if g.cfg.Environment == "" && workflow == "" {
 		return Deploy{State: run.DeployConfirmed}, nil
 	}
 	var list []deployment
-	if err := g.get(ctx, g.path+"/deployments?environment="+url.QueryEscape(g.cfg.Environment)+"&per_page=30", &list); err != nil {
-		return Deploy{}, err
+	if workflow == "" {
+		if err := g.get(ctx, g.path+"/deployments?environment="+url.QueryEscape(g.cfg.Environment)+"&per_page=30", &list); err != nil {
+			return Deploy{}, err
+		}
 	}
 	var heads []string // what was deployed with the commit in it, newest first
 	var worked, failed bool
@@ -188,15 +203,16 @@ func (g *GitHubREST) Deploy(ctx context.Context, sha string) (Deploy, error) {
 		switch c := runs[0].Conclusion; {
 		case runs[0].Status != "completed":
 			failed = false
-		case !passed(c) && c != "cancelled":
+		case !passed(c) && (c != "cancelled" || workflow != ""): // the newest gave way to none
 			failed = true
 		}
 	} else if len(heads) > 0 {
 		own = heads[len(heads)-1]
 	}
-	out := Deploy{State: run.DeployPending, Newer: !whole}
+	out := Deploy{State: run.DeployPending, Newer: !whole, Workflow: workflow}
 	for _, r := range runs {
 		out.Newer = out.Newer || r.SHA != own
+		worked = worked || workflow != "" && r.Conclusion == "success"
 	}
 	for _, head := range heads {
 		out.Newer = out.Newer || head != own
@@ -224,19 +240,24 @@ func runIn(address string) int64 {
 }
 
 // deployRuns returns the runs that deployed a commit, newest first. link is any
-// run of the same workflow; without one there are none. The last one was started
+// run of the same workflow; without one there are none. Of a DeployWorkflow only
+// those count that a push to the default branch started. The last one was started
 // for the commit itself, or for the merge queue's group that it landed in,
 // unless whole is false: then there are too many to see it.
 func (g *GitHubREST) deployRuns(ctx context.Context, link int64, sha string) (runs []workflowRun, whole bool, err error) {
-	if link == 0 {
-		return nil, true, nil
-	}
-	of, err := g.workflowRun(ctx, link)
-	if status(err) == http.StatusNotFound || err == nil && of.Workflow == 0 {
-		return nil, true, nil // GitHub deletes old runs
-	}
-	if err != nil {
-		return nil, false, err
+	workflow := url.PathEscape(g.cfg.DeployWorkflow) + "/runs?event=push&"
+	if g.cfg.DeployWorkflow == "" {
+		if link == 0 {
+			return nil, true, nil
+		}
+		of, err := g.workflowRun(ctx, link)
+		if status(err) == http.StatusNotFound || err == nil && of.Workflow == 0 {
+			return nil, true, nil // GitHub deletes old runs
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		workflow = strconv.FormatInt(of.Workflow, 10) + "/runs?"
 	}
 	repo, err := g.facts(ctx)
 	if err != nil {
@@ -246,7 +267,7 @@ func (g *GitHubREST) deployRuns(ctx context.Context, link int64, sha string) (ru
 		Runs []workflowRun `json:"workflow_runs"`
 	}
 	const most = 50
-	if err := g.get(ctx, fmt.Sprintf("%s/actions/workflows/%d/runs?branch=%s&per_page=%d", g.path, of.Workflow, url.QueryEscape(repo.DefaultBranch), most), &page); err != nil {
+	if err := g.get(ctx, fmt.Sprintf("%s/actions/workflows/%sbranch=%s&per_page=%d", g.path, workflow, url.QueryEscape(repo.DefaultBranch), most), &page); err != nil {
 		return nil, false, err
 	}
 	for i, r := range page.Runs {

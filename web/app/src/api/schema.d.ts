@@ -12665,6 +12665,7 @@ export interface components {
             underway?: components["schemas"]["RunReportItem"][] | null;
         };
         RunReportItem: {
+            branch?: string;
             note?: string;
             /** Format: int64 */
             pr_number?: number;

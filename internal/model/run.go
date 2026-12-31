@@ -507,6 +507,7 @@ type RunReportItem struct {
 	Note     string       `json:"note,omitempty"`
 	PRNumber int64        `json:"pr_number,omitempty"`
 	Repo     string       `json:"repo,omitempty"`
+	Branch   string       `json:"branch,omitempty"`
 	SavedAt  string       `json:"saved_at,omitempty"`
 	// WaitsFor is what holds its merge now.
 	WaitsFor    []MergeWait `json:"waits_for"`

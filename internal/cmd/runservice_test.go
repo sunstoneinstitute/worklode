@@ -31,14 +31,18 @@ type serveRuns struct {
 	down  bool
 	no    string // the part of GitHub's paths that it refuses
 	busy  bool   // says that it cannot hand out a task now, so that no run ends
+	mute  string // the path that it cannot answer
+	taken func() // called when a runner takes a run, before the answer
 	token string // what it lets in
 	asked int    // how often for the list
+
+	metrics runMetrics // what a service that is started next records into
 }
 
 func (n *serveRuns) add(id int64, change func(*model.Run)) {
 	s := runnertest.NewServer(&runnertest.Calls{}, n.clock, runnertest.Limits())
 	s.Change(func(r *model.Run) {
-		r.ID, r.PolicyVersion, r.Limits.Projects = id, rules.PolicyVersion, []string{"here"}
+		r.ID, r.PolicyVersion, r.Limits.Projects, r.Limits.BudgetMicros = id, rules.PolicyVersion, []string{"here"}, 10_000_000
 		if change != nil {
 			change(r)
 		}
@@ -62,7 +66,7 @@ func (n *serveRuns) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	switch {
-	case n.down:
+	case n.down, n.mute != "" && n.mute == r.URL.Path:
 		w.WriteHeader(http.StatusBadGateway)
 		return
 	case r.Header.Get("Authorization") != "Bearer "+n.token:
@@ -86,10 +90,16 @@ func (n *serveRuns) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			{ID: "here", Repos: []model.RepoMapping{{Repo: "O/r"}}}, {ID: "there", Repos: []model.RepoMapping{{Repo: "o/other"}}}}}, nil)
 		return
 	case "/api/v1/runs":
-		n.asked++
+		project := r.URL.Query().Get("project")
+		if project == "" {
+			n.asked++
+		}
 		var out model.RunListResponse
 		for _, s := range n.runs {
 			run := s.Record()
+			if project != "" && !slices.Contains(run.Limits.Projects, project) {
+				continue
+			}
 			for _, a := range run.Attempts {
 				if a.EndedAt == nil {
 					run.OpenAttempts++
@@ -115,6 +125,9 @@ func (n *serveRuns) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "runner":
 		var in model.RunnerInput
 		_ = json.Unmarshal(body, &in)
+		if in.Epoch == 0 && n.taken != nil {
+			n.taken()
+		}
 		answer(s.RunnerBeat(r.Context(), id, in))
 	case "attempts":
 		if n.busy {
@@ -225,7 +238,7 @@ func serviceBed(t *testing.T, starters ...string) (n *serveRuns, creds, state st
 		t.Setenv(credGitHubToken, "ghs_secret")
 		s := &serving{t: t, sigs: make(chan os.Signal, 4), done: make(chan error, 1)}
 		o := serveOptions{stateDir: state, githubRepo: "o/r", githubURL: hub.URL, gitURL: filepath.Join(state, "no-such-origin"), sandbox: "process", model: model, providerURL: "https://provider.example", askEvery: 20 * time.Millisecond, maxBudget: 50_000_000, starters: starters,
-			author: "Agents <agents@example.com>", credentials: creds, parallel: 1, interval: 10 * time.Millisecond, stop: stopOptions{within: time.Minute}}
+			author: "Agents <agents@example.com>", credentials: creds, parallel: 1, interval: 10 * time.Millisecond, stop: stopOptions{within: time.Minute}, metrics: n.metrics}
 		getenv := credentialVariables()
 		cmd := newRunServeCmd()
 		cmd.SetContext(t.Context())

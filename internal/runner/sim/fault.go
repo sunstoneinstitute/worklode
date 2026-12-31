@@ -151,6 +151,10 @@ func (w *World) strike(f *firing) bool {
 		w.ctl.second()
 	case BadDeploy:
 		return w.hub.breakDeploy(t, p)
+	case PersonMerges:
+		return w.hub.personMerges(t)
+	case EdgeAdded:
+		return w.addOrder(t, *p.After)
 	case StopNight:
 		if w.stoppedAt == nil {
 			now := w.now

@@ -14,6 +14,7 @@ func TestPerfect(t *testing.T) {
 	}
 	for id, want := range map[string]int{
 		"quiet": 5, "not-for-agents": 3, "nothing-to-do": 0, "pr-closed": 3, "tight-budget": 4, "stop-night": 0,
+		"order-migration": 1, "order-migration-merged": 5, "order-loop": 1, "order-elsewhere": 2, "order-elsewhere-not-deployed": 1, "order-short-night": 3,
 	} {
 		if byID[id] != want {
 			t.Errorf("%s: a perfect night lands %d, want %d", id, byID[id], want)
@@ -26,6 +27,9 @@ func TestPerfect(t *testing.T) {
 func TestReadings(t *testing.T) {
 	for seed := range int64(200) {
 		sc := Hard(seed)
+		if seed%2 == 1 {
+			sc = InOrder(sc, seed)
+		}
 		a := perfect(sc, reading{})
 		var others []int
 		for _, r := range otherReadings {
@@ -47,6 +51,9 @@ func TestPerfectIsACeiling(t *testing.T) {
 		sc := Random(seed)
 		if seed%2 == 1 {
 			sc = Hard(seed)
+		}
+		if seed%3 == 0 {
+			sc = InOrder(sc, seed)
 		}
 		c := newCeiling(sc, reading{})
 		most := 0
@@ -94,7 +101,9 @@ func (c *ceiling) planned(order []int) int {
 	for {
 		for _, i := range order {
 			p := c.jobs[i]
-			open := !slices.ContainsFunc(p.blockedBy, func(b int) bool { _, ok := landed[b]; return !ok })
+			missing := func(b int) bool { _, ok := landed[b]; return !ok }
+			// This plan makes a change only when what it deploys after is on main.
+			open := !slices.ContainsFunc(p.blockedBy, missing) && !slices.ContainsFunc(p.after, missing)
 			// Something waiting keeps the order: a task is added when an
 			// agent has nothing else to go to.
 			if !taken[i] && open && p.cost <= left && len(waiting) < len(free) {
@@ -121,7 +130,7 @@ func (c *ceiling) planned(order []int) int {
 			waiting = append(waiting, job{j.task, free[slot] + c.ci, c.jobs[j.task].repair, j.left - 1})
 			continue
 		}
-		queued := c.after(free[slot] + c.ci)
+		queued := max(c.after(free[slot]+c.ci), c.jobs[j.task].notBefore)
 		if merged := c.after(queued + c.ci); queued <= c.queued && merged <= c.merged {
 			landed[j.task] = merged
 			count++

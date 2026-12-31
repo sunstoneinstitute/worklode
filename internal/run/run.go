@@ -98,6 +98,9 @@ type Attempt struct {
 	// would put the older commit back.
 	DeployRun   *Check
 	DeployNewer bool
+	// DeployWorkflow is the workflow whose success counts as the deploy, or
+	// empty when GitHub records deployments. The notes say so.
+	DeployWorkflow string
 	// Taken is whether somebody else holds the task now, or its lease ended.
 	Taken bool
 }
@@ -146,7 +149,20 @@ type PullRequest struct {
 	TakenOut    bool // somebody other than the merge queue took it out since it was last queued
 	Conflicting bool // GitHub says it does not merge cleanly
 	Behind      bool // its base is older than the default branch
-	Checks      []Check
+	// Queue is whether the repository merges through a merge queue, which tests
+	// a change on top of the newest default branch.
+	Queue bool
+	// Outdated is whether GitHub merges it only once it is on top of the newest
+	// default branch, and it is not.
+	Outdated bool
+	// Since are all files that changed on the default branch since the change
+	// left it, with the old names of renames. Nil means that nobody can say. It
+	// is read without a merge queue only, and once the checks are done.
+	Since []string
+	// Main is the commit of the default branch that Since goes up to. The runner
+	// merges only while it is the newest. The rules do not need it.
+	Main   string
+	Checks []Check
 	// ChecksDone is whether every required check on HeadSHA has a conclusion.
 	ChecksDone bool
 	// DeployOrder is what the commit status worklode/deploy-order says on
