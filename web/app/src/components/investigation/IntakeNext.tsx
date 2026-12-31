@@ -516,7 +516,7 @@ function NextMove({ candidate, parked, onDone }: ActProps & { parked: boolean })
       }}
     >
       <Choices
-        legend="What happens next?"
+        legend="Your answer"
         options={[
           {
             value: "selection",
