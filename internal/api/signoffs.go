@@ -1,4 +1,5 @@
-// signoffs.go serves a deliverable's versions (WL-REQ-124).
+// signoffs.go serves a deliverable's versions and the publish gate that
+// reads their sign-offs (WL-REQ-124, WL-REQ-1608).
 package api
 
 import (
@@ -54,9 +55,69 @@ func (s *server) submitDeliverableVersion(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusCreated, v)
 }
 
-// deliverableVersionOutcomes bounds the outcome label of
-// worklode_deliverable_versions_total.
-var deliverableVersionOutcomes = []string{"submitted", "invalid", "forbidden", "refused", "closed", "not_found", "error"}
+// getPublishGate handles GET /api/v1/deliverables/{id}/publish-gate: may this
+// version be published, and if not, what is missing. CI and the CMS publish
+// button read it, so a no is a 200 with allowed false, and only a question
+// that could not be answered is an error status.
+func (s *server) getPublishGate(w http.ResponseWriter, r *http.Request) {
+	var params model.PublishGateParams
+	if err := readQuery(r, &params); err != nil {
+		s.observePublishGate("error")
+		writeBodyErr(w, err)
+		return
+	}
+	var gate *model.PublishGate
+	d, err := s.st.GetDeliverable(r.Context(), r.PathValue("id"))
+	if err == nil {
+		gate, err = s.st.PublishGate(r.Context(), d.ID, params.Version)
+	}
+	if err == nil {
+		err = s.addGateActs(r, gate)
+	}
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		s.observePublishGate("not_found")
+	case err != nil:
+		s.observePublishGate("error")
+	case gate.Allowed:
+		s.observePublishGate("allowed")
+	default:
+		s.observePublishGate("blocked")
+	}
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, gate)
+}
+
+// addGateActs says what r's subject may do on the gates of one project: write
+// the note of each open impact review, and decide it.
+func (s *server) addGateActs(r *http.Request, gates ...*model.PublishGate) error {
+	var rows []*model.AwaitingApproval
+	for _, g := range gates {
+		for _, q := range g.Impact {
+			rows = append(rows, &model.AwaitingApproval{Approval: q.Approval})
+		}
+	}
+	if err := s.addCallerFacts(r, rows); err != nil {
+		return err
+	}
+	for _, g := range gates {
+		for i := range g.Impact {
+			g.Impact[i].Decide, g.Impact[i].WriteNote, g.Impact[i].NoteSHA256 = rows[0].Decide, rows[0].WriteNote, rows[0].NoteSHA256
+			rows = rows[1:]
+		}
+	}
+	return nil
+}
+
+// deliverableVersionOutcomes and publishGateOutcomes bound the outcome label
+// of worklode_deliverable_versions_total and worklode_publish_gate_total.
+var (
+	deliverableVersionOutcomes = []string{"submitted", "invalid", "forbidden", "refused", "closed", "not_found", "error"}
+	publishGateOutcomes        = []string{"allowed", "blocked", "not_found", "error"}
+)
 
 // versionOutcome classifies a SubmitVersion error for the outcome label.
 // "refused" is the process saying not yet, or not this one again.
@@ -87,6 +148,13 @@ func (s *server) observeDeliverableVersion(outcome string) {
 	}
 }
 
+// observePublishGate records one answered publish gate. Nil-safe.
+func (s *server) observePublishGate(outcome string) {
+	if s.publishGates != nil {
+		s.publishGates.WithLabelValues(outcome).Inc()
+	}
+}
+
 // signoffRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var signoffRouteDocs = map[string]routeDoc{
 	"GET /api/v1/deliverables/{id}/versions": {
@@ -102,5 +170,10 @@ var signoffRouteDocs = map[string]routeDoc{
 			http.StatusConflict:            model.ErrorResponse{},
 			http.StatusUnprocessableEntity: model.ErrorResponse{},
 		},
+	},
+	"GET /api/v1/deliverables/{id}/publish-gate": {
+		summary:   "Ask whether a version may be published",
+		params:    model.PublishGateParams{},
+		responses: map[int]any{http.StatusOK: model.PublishGate{}},
 	},
 }

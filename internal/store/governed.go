@@ -30,7 +30,10 @@ const (
 	governedColumns = `coalesce(me.kind = 'human', false),
 		        CASE WHEN a.entity_kind = 'task' AND a.lane LIKE '` + editorialLane + `%' THEN a.entity_id ELSE '' END,
 		        CASE WHEN a.entity_kind = 'deliverable' THEN p.approval_flow END,
-		        coalesce(del.name, ''), p.closed_at IS NOT NULL, coalesce(ver.current, '')`
+		        coalesce(del.name, ''), p.closed_at IS NOT NULL, coalesce(ver.current, ''),
+		        ARRAY(SELECT coalesce(h.required_role, '') FROM approvals h
+		               WHERE h.entity_kind = 'deliverable' AND h.entity_id = del.id AND h.subject_revision = ver.current
+		                 AND h.review_kind <> 'impact' AND h.state = 'approved' AND h.resolving_actor = $1)::text`
 	governedJoin = `LEFT JOIN LATERAL (
 		     SELECT 'v' || max(dv.n) AS current FROM deliverable_versions dv WHERE dv.deliverable_id = del.id
 		 ) ver ON true`
@@ -38,16 +41,16 @@ const (
 
 // governedScan holds one row of governedColumns.
 type governedScan struct {
-	human          bool
-	dossierOf      string // the task whose dossier the row signs off
-	flow           []byte
-	name           string
-	closed         bool
-	currentVersion string
+	human                         bool
+	dossierOf                     string // the task whose dossier the row signs off
+	flow                          []byte
+	name                          string
+	closed                        bool
+	currentVersion, approvedRoles string
 }
 
 func (g *governedScan) dest() []any {
-	return []any{&g.human, &g.dossierOf, &g.flow, &g.name, &g.closed, &g.currentVersion}
+	return []any{&g.human, &g.dossierOf, &g.flow, &g.name, &g.closed, &g.currentVersion, &g.approvedRoles}
 }
 
 // version returns the rules on a deliverable's version, nil when no flow
@@ -57,7 +60,8 @@ func (g *governedScan) version() (*versionRules, error) {
 	if err != nil || !flowGoverns(snap, g.name) {
 		return nil, err
 	}
-	return &versionRules{current: g.currentVersion, closed: g.closed}, nil
+	roles, err := scanTextArray(g.approvedRoles)
+	return &versionRules{current: g.currentVersion, closed: g.closed, approvedAs: roles}, err
 }
 
 // flowSnapshot decodes projects.approval_flow; nil for a project without one.

@@ -99,6 +99,9 @@ func DeliverableRender(w io.Writer, d model.DeliverableDetail) {
 	if d.Version != "" {
 		fmt.Fprintf(w, "  version:   %s\n", d.Version)
 	}
+	if d.ReportedVersion != "" && d.ReportedVersion != d.Version {
+		fmt.Fprintf(w, "  reported:  %s\n", d.ReportedVersion)
+	}
 	fmt.Fprintf(w, "  created:   %s by %s\n", LocalTime(d.CreatedAt), dash(d.CreatedBy))
 	fmt.Fprintf(w, "  updated:   %s\n", LocalTime(d.UpdatedAt))
 	if d.Description != "" {

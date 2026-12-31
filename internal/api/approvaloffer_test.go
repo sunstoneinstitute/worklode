@@ -76,12 +76,12 @@ func TestDossierOfferMatchesDecide(t *testing.T) {
 	check(science, map[string]string{"sig": "already been decided"})
 }
 
-// TestVersionOfferMatchesDecide: who may sign off a deliverable's version, down
-// to a closed project.
+// TestVersionOfferMatchesDecide: who may sign off a deliverable's version and
+// who may answer an impact question about it, down to a closed project.
 func TestVersionOfferMatchesDecide(t *testing.T) {
 	t.Parallel()
-	e := newSignoffEnv(t)
-	st, h := e.st, e.h
+	st, h, iss := newOIDCServer(t, api.Config{})
+	e := newSignoffEnvOn(t, st, h, seedActor(t, st, "alice", "human", "Alice", true))
 	noor := humanToken(t, st, "noor", "noorh", []string{"user"})
 	e.want(http.StatusOK, "POST", "/api/v1/projects/heat/approval-flow", e.admin,
 		model.ApplyApprovalFlowInput{Name: "story", Reviewers: map[string]string{"methodology/domain-expert": "noor"}}, nil)
@@ -121,9 +121,34 @@ func TestVersionOfferMatchesDecide(t *testing.T) {
 	expert := e.row(methodology, "methodology/domain-expert", "v1").ID
 	check(expert, map[string]string{"noor": "", "dora": "waits for the reviewer it names"})
 	e.want(http.StatusOK, "POST", decidePath(expert), noor, model.DecideApprovalInput{Verdict: "approve", Revision: "v1"}, nil)
+	e.approve(methodology, "methodology/science-lead", "v1")
+
+	// Only the people whose approval is at stake answer an impact question,
+	// and only while they hold the role they gave it in.
 	e.submit(analysis, commit(2))
+	question := e.impact(methodology, "awaiting")[0].ID
+	check(question, map[string]string{"sol": "once cora has done that", "noor": "once cora has done that", "jo": "only someone who approved"})
+	e.explain(question)
+	check(question, map[string]string{"sol": "", "noor": "", "jo": "only someone who approved", "dora": "only someone who approved"})
+	if err := st.UpsertHumanActor(t.Context(), "sol", "sol", false, "solh", "", []string{"user"}); err != nil {
+		t.Fatal(err)
+	}
+	check(question, map[string]string{"sol": "only someone who approved", "noor": ""})
+
+	cora := sessionFor(t, h, iss, map[string]any{
+		"preferred_username": "cora", "name": "Cora", "groups": []string{"user"}, "githubUsername": "corah",
+	})
+	if d := approvalPage(t, h, cora, question); d.WriteNote == nil || !d.WriteNote.Allowed {
+		t.Errorf("write_note = %+v, want allowed", d.WriteNote)
+	}
 	e.close()
+	check(question, map[string]string{"noor": "closed"})
 	check(e.row(analysis, "analysis/peer", "v2").ID, map[string]string{"ana": "closed"})
+	d := approvalPage(t, h, cora, question)
+	rr := sessionAPI(t, h, cora, "POST", strings.TrimSuffix(decidePath(question), "decide")+"note", model.ApprovalNoteInput{Note: "late"})
+	if d.WriteNote.Allowed || rr.Code != http.StatusConflict || errorText(rr) != d.WriteNote.Reason {
+		t.Errorf("write_note in a closed project = %+v, the route answers %d %s", d.WriteNote, rr.Code, rr.Body)
+	}
 }
 
 // TestReviewsPageOffersWhatDecideAccepts: a signed-in reader of the queue is

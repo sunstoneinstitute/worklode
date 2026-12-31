@@ -26,10 +26,9 @@ type Delivery struct {
 	ProjectName    string `json:"project_name"`
 	MilestoneTitle string `json:"milestone_title,omitempty"`
 
-	// ReportedURL and ReportedVersion come from the report ReportedState
-	// does. ReportedURL is empty unless it is a web address.
-	ReportedURL     string `json:"reported_url,omitempty"`
-	ReportedVersion string `json:"reported_version,omitempty"`
+	// ReportedURL comes from the report ReportedState and ReportedVersion do.
+	// It is empty unless it is a web address.
+	ReportedURL string `json:"reported_url,omitempty"`
 
 	Review DeliverableReview `json:"review"`
 }

@@ -22,14 +22,15 @@ import (
 // current version, a document's owner), then the lead and the deputy of its
 // project. It needs approvalEntityJoins and p, the project.
 var noteOwnersColumn = `CASE WHEN a.review_kind = 'impact' THEN (
-		     SELECT coalesce(jsonb_agg(jsonb_build_object('actor', act.id, 'name', coalesce(nullif(act.display_name, ''), act.id))
+		     SELECT coalesce(jsonb_agg(jsonb_build_object('actor', act.id, 'name', coalesce(nullif(act.display_name, ''), act.id),
+		                                         'on_crew', crew.held > 0)
 		                      ORDER BY own.wrote DESC, crew.lead DESC, act.id), '[]')
 		       FROM actors act
 		       CROSS JOIN LATERAL (
 		           SELECT coalesce(act.id = coalesce(d.owner, ` + deliverableAuthor("del") + `, tk.created_by), false)
 		               OR coalesce(pr.author <> '' AND lower(act.github_username) = lower(pr.author), false) AS wrote) own
 		       CROSS JOIN LATERAL (
-		           SELECT coalesce(bool_or(pp.is_lead), false) AS lead,
+		           SELECT count(*) AS held, coalesce(bool_or(pp.is_lead), false) AS lead,
 		                  coalesce(bool_or(pp.is_deputy), false) AS deputy
 		             FROM project_participants pp WHERE pp.project_id = p.id AND pp.actor_id = act.id) crew
 		      WHERE act.kind = 'human' AND (own.wrote OR crew.lead OR crew.deputy)) END`
@@ -37,26 +38,30 @@ var noteOwnersColumn = `CASE WHEN a.review_kind = 'impact' THEN (
 // noteRules say who may write the note on one impact review, read for one
 // actor. Nil, for a row deleted before they were read, knows nobody.
 type noteRules struct {
-	actor  string
-	owners []noteOwner
+	actor    string
+	governed bool // a flow governs the deliverable under review
+	owners   []noteOwner
 }
 
 // noteOwner is one person who may write the note.
 type noteOwner struct {
-	Actor string `json:"actor"`
-	Name  string `json:"name"`
+	Actor  string `json:"actor"`
+	Name   string `json:"name"`
+	OnCrew bool   `json:"on_crew"`
 }
 
 // noteRulesFor decodes noteOwnersColumn, nil on a row that is no impact
-// review.
-func noteRulesFor(actor string, raw []byte) (*noteRules, error) {
+// review. The author of a version that a flow governs counts only while on the
+// Crew; other work need not have a Crew.
+func noteRulesFor(actor string, raw []byte, governed bool) (*noteRules, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
-	n := noteRules{actor: actor}
+	n := noteRules{actor: actor, governed: governed}
 	if err := json.Unmarshal(raw, &n.owners); err != nil {
 		return nil, fmt.Errorf("decode who may write an impact note: %w", err)
 	}
+	n.owners = slices.DeleteFunc(n.owners, func(p noteOwner) bool { return governed && !p.OnCrew })
 	return &n, nil
 }
 
@@ -69,8 +74,11 @@ func (n *noteRules) writers() string {
 	for i, p := range n.owners {
 		names[i] = p.Name
 	}
-	if len(names) > 0 {
+	switch {
+	case len(names) > 0:
 		return anyOf(names)
+	case n.governed:
+		return "the project's lead or deputy"
 	}
 	return "somebody who knows this work"
 }
@@ -89,32 +97,42 @@ func (n *noteRules) owned() bool {
 	return n != nil && slices.ContainsFunc(n.owners, func(p noteOwner) bool { return p.Actor == n.actor })
 }
 
-// anybodys reports whether the note is left to anyone: the work has neither a
-// known author nor a lead.
-func (n *noteRules) anybodys() bool { return n == nil || len(n.owners) == 0 }
+// anybodys reports whether the note is left to anyone: no flow governs the
+// work, and it has neither a known author nor a lead.
+func (n *noteRules) anybodys() bool { return n == nil || len(n.owners) == 0 && !n.governed }
 
 // noted reports whether an impact review says what the change means.
 func noted(a *Approval) bool { return a.Note != nil && strings.TrimSpace(string(*a.Note)) != "" }
 
 // ImpactWaitsOn says whose turn an open impact review is, for the actor f was
 // read for: theirs, or anybody's. Before the note it is the turn of whoever may
-// write it, and then of whoever gave the approval that is in question.
-func ImpactWaitsOn(a *Approval, f DecisionFacts) (theirs, anybodys bool) {
-	if !noted(a) {
+// write it, and then of whoever gave the approval that is in question. One that
+// was open when its project closed is nobody's any more.
+func ImpactWaitsOn(a *Approval, f DecisionFacts, groups []string) (theirs, anybodys bool) {
+	v, governed := f.governed.(*versionRules)
+	switch {
+	case governed && v.closed:
+		return false, true
+	case !noted(a):
 		return f.note.owned(), f.note.anybodys()
+	case governed:
+		return v.atStake(groups), false
 	}
 	return f.PriorApprover, false
 }
 
-// mayWrite refuses the note to anyone but the owners. Work that has neither a
-// known author nor a lead leaves it to anyone, or its question could never be
-// answered.
+// mayWrite refuses the note to anyone but the owners. Work that no flow
+// governs and that has neither a known author nor a lead leaves it to anyone,
+// or its question could never be answered.
 func (n *noteRules) mayWrite() error {
 	if n.owned() || n.anybodys() {
 		return nil
 	}
-	return plainly(ErrForbidden, "Only %s can write what this change means. That is for "+
-		"whoever wrote what is under review, the project's lead and the deputy.", n.writers())
+	whose := "whoever wrote what is under review, the project's lead and the deputy"
+	if n.governed {
+		whose = "whoever submitted the current version, the project's lead and the deputy, while they are on the Crew"
+	}
+	return plainly(ErrForbidden, "Only %s can write what this change means. That is for %s.", n.writers(), whose)
 }
 
 // required refuses a decision before somebody wrote what the change means.
@@ -126,11 +144,15 @@ func (n *noteRules) required(a *Approval) error {
 }
 
 // CheckImpactNote is CheckDecision for the note on an impact review: the
-// review is open (ErrApprovalResolved), and the actor is an owner of what it
-// is about (ErrForbidden).
+// review is open (ErrApprovalResolved), so is the project of a deliverable a
+// flow governs (ErrProjectClosed), and the actor is an owner of what it is
+// about (ErrForbidden).
 func CheckImpactNote(a *Approval, f DecisionFacts) error {
 	if a.State != "awaiting" && a.State != "changes_requested" {
 		return ErrApprovalResolved
+	}
+	if v, ok := f.governed.(*versionRules); ok && v.closed {
+		return ErrProjectClosed
 	}
 	return f.note.mayWrite()
 }
@@ -162,9 +184,13 @@ func CheckNoteSeen(tx *sql.Tx, id int64, in model.ApprovalNoteInput) error {
 	return nil
 }
 
-// lockImpactReview locks impact review id and returns it. ErrNotFound;
-// ErrInvalidInput on an ordinary review row.
+// lockImpactReview locks what impact review id is about and then the review,
+// and returns it. ErrNotFound; ErrInvalidInput on an ordinary review row.
 func lockImpactReview(tx *sql.Tx, id int64) (*Approval, error) {
+	// A closed project is CheckImpactNote's to refuse, as in DecideApproval.
+	if err := lockApprovalSubject(tx, id); err != nil && !errors.Is(err, ErrProjectClosed) {
+		return nil, err
+	}
 	a, err := scanApproval(tx.QueryRow(`SELECT `+approvalColumns+` FROM approvals WHERE id = $1 FOR UPDATE`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound

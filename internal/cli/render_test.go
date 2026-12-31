@@ -1018,18 +1018,22 @@ func TestApprovalDecisionRender(t *testing.T) {
 	}
 }
 
-// TestDeliverableRenderVersion: the current version is shown once there is one.
-func TestDeliverableRenderVersion(t *testing.T) {
+// TestDeliverableRenderVersions: the current version is shown, and the live
+// one beside it when it is another.
+func TestDeliverableRenderVersions(t *testing.T) {
 	t.Parallel()
-	render := func(version string) string {
+	render := func(version, reported string) string {
 		var b bytes.Buffer
-		DeliverableRender(&b, model.DeliverableDetail{Deliverable: model.Deliverable{ID: "WL-DEL-1", Version: version}})
+		DeliverableRender(&b, model.DeliverableDetail{Deliverable: model.Deliverable{ID: "WL-DEL-1", Version: version, ReportedVersion: reported}})
 		return b.String()
 	}
-	if out := render(""); strings.Contains(out, "version:") {
+	if out := render("", ""); strings.Contains(out, "version:") || strings.Contains(out, "reported:") {
 		t.Errorf("no versions = %q", out)
 	}
-	if out := render("v3"); !strings.Contains(out, "version:   v3") {
-		t.Errorf("the current version = %q", out)
+	if out := render("v3", "v3"); !strings.Contains(out, "version:   v3") || strings.Contains(out, "reported:") {
+		t.Errorf("the current version live = %q", out)
+	}
+	if out := render("v3", "v2"); !strings.Contains(out, "version:   v3") || !strings.Contains(out, "reported:  v2") {
+		t.Errorf("an older version live = %q", out)
 	}
 }
