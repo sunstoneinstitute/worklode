@@ -465,7 +465,7 @@ func TestProgressPlacements(t *testing.T) {
 		t.Fatalf("AddRallyMembers: %v", err)
 	}
 
-	refs, err := s.ProgressPlacements(t.Context(),
+	refs, err := s.ProgressPlacements(t.Context(), "p1",
 		[]string{taskIDs[0], taskIDs[1], planning.ID}, nil, nil)
 	if err != nil {
 		t.Fatalf("ProgressPlacements: %v", err)
@@ -525,7 +525,7 @@ func TestProgressPlacements(t *testing.T) {
 			t.Fatalf("delete doc %d: %v", id, err)
 		}
 	}
-	refs, err = s.ProgressPlacements(t.Context(), taskIDs[:1], []int64{planID, specID}, []string{rule, "P1-REQ-999", "no ref"})
+	refs, err = s.ProgressPlacements(t.Context(), "p1", taskIDs[:1], []int64{planID, specID}, []string{rule, "P1-REQ-999", "no ref"})
 	if err != nil {
 		t.Fatalf("ProgressPlacements of deleted rows: %v", err)
 	}

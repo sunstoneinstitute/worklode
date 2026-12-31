@@ -28,6 +28,10 @@ func TestAttributeEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rule2, err := s.AddRule(ctx, model.AddRuleInput{Project: "p1", Heading: "H2", Body: "x"}, "stig")
+	if err != nil {
+		t.Fatal(err)
+	}
 	private, err := s.CreateIdea(ctx, "stig", model.CreateIdeaInput{Title: "private", Type: "general"})
 	if err != nil {
 		t.Fatal(err)
@@ -77,6 +81,10 @@ func TestAttributeEvents(t *testing.T) {
 		{"doc IRI", map[string]any{"doc": DocIRI(*doc)}, model.EventAttribution{Kind: "doc", ID: docID, Project: "p1"}},
 		{"wl:subject", map[string]any{"wl:subject": DocIRI(*doc)}, model.EventAttribution{Kind: "doc", ID: docID, Project: "p1"}},
 		{"rule", map[string]any{"rule": rule.Ref, "project": "p1"}, model.EventAttribution{Kind: "rule", ID: rule.Ref, Project: "p1"}},
+		{"rule with rules", map[string]any{"rule": rule.Ref, "rules": []string{rule.Ref, "P1-REQ-9999", rule2.Ref}}, model.EventAttribution{
+			Kind: "rule", ID: rule.Ref, Project: "p1",
+			Rules: []model.EventRule{{ID: rule.Ref, Project: "p1"}, {ID: rule2.Ref, Project: "p1"}},
+		}},
 		{"private idea", map[string]any{"idea": private.ID, "actor": "stig"}, model.EventAttribution{Kind: "idea", ID: private.ID}},
 		{"shared idea", map[string]any{"idea": shared.ID, "actor": "stig"}, model.EventAttribution{Kind: "idea", ID: shared.ID, Project: "p1"}},
 		{"project", map[string]any{"project": "p1", "focus": "f"}, model.EventAttribution{Kind: "project", ID: "p1", Project: "p1"}},

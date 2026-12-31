@@ -765,7 +765,7 @@ SELECT count(*) FROM (
 // ProgressPlacement places one attributed task, document or rule on the
 // Progress page (WL-REQ-1339): a task through its plan_doc or about_doc to the
 // specs that plan covers, a plan through its covers edges, a spec to itself, a
-// rule to the specs that arrange it. Which project the entity belongs to, and a
+// rule to the page's specs that arrange it. Which project the entity belongs to, and a
 // task's state, are event attribution's answer (WL-REQ-1916), not this read's.
 type ProgressPlacement struct {
 	Task  string
@@ -775,16 +775,17 @@ type ProgressPlacement struct {
 	Rally *model.RallyBand // set when Task is a rally or a rally member
 }
 
-// ProgressPlacements places tasks, docs and rules (by ref) under the specs
-// WL-SPEC-85's Progress page groups them by, one query per id family — no
+// ProgressPlacements places tasks, docs and rules (by ref) under the specs that
+// projectID's Progress page (WL-SPEC-85) groups them by, one query per id family — no
 // per-id round trips. A task's plan_doc wins over its about_doc when both are
 // set; either way the referenced doc is joined on kind only, so a plan stuck at
 // the "no_record" progress state still resolves through plan_doc — that state is
 // progress.Derive's judgment, not a fact this read filters on.
 //
 // A deleted task or document is placed like any other: an open page has to take
-// its row away, and hears of the delete only through the frame this places.
-func (s *Store) ProgressPlacements(ctx context.Context, tasks []string, docs []int64, rules []string) ([]ProgressPlacement, error) {
+// its row away, and hears of the delete only through the frame this places. A
+// rule of any project is placed: projectID's specs may arrange it.
+func (s *Store) ProgressPlacements(ctx context.Context, projectID string, tasks []string, docs []int64, rules []string) ([]ProgressPlacement, error) {
 	if len(tasks) == 0 && len(docs) == 0 && len(rules) == 0 {
 		return nil, nil
 	}
@@ -845,7 +846,7 @@ func (s *Store) ProgressPlacements(ctx context.Context, tasks []string, docs []i
 		}
 		out = append(out, p)
 	}
-	arrangedIn, err := s.progressRefRules(ctx, rules)
+	arrangedIn, err := s.progressRefRules(ctx, projectID, rules)
 	if err != nil {
 		return nil, err
 	}
@@ -857,9 +858,10 @@ func (s *Store) ProgressPlacements(ctx context.Context, tasks []string, docs []i
 	return out, nil
 }
 
-// progressRefRules maps each rule ref to the specs that arrange the rule. One
-// that no spec arranges is on no Progress page, and is left out.
-func (s *Store) progressRefRules(ctx context.Context, refs []string) (map[string][]int64, error) {
+// progressRefRules maps each rule ref to projectID's specs that arrange the
+// rule. One that none of them arranges is not on the Progress page, and is left
+// out.
+func (s *Store) progressRefRules(ctx context.Context, projectID string, refs []string) (map[string][]int64, error) {
 	out := map[string][]int64{}
 	keys, numbers, asWritten := parseRuleRefs(refs)
 	if len(keys) == 0 {
@@ -870,9 +872,9 @@ SELECT DISTINCT p.key, r.number, dr.doc_id
   FROM rules r
   JOIN projects p ON p.id = r.project_id
   JOIN doc_rules dr ON dr.rule_id = r.id
-  JOIN docs d ON d.id = dr.doc_id AND d.kind = 'spec'
+  JOIN docs d ON d.id = dr.doc_id AND d.kind = 'spec' AND d.project_id = $3
  WHERE (p.key, r.number) IN (SELECT * FROM unnest($1::text[], $2::bigint[]))
- ORDER BY dr.doc_id`, keys, numbers)
+ ORDER BY dr.doc_id`, keys, numbers, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("progress ref rules: %w", err)
 	}

@@ -365,6 +365,64 @@ func TestProgressEventsReachTheirSpec(t *testing.T) {
 	}
 }
 
+// TestProgressEventsOfARule: every act on a rule reaches the Progress page of
+// each spec that arranges it, also a spec of another project, and names only
+// that page's own specs. A supersede is about every rule of its map.
+func TestProgressEventsOfARule(t *testing.T) {
+	t.Parallel()
+	api.SetStreamPollInterval(t, 20*time.Millisecond)
+	api.SetStreamHeartbeatInterval(t, 50*time.Millisecond)
+	st, h, _, token := newTestServerWithAdmin(t)
+	createProject(t, st, "proj")
+	createProject(t, st, "guest")
+	spec := seedProgressProject(t, h, token, "proj")
+	next := createDocViaAPI(t, h, token, model.CreateDocInput{Project: "proj", Kind: "spec", Number: 67, Slug: "067-next", Body: progressSpecBody})
+	guest := createDocViaAPI(t, h, token, model.CreateDocInput{Project: "guest", Kind: "spec", Number: 1, Slug: "001-guest", Body: progressSpecBody})
+	page := progressOf(t, h, "proj", "")
+	row, _ := specIn(t, page, "WL-SPEC-66")
+	rule, old := row.Sections[0].Rule, row.Sections[1].Rule
+	row, _ = specIn(t, page, "WL-SPEC-67")
+	successor := row.Sections[1].Rule
+	if rr := doReq(t, h, "POST", docPath(guest.ID, "/rules"), token, map[string]any{"rule": rule}); rr.Code != http.StatusOK {
+		t.Fatalf("arrange %s in the other project's spec = %d, body %s", rule, rr.Code, rr.Body)
+	}
+
+	edge := map[string]any{"type": "buildDependsOn", "to": old}
+	for _, step := range []struct {
+		method, path string
+		body         any
+		event        string
+		proj         []int64 // the specs of proj that hear of it
+	}{
+		{"PUT", "/api/v1/rules/" + rule, map[string]any{"heading": "Why", "body": "Another why."}, "rule.edited", []int64{spec.ID}},
+		{"POST", "/api/v1/rules/" + rule + "/accept", map[string]any{}, "rule.accepted", []int64{spec.ID}},
+		{"PATCH", "/api/v1/rules/" + rule, map[string]any{"tags": []string{"net"}}, "rule.updated", []int64{spec.ID}},
+		{"POST", "/api/v1/rules/" + rule + "/edges", edge, "rule.linked", []int64{spec.ID}},
+		{"DELETE", "/api/v1/rules/" + rule + "/edges", edge, "rule.unlinked", []int64{spec.ID}},
+		{"POST", "/api/v1/projects/proj/rules/supersede", map[string]any{"entries": []map[string]any{
+			{"old": old, "new": []string{successor}}, {"old": rule, "new": []string{}},
+		}}, "rule.superseded", []int64{spec.ID, next.ID}},
+	} {
+		if rr := doReq(t, h, step.method, step.path, token, step.body); rr.Code/100 != 2 {
+			t.Fatalf("%s %s = %d, body %s", step.method, step.path, rr.Code, rr.Body)
+		}
+		for project, want := range map[string][]int64{"proj": step.proj, "guest": {guest.ID}} {
+			// See TestProgressEventsHandler on why this wait is bounded at 20s
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			body := openProgressEvents(t, ctx, h, project, `"event":"`+step.event+`"`).Body.String()
+			cancel()
+			var named []int64
+			for _, f := range progressFramesOfType(t, body, step.event) {
+				named = append(named, f.Specs...)
+			}
+			slices.Sort(named)
+			if named = slices.Compact(named); !slices.Equal(named, want) {
+				t.Errorf("%s on the page of %s names specs %v, want %v", step.event, project, named, want)
+			}
+		}
+	}
+}
+
 // TestProgressEventsDeliveryFansOut is WL-775: a delivery event transitions a
 // set of tasks at once, so its payload names them in "tasks" and the stream
 // must emit one frame per task. Before the fix the touch carried a kind and
