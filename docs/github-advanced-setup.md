@@ -221,6 +221,10 @@ otherwise. While other required checks are still running it turns on auto-merge,
 but only where the ruleset requires `worklode/review`. Auto-merge stays on after a
 push, and only a required status stops the new commits.
 
+Use a merge queue together with the gate. Without one, a change that is approved has to
+be rebased when another change to the same code merges first, and the new commit needs a
+new approval.
+
 A pull request that is approved and does not merge says why in `lode review
 show`, for example that it has merge conflicts. Worklode tries again after a push
 or within 10 minutes. When somebody turned off auto-merge, or the pull request left
@@ -237,7 +241,16 @@ run's commit, also in a repo whose ruleset does not require `worklode/review`.
 What the run's own rules leave to a person needs a person at the gate too, so the
 reviewer agent's approval does not land it. The review lists these reasons, each
 with the number of the run. Until the run has said whether its rules leave a commit
-to a person, the gate asks for one.
+to a person, the gate asks for one. What a run said last goes on counting when
+somebody else pushes, until a person approves the change or another run has judged it.
+
+A person is needed as well when:
+
+- a failed deploy to dev held the change as the run ended, or the run could not see
+  what people asked for on GitHub;
+- the runner died, so nobody knows what it pushed last;
+- the reviewer agent has asked for changes in a row more often than a run may repair one
+  change. No run goes on with it then until a person asks for changes.
 
 Once the run has handed the change over, or is over, Worklode lands it like any
 other as soon as it is approved. A finished change that waits only for its review
