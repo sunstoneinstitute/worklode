@@ -101,7 +101,7 @@ function Composer({ subject, openOn, version, pending, onOpened }: {
     >
       <blockquote className="border-l-2 pl-2 whitespace-pre-wrap">{pending.quote}</blockquote>
       <Label htmlFor="thread-intent">Intent</Label>
-      <select id="thread-intent" className="rounded-lg border bg-transparent p-2" value={intent} onChange={(e) => setIntent(e.target.value as Intent)}>
+      <select id="thread-intent" className="rounded-lg border border-input bg-transparent p-2" value={intent} onChange={(e) => setIntent(e.target.value as Intent)}>
         {Object.entries(INTENTS).map(([value, label]) => (
           <option key={value} value={value}>
             {label}
