@@ -29,6 +29,8 @@ type night struct {
 	// attempts are the ones whose claim the world has been told about.
 	attempts map[int64]bool
 	branches map[*taskTruth]string
+	waits    waitLog
+	lostTo   map[int64]string // by attempt, why it ended without landing
 }
 
 // seat is one runner and the machine it works on. Its process may die and be
@@ -42,6 +44,7 @@ type seat struct {
 	runner  *runner.Runner
 	playing bool // a pass is under way
 	over    bool // it left by itself
+	coming  bool // it died, and is started again later
 }
 
 const (
@@ -60,7 +63,7 @@ const (
 // PlayNight plays a scenario with the new controller.
 func PlayNight(sc *Scenario, opt Options) *Result {
 	return play(sc, opt, "new", func(w *World, b *backend) (Report, error) {
-		n := &night{w: w, b: b, mutant: opt.Mutant, attempts: map[int64]bool{}, branches: map[*taskTruth]string{}}
+		n := &night{w: w, b: b, mutant: opt.Mutant, attempts: map[int64]bool{}, branches: map[*taskTruth]string{}, waits: waitLog{}, lostTo: map[int64]string{}}
 		w.ctl = n
 		b.sawCall = n.sawCall
 		defer n.close()
@@ -158,6 +161,9 @@ func (s *seat) boot() error {
 		},
 		Log: func(line string) { n.w.logf("%s: %s", s.proc.name, line) },
 	}
+	if n.mutant == NoReview {
+		cfg.Review = func(run.Diff) string { return "" }
+	}
 	s.proc.play(func() {
 		s.playing = true
 		err = unlocked(func() (err error) {
@@ -243,7 +249,9 @@ func (n *night) play() error {
 			// What happens on its own happens on the minute.
 			next = w.now.Truncate(passEvery).Add(passEvery)
 		}
+		passed, since := n.watch(), w.now
 		w.Advance(minTime(next, limit))
+		passed(w.now.Sub(since))
 		if w.now.Sub(swept) >= time.Minute {
 			swept = w.now
 			n.b.sweep()
@@ -276,14 +284,17 @@ func (n *night) quiet() bool {
 	return err == nil && !slices.ContainsFunc(r.Attempts, func(a model.RunAttempt) bool { return a.EndedAt == nil })
 }
 
-// ended is whether the run is over and every runner that lives has left.
+// ended is whether the run is over and every runner has left that lives or
+// comes back.
 func (n *night) ended() bool {
 	r, err := n.b.person.Run(context.Background(), n.run)
 	if err != nil || r.State != model.RunEnded {
 		return false
 	}
-	return !slices.ContainsFunc(n.seats, func(s *seat) bool { return !s.over && !s.proc.dead && s.runner != nil })
+	return !slices.ContainsFunc(n.seats, func(s *seat) bool { return s.coming || !s.over && !s.proc.dead && s.runner != nil })
 }
+
+func (n *night) over() bool { return n.ended() }
 
 func (n *night) close() {
 	for _, s := range n.seats {
@@ -333,7 +344,9 @@ func (n *night) kill(down time.Duration, agentsToo bool) {
 	if !s.playing {
 		s.bury()
 	}
+	s.coming = true
 	n.w.after(down, func() {
+		s.coming = false
 		if err := s.boot(); err != nil {
 			panic(fmt.Sprintf("%s does not start again: %v", s.proc.name, err))
 		}

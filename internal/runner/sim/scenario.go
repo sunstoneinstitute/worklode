@@ -188,7 +188,7 @@ var faultKinds = map[string]faultKind{
 	LostReply:        {required: []string{"to"}, optional: []string{"calls"}},
 	LateCost:         {required: []string{"minutes"}},
 	SecondController: {},
-	BadDeploy:        {needsTask: true},
+	BadDeploy:        {needsTask: true, optional: []string{"cause", "calls", "minutes"}}, // see deployFault
 	StopNight:        {},
 }
 
@@ -407,7 +407,7 @@ func (f *Fault) checkValues(jobs []string) error {
 		if !slices.Contains(causes, *p.Cause) {
 			return unreadable("unknown cause", "%s: cause %q", f.Kind, *p.Cause)
 		}
-		if f.Kind == RedCheck && *p.Cause == "infra" && p.Minutes == nil {
+		if f.Kind != QueueReject && *p.Cause == "infra" && p.Minutes == nil {
 			return unreadable("missing parameter", "an infra failure needs minutes")
 		}
 		if f.Kind == RedCheck && *p.Cause != "infra" && f.Task == "" {

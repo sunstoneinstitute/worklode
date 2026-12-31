@@ -72,6 +72,10 @@ type controller interface {
 	committed(a *Agent)
 	// agentStopped tells the controller's side that an agent process ended.
 	agentStopped(a *Agent)
+	// over is whether nobody watches the night any more.
+	over() bool
+	// lost says why a task did not land, after the night.
+	lost(t *taskTruth) string
 }
 
 // taskTruth is what the world knows about one task.
@@ -87,8 +91,7 @@ type taskTruth struct {
 	rejects []string   // causes waiting for the task's next turn in the queue
 	// spoilQueue fails the queue's next run for the task, once.
 	spoilQueue bool
-	// badDeploy breaks the deploy that first carries the task's merge.
-	badDeploy bool
+	badDeploy  *deployFault
 	// heldBy is the person who took the task tonight.
 	heldBy string
 	// closed is set once a person closed its pull request. The task is out of

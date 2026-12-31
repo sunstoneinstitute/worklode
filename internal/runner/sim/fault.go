@@ -96,7 +96,9 @@ func (w *World) strike(f *firing) bool {
 		return w.ctl.expireLease(t)
 	case RedCheck:
 		if *p.Cause == "infra" {
-			w.hub.infra[*p.Job] = infraLoss{until: w.now.Add(minutes(*p.Minutes)), log: value(p.Log, "")}
+			if until := w.now.Add(minutes(*p.Minutes)); until.After(w.hub.infra[*p.Job].until) {
+				w.hub.infra[*p.Job] = infraLoss{until: until, log: value(p.Log, "")}
+			}
 			return true
 		}
 		t.red = append(t.red, redCheck{job: *p.Job, log: value(p.Log, ""), real: *p.Cause == "real"})
@@ -145,10 +147,7 @@ func (w *World) strike(f *firing) bool {
 	case SecondController:
 		w.ctl.second()
 	case BadDeploy:
-		if len(t.merges) > 0 && !w.hub.deployOpen(t) {
-			return false
-		}
-		t.badDeploy = true
+		return w.hub.breakDeploy(t, p)
 	case StopNight:
 		if w.stoppedAt == nil {
 			now := w.now
@@ -160,16 +159,6 @@ func (w *World) strike(f *firing) bool {
 
 // reach makes the GitHub remote answer git or not, as the network says.
 func (w *World) reach() { w.hub.reachable(!w.down("github")) }
-
-// deployOpen is whether the deploy of a merged task has not finished.
-func (h *Hub) deployOpen(t *taskTruth) bool {
-	for _, l := range h.main {
-		if l.task == t {
-			return l.deploy == "pending"
-		}
-	}
-	return false
-}
 
 // hitOf counts what became of the faults, for the result.
 func (w *World) hitOf() (hit, missed, never int) {

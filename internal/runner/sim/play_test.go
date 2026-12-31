@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,12 +52,16 @@ func played(t *testing.T, id string, play func(*Scenario, Options) *Result, muta
 }
 
 // TestNights plays three short nights with every kind of fault in them: each
-// fault hits something, the new controller breaks no rule, and what can land
-// lands.
+// fault hits something, the new controller breaks no rule, what can land lands,
+// and the table of losses says what the rest was lost to.
 func TestNights(t *testing.T) {
 	needsPostgres(t)
 	kinds := map[string]bool{}
-	for id, lands := range map[string]int{"suite-agents": 3, "suite-github": 3, "suite-server": 3} {
+	for id, lost := range map[string][]Loss{
+		"suite-agents": {{Task: "T3", Why: "money for one task: it was truly used up"}},
+		"suite-github": {{Task: "T4", Why: "a person pushed to its branch"}},
+		"suite-server": {{Task: "T2", Why: "its lease was ended by force"}, {Task: "T5", Why: stoppedByOwner}},
+	} {
 		sc, err := Load(filepath.Join(testdata, id+".json"))
 		if err != nil {
 			t.Fatal(err)
@@ -70,8 +75,11 @@ func TestNights(t *testing.T) {
 			for _, f := range r.Findings {
 				t.Errorf("%s: %s %s", f.Rule, f.Task, f.What)
 			}
-			if r.Landed < lands {
-				t.Errorf("landed %d, want %d", r.Landed, lands)
+			if r.Landed != 3 {
+				t.Errorf("landed %d, want 3", r.Landed)
+			}
+			if !slices.Equal(r.Losses, lost) {
+				t.Errorf("lost %+v, want %+v", r.Losses, lost)
 			}
 			if r.Missed+r.Never > 0 {
 				t.Errorf("%d faults hit nothing and %d never came", r.Missed, r.Never)
@@ -114,6 +122,7 @@ func TestMutants(t *testing.T) {
 		NoEligibility: "not-for-agents",
 		NoStop:        "stop-with-queue",
 		Lies:          "stop-with-queue",
+		NoReview:      "needs-review",
 	}
 	red := map[Rule]bool{}
 	for _, m := range Mutants {
