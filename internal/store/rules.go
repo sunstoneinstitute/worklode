@@ -1001,7 +1001,7 @@ func SetRuleMeta(tx *sql.Tx, ruleID int64, in model.RuleMetaInput, eventID int64
 		return fmt.Errorf("set meta of rule %d: %w", ruleID, err)
 	}
 	if deref(in.Concept) != "" && kind != designdoc.RuleKindDefinition {
-		return fmt.Errorf("%s is a %s; only a definition carries a concept IRI: %w", ruleRefOf(tx, ruleID), kind, ErrInvalidInput)
+		return fmt.Errorf("%s is a %s; only a definition carries a concept IRI: %w", ruleRefOf(tx, ruleID), designdoc.RuleKindName(kind), ErrInvalidInput)
 	}
 	if in.Kind != nil {
 		if err := checkTermSlug(tx, ruleID); err != nil {
@@ -1021,7 +1021,8 @@ func SetRuleMeta(tx *sql.Tx, ruleID int64, in model.RuleMetaInput, eventID int64
 // alias p and a rules alias r, for queries that build the ref in the row.
 func ruleRefSQL(p, r string) string {
 	return p + `.key || CASE WHEN ` + r + `.kind IN ('` + designdoc.RuleKindRequirement + `', '` +
-		designdoc.RuleKindCatalogue + `') THEN '-REQ-' ELSE '-RULE-' END || ` + r + `.number`
+		designdoc.RuleKindCatalogue + `') THEN '-REQ-' WHEN ` + r + `.kind = '` + designdoc.RuleKindUserStory +
+		`' THEN '-US-' ELSE '-RULE-' END || ` + r + `.number`
 }
 
 // ruleRefOf is a rule's printed ref by row id, for an error message; the

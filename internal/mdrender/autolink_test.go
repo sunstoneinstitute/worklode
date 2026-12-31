@@ -32,10 +32,11 @@ func TestDocRefAutolink(t *testing.T) {
 // TestRuleRefAutolink covers S20: a rule ref links to the resolving
 // redirect /rules/<ref>.
 func TestRuleRefAutolink(t *testing.T) {
-	got := string(Body(ProjectKeys{}, "see WL-RULE-12 and WL-REQ-13."))
+	got := string(Body(ProjectKeys{}, "see WL-RULE-12, WL-US-14 and WL-REQ-13."))
 	for _, want := range []string{
 		`<a class="ref-link" href="/rules/WL-RULE-12" rel="nofollow">WL-RULE-12</a>`,
 		`<a class="ref-link" href="/rules/WL-REQ-13" rel="nofollow">WL-REQ-13</a>`,
+		`<a class="ref-link" href="/rules/WL-US-14" rel="nofollow">WL-US-14</a>`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s in:\n%s", want, got)

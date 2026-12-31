@@ -530,8 +530,8 @@ func TestSetRuleMetaKindRefusedWhenCovered(t *testing.T) {
 	if err := set(1, "principle"); !errors.Is(err, ErrRuleCovered) {
 		t.Errorf("covered rule to principle: %v, want ErrRuleCovered", err)
 	}
-	if err := set(1, "capability"); !errors.Is(err, ErrRuleCovered) {
-		t.Errorf("covered rule to capability: %v, want ErrRuleCovered", err)
+	if err := set(1, "userstory"); !errors.Is(err, ErrRuleCovered) {
+		t.Errorf("covered rule to userstory: %v, want ErrRuleCovered", err)
 	}
 	if err := set(1, "catalogue"); err != nil {
 		t.Errorf("covered rule to catalogue: %v", err)
@@ -541,17 +541,17 @@ func TestSetRuleMetaKindRefusedWhenCovered(t *testing.T) {
 	}
 }
 
-// TestCapabilityCoveredRollsUp: a capability is covered when at least one
+// TestUserStoryCoveredRollsUp: a user story is covered when at least one
 // requirement or catalogue refines it, directly or through a principle, and
 // every one of them is covered. It is never a planning gap itself (WL-REQ-1642).
-func TestCapabilityCoveredRollsUp(t *testing.T) {
+func TestUserStoryCoveredRollsUp(t *testing.T) {
 	s := openDocStore(t)
 	ctx := context.Background()
 	spec := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "cap", Body: closureDoc, CreatedBy: "stig"})
 	c, a, p, d := ruleID(t, s, "P1", 1), ruleID(t, s, "P1", 2), ruleID(t, s, "P1", 3), ruleID(t, s, "P1", 4)
-	capability, principle := "capability", "principle"
+	userstory, principle := "userstory", "principle"
 	if err := s.Tx(ctx, func(tx *sql.Tx) error {
-		if err := SetRuleMeta(tx, c, model.RuleMetaInput{Kind: &capability}, txEventID(t, tx)); err != nil {
+		if err := SetRuleMeta(tx, c, model.RuleMetaInput{Kind: &userstory}, txEventID(t, tx)); err != nil {
 			return err
 		}
 		return SetRuleMeta(tx, p, model.RuleMetaInput{Kind: &principle}, txEventID(t, tx))
@@ -560,7 +560,7 @@ func TestCapabilityCoveredRollsUp(t *testing.T) {
 	}
 	covered := func() bool {
 		t.Helper()
-		ok, err := s.CapabilityCovered(ctx, c)
+		ok, err := s.UserStoryCovered(ctx, c)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -591,7 +591,7 @@ func TestCapabilityCoveredRollsUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	if slugs, gaps := needsPlanningSlugs(t, s, "p1"); len(slugs) != 0 {
-		t.Errorf("needs planning = %v / %v, want the capability and principle never a gap", slugs, gaps)
+		t.Errorf("needs planning = %v / %v, want the user story and principle never a gap", slugs, gaps)
 	}
 }
 

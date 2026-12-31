@@ -27,7 +27,7 @@ const (
 
 var (
 	bareKeyRe = regexp.MustCompile(`^` + refkind.KeyPattern + `$`)
-	fullRefRe = regexp.MustCompile(`^(` + refkind.KeyPattern + `)-(?:(?:SPEC|PLAN|REQ|RULE)-)?\d+$`)
+	fullRefRe = regexp.MustCompile(`^(` + refkind.KeyPattern + `)-(?:(?:SPEC|PLAN|` + refkind.Alternation(refkind.Rule) + `)-)?\d+$`)
 )
 
 func handleMAC(secret []byte, actor, key string, hours uint32) []byte {
@@ -81,7 +81,7 @@ func verifyHandle(secret, actor, handle string, now time.Time) (key string, reas
 }
 
 // fullRef returns the project key of a full ref: WL-<n>, WL-SPEC-<n>,
-// WL-PLAN-<n>, WL-REQ-<n> or WL-RULE-<n>.
+// WL-PLAN-<n>, WL-REQ-<n>, WL-RULE-<n> or WL-US-<n>.
 func fullRef(s string) (projectKey string, ok bool) {
 	m := fullRefRe.FindStringSubmatch(s)
 	if m == nil {

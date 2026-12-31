@@ -27,12 +27,12 @@ A rule's kind is one of six, and sets the infix its ref prints with:
   covered, never a gap.
 - **principle** (`WL-RULE-<n>`): a stance other rules `refine`. Never covered,
   never a gap.
-- **capability** (`WL-RULE-<n>`): something people can do with the system; the
-  rules refining it build it. Covered when every requirement and catalogue
-  under it is covered.
+- **userstory** (`WL-US-<n>`): something a persona can do with the system, and
+  why; the rules refining it build it. Covered when at least one requirement or
+  catalogue refines it and every one of them is covered.
 
-The number alone identifies a rule: `WL-REQ-<n>` and `WL-RULE-<n>` resolve
-to the same rule wherever a ref is read. Change a kind
+The number alone identifies a rule: `WL-REQ-<n>`, `WL-RULE-<n>` and
+`WL-US-<n>` resolve to the same rule wherever a ref is read. Change a kind
 with `lode rule set <ref> --kind <kind>`. A rule
 that both builds something and binds later work holds two obligations:
 split it into a requirement and an invariant.
@@ -98,8 +98,8 @@ A `covers` entry is a plain reference: a requirement ref (`WL-REQ-<n>`), a
 document/section reference such as `WL-SPEC-77#sec-11`, or a whole-document
 reference. A requirement ref resolves to that rule; a section reference
 reaches the requirements at that anchor and under it; a whole-document
-reference reaches all its requirements. Invariants, definitions and principles in
-scope are skipped, and a direct ref to one is refused. Unresolved refs
+reference reaches all its requirements. Invariants, definitions, principles and
+user stories in scope are skipped, and a direct ref to one is refused. Unresolved refs
 reach none. Each entry is resolved
 when the plan is written and stored as a `covers` edge from the plan to the
 rule; the governing rules are re-resolved on each plan write and again at
@@ -109,7 +109,7 @@ on write.
 
 A rule the plan must obey but builds nothing in is an invariant, and governs
 every task in its project without a `covers` entry once accepted; a rule with nothing to build
-(a definition or principle) carries no `covers` entry either. A
+(a definition, principle or user story) carries no `covers` entry either. A
 plan that builds only part of a rule is a sign the rule should split
 (`lode rule link WL-REQ-B --derived-from WL-REQ-A`) so each plan covers
 whole rules.

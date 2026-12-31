@@ -112,6 +112,7 @@ func TestJumpStages(t *testing.T) {
 	j.doc("WL", "plan", 7, "draft", "", 2)
 	j.rule("WL", "requirement", 1, "accepted", 1)
 	j.rule("WL", "invariant", 2, "draft", 2)
+	j.rule("WL", "userstory", 3, "draft", 3)
 
 	for _, tc := range []struct {
 		q, stage string
@@ -121,9 +122,10 @@ func TestJumpStages(t *testing.T) {
 		{"w", "project", []string{"WL", "WC", "WA", "WB"}},
 		{"ZZ", "project", nil},
 		{"%", "project", nil},
-		{"wl-", "kind", []string{"REQ", "RULE", "SPEC", "PLAN", "WL-6", "WL-51", "WL-5"}},
+		{"wl-", "kind", []string{"REQ", "RULE", "US", "SPEC", "PLAN", "WL-6", "WL-51", "WL-5"}},
 		{"WL-R", "kind", []string{"REQ", "RULE"}},
 		{"WL-SP", "kind", []string{"SPEC"}},
+		{"wl-u", "kind", []string{"US"}},
 		{"WL-MILE", "kind", nil},
 		{"ZZ-", "kind", nil},
 		{" wl-5 ", "narrowed", []string{"WL-51", "WL-5"}},
@@ -133,6 +135,7 @@ func TestJumpStages(t *testing.T) {
 		{"WL-SPEC-9", "narrowed", nil},
 		{"WL-REQ-", "narrowed", []string{"WL-REQ-1"}}, // never the invariant
 		{"WL-RULE-", "narrowed", []string{"WL-RULE-2"}},
+		{"wl-us-", "narrowed", []string{"WL-US-3"}},
 		{"WL-MILE-", "none", nil},
 		{"WL-5-", "none", nil},
 		{"-5", "none", nil},
