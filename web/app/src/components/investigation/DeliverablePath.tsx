@@ -3,6 +3,7 @@ import { perform } from "@/api/intake"
 import { useDecideVersion, useDeliverableVersions, useExplainImpact, useReportPublished, useVersionGate } from "@/api/stage"
 import { useMe } from "@/api/queries"
 import { Button } from "@/components/ui/button"
+import { LoadError } from "@/components/ui/load-state"
 import { linkClass } from "@/components/view/app-link"
 import { Chip, type Tone } from "@/components/view/chip"
 import { KeepRefusals } from "@/components/view/kept-refusal"
@@ -76,7 +77,7 @@ export function DeliverablePath({
     ? ""
     : !current
       ? versions.isError
-        ? `${version} could not be read, so it cannot be decided now. Reload the page to try again.`
+        ? `You can decide once ${versionLabel(gate.version)} has been read.`
         : `${version} is loading. You can decide once it is on screen.`
       : seen.changed
         ? "Read the new version first, then decide."
@@ -109,7 +110,7 @@ export function DeliverablePath({
         {gate.version ? <CurrentVersion gate={gate} version={current} /> : <NothingYet gate={gate} opens={opens} />}
 
         {gate.version && !current && versions.isError ? (
-          <p className="text-text-primary/75">Who submitted this version, and its link, could not be read. Reload the page to try again.</p>
+          <LoadError message={`Couldn't load who submitted ${versionLabel(gate.version)}, and its link.`} onRetry={() => void versions.refetch()} />
         ) : null}
 
         {/* Whose version it is decides whether it is news to the reader, so this waits for it */}
@@ -291,26 +292,29 @@ function OpenedAgain({ gate }: { gate: PublishGate }) {
 
 /** The gate names a version that something is built on; its link comes with the version itself */
 function useUpstreamVersion(deliverable = "", revision = "") {
-  return useDeliverableVersions(deliverable, revision).data?.find((v) => v.revision === revision)
+  const versions = useDeliverableVersions(deliverable, revision)
+  const version = versions.data?.find((v) => v.revision === revision)
+  return { version, failed: versions.isError && !version, retry: () => void versions.refetch() }
 }
 
 /** The version of something this deliverable is built on that put approvals in question */
 function WhatChanged({ change: c, before }: { change: UpstreamChange; before?: string }) {
   const who = useWho()
-  const url = useUpstreamVersion(c.deliverable, c.revision)?.url
+  const { version, failed, retry } = useUpstreamVersion(c.deliverable, c.revision)
   return (
     <>
       <p>
         {asSentence(who(c.submitted_by ?? ""), "")} submitted {versionLabel(c.revision)} of the {c.name?.toLowerCase()}, <Moment value={c.submitted_at} />
         {before ? `; this was built on ${versionLabel(before)}` : ""}.
-        {url ? (
+        {version?.url ? (
           <>
             {" "}
-            <WebLink href={url}>Open the change</WebLink>
+            <WebLink href={version.url}>Open the change</WebLink>
           </>
         ) : null}
       </p>
       {c.note ? <Quote>{c.note}</Quote> : null}
+      {failed ? <LoadError message={`Couldn't load ${versionLabel(c.revision)} of the ${c.name?.toLowerCase()}, so its link is missing here.`} onRetry={retry} /> : null}
     </>
   )
 }
@@ -347,7 +351,7 @@ function ImpactQuestion({
   const upstreamName = gates.find((g) => g.deliverable === upstream?.deliverable)?.name ?? "Something it is built on"
   const change = gate.changes?.find((c) => c.approval === question.id)
   const before = built?.built_on?.find((b) => b.deliverable === upstream?.deliverable)?.revision
-  const loaded = useUpstreamVersion(upstream?.deliverable, upstream?.revision)
+  const { version: loaded, failed } = useUpstreamVersion(upstream?.deliverable, upstream?.revision)
   // One question stays open while what it is about moves on to newer versions
   const seen = useSeenVersion(question.subject_revision ?? "")
   const approvers = approversOf(gate)
@@ -364,6 +368,7 @@ function ImpactQuestion({
   const newer = `${asSentence(versionLabel(upstream?.revision), "")} of the ${upstreamName.toLowerCase()}`
   let wait = ""
   if (!mayAnswer) wait = asSentence(question.decide?.reason ?? "")
+  else if (failed) wait = `You can answer once ${versionLabel(upstream?.revision)} of the ${upstreamName.toLowerCase()} has been read.`
   else if (!loaded) wait = `${newer} is loading. You can answer once it is on screen.`
   else if (seen.changed) wait = "Read what changed first, then answer."
   const waiting = list(approvers.map(name)) || "someone who approved it"
