@@ -26,10 +26,12 @@ func TestEdgeRightBeforeTheMerge(t *testing.T) {
 				n.until(func() bool { return n.attempt("WL-1").PRNumber != 0 })
 				n.minutes(6)
 				calls, read, merged := 0, false, false
+				end := n.clock.Now().Add(90 * time.Minute)
 				n.calls.Fault = func(_ int, name string) runnertest.Fault {
 					if calls++; calls == at {
 						n.server.Hold("WL-1", "WL-9")
 						held, over = at, merged
+						end = n.clock.Now().Add(5 * time.Minute) // before the run gives up on it
 					}
 					switch {
 					case held == 0:
@@ -43,7 +45,7 @@ func TestEdgeRightBeforeTheMerge(t *testing.T) {
 					}
 					return runnertest.None
 				}
-				for end := n.clock.Now().Add(90 * time.Minute); n.clock.Now().Before(end) && n.attempt("WL-1").EndedAt == nil; {
+				for n.clock.Now().Before(end) && n.attempt("WL-1").EndedAt == nil {
 					if err := n.goOn(1000, func() bool { return true }); err != nil {
 						t.Fatal(err)
 					}
@@ -81,9 +83,9 @@ func TestServerSaysNothingOfTheOrder(t *testing.T) {
 	n := one(t, nil, good)
 	n.until(func() bool { return n.attempt("WL-1").PRNumber != 0 })
 	n.server.Change(func(r *model.Run) { r.Attempts[0].MergeOrder = nil })
-	n.minutes(60)
-	if slices.Contains(n.calls.Names(), "github.Merge") || len(n.hub.Merges()) > 0 {
-		t.Errorf("it merged:\n%s", n.story())
+	n.play2()
+	if slices.Contains(n.calls.Names(), "github.Merge") || len(n.hub.Merges()) > 0 || n.attempt("WL-1").ParkReason != model.ParkWaits {
+		t.Errorf("it came to\n%s", n.story())
 	}
 }
 
@@ -109,6 +111,29 @@ func TestDeployNobodyMaySee(t *testing.T) {
 	n.minutes(10)
 	if len(saw) != 1 || saw[0] != run.DeployHidden {
 		t.Errorf("the rules saw %v", saw)
+	}
+}
+
+// TestFinishedChangeSomebodyWantsChanged is not merged past what a person
+// wrote after the run that finished it.
+func TestFinishedChangeSomebodyWantsChanged(t *testing.T) {
+	for what, change := range map[string]func(n *night){
+		"a comment":               func(n *night) { n.hub.Say(1, "ann", "wait, a.txt is wrong", false) },
+		"a comment, much later":   func(n *night) { n.minutes(3); n.hub.Say(1, "ann", "wait, a.txt is wrong", false) },
+		"by somebody who may not": func(n *night) { n.hub.Readers = []string{"eve"}; n.hub.Say(1, "eve", "no", false) },
+	} {
+		t.Run(what, func(t *testing.T) {
+			n := finishedBefore(t)
+			change(n)
+			n.play()
+			a, want := n.attempt("WL-7"), model.ParkReview
+			if n.hub.Readers != nil {
+				want = ""
+			}
+			if a.ParkReason != want || want != "" && (!strings.Contains(a.Note, "ann wrote on its pull request") || slices.ContainsFunc(n.hub.Merges(), func(m string) bool { return strings.HasPrefix(m, "#1") })) {
+				t.Errorf("it came to\n%s\n%q", n.story(), a.Note)
+			}
+		})
 	}
 }
 

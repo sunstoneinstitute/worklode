@@ -49,6 +49,10 @@ type world struct {
 	lastNext model.NoAttemptReason
 	nextAt   time.Time
 	stopAt   time.Time // when a person stopped it
+	outside  time.Time // when WL-99, which no run works on, is deployed
+	readAt   time.Time // when the server last answered, and what about the order
+	read     map[int64]*model.MergeOrder
+	mute     time.Time // until then the runner goes by that answer
 	trace    []string
 }
 
@@ -66,6 +70,11 @@ type job struct {
 	reject   int  // how often the queue throws it out
 	badTries int  // how often its deploy to dev fails before it passes
 	poison   bool // no later deploy passes either
+
+	after   []string      // the tasks at the end of its deployDependsOn edges
+	early   bool          // the run before finished it, and its merge had to wait
+	hears   time.Duration // how late the server hears of its merge
+	freedAt time.Time     // since when no edge holds it
 
 	first int64 // what the first call of an agent may cost
 	heavy bool  // its work is too big to be saved
@@ -144,7 +153,81 @@ func newWorld(t *testing.T, seed uint64, quiet bool) *world {
 		j.review = ReviewReason(j.files)
 		w.tasks = append(w.tasks, j)
 	}
+	if !quiet && seed%3 > 0 {
+		w.order()
+	}
 	return w
+}
+
+// order gives some tasks deployDependsOn edges, puts some into a second
+// repository, and lets some come from the run before. It has its own chance, so
+// that the rest of the night stays as it was.
+func (w *world) order() {
+	rng := rand.New(rand.NewPCG(w.seed, 11))
+	two := rng.IntN(2) == 0
+	if rng.IntN(2) == 0 {
+		w.outside = w.now.Add(time.Duration(rng.IntN(600)) * time.Minute)
+	} else {
+		w.outside = w.now.Add(1000 * time.Hour)
+	}
+	for i, j := range w.tasks {
+		if two && rng.IntN(3) == 0 {
+			j.Repo = "acme/api"
+		}
+		for rng.IntN(3) == 0 {
+			if k := rng.IntN(len(w.tasks)); k != i {
+				j.after = append(j.after, w.tasks[k].Task)
+			}
+		}
+		if rng.IntN(12) == 0 {
+			j.after = append(j.after, "WL-99")
+		}
+		j.early = rng.IntN(6) == 0
+		if !w.quiet {
+			j.hears = time.Duration(rng.IntN(4)) * time.Minute
+		}
+	}
+}
+
+// holds is what the merge of a change waits for, by the edges: in its own
+// repository a merge, in another one a deploy.
+func (w *world) holds(j *job, server bool) []model.MergeWait {
+	waits := []model.MergeWait{}
+	for _, name := range j.after {
+		need := model.NeedsMerge
+		if name == "WL-99" {
+			if need = model.NeedsDeploy; !w.now.Before(w.outside) {
+				continue
+			}
+		} else if i := slices.IndexFunc(w.attempts, func(o *job) bool { return o.Task == name }); i >= 0 {
+			o := w.attempts[i]
+			if o.Repo != j.Repo {
+				need = model.NeedsDeploy
+			}
+			if o.landedAs > 0 && (!server || !w.now.Before(o.PR.MergedAt.Add(o.hears))) {
+				if state, _ := w.deploy(o); need == model.NeedsMerge || state == DeployConfirmed {
+					continue
+				}
+			}
+		}
+		waits = append(waits, model.MergeWait{Task: name, Needs: need})
+	}
+	return waits
+}
+
+// mayOrder fails the night when a merge is asked for that the facts do not
+// allow by the order. It reports whether the server lets it go on.
+func (w *world) mayOrder(f Facts, j *job) bool {
+	a := f.Attempts[slices.IndexFunc(f.Attempts, func(a Attempt) bool { return a.ID == j.ID })]
+	switch o := a.MergeOrder; {
+	case o == nil, f.Now.Sub(f.RunAt) > 10*time.Minute:
+		w.failf("%s: a merge, and the server did not say whether it may", j.Task)
+	case len(o.WaitsFor) > 0:
+		w.failf("%s: a merge, and it waits for %v", j.Task, o.WaitsFor)
+	case a.PR.DeployOrder == "pending" || a.PR.DeployOrder == "failure":
+		w.failf("%s: a merge while its deploy order is %s", j.Task, a.PR.DeployOrder)
+	}
+	return len(w.holds(j, true)) == 0
 }
 
 func (w *world) chance(oneIn int) bool { return w.now.Before(w.calm) && w.rng.IntN(oneIn) == 0 }
@@ -245,10 +328,24 @@ func (w *world) turn(d time.Duration) {
 		w.run.State, w.run.EndReason = model.RunEnded, model.RunEndExpired
 		w.say("the server closes the run")
 	}
+	if !w.outside.IsZero() && !w.quiet && w.chance(400) {
+		j := w.attempts[w.rng.IntN(max(1, len(w.attempts)))]
+		if j.after = nil; w.rng.IntN(2) == 0 {
+			j.after = []string{"WL-99"}
+		}
+		w.say("%s: a person says that it comes after %v", j.Task, j.after)
+	}
 	for _, j := range w.attempts {
 		if j.open() {
 			w.live(j, minute)
 			w.github(j)
+		}
+	}
+	for _, j := range w.attempts {
+		if free := len(w.holds(j, true)) == 0; !free {
+			j.freedAt = time.Time{}
+		} else if j.freedAt.IsZero() {
+			j.freedAt = w.now
 		}
 	}
 }
@@ -368,7 +465,7 @@ func (w *world) github(j *job) {
 	if pr.Merged && !j.deployAt.IsZero() && !w.now.Before(j.deployAt) {
 		j.tries++
 		j.Deploy, j.DeployRun, j.deployAt = DeployConfirmed, nil, time.Time{}
-		if j.tries <= j.badTries || slices.ContainsFunc(w.attempts, func(o *job) bool { return o.poison && o.merges > 0 && o.landedAs < j.landedAs }) {
+		if j.tries <= j.badTries || slices.ContainsFunc(w.attempts, func(o *job) bool { return o.poison && o.merges > 0 && o.Repo == j.Repo && o.landedAs < j.landedAs }) {
 			j.Deploy = DeployFailed
 			j.DeployRun = &Check{Name: "deploy", RunID: 1000 + j.ID, Attempt: j.tries, Conclusion: "failure", FinishedAt: w.now, Log: deployLog}
 		}
@@ -381,7 +478,7 @@ func (w *world) github(j *job) {
 func (w *world) deploy(j *job) (state DeployState, newer bool) {
 	state = j.Deploy
 	for _, o := range w.attempts {
-		if o.landedAs > j.landedAs {
+		if o.Repo == j.Repo && o.landedAs > j.landedAs {
 			newer = true
 			if o.Deploy == DeployConfirmed {
 				state = DeployConfirmed
@@ -398,7 +495,7 @@ func (w *world) deploy(j *job) (state DeployState, newer bool) {
 func (w *world) mayMerge(j *job) {
 	var failed *job
 	for _, o := range w.attempts {
-		if o == j || o.landedAs == 0 && !o.queued() {
+		if o == j || o.Repo != j.Repo || o.landedAs == 0 && !o.queued() {
 			continue
 		}
 		state, newer := DeployPending, false
@@ -423,6 +520,9 @@ func (w *world) mayMerge(j *job) {
 		return
 	}
 	w.seen["merged past a failed deploy"]++
+	if slices.Contains(j.after, failed.Task) {
+		w.failf("%s: a merge past the deploy of %s, and it comes after it", j.Task, failed.Task)
+	}
 	for _, f := range j.files.Files {
 		for _, g := range failed.files.Files {
 			if path.Dir(f.Path) == path.Dir(g.Path) {
@@ -431,7 +531,7 @@ func (w *world) mayMerge(j *job) {
 		}
 	}
 	for _, o := range w.attempts {
-		if state, _ := w.deploy(o); o != j && o.open() && (o.queued() || o.landedAs > 0 && state == DeployPending && w.now.Sub(o.UpdatedAt) < 30*time.Minute) {
+		if state, _ := w.deploy(o); o != j && o.Repo == j.Repo && o.open() && (o.queued() || o.landedAs > 0 && state == DeployPending && w.now.Sub(o.UpdatedAt) < 30*time.Minute) {
 			w.failf("%s: a merge past the deploy of %s while %s is on its way", j.Task, failed.Task, o.Task)
 		}
 	}
@@ -495,15 +595,28 @@ func (w *world) finishChecks(j *job) {
 // facts is what the runner sees.
 func (w *world) facts() Facts {
 	f := Facts{Now: w.now, Run: w.run, Down: map[Service]bool{}, BackAt: w.backAt, Outages: w.outages,
-		MainChecks: map[string][]Check{}, DeployFixed: map[string]bool{"acme/shop": true}, LastNext: w.lastNext, LastNextAt: w.nextAt}
+		MainChecks: map[string][]Check{}, DeployFixed: map[string]bool{"acme/shop": true, "acme/api": true}, LastNext: w.lastNext, LastNextAt: w.nextAt}
 	for s, d := range w.down {
 		f.Down[s] = d
 	}
 	if w.broken {
 		f.MainChecks["acme/shop"] = []Check{{Name: "test", Conclusion: "failure", Log: "--- FAIL: TestBroken (0.2s)\n    broken_test.go:1: main is broken\nFAIL\tgithub.com/acme/shop/internal/broken\t3s\n"}}
 	}
+	if w.now.After(w.mute) {
+		if w.readAt, w.read = w.now, map[int64]*model.MergeOrder{}; !w.outside.IsZero() && w.chance(100) {
+			w.mute = w.now.Add(time.Duration(w.rng.IntN(60)) * time.Minute)
+			w.say("the server says nothing new until %s", w.mute.Format("15:04"))
+		}
+		for _, j := range w.attempts {
+			if w.outside.IsZero() || !w.chance(20) {
+				w.read[j.ID] = &model.MergeOrder{After: j.after, WaitsFor: w.holds(j, true)}
+			}
+		}
+	}
+	f.RunAt = w.readAt
 	f.Run.Attempts = nil
 	for _, j := range w.attempts {
+		j.MergeOrder = w.read[j.ID]
 		f.Run.Attempts = append(f.Run.Attempts, j.RunAttempt)
 		if j.ParkReason == model.ParkDeploy {
 			state, _ := w.deploy(j)
@@ -525,6 +638,12 @@ func (w *world) facts() Facts {
 			pr := *j.PR
 			pr.Checks = slices.Clone(pr.Checks)
 			a.PR = &pr
+			if !w.outside.IsZero() {
+				pr.DeployOrder = []string{"", "success", "success"}[j.ID%3]
+				if len(w.holds(j, true)) > 0 || w.now.Sub(j.freedAt) < j.hears {
+					pr.DeployOrder = []string{"", "pending", "failure"}[j.ID%3]
+				}
+			}
 		}
 		a.Change.Diff = j.files
 		a.Change.Review = j.review
@@ -646,6 +765,8 @@ func (w *world) do(f Facts, act Action) bool {
 		j.Sandbox = Sandbox{Note: j.Sandbox.Note}
 	case ActLaunch:
 		switch {
+		case j.ready():
+			w.failf("%s: an agent for a change that only has to merge", j.Task)
 		case j.launch() != nil || j.Sandbox.Alive:
 			w.failf("%s: a second agent", j.Task)
 		case w.working() >= l.MaxAgents:
@@ -730,6 +851,15 @@ func (w *world) do(f Facts, act Action) bool {
 		j.Deploy, j.DeployRun, j.deployAt = DeployPending, nil, w.now.Add(3*time.Minute)
 	case ActMerge:
 		w.mayMerge(j)
+		if !w.mayOrder(f, j) {
+			w.failf("%s: a merge without asking the server first", j.Task)
+		}
+		if len(j.after) > 0 {
+			w.seen["merged in order"]++
+			if w.quiet && w.now.Sub(j.freedAt) > 5*time.Minute && w.now.Sub(j.PR.Checks[0].FinishedAt) > 5*time.Minute && !j.PR.Dequeued {
+				w.failf("%s: it was free since %s", j.Task, j.freedAt.Format("15:04"))
+			}
+		}
 		pr := j.PR
 		ok := pr.ChecksDone && len(pr.Checks) > 0
 		for _, c := range pr.Checks {
@@ -738,6 +868,8 @@ func (w *world) do(f Facts, act Action) bool {
 		switch {
 		case !l.MayMerge, w.run.State == model.RunPaused, !w.stopAt.IsZero(), j.review != "", j.Change.Lost != "", pr.TakenOut:
 			w.failf("%s: a merge that is not allowed", j.Task)
+		case j.early && l.MayMerge && (pr.Asked == nil || *pr.Asked != ""):
+			w.failf("%s: a merge past what a person asked for", j.Task)
 		case !ok, act.HeadSHA != pr.HeadSHA, act.HeadSHA != j.Change.SHA, j.lastOwner == "person":
 			w.failf("%s: a merge of %s while the head is %s and green is %v", j.Task, act.HeadSHA, pr.HeadSHA, ok)
 		case !pr.Open || pr.Queued:
@@ -750,7 +882,7 @@ func (w *world) do(f Facts, act Action) bool {
 			j.PR.Queued = false
 		}
 	case ActState:
-		if act.State == model.AttemptMerging && j.State != act.State && (w.run.State != model.RunActive || late) {
+		if act.State == model.AttemptMerging && j.State != act.State && (!w.mayOrder(f, j) || w.run.State != model.RunActive || late) {
 			w.say("     refused")
 			return false
 		}
@@ -784,8 +916,14 @@ func (w *world) do(f Facts, act Action) bool {
 			w.failf("%s: given up for a commit nobody tried to push", j.Task)
 		case act.Note == "" || act.Park != model.ParkBlocked && len(lead(act.Note)) >= noteLead:
 			w.failf("%s: parked without a short word: %q", j.Task, act.Note)
-		case act.Park == model.ParkDeploy && w.run.State == model.RunActive && l.MayMerge && !late && slices.ContainsFunc(w.attempts, func(o *job) bool { return o.open() && o.landedAs == 0 }):
+		case act.Park == model.ParkDeploy && w.run.State == model.RunActive && l.MayMerge && !late && slices.ContainsFunc(w.attempts, func(o *job) bool { return o.open() && o.landedAs == 0 && (!o.ready() || !w.unsure(f, o)) }):
 			w.failf("%s: its deploy is given up while others work", j.Task)
+		case act.Park == model.ParkWaits && (!j.ready() || j.review != "" || !l.MayMerge || !w.unsure(f, j)):
+			w.failf("%s: parked as waiting for its turn, ready is %v", j.Task, j.ready())
+		case act.Park == model.ParkWaits && w.run.State == model.RunActive && !late && slices.ContainsFunc(w.attempts, func(o *job) bool { return o.launch() != nil }):
+			w.failf("%s: parked while others work", j.Task)
+		case act.Park != model.ParkWaits && j.ready() && w.unsure(f, j) && !w.down[ServiceGitHub] && j.review == "" && l.MayMerge && j.lastOwner == "run" && !strings.Contains(act.Note, notOnDev) && (act.Park != model.ParkReview || !j.early):
+			w.failf("%s: parked as %s, and it only waits for its turn", j.Task, act.Park)
 		case act.Park == model.ParkStopped && !w.down[ServiceGitHub] && j.ready() != strings.Contains(act.Note, onlyMerge):
 			w.failf("%s: parked with a wrong word, ready is %v", j.Task, j.ready())
 		}
@@ -837,7 +975,26 @@ func (w *world) next() {
 	w.tasks = w.tasks[1:]
 	j.StartedAt = w.now
 	w.attempts = append(w.attempts, j)
-	w.startAgent(j, model.AgentBuild)
+	if !j.early || !l.MayMerge {
+		w.startAgent(j, model.AgentBuild)
+		return
+	}
+	at := w.now.Add(-10 * time.Hour)
+	j.State, j.UpdatedAt, j.commits, j.base, j.lastOwner = model.AttemptWaiting, w.now, 1, w.main-w.rng.IntN(2), "run"
+	j.Change.SHA, j.Change.Pushed, j.HeadSHA, j.PRNumber = "early", true, "early", 100+j.ID
+	j.Earlier = &model.EarlierWork{Branch: j.Branch, HeadSHA: "early", PRNumber: j.PRNumber, Finished: true}
+	j.PR = &PullRequest{Number: j.PRNumber, HeadSHA: "early", Open: true, ChecksDone: true, UpdatedAt: at, Asked: ptr(""),
+		Checks: []Check{{Name: "test", RunID: 1, Attempt: 1, Conclusion: "success", FinishedAt: at}}}
+	w.seen["taken up again"]++
+	if !w.quiet && w.rng.IntN(4) == 0 {
+		j.PR.Asked = []*string{nil, ptr("use the other table")}[w.rng.IntN(2)]
+	}
+}
+
+// unsure is whether the order, as the runner sees it, holds a change.
+func (w *world) unsure(f Facts, j *job) bool {
+	i := slices.IndexFunc(f.Attempts, func(a Attempt) bool { return a.ID == j.ID })
+	return i >= 0 && newPass(f).order(f.Attempts[i]) != ""
 }
 
 // waiting is how many changes wait for their checks or the queue.
@@ -908,6 +1065,11 @@ func (w *world) night() {
 		if i := slices.IndexFunc(w.attempts, (*job).queued); i >= 0 && len(lost) == 0 && w.quietQueue() {
 			w.failf("%s: left in the merge queue of a halted run", w.attempts[i].Task)
 		}
+		for _, j := range w.attempts {
+			if j.queued() && len(lost) == 0 && w.unsure(f, j) && !w.down[ServiceGitHub] && !w.down[ServiceWorklode] {
+				w.failf("%s: left in the merge queue before its turn", j.Task)
+			}
+		}
 		if w.late() && len(lost) == 0 && !w.down[ServiceGitHub] && !w.down[ServiceWorklode] {
 			for _, j := range w.attempts {
 				if j.open() && j.ready() && !j.PR.Queued && j.State == model.AttemptWaiting && j.UpdatedAt.Before(w.now) && j.launch() == nil && !j.Sandbox.Alive {
@@ -959,13 +1121,13 @@ func TestRandomNights(t *testing.T) {
 		}
 	}
 	t.Log(ends)
-	for _, what := range []string{"landed", "stopped", "parked ready", "deployed again", "carried"} {
+	for _, what := range []string{"landed", "stopped", "parked ready", "deployed again", "carried", "merged in order", "taken up again"} {
 		if n >= 100 && ends["seen: "+what] == 0 {
 			t.Errorf("no night had %q, so they do not test it", what)
 		}
 	}
 	for _, why := range []model.ParkReason{model.ParkReview, model.ParkMergeOff, model.ParkChecks, model.ParkConflict, model.ParkCrashed,
-		model.ParkTaskBudget, model.ParkBlocked, model.ParkClosed, model.ParkTaken, model.ParkDeploy, model.ParkStopped, model.ParkNoChange, model.ParkOutage} {
+		model.ParkTaskBudget, model.ParkBlocked, model.ParkClosed, model.ParkTaken, model.ParkDeploy, model.ParkStopped, model.ParkWaits, model.ParkNoChange, model.ParkOutage} {
 		if n >= 1000 && ends["parked "+string(why)] == 0 {
 			t.Errorf("no night parked a task as %s, so they do not test it", why)
 		}
@@ -1045,6 +1207,55 @@ func TestDeployNights(t *testing.T) {
 	}
 	t.Log(seen)
 	for _, what := range []string{"deployed again", "carried", "merged past a failed deploy", "parked deploy"} {
+		if seen[what] == 0 {
+			t.Errorf("no night had %q, so they do not test it", what)
+		}
+	}
+}
+
+// In a night in which nothing goes wrong, everything merges in its order, and
+// what can never have its turn is parked for the next run, without waiting for
+// the end of the night.
+func TestOrderNights(t *testing.T) {
+	seen := map[string]int{}
+	for seed := range *nights {
+		w := newWorld(t, *firstNight+seed, true)
+		for _, j := range w.tasks {
+			j.says, j.empty, j.defects, j.flaky, j.reject, j.badTries = model.AgentDone, false, 0, false, 0, 0
+			j.files.Files = slices.DeleteFunc(j.files.Files, func(f DiffFile) bool { return strings.HasPrefix(f.Path, "deploy/") })
+			j.review = ReviewReason(j.files)
+		}
+		if w.order(); w.outside.Before(w.now.Add(24 * time.Hour)) {
+			w.outside = w.now
+		}
+		w.night()
+		// What is on the main branch in the end can free others.
+		left := func(j *job) bool { return len(w.holds(j, true)) > 0 }
+		last := time.Time{}
+		for _, j := range w.attempts {
+			seen[string(j.State)+" "+string(j.ParkReason)]++
+			switch {
+			case j.State == model.AttemptLanded && j.UpdatedAt.After(last):
+				last = j.UpdatedAt
+			case j.State == model.AttemptLanded:
+			case j.ParkReason != model.ParkWaits, !left(j):
+				w.failf("%s ends as %s %s: %s", j.Task, j.State, j.ParkReason, j.Note)
+			case strings.Contains(j.Note, "in turn"):
+				seen["loops"]++
+			}
+			if j.early && len(j.Agents) > 0 {
+				w.failf("%s: %d agents for a change that was finished", j.Task, len(j.Agents))
+			}
+		}
+		if len(w.attempts) == 0 || w.run.EndReason != model.RunEndIdle || !last.IsZero() && w.now.Sub(last) > 90*time.Minute {
+			w.failf("the run ends as %s, %s after the last merge", w.run.EndReason, w.now.Sub(last))
+		}
+		for k, v := range w.seen {
+			seen[k] += v
+		}
+	}
+	t.Log(seen)
+	for _, what := range []string{"merged in order", "taken up again", "parked waits", "loops"} {
 		if seen[what] == 0 {
 			t.Errorf("no night had %q, so they do not test it", what)
 		}

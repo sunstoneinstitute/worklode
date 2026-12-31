@@ -25,7 +25,7 @@ func ptr[T any](v T) *T { return &v }
 // asked for more work half a minute ago.
 func facts(edit ...func(f *Facts, a *Attempt)) Facts {
 	f := Facts{
-		Now: night,
+		Now: night, RunAt: night,
 		Run: model.Run{State: model.RunActive, SpentMicros: 5 * usd, Limits: model.RunLimits{
 			MaxAgents: 3, BudgetMicros: 50 * usd, TaskMicros: 4 * usd, ExpiresAt: night.Add(5 * time.Hour),
 			MaxRestarts: 2, MaxRepairs: 2, MayMerge: true}},
@@ -44,7 +44,7 @@ func facts(edit ...func(f *Facts, a *Attempt)) Facts {
 func attempt(id int64) Attempt {
 	return Attempt{RunAttempt: model.RunAttempt{
 		ID: id, Task: fmt.Sprintf("WL-%d", id), Repo: "acme/shop", Branch: fmt.Sprintf("WL-%d-x", id),
-		State: model.AttemptWorking, SpentMicros: usd, StartedAt: ago(200), UpdatedAt: ago(5)}}
+		State: model.AttemptWorking, SpentMicros: usd, StartedAt: ago(200), UpdatedAt: ago(5), MergeOrder: &model.MergeOrder{}}}
 }
 
 type edit = func(f *Facts, a *Attempt)
