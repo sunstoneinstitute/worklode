@@ -84,23 +84,22 @@ func ResolveByReview(tx *sql.Tx, now time.Time, lane string, r PRReview) (resolv
 	return resolved, left, nil
 }
 
-// reviewDecides reports whether a review on GitHub decides approval a. The
-// approval that the ingest opens with a pull request asks for any review
-// there: the reviewer it names is only the one GitHub asked first. One that
-// somebody asked of a role or a person is decided as in Worklode
-// (CheckDecision), by an actor who holds the role or is that person and did
-// not write the pull request, and only by a review of its own commit.
+// reviewDecides reports whether a review on GitHub decides approval a. One that
+// asks for nobody in particular is given by any reviewer there. One that asks
+// for a role or a person is decided as in Worklode (CheckDecision), by an actor
+// who holds the role or is that person and did not write the pull request, and
+// only by a review of its own commit.
 func reviewDecides(a *Approval, f DecisionFacts, reviewer *Actor, commit string, now time.Time) bool {
 	role := a.RequiredRole != nil && *a.RequiredRole != ""
-	person := a.RequiredActor != nil && a.CreatedBy != nil
-	if !role && !person {
+	if !role && a.RequiredActor == nil {
 		return true
 	}
 	switch {
 	case reviewer == nil,
 		!strings.EqualFold(commit, a.SubjectRevision),
-		person && *a.RequiredActor != reviewer.ID,
-		role && !GroupsFresh(reviewer, now):
+		a.RequiredActor != nil && *a.RequiredActor != reviewer.ID,
+		role && !GroupsFresh(reviewer, now),
+		IsSelfApproval(f.Author, f.Decider):
 		return false
 	}
 	_, err := CheckDecision(a, f, reviewer.Groups, false)

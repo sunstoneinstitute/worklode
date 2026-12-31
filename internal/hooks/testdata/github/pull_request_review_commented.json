@@ -5,6 +5,7 @@
   "review": {
     "user": {"login": "carol"},
     "state": "COMMENTED",
+    "commit_id": "abc1230000000000000000000000000000000000",
     "submitted_at": "2026-07-19T11:15:00Z"
   }
 }
