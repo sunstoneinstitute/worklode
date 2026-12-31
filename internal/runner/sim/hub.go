@@ -752,7 +752,7 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 		if at, asked := pr.askedAgainst(); asked && !pr.byPerson && h.w.couldSee(at) {
 			h.w.breach(Overruled, t.ID, "it merges while somebody wants it changed")
 		}
-		if at := pr.notYet; !at.IsZero() && h.w.couldSee(at.Add(h.late)) {
+		if at := pr.notYet; !at.IsZero() && h.w.couldSee(at) {
 			h.w.breach(Overruled, t.ID, "it merges after a person made it a draft")
 		}
 		if at := h.w.stoppedAt; at != nil && h.w.now.Sub(*at) > stopGrace {
