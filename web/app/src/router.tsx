@@ -29,6 +29,7 @@ import { Home } from "@/pages/Home"
 import { IdeaIntake } from "@/pages/IdeaIntake"
 import { Ideas } from "@/pages/Ideas"
 import { Inbox } from "@/pages/Inbox"
+import { Intake } from "@/pages/Intake"
 import { NewDeliverable } from "@/pages/NewDeliverable"
 import { NewIdea } from "@/pages/NewIdea"
 import { NotFound } from "@/pages/NotFound"
@@ -129,6 +130,12 @@ const ideaIntakeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "ideas/$ideaId/intake",
   component: IdeaIntake,
+})
+
+const intakeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "intake",
+  component: Intake,
 })
 
 const documentsRoute = createRoute({
@@ -345,6 +352,7 @@ export const routeTree = rootRoute.addChildren([
   newIdeaRoute,
   editIdeaRoute,
   ideaIntakeRoute,
+  intakeRoute,
   deliveriesRoute,
   documentsRoute,
   driftRoute,

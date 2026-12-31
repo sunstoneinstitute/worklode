@@ -88,8 +88,7 @@ func TestWebAppOneHost(t *testing.T) {
 		}
 	}
 
-	// 1. Signed out, a page and an old address both send the browser to the
-	// login.
+	// 1. Signed out, a page sends the browser to the one login.
 	for _, path := range []string{"/projects", "/intake"} {
 		resp, body := do(http.MethodGet, path, "", nil)
 		wantStatus(resp, body, http.StatusFound)
@@ -126,7 +125,7 @@ func TestWebAppOneHost(t *testing.T) {
 
 	// 2c. Both task pages are the SPA shell (WL-REQ-1803), and so are the
 	// Reviews queue and an approval (WL-REQ-1765, WL-REQ-1766).
-	for _, path := range []string{"/tasks", "/projects/web/tasks", "/reviews", "/approvals/1"} {
+	for _, path := range []string{"/tasks", "/projects/web/tasks", "/intake", "/reviews", "/approvals/1"} {
 		resp, body = do(http.MethodGet, path, "", cookie)
 		wantStatus(resp, body, http.StatusOK)
 		if !isAppShell(body) {
@@ -164,14 +163,7 @@ func TestWebAppOneHost(t *testing.T) {
 	})
 	wantStatus(resp, body, http.StatusUnprocessableEntity)
 
-	// 3. An address the web interface once had leads to today's page.
-	resp, body = do(http.MethodGet, "/intake", "", cookie)
-	wantStatus(resp, body, http.StatusFound)
-	if loc := resp.Header.Get("Location"); loc != "/ideas" {
-		t.Errorf("/intake Location = %q, want /ideas", loc)
-	}
-
-	// 4. /api/v1: a session read, then a session write without and with the
+	// 3. /api/v1: a session read, then a session write without and with the
 	// write checks, then a bearer write.
 	resp, body = do(http.MethodGet, "/api/v1/projects", "", cookie)
 	wantStatus(resp, body, http.StatusOK)
@@ -201,7 +193,7 @@ func TestWebAppOneHost(t *testing.T) {
 	})
 	wantStatus(resp, body, http.StatusCreated)
 
-	// 4b. The Crew page's two surfaces on the session: the instance roster,
+	// 3b. The Crew page's two surfaces on the session: the instance roster,
 	// then add, list and remove a participant (WL-REQ-1795, WL-REQ-1802).
 	webWrite := map[string]string{
 		"Cookie":           "wl_session=" + session,
@@ -244,7 +236,7 @@ func TestWebAppOneHost(t *testing.T) {
 		t.Errorf("participants after remove = %+v, want none", ps)
 	}
 
-	// 4c. A task's due date: set on create, listed, cleared by PATCH ""
+	// 3c. A task's due date: set on create, listed, cleared by PATCH ""
 	// (WL-REQ-1796, WL-REQ-1803).
 	dueOf := func(id string) string {
 		t.Helper()
@@ -278,7 +270,7 @@ func TestWebAppOneHost(t *testing.T) {
 		t.Errorf("due after PATCH \"\" = %q, want cleared", got)
 	}
 
-	// 4d. The project summary lists a assigned past-due task, and its
+	// 3d. The project summary lists a assigned past-due task, and its
 	// assignee reads overbooked; the Overview page is the SPA shell
 	// (WL-REQ-1797, WL-REQ-1804).
 	resp, body = do(http.MethodPost, "/api/v1/tasks",
@@ -310,7 +302,7 @@ func TestWebAppOneHost(t *testing.T) {
 		t.Errorf("/projects/web is not the SPA shell: %.200s", body)
 	}
 
-	// 4e. The Documents register on the session: register, list, patch and
+	// 3e. The Documents register on the session: register, list, patch and
 	// delete a link; the spec and rule reads answer; the page is the SPA shell
 	// (WL-REQ-1805).
 	resp, body = do(http.MethodPost, "/api/v1/projects/web/documents",
@@ -346,11 +338,11 @@ func TestWebAppOneHost(t *testing.T) {
 		t.Errorf("/projects/web/documents is not the SPA shell: %.200s", body)
 	}
 
-	// 5. A missing file of the build is a 404, never the shell.
+	// 4. A missing file of the build is a 404, never the shell.
 	resp, body = do(http.MethodGet, "/static/nope.js", "", nil)
 	wantStatus(resp, body, http.StatusNotFound)
 
-	// 6. The OpenAPI document declares both ways in.
+	// 5. The OpenAPI document declares both ways in.
 	resp, body = do(http.MethodGet, "/api/v1/openapi.json", "", nil)
 	wantStatus(resp, body, http.StatusOK)
 	var doc struct {

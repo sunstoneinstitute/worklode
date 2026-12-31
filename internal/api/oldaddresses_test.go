@@ -33,7 +33,7 @@ func TestOldAddresses(t *testing.T) {
 	routes := []struct{ pattern, address, now string }{
 		{"GET /{$}", "/", "app"},
 		{"POST /home/reviewed", "/home/reviewed", "refused"}, // POST /api/v1/home/reviewed
-		{"GET /intake", "/intake", "/ideas"},
+		{"GET /intake", "/intake", "app"},
 		{"GET /ideas", "/ideas", "app"},
 		{"GET /ideas/new", "/ideas/new", "app"},
 		{"GET /ideas/{ideaId}/edit", "/ideas/7/edit", "app"},
