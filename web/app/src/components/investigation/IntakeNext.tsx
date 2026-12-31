@@ -6,7 +6,7 @@ import {
   useAdopt,
   useAnswerGate1,
   useAnswerGate2,
-  useCloseIdea,
+  useMoveIdea,
   useSavePreResearch,
   useStartSelection,
   serverErrors,
@@ -14,7 +14,7 @@ import {
 import { useCrew, useMe, usePreResearch, useProject, useProjects } from "@/api/queries"
 import { linkClass } from "@/components/view/app-link"
 import { TwoStepButton } from "@/components/view/two-step-button"
-import { type Candidate, EDITORIAL_LANES, adopterOf, canSignOff, decisionNote, sentBack, sentItBack, signersOf } from "@/lib/intake"
+import { type Candidate, EDITORIAL_LANES, type IntakeRefusal, adopterOf, canSignOff, decisionNote, holdsRole, sentBack, sentBackTitle, signersOf } from "@/lib/intake"
 import { type LaunchProposal, type PlanErrors, checkPlan, list, oneOfRole, roleLabel, suggestKey, today } from "@/lib/investigation"
 import { DossierSignOffs, Quote } from "./DossierSignOffs"
 import { LaunchFields } from "./LaunchFields"
@@ -68,7 +68,6 @@ function useStep(props: ActProps): { title: string; mine?: boolean; body: ReactN
         {mine ? form : <p className="text-text-primary/75">Only {name(adopter)}, who adopted this idea, can do this.</p>}
         <WhoCanSign candidate={candidate} />
         <HandOver {...props} />
-        {(mine && sentBack(candidate)) || sentItBack(candidate, me) ? <EndIdea {...props} /> : null}
       </>
     ),
   })
@@ -121,6 +120,10 @@ function useStep(props: ActProps): { title: string; mine?: boolean; body: ReactN
       )
     case "sign_off":
       return { mine: canSignOff(candidate, me), title: "An Editor and the Science Lead each decide", body: <SignOffStep {...props} /> }
+    case "refused": {
+      const refusal = candidate.refusal ?? {}
+      return { mine: holdsRole(me, refusal.role ?? ""), title: sentBackTitle(refusal), body: <SentBackStep {...props} refusal={refusal} /> }
+    }
     default:
       return {
         title: candidate.phase === "promoted" ? "This idea is now a project" : "Nothing: this idea was stopped",
@@ -214,7 +217,7 @@ function HandOver({ candidate, onDone }: ActProps) {
         <PersonField
           label="Person"
           hint={
-            candidate.phase === "editorial"
+            candidate.step === "sign_off"
               ? "This makes a new version of the dossier, and approvals already given stop counting."
               : "They take the idea through Selection, and cannot sign it off later."
           }
@@ -416,7 +419,7 @@ function SignOffStep({ candidate, onDone }: ActProps) {
     <>
       <p>
         Both read this dossier as it stands now. When both approve the same version, the project {plan?.name ? `“${plan.name}”` : ""} starts at once, with its Crew, its dates and
-        everything it has to deliver. If one sends it back, it goes through Selection again.
+        everything it has to deliver. If one sends it back, that role says what happens next: another round of Selection, a pause, or the end.
       </p>
       <DossierSignOffs candidate={candidate} onDecided={onDone} />
       <HandOver candidate={candidate} onDone={onDone} />
@@ -440,33 +443,109 @@ function SentBack({ candidate }: { candidate: Candidate }) {
   )
 }
 
-/** After Editorial Evaluation said no, the adopter or the role that said it can end the idea instead of trying again */
-function EndIdea({ candidate, onDone }: ActProps) {
-  const close = useCloseIdea(taskOf(candidate))
+/**
+ * An Editor or the Science Lead sent the idea back. Whoever holds that role now
+ * says what happens next, also when somebody else sent it back; until then
+ * nobody can answer a gate or sign it off.
+ */
+function SentBackStep({ candidate, refusal, onDone }: ActProps & { refusal: IntakeRefusal }) {
+  const me = useMe()
+  const name = useNames()
+  const role = refusal.role ?? ""
+  return (
+    <>
+      <div className="flex flex-col gap-2 rounded-card bg-secondary p-4">
+        <p>
+          {name(refusal.by ?? "")} ({roleLabel(role)}) sent it back, <Moment value={refusal.at} />.
+        </p>
+        {refusal.reason ? <Quote>{refusal.reason}</Quote> : null}
+        {refusal.parked ? (
+          <>
+            <p>
+              {name(refusal.parked.by ?? "")} parked it, <Moment value={refusal.parked.at} />.
+            </p>
+            <Quote>{refusal.parked.reason ?? ""}</Quote>
+          </>
+        ) : null}
+      </div>
+      {holdsRole(me, role) ? (
+        <NextMove candidate={candidate} parked={!!refusal.parked} onDone={onDone} />
+      ) : (
+        <p>
+          It can go through Selection again, wait, or end here. That is up to {oneOfRole(role)}. Nobody can answer a gate or sign the idea off before that.
+        </p>
+      )}
+      {adopterOf(candidate) === me.id ? (
+        <p>You adopted it, so you take it through Selection again if {oneOfRole(role)} asks for that. Until then you can still change the project plan.</p>
+      ) : null}
+      <WhoCanSign candidate={candidate} />
+      <HandOver candidate={candidate} onDone={onDone} />
+    </>
+  )
+}
+
+/** What each answer does, the words on its button, and the reason it needs */
+const MOVES = {
+  selection: { submit: "Start another round of Selection", ask: "", missing: "" },
+  park: { submit: "Park this idea", ask: "Why is it parked?", missing: "Write why it is parked." },
+  close: { submit: "Close this idea for good", ask: "Why does it end here?", missing: "Write why the idea ends here." },
+}
+
+function NextMove({ candidate, parked, onDone }: ActProps & { parked: boolean }) {
+  const answer = useMoveIdea(taskOf(candidate))
+  const name = useNames()
+  const [move, setMove] = useState<keyof typeof MOVES | "">("")
   const [reason, setReason] = useState("")
   const [checked, setChecked] = useState(false)
+  const words = move ? MOVES[move] : undefined
+  const missing = !!words?.ask && !reason.trim()
   return (
-    <More title="End this idea instead">
-      <ActForm
-        label="End this idea"
-        submit="End this idea for good"
-        pending={close.isPending}
-        error={close.error}
-        onSubmit={() => {
-          setChecked(true)
-          return reason.trim() ? perform(close, reason.trim(), onDone) : undefined
+    <ActForm
+      label="What happens to this idea"
+      submit={words?.submit ?? "Record the answer"}
+      pending={answer.isPending}
+      error={answer.error}
+      onSubmit={() => {
+        setChecked(true)
+        if (!move || missing) return
+        return perform(answer, { move, reason: reason.trim() }, onDone).then(() => {
+          setMove("")
+          setReason("")
+          setChecked(false)
+        })
+      }}
+    >
+      <Choices
+        legend="What happens next?"
+        options={[
+          {
+            value: "selection",
+            label: "Have it revised",
+            detail: `${name(adopterOf(candidate))} takes it through Selection again, with a new litmus test and new pre-research. Both sign-offs are then asked for again.`,
+          },
+          parked
+            ? { value: "park", label: "Keep it parked for another reason", detail: "It keeps waiting here. The new reason replaces the one above." }
+            : { value: "park", label: "Park it", detail: "It waits here. It can be revised or closed at any time." },
+          { value: "close", label: "Close it for good", detail: "The idea ends here. What was found is kept to read." },
+        ]}
+        value={move}
+        onChange={(value) => {
+          setMove(value as keyof typeof MOVES)
+          setChecked(false)
         }}
-      >
+        error={checked && !move ? "Pick one of the answers." : undefined}
+      />
+      {words?.ask ? (
         <TextArea
-          label="Why does it end here?"
-          hint="The idea and everything found so far stay readable. Nothing more can be added."
+          label={words.ask}
+          hint="Everyone who opens this idea can read it."
           rows={2}
           value={reason}
           onChange={setReason}
-          error={checked && !reason.trim() ? "Write why the idea ends here." : undefined}
+          error={checked && missing ? words.missing : serverErrors(answer.error).reason}
         />
-      </ActForm>
-    </More>
+      ) : null}
+    </ActForm>
   )
 }
 
@@ -487,7 +566,7 @@ function Finished({ candidate }: { candidate: Candidate }) {
       <p>
         {ended ? (
           <>
-            {ended.by ? name(ended.by) : "Someone"} {atGate2 ? "stopped it at Gate 2" : "ended it after Editorial Evaluation sent it back"}, <Moment value={ended.at} />
+            {ended.by ? name(ended.by) : "Someone"} {atGate2 ? "stopped it at Gate 2" : "closed it after Editorial Evaluation sent it back"}, <Moment value={ended.at} />
             {ended.reason ? ":" : ". No reason was written down."}
           </>
         ) : null}

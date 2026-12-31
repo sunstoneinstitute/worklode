@@ -94,7 +94,7 @@ export function DeliverablePath({
         {gate.published && gate.impact?.length ? <Chip tone="bad">Approval in doubt</Chip> : null}
       </div>
 
-      <KeepRefusals>
+      <KeepRefusals onKept={settle}>
         {gate.version ? <CurrentVersion gate={gate} version={current} /> : <NothingYet gate={gate} opens={opens} />}
 
         {gate.version && !current && versions.isError ? (

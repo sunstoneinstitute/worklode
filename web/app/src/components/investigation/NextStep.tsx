@@ -27,7 +27,8 @@ export function NextStep({
   ref?: Ref<NextStepHandle>
 }) {
   const heading = useRef<HTMLHeadingElement>(null)
-  useImperativeHandle(ref, () => ({ focus: () => requestAnimationFrame(() => heading.current?.focus()) }))
+  const focus = () => requestAnimationFrame(() => heading.current?.focus())
+  useImperativeHandle(ref, () => ({ focus }))
   return (
     <section
       aria-label="What happens next"
@@ -42,7 +43,7 @@ export function NextStep({
           {title}
         </h2>
       </div>
-      <KeepRefusals words={refusalWords}>{children}</KeepRefusals>
+      <KeepRefusals words={refusalWords} onKept={focus}>{children}</KeepRefusals>
     </section>
   )
 }

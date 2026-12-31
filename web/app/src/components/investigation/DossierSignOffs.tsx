@@ -17,7 +17,7 @@ import {
   signOffBlock,
   signersOf,
 } from "@/lib/intake"
-import { factLabel, list, roleLabel } from "@/lib/investigation"
+import { factLabel, list, oneOfRole, roleLabel, sentence } from "@/lib/investigation"
 import { DecisionForm } from "./DecisionForm"
 import { DossierVersion, Moment } from "./Moment"
 import { useNames, useWho } from "./people"
@@ -164,8 +164,8 @@ function SignOff({
         <DecisionForm
           label={`${label} decision`}
           approve="Approve this version"
-          refuse="Send back to Selection"
-          refuseHint="Needed when you send it back: it then goes through Selection again, with a new litmus test."
+          refuse="Send it back"
+          refuseHint={`Needed when you send it back. ${sentence(oneOfRole(role), "")} then says what happens next: another round of Selection, a pause, or the end.`}
           pending={decide.isPending}
           paused={paused}
           error={decide.error}
