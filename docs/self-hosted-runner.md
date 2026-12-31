@@ -30,19 +30,28 @@ throwaway, and it holds this machine's SSH keys, kubeconfig, and other
 credentials outside the runner user's reach only because of the isolation
 below.
 
-**An unattended agent's change never gets `trusted` either (WL-1860).**
-`triage` sends such a pull request, and every merge-queue build that contains
-one, to hosted runners. Either of two signs is enough:
+**An unattended agent's code never gets `trusted` either (WL-1860).**
+`triage` sends a pull request that holds such code, and every merge-queue build
+that contains one, to hosted runners. It does not matter who opened the pull
+request: nobody has read the code yet. Any of these signs is enough:
 
 - The text of the pull request contains `Worklode-Run:`. The runner of
   unattended runs ends every text it writes with `Worklode-Run: <number>`, the
   number of the run. This works with any token, a person's too.
+- The message of one of its commits contains `Worklode-Run:`. The runner puts
+  the same line at the end of every commit it pushes. A rebase and a
+  cherry-pick keep it.
+- Its branch is under `worklode/saved/`, where the runner keeps unfinished work.
 - The author is the runner's own GitHub App. The repository variable
   `AGENT_RUNS_APP_LOGIN` holds its login (`<app>[bot]`). It may stay empty.
 
-`triage` reads both from GitHub when it runs. If it cannot, it takes the change
-for an agent's. A person whose text quotes the line gets hosted runners too:
-take the line out, then push again or re-run the checks.
+`triage` reads all of this from GitHub when it runs. If it cannot, it takes the
+change for an agent's. It does the same when the pull request has more than the
+250 commits that GitHub lists, and when a build is run again after its pull
+request moved on to other commits. A person whose text or commit quotes the line
+gets hosted runners too: take the line out, then push again or re-run the
+checks. Take it out of a commit of an agent only when you have read what the
+commit does: from then on it runs here.
 
 The account the runner uses must not be allowed to change workflows (the
 `workflows` permission of an App, the `workflow` scope of a token): a pull

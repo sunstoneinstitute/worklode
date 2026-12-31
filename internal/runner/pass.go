@@ -484,10 +484,13 @@ func (r *Runner) drained(w *view) bool {
 // beat tells the server the runner is alive, or takes the run over when this
 // process has not done so yet.
 func (r *Runner) beat(ctx context.Context) error {
-	epoch := r.epochNow()
-	got, err := r.cfg.Server.RunnerBeat(ctx, r.cfg.RunID, model.RunnerInput{Runner: r.st.name, Epoch: epoch, Agents: r.confirmed()})
+	epoch, spends := r.epochNow(), r.spends()
+	got, err := r.cfg.Server.RunnerBeat(ctx, r.cfg.RunID, model.RunnerInput{Runner: r.st.name, Epoch: epoch, Agents: spends})
 	if err != nil {
 		return r.serverError(ctx, "report to the server", err)
+	}
+	for _, s := range spends {
+		r.cfg.Meter.Allow(s.Agent, s.CeilingMicros)
 	}
 	r.set(func() {
 		r.epoch = got.Epoch
@@ -507,9 +510,10 @@ func (r *Runner) beat(ctx context.Context) error {
 	return nil
 }
 
-// confirmed is what the agents have spent for certain. Should this machine
-// never come back, it is all the server will ever know of their cost.
-func (r *Runner) confirmed() []model.AgentSpend {
+// spends is what the agents have spent for certain, and the most they can have
+// spent until the next beat. Should this machine never come back, it is all the
+// server will ever know of their cost.
+func (r *Runner) spends() []model.AgentSpend {
 	var ids []int64
 	r.st.read(func(s *state) {
 		for id, l := range s.Launches {
@@ -521,8 +525,8 @@ func (r *Runner) confirmed() []model.AgentSpend {
 	slices.Sort(ids)
 	var out []model.AgentSpend
 	for _, id := range ids {
-		if n := r.cfg.Meter.Usage(id).ConfirmedMicros; n > 0 {
-			out = append(out, model.AgentSpend{Agent: id, ConfirmedMicros: n})
+		if u := r.cfg.Meter.Usage(id); u.ConfirmedMicros > 0 || u.CeilingMicros > 0 {
+			out = append(out, model.AgentSpend{Agent: id, ConfirmedMicros: u.ConfirmedMicros, CeilingMicros: u.CeilingMicros})
 		}
 	}
 	return out
@@ -719,6 +723,13 @@ func (r *Runner) owner(agent int64) (a model.RunAttempt, l launch, ok bool) {
 		l, ok = *p, true
 	})
 	return a, l, ok
+}
+
+// Branch is the branch that an agent works on, or nothing when no agent of this
+// machine has that number.
+func (r *Runner) Branch(agent int64) string {
+	a, _, _ := r.owner(agent)
+	return a.Branch
 }
 
 // leave is what a runner does that has lost the run: stop the money, kill its

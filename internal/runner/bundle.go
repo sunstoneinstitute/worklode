@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -714,7 +715,6 @@ func (g *GitRepo) readWhole(ctx context.Context, files []run.DiffFile, sides [][
 	// What does not fit is left out here, before anything is read.
 	text, left := map[string]string{}, maxTexts
 	fits := make([]bool, len(files))
-	ask.Reset()
 	for i, two := range sides {
 		var more []string
 		sum := 0
@@ -735,22 +735,10 @@ func (g *GitRepo) readWhole(ctx context.Context, files []run.DiffFile, sides [][
 		left -= sum
 		for _, blob := range more {
 			text[blob] = ""
-			ask.WriteString(blob + "\n")
 		}
 	}
-	if ask.Len() > 0 {
-		if out, err = g.git(ctx, opt{stdin: ask.String()}, "cat-file", "--buffer", "--batch=%(objectname) %(objectsize)"); err != nil {
-			return err
-		}
-	}
-	for ask.Len() > 0 && out != "" {
-		head, rest, _ := strings.Cut(out, "\n")
-		blob, n, _ := strings.Cut(head, " ")
-		at, err := strconv.Atoi(n)
-		if err != nil || at >= len(rest) {
-			return fmt.Errorf("git cannot read %s", short(blob))
-		}
-		text[blob], out = rest[:at], rest[at+1:]
+	if text, err = g.blobs(ctx, slices.Collect(maps.Keys(text))); err != nil {
+		return err
 	}
 	isText := func(s side) bool {
 		return s.mode == none || (utf8.ValidString(text[s.blob]) && !strings.Contains(text[s.blob], "\x00"))
@@ -768,6 +756,28 @@ func (g *GitRepo) readWhole(ctx context.Context, files []run.DiffFile, sides [][
 		}
 	}
 	return nil
+}
+
+// blobs reads files from git's objects, by the names they have there.
+func (g *GitRepo) blobs(ctx context.Context, names []string) (map[string]string, error) {
+	text := make(map[string]string, len(names))
+	if len(names) == 0 {
+		return text, nil
+	}
+	out, err := g.git(ctx, opt{stdin: strings.Join(names, "\n") + "\n"}, "cat-file", "--buffer", "--batch=%(objectname) %(objectsize)")
+	if err != nil {
+		return nil, err
+	}
+	for out != "" {
+		head, rest, _ := strings.Cut(out, "\n")
+		blob, n, _ := strings.Cut(head, " ")
+		at, err := strconv.Atoi(n)
+		if err != nil || at < 0 || at >= len(rest) {
+			return nil, fmt.Errorf("git cannot read %s", short(blob))
+		}
+		text[blob], out = rest[:at], rest[at+1:]
+	}
+	return text, nil
 }
 
 // parseDiff joins the two forms git writes the same diff in: one names the

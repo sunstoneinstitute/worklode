@@ -599,15 +599,7 @@ func (r *Runner) rebase(ctx context.Context, s *seen) error {
 	if sha != old {
 		next := *st.Save
 		next.SHA = sha
-		// A rebase changes no line the agent wrote, so what was said about the
-		// change still holds.
-		err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) {
-			st.Save = &next
-			if st.ReviewedSHA == old {
-				st.ReviewedSHA = sha
-			}
-		})
-		if err != nil {
+		if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Save = &next }); err != nil {
 			return err
 		}
 	}
@@ -894,7 +886,7 @@ func (r *Runner) keepRest(ctx context.Context, s *seen) (*string, error) {
 				return nil, fmt.Errorf("remove the copy of its unfinished work: %w", err)
 			}
 			r.sayErr(s.Task+" copy", err) // it is one branch too many, and nothing else
-			st.Place = ""
+			st.Place, st.Dropped = "", true
 			if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Place, st.PlaceOf, st.Dropped = "", "", true }); err != nil {
 				return nil, err
 			}

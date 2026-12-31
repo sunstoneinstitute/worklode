@@ -139,9 +139,14 @@ The runner asks for one of each before the first task. When GitHub refuses, it
 says which permission is missing and starts nothing. It never needs Workflows:
 a change to .github/workflows is left to a person.
 
-An agent reaches the model through the runner, the Worklode server and the
-common package registries, and nothing else. A project names more hosts in
-.worklode/egress.txt on its default branch, one on each line. The runner refuses
+An agent reaches the model and the Worklode server through the runner, and
+nothing else. Its packages come from the runner too: those that the lock files
+on the project's default branch name with their hashes (go.sum, go.work.sum,
+pnpm-lock.yaml, uv.lock and pip's requirements files, wherever they are). The
+runner keeps what it fetched in packages/ in its state directory, which can be
+deleted while no run is on. A project names more hosts in .worklode/egress.txt
+on its default branch, one on each line; package registries stay closed. A task
+that needs a new dependency is left to a person. The runner refuses
 a server that answers without a token: an agent could drop its own there and
 do more than its task allows.
 
@@ -448,8 +453,11 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	s.meter, err = meter.New(meter.Config{
 		Dir: meterDir, Sockets: filepath.Join(runDir, "sockets"),
 		ProviderURL: o.providerURL, ProviderKey: creds[credProviderKey], Prices: s.prices, Plain: plain,
-		Hosts: allowedHosts(repo, cfg.ServerURL),
-		Log:   slog.New(slog.NewTextHandler(sayWriter(say), &slog.HandlerOptions{Level: slog.LevelWarn, ReplaceAttr: noTime})),
+		Hosts: allowedHosts(repo, cfg.ServerURL), AheadMicros: aheadMicros,
+		// The runner that knows the agents is made below, and starts none before.
+		Locks:    lockFiles(repo, func(agent int64) string { return s.runner.Branch(agent) }),
+		Packages: filepath.Join(o.stateDir, "packages"),
+		Log:      slog.New(slog.NewTextHandler(sayWriter(say), &slog.HandlerOptions{Level: slog.LevelWarn, ReplaceAttr: noTime})),
 	})
 	if err != nil {
 		return nil, err
@@ -613,8 +621,30 @@ func agentServer(server string) (string, meter.PlainServer, error) {
 // egressFile lists the hosts a project lets its agents reach (WL-REQ-29).
 const egressFile = ".worklode/egress.txt"
 
-// allowedHosts is what an agent may reach besides the package registries: the
-// hosts of these addresses, and what the project's default branch says.
+// aheadMicros is what an agent may spend before the server knows of it, $2. Of
+// a machine that never comes back, that much more than is known counts against
+// the task. It is room for the calls between two reports, 15 seconds to a
+// minute apart: one can hold about $0.80 while it runs.
+const aheadMicros = 2_000_000
+
+// lockFiles reads the files that say which packages an agent may fetch: those of
+// the commit its task's branch started from, and the newest ones. Both are the
+// default branch's, so no agent can name a package.
+func lockFiles(repo *runner.GitRepo, branch func(agent int64) string) func(int64) ([]meter.LockFile, error) {
+	return func(agent int64) ([]meter.LockFile, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		files, err := repo.Files(ctx, branch(agent), meter.IsLockFile)
+		locks := make([]meter.LockFile, len(files))
+		for i, f := range files {
+			locks[i] = meter.LockFile(f)
+		}
+		return locks, err
+	}
+}
+
+// allowedHosts is what an agent may reach besides the model and its packages:
+// the hosts of these addresses, and what the project's default branch says.
 func allowedHosts(repo *runner.GitRepo, urls ...string) func(int64) ([]string, error) {
 	var own []string
 	for _, raw := range urls {

@@ -10493,6 +10493,8 @@ export interface components {
             /** Format: int64 */
             agent?: number;
             /** Format: int64 */
+            ceiling_micros?: number;
+            /** Format: int64 */
             confirmed_micros?: number;
         };
         ApplyApprovalFlowInput: {
@@ -12578,6 +12580,8 @@ export interface components {
             task_title?: string;
             /** Format: int64 */
             unconfirmed_micros?: number;
+            /** Format: int64 */
+            unspent_micros?: number;
             /** Format: date-time */
             updated_at?: string;
             worktree?: string;

@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -726,6 +728,85 @@ func (g *GitRepo) File(ctx context.Context, path string) (text string, ok bool, 
 	}
 	text, err = g.git(ctx, opt{}, "cat-file", "blob", sha)
 	return text, err == nil, err
+}
+
+// File is a file of the repository.
+type File struct {
+	Path string
+	Text string
+}
+
+const (
+	maxLock  = 16 << 20 // of one file that Files returns
+	maxLocks = 64 << 20 // of all of them
+)
+
+// Files returns the files of the default branch whose paths match, as they are
+// in the newest commit here and in the one that branch started from. A file
+// that differs comes twice. What the branch itself says about them does not
+// count, and a branch nobody has begun, or none, adds nothing.
+func (g *GitRepo) Files(ctx context.Context, branch string, match func(path string) bool) ([]File, error) {
+	main, err := g.main(ctx, anyAge)
+	if err != nil {
+		return nil, err
+	}
+	commits := []string{main}
+	if branch != "" {
+		from, err := g.resolve(ctx, workRef(branch))
+		if err == nil && from == "" {
+			from, err = g.resolve(ctx, begunRef(branch))
+		}
+		if err != nil {
+			return nil, err
+		}
+		if from != "" {
+			base, err := g.base(ctx, main, from)
+			if err != nil {
+				return nil, err
+			}
+			commits = append(commits, base)
+		}
+	}
+	paths, sum := map[[2]string]bool{}, int64(0) // by blob and path
+	blobs := map[string]bool{}
+	for _, commit := range slices.Compact(commits) {
+		out, err := g.git(ctx, opt{}, "ls-tree", "-r", "-l", "-z", "--full-tree", commit)
+		if err != nil {
+			return nil, err
+		}
+		for entry := range strings.SplitSeq(strings.TrimSuffix(out, "\x00"), "\x00") {
+			meta, path, _ := strings.Cut(entry, "\t")
+			f := strings.Fields(meta) // mode, kind, blob, size
+			if len(f) != 4 || (f[0] != "100644" && f[0] != "100755") || !match(path) {
+				continue
+			}
+			size, err := strconv.ParseInt(f[3], 10, 64)
+			if err != nil {
+				return nil, fmt.Errorf("git gives %s the size %q", path, f[3])
+			}
+			if size > maxLock {
+				return nil, fmt.Errorf("%s has %d MiB, and the runner reads up to %d of one such file", path, size>>20, maxLock>>20)
+			}
+			if !blobs[f[2]] {
+				blobs[f[2]] = true
+				sum += size
+			}
+			paths[[2]string{f[2], path}] = true
+		}
+	}
+	if sum > maxLocks {
+		return nil, fmt.Errorf("they have %d MiB together, and the runner reads up to %d", sum>>20, maxLocks>>20)
+	}
+	text, err := g.blobs(ctx, slices.Collect(maps.Keys(blobs)))
+	if err != nil {
+		return nil, err
+	}
+	files := make([]File, 0, len(paths))
+	for p := range paths {
+		files = append(files, File{Path: p[1], Text: text[p[0]]})
+	}
+	slices.SortFunc(files, func(a, b File) int { return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Text, b.Text)) })
+	return files, nil
 }
 
 // DefaultBranch is the name of the repository's default branch.

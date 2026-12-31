@@ -7,3 +7,4 @@ README.md
 # Reinstalled in the web stage; a locally installed copy would bloat the
 # context and risk shadowing the frozen-lockfile install.
 web/app/node_modules
+web/gen-api/node_modules

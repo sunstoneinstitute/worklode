@@ -1,0 +1,14 @@
+{
+  "name": "worklode-gen-api",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Writes web/app/src/api/schema.d.ts from the OpenAPI document. Apart from the app, since openapi-typescript needs TypeScript 5 and the app is checked with TypeScript 7.",
+  "packageManager": "pnpm@12.6.0",
+  "scripts": {
+    "gen": "openapi-typescript ../../bin/openapi.json -o ../app/src/api/schema.d.ts"
+  },
+  "devDependencies": {
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}

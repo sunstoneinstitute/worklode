@@ -15,13 +15,20 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
 
-// registries are the package registries that every sandbox may reach.
+// registries are the package registries, each with every host below it. No
+// tunnel goes there, because the meter serves packages itself. See packages.
 var registries = []string{
-	"proxy.golang.org", "sum.golang.org", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org",
+	"proxy.golang.org", "sum.golang.org", "index.golang.org",
+	"npmjs.org", "npmjs.com", "yarnpkg.com", "pypi.org", "pythonhosted.org",
+}
+
+func isRegistry(host string) bool {
+	return slices.ContainsFunc(registries, func(r string) bool { return host == r || strings.HasSuffix(host, "."+r) })
 }
 
 // ParseEgress reads .worklode/egress.txt: one host per line, with blank lines
@@ -68,13 +75,12 @@ func hostName(s string) (string, error) {
 
 // allowedHosts is where an agent's tunnels may go.
 func (m *Meter) allowedHosts(agentID int64) (map[string]bool, error) {
-	list := registries
+	var list []string
 	if m.cfg.Hosts != nil {
-		more, err := m.cfg.Hosts(agentID)
-		if err != nil {
+		var err error
+		if list, err = m.cfg.Hosts(agentID); err != nil {
 			return nil, fmt.Errorf("the hosts that the agent may reach: %w", err)
 		}
-		list = append(list[:len(list):len(list)], more...)
 	}
 	hosts := map[string]bool{}
 	for _, h := range list {
@@ -126,6 +132,10 @@ func (m *Meter) connect(w http.ResponseWriter, r *http.Request, a *account) {
 	host, err := hostName(name)
 	if err != nil {
 		no(http.StatusForbidden, refusedHost, "The sandbox may reach hosts by name only.")
+		return
+	}
+	if isRegistry(host) {
+		no(http.StatusForbidden, refusedPackage, "The sandbox may not reach "+host+". It gets the packages in the lock files from the meter, as GOPROXY and the settings of npm, pnpm, pip and uv say. "+newDependency+".")
 		return
 	}
 	a.mu.Lock()

@@ -23,6 +23,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/gitexec"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/runner"
+	"github.com/sunstoneinstitute/worklode/internal/runner/meter"
 	"github.com/sunstoneinstitute/worklode/internal/runner/runnertest"
 )
 
@@ -164,6 +165,32 @@ func TestAgentsReachWhatTheProjectAllows(t *testing.T) {
 	}
 	if got := hosts(); !slices.Equal(got, []string{"worklode.example", "downloads.example.com"}) {
 		t.Errorf("they reach %v", got)
+	}
+}
+
+// TestLockFilesAreTheDefaultBranchs reads them wherever they are.
+func TestLockFilesAreTheDefaultBranchs(t *testing.T) {
+	origin := t.TempDir()
+	put(t, filepath.Join(origin, "go.sum"), "one\n")
+	put(t, filepath.Join(origin, "go.mod"), "module x\n")
+	if err := os.MkdirAll(filepath.Join(origin, "web", "gen-api"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(origin, "web", "gen-api", "pnpm-lock.yaml"), "two\n")
+	for _, args := range [][]string{{"init", "--quiet", "-b", "main"}, {"add", "."}, {"-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "Locks"}} {
+		if err := gitexec.Run(origin, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	author := &mail.Address{Name: "Agents", Address: "agents@example.com"}
+	repo, err := runner.NewRepo(repoConfig(serveOptions{stateDir: t.TempDir(), githubRepo: "o/r", gitURL: origin}, nil, author))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := lockFiles(repo, func(int64) string { return "" })(1)
+	want := []meter.LockFile{{Path: "go.sum", Text: "one\n"}, {Path: "web/gen-api/pnpm-lock.yaml", Text: "two\n"}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("got %v, %v", got, err)
 	}
 }
 
