@@ -12,14 +12,14 @@ import (
 )
 
 // newApprovalCmd is `lode approval`: require review, ask for it, see what is
-// outstanding, and decide it.
+// outstanding, decide it, and take back what was required by hand.
 func newApprovalCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "approval",
-		Short: "Require, request, list and decide approvals",
+		Short: "Require, request, list, decide and withdraw approvals",
 	}
 	cmd.AddCommand(newApprovalAddCmd(), newApprovalRequestCmd(), newApprovalListCmd(),
-		newApprovalDecideCmd())
+		newApprovalDecideCmd(), newApprovalWithdrawCmd())
 	return cmd
 }
 
@@ -47,7 +47,9 @@ func newApprovalAddCmd() *cobra.Command {
 			"unless --revision says otherwise. Re-filing the same requirement\n" +
 			"returns the row already there.\n\n" +
 			"On a deliverable that a review flow governs, publishing waits\n" +
-			"for it like for the flow's own sign-offs, on every version.",
+			"for it like for the flow's own sign-offs, on every version. There\n" +
+			"--role completes to the roles that flow uses, and the answer names\n" +
+			"them. `lode approval withdraw` takes the requirement back.",
 		Args:              cobra.ExactArgs(2),
 		ValidArgsFunction: approvalTargetArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -78,6 +80,12 @@ func newApprovalAddCmd() *cobra.Command {
 				return nil
 			}
 			cli.ApprovalRender(cmd.OutOrStdout(), a)
+			if kind == "deliverable" && actor == "" {
+				// The requirement is filed; not knowing the roles is no failure.
+				if g, _, err := c.PublishGate(cmd.Context(), id); err == nil {
+					cli.FlowRolesRender(cmd.OutOrStdout(), a, g.FlowRoles)
+				}
+			}
 			return nil
 		},
 	}
@@ -85,7 +93,27 @@ func newApprovalAddCmd() *cobra.Command {
 	cmd.Flags().StringVar(&actor, "actor", "", "actor that owes the decision")
 	cmd.Flags().StringVar(&lane, "lane", "", "lane the requirement occupies (default: the no-lane row)")
 	cmd.Flags().StringVar(&revision, "revision", "", "revision the requirement binds to")
+	_ = cmd.RegisterFlagCompletionFunc("role", flowRoles)
 	return cmd
+}
+
+// flowRoles completes `approval add deliverable <id> --role` with the roles
+// the project's review flow uses. There is no list of roles to complete the
+// other kinds from.
+func flowRoles(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+	if len(args) < 2 || args[0] != "deliverable" {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	ctx, cancel, c, _, ok := completionClient(cmd)
+	if !ok {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	defer cancel()
+	g, _, err := c.PublishGate(ctx, args[1])
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	return staticCompletions(g.FlowRoles, toComplete)
 }
 
 // approvalTargetArgs completes `approval add`'s two positional arguments:
@@ -222,9 +250,65 @@ func newApprovalDecideCmd() *cobra.Command {
 	return cmd
 }
 
+// newApprovalWithdrawCmd takes back a requirement somebody filed by hand
+// (WL-REQ-1607), the way `doc withdraw` takes a document out of the corpus.
+func newApprovalWithdrawCmd() *cobra.Command {
+	var reason string
+	cmd := &cobra.Command{
+		Use:         "withdraw <id>",
+		Annotations: remote(),
+		Short:       "Withdraw an approval that was required by hand",
+		Long: "Withdraw an approval that somebody required by hand (WL-REQ-1607), on\n" +
+			"every version, so that nothing waits for it any more and the next\n" +
+			"version does not ask for it again.\n\n" +
+			"Whoever required it, the project's lead or deputy, and an\n" +
+			"administrator may do this, and --reason says why. An approval the\n" +
+			"review flow asks for stays, and so do an impact review and one that\n" +
+			"was given.",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: withdrawableApprovalIDs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := strconv.ParseInt(args[0], 10, 64)
+			if err != nil {
+				return fmt.Errorf("approval id %q is not a number", args[0])
+			}
+			c, err := newAPIClient(cmd)
+			if err != nil {
+				return err
+			}
+			a, raw, err := c.WithdrawApproval(cmd.Context(), id, reason)
+			if err != nil {
+				return err
+			}
+			if jsonOut(cmd) {
+				printRaw(cmd, raw)
+				return nil
+			}
+			cli.WithdrawnSignOffRender(cmd.OutOrStdout(), a)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&reason, "reason", "", "why it is no longer needed (recorded on the approval.withdrawn event)")
+	_ = cmd.MarkFlagRequired("reason")
+	return cmd
+}
+
 // awaitingApprovalIDs completes `approval decide`'s id from the awaiting
-// queue, each candidate described by its entity's title.
+// queue.
 func awaitingApprovalIDs(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+	return approvalIDs(cmd, args, toComplete, "awaiting", func(model.AwaitingApproval) bool { return true })
+}
+
+// withdrawableApprovalIDs completes `approval withdraw`'s id from the
+// approvals the caller may withdraw.
+func withdrawableApprovalIDs(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+	return approvalIDs(cmd, args, toComplete, model.ApprovalStateAll,
+		func(a model.AwaitingApproval) bool { return a.Withdraw != nil && a.Withdraw.Allowed })
+}
+
+// approvalIDs completes an approval id from the approvals in one state that
+// offer keeps, each candidate described by its entity's title.
+func approvalIDs(cmd *cobra.Command, args []string, toComplete, state string, offer func(model.AwaitingApproval) bool) ([]cobra.Completion, cobra.ShellCompDirective) {
 	if len(args) > 0 {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
@@ -233,14 +317,14 @@ func awaitingApprovalIDs(cmd *cobra.Command, args []string, toComplete string) (
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 	defer cancel()
-	resp, _, err := c.ListApprovals(ctx, model.ApprovalListParams{})
+	resp, _, err := c.ListApprovals(ctx, model.ApprovalListParams{State: state})
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 	var out []cobra.Completion
 	for _, a := range resp.Approvals {
 		id := strconv.FormatInt(a.ID, 10)
-		if strings.HasPrefix(id, toComplete) {
+		if strings.HasPrefix(id, toComplete) && offer(a) {
 			out = append(out, cobra.CompletionWithDesc(id, completionDescription(a.Title)))
 		}
 	}

@@ -27,13 +27,15 @@ import (
 // their deputy (WL-REQ-1602, WL-REQ-1605): from External Distribution, with
 // every deliverable live. It closes the Crew with it and keeps the roster, the
 // credits and the whole trace. Every change to the project is refused
-// afterwards, but for finishing or dropping a task that was still open. Callers
+// afterwards, but for finishing or dropping a task that was still open; a
+// question whether an approval still holds stays as open as it was. Callers
 // reach it through RecordEvent with event type "project.closed".
 //
 // Errors: ErrNotFound for an unknown project; ErrProjectClosed when it is
 // closed already; ErrProcess when it has no stages or cannot close from where
 // it stands; ErrForbidden for anyone but the lead and the deputy;
-// ErrInvalidInput when tasks are open and notes do not say what happens to them.
+// ErrInvalidInput when tasks or such questions are open and notes do not say
+// what happens to them.
 func CloseProject(tx *sql.Tx, now time.Time, projectID, notes, actor string, eventID int64) (*model.ProjectStage, error) {
 	ctx := context.Background()
 	if err := requireOpenProject(tx, projectID); err != nil {
@@ -53,8 +55,8 @@ func CloseProject(tx *sql.Tx, now time.Time, projectID, notes, actor string, eve
 		return nil, plainly(ErrProcess, "%s", st.CloseBlocked)
 	}
 	notes = strings.TrimSpace(notes)
-	if len(st.openTasks) > 0 && notes == "" {
-		return nil, plainly(ErrInvalidInput, "tasks are still open, so say what happens to them. %s.", strings.Join(st.openTasks, ". "))
+	if st.NeedsReason && notes == "" {
+		return nil, plainly(ErrInvalidInput, "%s are still open, so say what happens to them. %s.", st.leftOpen, strings.Join(st.Unfinished, ". "))
 	}
 
 	// The Crew closes while the project is still open: its writers refuse a

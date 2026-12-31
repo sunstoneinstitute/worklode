@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
@@ -46,6 +47,13 @@ func (c *Client) DecideApproval(ctx context.Context, id int64, in model.DecideAp
 		"/api/v1/approvals/"+strconv.FormatInt(id, 10)+"/decide", in, "approval")
 }
 
+// WithdrawApproval calls POST /api/v1/approvals/{id}/withdraw (WL-REQ-1607):
+// the approval was required by hand and is not needed any more.
+func (c *Client) WithdrawApproval(ctx context.Context, id int64, reason string) (model.WithdrawnSignOff, []byte, error) {
+	return doJSON[model.WithdrawnSignOff](ctx, c, http.MethodPost,
+		"/api/v1/approvals/"+strconv.FormatInt(id, 10)+"/withdraw", model.WithdrawApprovalInput{Reason: reason}, "withdrawn approval")
+}
+
 // ApprovalRender writes one approval in full: what it governs, which lane,
 // what state it is in, and who owes the decision.
 func ApprovalRender(w io.Writer, a model.Approval) {
@@ -77,6 +85,25 @@ func ApprovalDecisionRender(w io.Writer, d model.DecideApprovalResponse) {
 	if d.PromotedTo != "" {
 		fmt.Fprintf(w, "created project %s\n", d.PromotedTo)
 	}
+}
+
+// WithdrawnSignOffRender says in one line what was withdrawn.
+func WithdrawnSignOffRender(w io.Writer, a model.WithdrawnSignOff) {
+	fmt.Fprintf(w, "withdrew approval %d on %s %s\n", a.Approval, a.EntityKind, a.EntityID)
+}
+
+// FlowRolesRender names the roles a project's review flow uses below an
+// approval that was just required of a role, or of nobody: a misspelled role
+// would wait for good. Nothing where no flow names any.
+func FlowRolesRender(w io.Writer, a model.Approval, roles []string) {
+	if len(roles) == 0 {
+		return
+	}
+	if a.RequiredRole != nil && !slices.Contains(roles, *a.RequiredRole) {
+		fmt.Fprintf(w, "The project's review flow has no role %q. If that is a slip, run `lode approval withdraw %d --reason \"…\"`.\n",
+			*a.RequiredRole, a.ID)
+	}
+	fmt.Fprintf(w, "Roles the project's review flow uses: %s\n", strings.Join(roles, ", "))
 }
 
 // ApprovalTable prints one row per approval: the id and the revision that
