@@ -140,6 +140,25 @@ describe("/reviews", () => {
     server.events.removeAllListeners()
   })
 
+  it("keeps the focus on the row when an approval was refused because the version moved on", async () => {
+    const user = userEvent.setup()
+    await renderApp("/reviews")
+    const [plan] = await rows("Waiting on you")
+    await user.click(within(plan).getByRole("button", { name: "Approve" }))
+    server.use(
+      http.post("/api/v1/approvals/:id/decide", () => {
+        approvals.rows[0].subject_revision = "2"
+        return HttpResponse.json({ error: "this changed since you opened it: read the current version, then decide" }, { status: 409 })
+      }),
+    )
+    await user.click(within(plan).getByRole("button", { name: "Confirm" }))
+    expect(await within(plan).findByRole("alert")).toHaveTextContent("A newer version came in while you had this open.")
+    await waitFor(() => expect(within(plan).getByRole("button", { name: "Approve" })).toHaveFocus())
+    // Once read, the refusal of the older version is no longer news
+    await user.click(within(plan).getByRole("button", { name: "I have read the new version" }))
+    expect(within(plan).queryByRole("alert")).toBeNull()
+  })
+
   it("keeps the reason being written when the version moves on, and sends it only after reading", async () => {
     const user = userEvent.setup()
     const { queryClient } = await renderApp("/reviews")

@@ -110,8 +110,8 @@ export function ApprovalDecision({ approval, atEnd, onDecided }: { approval: App
             </Button>
           ) : (
             <TwoStepButton
-              // A question about one version never turns into one about the next
-              key={`${act.verdict} ${approval.subject_revision}`}
+              key={act.verdict}
+              subject={approval.subject_revision}
               variant={act.ask ? "outline" : "default"}
               confirm={`${act.label === "Approve" ? "Approve" : "Confirm the decision on"} ${what}`}
               disabledReason={waits}
