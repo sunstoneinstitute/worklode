@@ -21,6 +21,7 @@ type Agent struct {
 	id      int
 	task    *taskTruth
 	purpose model.AgentPurpose
+	prompt  string
 	dir     string // the clone it works in
 
 	// charge asks for a minute's money before the minute is worked. Nil when
@@ -136,6 +137,7 @@ func (a *Agent) plan() {
 	if a.purpose == model.AgentRepair || have.parts[repairNo] > 0 {
 		a.planRepair(repairNo, have.parts[repairNo])
 	}
+	a.planAnswers(have)
 	if a.purpose == model.AgentRebase {
 		a.planRebase()
 	}
@@ -324,12 +326,13 @@ type workFound struct {
 	steps   map[int]bool
 	repairs int         // finished repairs
 	parts   map[int]int // parts of a repair, by its number
+	answers map[string]bool
 }
 
 func (f workFound) finished(lines int) bool { return len(f.steps) >= lines }
 
 func parseWork(text, key string) workFound {
-	f := workFound{steps: map[int]bool{}, parts: map[int]int{}}
+	f := workFound{steps: map[int]bool{}, parts: map[int]int{}, answers: map[string]bool{}}
 	sc := bufio.NewScanner(strings.NewReader(text))
 	done := map[int]bool{}
 	for sc.Scan() {
@@ -339,6 +342,8 @@ func parseWork(text, key string) workFound {
 		}
 		var no, part int
 		switch {
+		case strings.HasPrefix(rest, "answer "):
+			f.answers[wantMark.FindString(rest)] = true
 		case strings.HasPrefix(rest, "step "):
 			fmt.Sscanf(rest, "step %d", &no)
 			f.steps[no] = true

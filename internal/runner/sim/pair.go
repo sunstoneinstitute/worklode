@@ -1,10 +1,12 @@
 package sim
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"text/tabwriter"
 	"time"
@@ -31,10 +33,19 @@ const (
 	// not ready, keeps its branch, and abandons and reopens the task. Without
 	// all of that no later run goes on with it.
 	DayCloses Day = "owner-closes"
+	// DaySentBack has people answer every open pull request, each in another
+	// way, and names no task.
+	DaySentBack Day = "sent-back"
+	// DayNamed has the owner name every task with an open pull request for the
+	// next run, some with a word on what to change.
+	DayNamed Day = "sent-back-named"
 )
 
+// answers is whether people write on the pull requests.
+func (d Day) answers() bool { return d == DaySentBack || d == DayNamed }
+
 // Days are all of them.
-var Days = []Day{DayNobody, DayOwner, DayCloses}
+var Days = []Day{DayNobody, DayOwner, DayCloses, DaySentBack, DayNamed}
 
 // How a first night leaves a task that did not land.
 const (
@@ -55,6 +66,7 @@ const (
 	fateAgain  = "worked on, and still not done"
 	fateStays  = "still is"
 	fateNoRoom = "could have been taken up: no time or money"
+	fateAlone  = "left alone, as it should be"
 )
 
 // Pair is what a night and the one after it did.
@@ -75,6 +87,7 @@ type Pair struct {
 // Fate is one task that the first night did not land.
 type Fate struct {
 	Task, Left, Became string
+	Answer             Answer // what people did with its pull request, on a day when they answer
 	// First and Second are what each night spent on it, and Whole is what it
 	// costs from the start when nothing goes wrong.
 	First, Second, Whole int64
@@ -113,10 +126,11 @@ func (n *night) nextNight(p *Pair, first Report, day Day, newMachine bool) (*Res
 			p.Fates = append(p.Fates, Fate{Task: t.ID, Left: w.leftHow(t), First: w.costOf(t, 0), Whole: t.needsAfter("")})
 		}
 	}
-	if err := n.passDay(day); err != nil {
+	var all []answered
+	var named []string
+	if err := n.passDay(day, func() { all, named = n.answerAll(day) }); err != nil {
 		return nil, err
 	}
-	var named []string
 	for i := range p.Fates {
 		f := &p.Fates[i]
 		switch t := w.tasks[f.Task]; {
@@ -125,11 +139,14 @@ func (n *night) nextNight(p *Pair, first Report, day Day, newMachine bool) (*Res
 			p.ByOwner++
 		case f.Left == leftPeople:
 			f.Became = fateStays
-		case day != DayNobody:
+		case day != DayNobody && !day.answers():
 			named = append(named, t.ref)
 		}
 	}
-	if day != DayNobody && len(named) == 0 {
+	if day != DayNobody && day != DaySentBack && len(named) == 0 {
+		for i := range p.Fates {
+			p.Fates[i].Became = cmp.Or(p.Fates[i].Became, fateStays)
+		}
 		return &Result{Trace: w.trace}, nil // everything is done, or with people
 	}
 	refused, err := n.refusals(named)
@@ -137,6 +154,10 @@ func (n *night) nextNight(p *Pair, first Report, day Day, newMachine bool) (*Res
 		return nil, err
 	}
 	w.end = w.now.Add(time.Duration(w.sc.Hours * float64(time.Hour)))
+	for i := range all {
+		all[i].head = all[i].pr.head
+	}
+	prs, prompts := len(w.hub.prs), len(n.prompts)
 	if err := n.begin(named); err != nil {
 		return nil, err
 	}
@@ -148,6 +169,10 @@ func (n *night) nextNight(p *Pair, first Report, day Day, newMachine bool) (*Res
 	if err != nil {
 		return nil, err
 	}
+	if day.answers() && len(w.order)%2 == 0 {
+		// The runner and its agents die while the first of them work.
+		w.after(minutes(float64(2+len(all)%5)), func() { n.kill(5*time.Minute, true) })
+	}
 	if err := n.play(); err != nil {
 		return nil, err
 	}
@@ -156,11 +181,12 @@ func (n *night) nextNight(p *Pair, first Report, day Day, newMachine bool) (*Res
 		return nil, err
 	}
 	p.Spent = w.spent
+	answers := n.judgeAnswers(all, agents, prs, prompts)
 	var tried []*taskTruth
 	for i := range p.Fates {
 		f := &p.Fates[i]
 		t := w.tasks[f.Task]
-		f.Second = w.costOf(t, agents)
+		f.Second, f.Answer = w.costOf(t, agents), answers[f.Task]
 		worked := slices.ContainsFunc(w.agents[agents:], func(a *Agent) bool { return a.task == t })
 		if worked {
 			tried = append(tried, t)
@@ -174,6 +200,8 @@ func (n *night) nextNight(p *Pair, first Report, day Day, newMachine bool) (*Res
 			f.Became = fateReady
 		case worked:
 			f.Became = fateAgain
+		case f.Answer != "" && !f.Answer.goesOn():
+			f.Became = fateAlone
 		case refused[t.ref] != "":
 			f.Became = "not taken up: " + refused[t.ref]
 		default:
@@ -193,7 +221,7 @@ func (n *night) nextNight(p *Pair, first Report, day Day, newMachine bool) (*Res
 
 // passDay is the time until the next evening. A runner that is still there
 // goes on until it leaves by itself.
-func (n *night) passDay(day Day) error {
+func (n *night) passDay(day Day, answer func()) error {
 	w := n.w
 	w.stoppedAt, w.spent, w.overBy, w.lateBy = nil, 0, 0, 0
 	clear(w.netLoss)
@@ -212,8 +240,11 @@ func (n *night) passDay(day Day) error {
 		w.logf("a colleague mends dev")
 		w.hub.mergeOther([]string{"README.md"})
 	}
+	if day.answers() {
+		answer()
+	}
 	for _, pr := range w.hub.prs {
-		if day == DayNobody || pr.state != "open" || pr.task == nil {
+		if day == DayNobody || day.answers() || pr.state != "open" || pr.task == nil {
 			continue
 		}
 		err := errors.New("its checks have not passed")
@@ -329,12 +360,13 @@ type PairTotals struct {
 	spent1, spent2         int64
 	fates                  map[[2]string]int
 	left                   map[string]int
+	answers                map[[2]string]int
 	half1, half2, whole    int64 // of the half-done tasks that landed in the second night
 	halfLanded             int
 }
 
 func NewPairTotals() *PairTotals {
-	return &PairTotals{fates: map[[2]string]int{}, left: map[string]int{}}
+	return &PairTotals{fates: map[[2]string]int{}, left: map[string]int{}, answers: map[[2]string]int{}}
 }
 
 // Add adds one pair.
@@ -356,6 +388,9 @@ func (s *PairTotals) Add(p *Pair) {
 	for _, f := range p.Fates {
 		s.left[f.Left]++
 		s.fates[[2]string{f.Left, f.Became}]++
+		if f.Answer != "" {
+			s.answers[[2]string{string(f.Answer), f.Became}]++
+		}
 		if f.Became == fateLanded && (f.Left == leftSaved || f.Left == leftInPR) {
 			s.halfLanded++
 			s.half1, s.half2, s.whole = s.half1+f.First, s.half2+f.Second, s.whole+f.Whole
@@ -401,6 +436,15 @@ func (s *PairTotals) Print(out io.Writer) {
 		for _, f := range fates {
 			fmt.Fprintf(w, "  %s\t%d\n", f, s.fates[[2]string{left, f}])
 		}
+	}
+	if len(s.answers) > 0 {
+		fmt.Fprintln(w, "\nwhat people did with a pull request, and what became of it")
+	}
+	keys := slices.SortedFunc(maps.Keys(s.answers), func(a, b [2]string) int {
+		return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]))
+	})
+	for _, k := range keys {
+		fmt.Fprintf(w, "%s: %s\t%d\n", k[0], k[1], s.answers[k])
 	}
 	w.Flush() //nolint:errcheck // a report to a terminal
 }
