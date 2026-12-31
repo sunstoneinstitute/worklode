@@ -147,7 +147,7 @@ const activityPageSize = 200
 func (s *server) taskActivity(w http.ResponseWriter, r *http.Request) {
 	var p model.TaskActivityParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	if p.Before < 0 || p.Limit < 0 || p.Limit > activityPageSize {
@@ -186,7 +186,7 @@ func (s *server) taskActivity(w http.ResponseWriter, r *http.Request) {
 func (s *server) streamTaskActivity(w http.ResponseWriter, r *http.Request) {
 	var p model.TaskActivityStreamParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	t, err := s.st.GetTask(r.Context(), r.PathValue("id"))

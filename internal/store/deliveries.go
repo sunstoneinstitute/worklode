@@ -28,7 +28,7 @@ const deliveryFrom = deliverableFrom + `
 	           count(*) FILTER (WHERE a.state = 'rejected') AS rejected,
 	           count(*) FILTER (WHERE a.state = 'changes_requested') AS changes,
 	           count(*) FILTER (WHERE a.state = 'awaiting') AS awaiting,
-	           COALESCE(jsonb_agg(DISTINCT COALESCE(NULLIF(act.display_name, ''), a.required_actor, a.required_role))
+	           COALESCE(jsonb_agg(DISTINCT COALESCE(NULLIF(act.display_name, ''), a.required_actor, a.required_role) COLLATE "C")
 	                    FILTER (WHERE a.state = 'awaiting'), '[]') AS waiting_for
 	      FROM approvals a
 	      LEFT JOIN actors act ON act.id = a.required_actor

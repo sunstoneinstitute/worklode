@@ -105,7 +105,7 @@ func (s *server) openReview(w http.ResponseWriter, r *http.Request) {
 func (s *server) listReviews(w http.ResponseWriter, r *http.Request) {
 	var p model.ReviewListParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	var list []model.Review
@@ -296,7 +296,7 @@ func (s *server) docThreads(w http.ResponseWriter, r *http.Request) {
 	}
 	var p model.DocThreadsParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	threads, err := s.st.ThreadsForSubject(r.Context(), id, 0, p.Version, p.Anchor, p.Status)
@@ -315,7 +315,7 @@ func (s *server) ruleThreads(w http.ResponseWriter, r *http.Request) {
 	}
 	var p model.RuleThreadsParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	rule, err := s.st.GetRule(r.Context(), ref.Key, ref.Number)
@@ -495,7 +495,7 @@ func (s *server) reviewEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	var p model.ReviewEventsParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	timeout := min(time.Duration(max(p.Timeout, 0))*time.Second, maxEventsTimeout)

@@ -112,7 +112,7 @@ func (s *server) refreshRepoBranchRules(ctx context.Context, repo string) error 
 func (s *server) getBranchRules(w http.ResponseWriter, r *http.Request) {
 	var params model.RepoBranchRulesParams
 	if err := readQuery(r, &params); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	repo, err := repourl.Normalize(params.Remote)

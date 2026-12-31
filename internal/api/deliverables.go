@@ -334,7 +334,7 @@ var deliverableRouteDocs = map[string]routeDoc{
 	"POST /api/v1/deliverables/{id}/report": {
 		summary:   "Report a deliverable's observed state",
 		request:   model.ReportDeliverableInput{},
-		responses: map[int]any{http.StatusOK: model.Deliverable{}},
+		responses: map[int]any{http.StatusOK: model.Deliverable{}, http.StatusConflict: model.ErrorResponse{}},
 	},
 	"GET /api/v1/deliverables/{id}": {
 		summary:   "Get a deliverable, with the inline references it makes and receives",

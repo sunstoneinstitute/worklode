@@ -19,7 +19,7 @@ var deliveryStates = append([]string{model.DeliveryDeclared}, model.ArtifactStat
 func (s *server) listDeliveries(w http.ResponseWriter, r *http.Request) {
 	var p model.DeliveryListParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	if p.State != "" && !slices.Contains(deliveryStates, p.State) {
@@ -36,6 +36,33 @@ func (s *server) listDeliveries(w http.ResponseWriter, r *http.Request) {
 	}
 	s.observeDeliveryList(p, len(items))
 	writeJSON(w, http.StatusOK, model.DeliveryListResponse{Deliveries: items, States: deliveryStates})
+}
+
+// deliveryListFilters and deliveryListOutcomes bound
+// worklode_delivery_lists_total's two labels.
+var (
+	deliveryListFilters  = []string{"none", "project", "state", "both"}
+	deliveryListOutcomes = []string{"entries", "empty"}
+)
+
+// observeDeliveryList counts one served list of n deliverables. Nil-safe.
+func (s *server) observeDeliveryList(p model.DeliveryListParams, n int) {
+	if s.deliveryLists == nil {
+		return
+	}
+	filter, outcome := "none", "entries"
+	switch {
+	case p.Project != "" && p.State != "":
+		filter = "both"
+	case p.Project != "":
+		filter = "project"
+	case p.State != "":
+		filter = "state"
+	}
+	if n == 0 {
+		outcome = "empty"
+	}
+	s.deliveryLists.WithLabelValues(filter, outcome).Inc()
 }
 
 // deliveryRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.

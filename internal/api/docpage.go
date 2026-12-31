@@ -36,7 +36,7 @@ func docPath(d model.Doc) string {
 func (s *server) getDocPage(w http.ResponseWriter, r *http.Request) {
 	var p model.DocPageParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	if p.Body != "" && p.Body != "source" {
@@ -80,7 +80,7 @@ func (s *server) getDocVersionPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var p model.DocPageParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	if p.Version <= 0 || p.Version > math.MaxInt32 {
