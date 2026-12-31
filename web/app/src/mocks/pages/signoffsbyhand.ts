@@ -3,7 +3,7 @@ import type { components } from "@/api/schema"
 import { db } from "../db"
 import { type Approval, type Investigation, type MockDeliverable, Refusal, current, findDeliverable, investigationApproval, investigations, newApproval } from "../investigation"
 import { me, nameOf } from "../people"
-import { byHandFacts, mayWithdraw, withdraw } from "../signoffsbyhand"
+import { askedFor, byHandFacts, mayWithdraw, withdraw } from "../signoffsbyhand"
 import type { Ok } from "../typed"
 import { act } from "./stage"
 
@@ -57,10 +57,10 @@ export const handlers = [
       const may = byHandFacts(inv, deliverable).add_sign_off
       if (!may.allowed) throw new Refusal(inv.closed ? 409 : 403, may.reason ?? "")
       const revision = current(deliverable)?.revision ?? ""
-      const taken = deliverable.approvals.find((a) => a.review_kind !== "impact" && a.lane === input.lane && a.subject_revision === revision)
-      if (taken) return HttpResponse.json(taken)
+      const asked = askedFor(deliverable, revision, input)
+      if ("there" in asked) return HttpResponse.json(asked.there)
       const added = newApproval({
-        entity_kind: "deliverable", entity_id: deliverable.id, lane: input.lane, subject_revision: revision,
+        entity_kind: "deliverable", entity_id: deliverable.id, lane: asked.lane, subject_revision: revision,
         required_role: input.role ?? null, required_actor: input.actor ?? null, created_by: me(),
       })
       deliverable.approvals.push(added)
@@ -75,7 +75,7 @@ export const handlers = [
       const { reason } = (await request.json()) as Schemas["WithdrawApprovalInput"]
       const may = mayWithdraw(row.inv, row.deliverable, row.approval)
       if (!may) throw new Refusal(409, "the review flow asks for this sign-off, so nobody can withdraw it")
-      if (!may.allowed) throw new Refusal(403, may.reason ?? "")
+      if (!may.allowed) throw new Refusal(row.approval.state === "awaiting" ? 403 : 409, may.reason ?? "")
       if (!reason?.trim()) throw new Refusal(422, "Say why this sign-off is no longer needed.")
       const body: Ok<"/api/v1/approvals/{id}/withdraw", "post"> = withdraw(row.deliverable, row.approval, reason.trim())
       return HttpResponse.json(body)

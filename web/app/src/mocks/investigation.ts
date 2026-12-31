@@ -1,4 +1,5 @@
 import type { components } from "@/api/schema"
+import { laneName } from "@/lib/signoffs"
 import { db } from "./db"
 import { holds, me, nameOf } from "./people"
 import { byHandFacts, stillAsked } from "./signoffsbyhand"
@@ -271,7 +272,13 @@ export function gate(inv: Investigation, d: MockDeliverable, asked?: string): Ga
       if (state === "changes_requested") reasons.push(`Changes were asked for by the ${l.role.replaceAll("-", " ")} (${l.lane}).`)
       else if (state !== "approved") reasons.push(`Waiting for the ${l.role.replaceAll("-", " ")} to sign off (${l.lane}).`)
     }
-    for (const a of byHand) reasons.push(`Waiting for ${a.required_role ? `the ${a.required_role.replaceAll("-", " ")}` : "somebody"} to sign off (${a.lane || "added by hand"}).`)
+    for (const a of byHand) {
+      const who = a.required_role ? `the ${a.required_role.replaceAll("-", " ")}` : a.required_actor ? nameOf(a.required_actor) : "somebody"
+      const name = `(${laneName(a.lane) || "added by hand"})`
+      if (a.state === "changes_requested") reasons.push(`Changes were asked for by ${who} ${name}.`)
+      else if (a.state === "rejected") reasons.push(`Turned down by ${who} ${name}. Submit a new version.`)
+      else reasons.push(`Waiting for ${who} to sign off ${name}.`)
+    }
     for (const a of impact) {
       const upstream = a.subject_revision?.split("+")[1]?.split("@") ?? []
       const change = `It is built on ${inv.deliverables.find((x) => x.id === upstream[0])?.name}, which has a new version (${upstream[1]}).`

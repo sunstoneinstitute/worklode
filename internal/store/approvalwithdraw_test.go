@@ -2,8 +2,11 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
 // The rules of a withdrawal are tested through the API
@@ -157,6 +160,148 @@ func TestWithdrawalLeavesTheReviewsNobodyAskedFor(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+		}
+	}
+}
+
+// TestOneLaneAskedOfTwo: sign-offs without a name once shared the lane "", at
+// different versions, also when they asked different people. Each is still one
+// of its own: found by whom it asks, withdrawn alone, and moved alone.
+func TestOneLaneAskedOfTwo(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	tx := mustBegin(t, s)
+	now := time.Now().UTC()
+	pushHead(t, tx, "ccc333")
+	const pr = "acme/site#7"
+	ada, editors, lawyers := "ada", "editors", "lawyers"
+	for revision, role := range map[string]*string{"aaa111": &editors, "bbb222": &lawyers} {
+		if _, err := InsertAwaitingApproval(tx, now, "pr", pr, revision, "", role, nil, &ada); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lanes := func() string {
+		t.Helper()
+		var got string
+		if err := tx.QueryRow(`SELECT string_agg(lane || '@' || subject_revision, ', ' ORDER BY subject_revision, lane) FROM approvals
+			WHERE created_by IS NOT NULL`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	facts, err := withdrawalFacts(t.Context(), tx, ada, []int64{idAt(t, tx, "pr", pr, "aaa111")})
+	if err != nil || facts[idAt(t, tx, "pr", pr, "aaa111")].newer != "" {
+		t.Errorf("the editors' facts = %+v, %v, want no newer one", facts, err)
+	}
+	ask := func(role string) {
+		t.Helper()
+		if _, added, err := RequireByHand(tx, now, model.RequireApprovalInput{EntityKind: "pr", EntityID: pr, Role: role}, ada); err != nil || !added {
+			t.Fatalf("ask the %s = %v, %v", role, added, err)
+		}
+	}
+	ask(lawyers)
+	withdraw(t, tx, idAt(t, tx, "pr", pr, "bbb222"), ada)
+	if got := lanes(); got != "@aaa111, by-hand@ccc333" {
+		t.Errorf("after the old one of the lawyers = %q", got)
+	}
+
+	// The pull request's own review makes room for them all.
+	if _, err := InsertAwaitingApproval(tx, now, "pr", pr, "ccc333", "", nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := DesignateRevision(tx, now, "pr", pr, "ddd444"); err != nil {
+		t.Fatal(err)
+	}
+	if got := lanes(); got != "by-hand@ddd444, by-hand/role:editors@ddd444" {
+		t.Errorf("after a push = %q", got)
+	}
+}
+
+// TestAnswersOutliveAWithdrawal: changes asked for on a commit cannot be
+// withdrawn there, also once a force push brings that commit back. A refusal
+// newer than what is withdrawn goes on asking, an older one does not.
+func TestAnswersOutliveAWithdrawal(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	tx := mustBegin(t, s)
+	now := time.Now().UTC()
+	pushHead(t, tx, "aaa111")
+	const pr = "acme/site#7"
+	ada := "ada"
+	ask := func(revision string) int64 {
+		t.Helper()
+		a, added, err := RequireByHand(tx, now, model.RequireApprovalInput{EntityKind: "pr", EntityID: pr, Lane: "legal", Role: "editors", Revision: revision}, ada)
+		if err != nil || !added {
+			t.Fatalf("ask at %q = %v, %v", revision, added, err)
+		}
+		return a.ID
+	}
+	refuse := func(id int64) {
+		t.Helper()
+		if _, err := tx.Exec(`UPDATE approvals SET state = 'changes_requested', resolving_actor = $1, resolved_at = $2 WHERE id = $3`, ada, now, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	push := func(revision, want string) {
+		t.Helper()
+		if _, _, err := DesignateRevision(tx, now, "pr", pr, revision); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := tx.QueryRow(`SELECT string_agg(state || '@' || subject_revision, ', ' ORDER BY id) FROM approvals`).Scan(&got); err != nil || got != want {
+			t.Fatalf("after %s = %q, %v, want %q", revision, got, err, want)
+		}
+	}
+	check := func(id int64) error {
+		t.Helper()
+		a, err := scanApproval(tx.QueryRow(`SELECT `+approvalColumns+` FROM approvals WHERE id = $1`, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		facts, err := withdrawalFacts(t.Context(), tx, ada, []int64{id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return CheckWithdrawal(a, facts[id], ada, false)
+	}
+
+	first := ask("")
+	refuse(first)
+	push("bbb222", "changes_requested@bbb222")
+	if err := check(first); err != nil {
+		t.Errorf("on the next commit = %v", err)
+	}
+	push("aaa111", "changes_requested@aaa111")
+	if err := check(first); !errors.Is(err, ErrProcess) {
+		t.Errorf("back on the commit it was refused on = %v, want ErrProcess", err)
+	}
+
+	second := ask("ccc333")
+	withdraw(t, tx, second, ada)
+	push("ddd444", "changes_requested@aaa111")
+
+	third := ask("ddd444")
+	refuse(ask("eee555"))
+	withdraw(t, tx, third, ada)
+	push("fff666", "changes_requested@aaa111, changes_requested@fff666")
+}
+
+// TestAskBesideAnImpactQuestion: a question about an earlier approval has the
+// lane "" as well, and is never the sign-off somebody gets for asking.
+func TestAskBesideAnImpactQuestion(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	doc := DocEntityID(mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Number: 1, Slug: "001-pump", Body: specBody, CreatedBy: "ada"}).ID)
+	tx := mustBegin(t, s)
+	var question int64
+	if err := tx.QueryRow(`INSERT INTO approvals (entity_kind, entity_id, subject_revision, lane, state, review_kind, created_at)
+		VALUES ('doc', $1, '1', '', 'awaiting', 'impact', now()) RETURNING id`, doc).Scan(&question); err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []string{"", "editors"} {
+		a, added, err := RequireByHand(tx, time.Now(), model.RequireApprovalInput{EntityKind: "doc", EntityID: doc, Role: role}, "ada")
+		if err != nil || !added || a.ID == question || a.ReviewKind != "review" {
+			t.Errorf("asked %q = %+v, %v, %v, want a sign-off of its own", role, a, added, err)
 		}
 	}
 }

@@ -1,14 +1,17 @@
 package api_test
 
 import (
+	"database/sql"
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
 // These tests cover POST /api/v1/approvals/{id}/withdraw: taking back a
@@ -47,13 +50,11 @@ func TestWithdrawSignOff(t *testing.T) {
 	e.enter("research")
 	e.submit(dataset, "d1")
 
-	// Given on the first version, refused on the second.
+	// Given on the first version, asked again on the second.
 	e.ask(dataset, "legal", "editors", e.crew)
 	e.approve(dataset, "legal", "v1")
 	e.submit(dataset, "d2")
 	second := e.row(dataset, "legal", "v2")
-	e.want(http.StatusOK, "POST", decidePath(second.ID), e.person["editors"],
-		model.DecideApprovalInput{Verdict: "request_changes", Revision: "v2", Note: "Name the source."}, nil)
 	if g := e.gate(dataset, ""); g.Allowed {
 		t.Fatalf("gate before the withdrawal = %+v", g)
 	}
@@ -61,7 +62,7 @@ func TestWithdrawSignOff(t *testing.T) {
 	var got model.WithdrawnSignOff
 	e.want(http.StatusOK, "POST", withdrawPath(second.ID), e.crew, model.WithdrawApprovalInput{Reason: " The lawyers signed the contract. "}, &got)
 	if got.Approval != second.ID || got.Lane != "legal" || got.Revision != "v2" || *got.RequiredRole != "editors" ||
-		*got.RequestedBy != "cora" || got.State != "changes_requested" || *got.DecidedBy != "eddie" ||
+		*got.RequestedBy != "cora" || got.State != "awaiting" || got.DecidedBy != nil ||
 		got.WithdrawnBy != "cora" || got.Reason != "The lawyers signed the contract." || got.WithdrawnAt.IsZero() {
 		t.Errorf("withdrawn = %+v", got)
 	}
@@ -101,8 +102,8 @@ func TestWithdrawSignOff(t *testing.T) {
 	}
 }
 
-// TestWithdrawBeforeAVersion: one asked for before anything was submitted, or
-// refused for good, can be withdrawn too.
+// TestWithdrawBeforeAVersion: one asked for before anything was submitted can
+// be withdrawn too.
 func TestWithdrawBeforeAVersion(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
@@ -113,13 +114,54 @@ func TestWithdrawBeforeAVersion(t *testing.T) {
 	if g := e.gate(dataset, ""); !g.Allowed {
 		t.Errorf("gate = %+v", g)
 	}
-	no := e.ask(dataset, "legal", "editors", e.crew)
-	e.want(http.StatusOK, "POST", decidePath(no.ID), e.person["editors"],
-		model.DecideApprovalInput{Verdict: "reject", Revision: "v1", Note: "Never."}, nil)
-	var got model.WithdrawnSignOff
-	e.want(http.StatusOK, "POST", withdrawPath(no.ID), e.crew, model.WithdrawApprovalInput{Reason: "Eddie cannot judge this"}, &got)
-	if got.State != "rejected" || *got.DecidedBy != "eddie" || !e.gate(dataset, "").Allowed {
-		t.Errorf("withdrawn = %+v, gate %+v", got, e.gate(dataset, ""))
+}
+
+// TestWithdrawAfterARefusal: once somebody asked for changes or turned a
+// version down, that stays for the version and holds it up, whoever would
+// withdraw it. The next version asks again, and there it can be withdrawn; the
+// refusal stays in the history, and asks nobody any more.
+func TestWithdrawAfterARefusal(t *testing.T) {
+	t.Parallel()
+	e := newSignoffEnv(t)
+	e.enter("research")
+	why := model.WithdrawApprovalInput{Reason: "Eddie cannot judge this"}
+	for i, c := range []struct{ verdict, state, says string }{
+		{"request_changes", "changes_requested", "changes were asked for, and that stays with this version. Submit a new version: it asks for this sign-off again"},
+		{"reject", "rejected", "this sign-off was turned down, and that stays with this version. Submit a new version: it asks for this sign-off again"},
+	} {
+		lane := fmt.Sprint("legal-", i)
+		at := e.submit(dataset, "a"+lane).Revision
+		no := e.ask(dataset, lane, "editors", e.crew)
+		e.want(http.StatusOK, "POST", decidePath(no.ID), e.person["editors"], model.DecideApprovalInput{Verdict: c.verdict, Revision: at, Note: "No."}, nil)
+		for _, token := range []string{e.crew, e.admin} {
+			e.refused(http.StatusConflict, "POST", withdrawPath(no.ID), token, why, c.says)
+			var page model.ApprovalDetail
+			e.want(http.StatusOK, "GET", fmt.Sprintf("/api/v1/approvals/%d", no.ID), token, nil, &page)
+			if page.State != c.state || page.Withdraw == nil || page.Withdraw.Allowed || !strings.HasPrefix(page.Withdraw.Reason, c.says) {
+				t.Errorf("%s: the page offers %+v", c.verdict, page.Withdraw)
+			}
+		}
+		if g := e.gate(dataset, ""); g.Allowed || len(g.Withdrawn) != i {
+			t.Errorf("%s: gate = %+v", c.verdict, g)
+		}
+		e.refused(http.StatusConflict, "POST", e.reportPath(dataset), e.crew, model.ReportDeliverableInput{State: "published"}, "("+lane+")")
+
+		next := e.submit(dataset, "b"+lane).Revision
+		again := e.row(dataset, lane, next)
+		if again.State != "awaiting" || again.Withdraw == nil || !again.Withdraw.Allowed {
+			t.Errorf("%s: on the next version = %+v", c.verdict, again)
+		}
+		if again.ID != no.ID {
+			e.refused(http.StatusConflict, "POST", withdrawPath(no.ID), e.crew, why, "that stays with this version. A newer version has asked for this sign-off again")
+		}
+		e.want(http.StatusOK, "POST", withdrawPath(again.ID), e.crew, why, nil)
+		if g := e.gate(dataset, ""); !g.Allowed {
+			t.Errorf("%s: gate after the withdrawal = %+v", c.verdict, g)
+		}
+	}
+	e.submit(dataset, "last")
+	if lanes := e.lanes(dataset); !slices.Equal(lanes, []string{"legal-1@v3:rejected"}) {
+		t.Errorf("rows at the end = %v, want the refusal of v3 only", lanes)
 	}
 }
 
@@ -311,6 +353,60 @@ func TestWithdrawOnOtherKinds(t *testing.T) {
 	}
 }
 
+// TestWithdrawAfterARefusalOnOtherKinds: a document, a task, a pull request
+// and a deliverable without a review flow keep a refusal the same way, and a
+// new commit of the pull request asks again.
+func TestWithdrawAfterARefusalOnOtherKinds(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "plain")
+	eve := humanToken(t, st, "eve", "eveh", []string{"user"})
+	task := createTaskViaAPI(t, h, token, map[string]any{"project": "plain", "title": "Fix the pump", "priority": "low", "kind": "chore"})["id"].(string)
+	doc := createDocViaAPI(t, h, token, model.CreateDocInput{Project: "plain", Kind: "spec", Number: 1, Slug: "001-pump", Body: reviewSpecBody})
+	var d model.Deliverable
+	decodeInto(t, doReq(t, h, "POST", "/api/v1/projects/plain/deliverables", token, model.CreateDeliverableInput{Name: "Handbook"}), &d)
+	seedAwaitingPRApproval(t, st, "acme/site#7", "Ship it")
+	why := model.WithdrawApprovalInput{Reason: "Eve is away"}
+	for _, c := range []struct{ kind, id, helps string }{
+		{"task", task, "Change it, and ask again"},
+		{"doc", model.DocEntityID(doc.ID), "Change it, and ask again"},
+		{"deliverable", d.ID, "It holds nothing up."},
+		{"pr", "acme/site#7", "A new commit asks for this sign-off again"},
+	} {
+		for _, verdict := range []string{"request_changes", "reject"} {
+			// A named revision, as a deliverable without a flow has none.
+			a := requireApproval(t, h, token, model.RequireApprovalInput{EntityKind: c.kind, EntityID: c.id, Revision: verdict, Actor: "eve"})
+			if rr := decideAPI(t, h, eve, a.ID, verdict); rr.Code != http.StatusOK {
+				t.Fatalf("%s: %s = %d %s", c.kind, verdict, rr.Code, rr.Body)
+			}
+			rr := doReq(t, h, "POST", withdrawPath(a.ID), token, why)
+			if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "that stays with this version. "+c.helps) {
+				t.Errorf("%s: withdraw after %s = %d %s", c.kind, verdict, rr.Code, rr.Body)
+			}
+			var page model.ApprovalDetail
+			decodeInto(t, doReq(t, h, "GET", fmt.Sprintf("/api/v1/approvals/%d", a.ID), token, nil), &page)
+			if page.Withdraw == nil || page.Withdraw.Allowed || !strings.Contains(page.Withdraw.Reason, c.helps) {
+				t.Errorf("%s: after %s the page offers %+v", c.kind, verdict, page.Withdraw)
+			}
+		}
+	}
+
+	seedEvent(t, st, "push", func(tx *sql.Tx, _ int64) error {
+		_, _, err := store.DesignateRevision(tx, st.Now(), "pr", "acme/site#7", "newsha")
+		return err
+	})
+	open, err := strconv.ParseInt(queryString(t, st, `SELECT id::text FROM approvals WHERE entity_kind = 'pr' AND subject_revision = 'newsha' AND created_by IS NOT NULL`), 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rr := doReq(t, h, "POST", withdrawPath(open), token, why); rr.Code != http.StatusOK {
+		t.Errorf("withdraw at the new commit = %d %s", rr.Code, rr.Body)
+	}
+	if got := queryString(t, st, `SELECT string_agg(state || '@' || subject_revision, ', ' ORDER BY id) FROM approvals WHERE entity_kind = 'pr' AND created_by IS NOT NULL`); got != "rejected@reject" {
+		t.Errorf("left on the pull request = %q, want the rejection", got)
+	}
+}
+
 // TestWithdrawOnTheActivityPage: who withdrew what, and why, is on the
 // project's page.
 func TestWithdrawOnTheActivityPage(t *testing.T) {
@@ -362,8 +458,8 @@ func TestWithdrawMetrics(t *testing.T) {
 }
 
 // TestWithdrawRaces: a withdrawal racing the decision on the same sign-off or
-// a new version leaves either the approval that was given or nothing, and
-// never an open sign-off nobody can account for.
+// a new version leaves either the answer that was given or nothing, and never
+// an open sign-off nobody can account for.
 func TestWithdrawRaces(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
@@ -380,6 +476,14 @@ func TestWithdrawRaces(t *testing.T) {
 		}
 		if g := e.gate(dataset, ""); !g.Allowed {
 			t.Fatalf("round %d: gate = %+v", i, g)
+		}
+
+		no := e.ask(dataset, lane+"-no", "editors", e.crew)
+		codes = raceCodes(e.post(withdrawPath(no.ID), e.crew, why),
+			e.post(decidePath(no.ID), e.person["editors"], model.DecideApprovalInput{Verdict: "reject", Revision: at, Note: "No."}))
+		if refused := slices.Contains(e.lanes(dataset), lane+"-no@"+at+":rejected"); e.gate(dataset, "").Allowed == refused ||
+			!slices.Equal(codes, []int{200, 404}) && !(refused && slices.Equal(codes, []int{200, 409})) {
+			t.Fatalf("round %d: withdraw and turn down = %v, refused %v, gate %+v", i, codes, refused, e.gate(dataset, ""))
 		}
 
 		b := e.ask(dataset, lane+"-again", "editors", e.crew)

@@ -1,5 +1,6 @@
 import type { Approval, ApprovalDetail } from "@/api/approvals"
 import { SIGN_OFF_ROLES, oneOfRole } from "@/lib/investigation"
+import { laneName } from "@/lib/signoffs"
 import { formatTime } from "@/components/view/time"
 
 const KINDS: Record<string, string> = { doc: "document", pr: "pull request", task: "task", deliverable: "deliverable" }
@@ -14,9 +15,9 @@ export function hasLane(approval: { lane?: string; required_actor?: string | nul
   return !!approval.lane && approval.lane !== approval.required_actor
 }
 
-/** Whether somebody asked for this sign-off of a pull request without naming it. Such a row had no lane of its own once. */
+/** Whether somebody asked for this sign-off without naming it. The first on an entity has no lane, like a pull request's own review, which nobody asked for. */
 export function isUnnamed(approval: Approval) {
-  return approval.entity_kind === "pr" && (approval.lane === "by-hand" || (!approval.lane && !!approval.created_by))
+  return !laneName(approval.lane) && (!!approval.lane || (!!approval.created_by && approval.created_by !== "worklode"))
 }
 
 /** A task has no version of its own, so a decision on one is about how it stood at a moment */

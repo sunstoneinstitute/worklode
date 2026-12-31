@@ -116,9 +116,6 @@ func (s *server) requireApproval(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "entity_id is required")
 		return
 	}
-	if req.EntityKind == "pr" && req.Lane == "" {
-		req.Lane = model.ApprovalLaneByHand
-	}
 	if req.Role != "" && req.Actor != "" {
 		writeErr(w, http.StatusUnprocessableEntity,
 			"role and actor are mutually exclusive: a lane demands a group or a person, not both")
@@ -133,7 +130,6 @@ func (s *server) requireApproval(w http.ResponseWriter, r *http.Request) {
 		"entity_kind": req.EntityKind,
 		"entity_id":   req.EntityID,
 		"revision":    req.Revision,
-		"lane":        req.Lane,
 		"role":        req.Role,
 		"required":    req.Actor,
 		"actor":       actor,
@@ -144,19 +140,11 @@ func (s *server) requireApproval(w http.ResponseWriter, r *http.Request) {
 		if err := requirePlanAuthority(tx, req.EntityKind, req.EntityID, subjectFrom(r)); err != nil {
 			return err
 		}
-		// The same call answers "does it exist" (ErrNotFound -> 404) and
-		// "what revision does the requirement bind to".
-		revision, err := store.AdhocApprovalRevision(tx, req.EntityKind, req.EntityID, req.Lane, req.Actor, req.Revision)
-		if err != nil {
+		var err error
+		if created, inserted, err = store.RequireByHand(tx, now, req, actor); err != nil {
 			return err
 		}
-		inserted, err = store.InsertAwaitingApproval(tx, now, req.EntityKind,
-			req.EntityID, revision, req.Lane,
-			textPtr(req.Role), textPtr(req.Actor), textPtr(actor))
-		if err != nil {
-			return err
-		}
-		if created, err = store.ApprovalByKey(tx, req.EntityKind, req.EntityID, revision, req.Lane); err != nil {
+		if err := store.MergeEventPayload(tx, eventID, map[string]any{"lane": created.Lane}); err != nil {
 			return err
 		}
 		return store.AttributeEventToApproval(tx, eventID, created.ID)
@@ -171,15 +159,6 @@ func (s *server) requireApproval(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusCreated
 	}
 	writeJSON(w, status, created)
-}
-
-// textPtr maps "" to NULL, for the three approvals columns where absent and
-// empty are the same thing.
-func textPtr(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
 }
 
 // listApprovals handles GET /api/v1/approvals: the approvals in one state, by

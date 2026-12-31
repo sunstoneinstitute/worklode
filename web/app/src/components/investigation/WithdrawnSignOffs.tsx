@@ -1,6 +1,6 @@
 import { oneOfRole } from "@/lib/investigation"
 import { asSentence } from "@/lib/sentence"
-import { type PublishGate, versionLabel } from "@/lib/signoffs"
+import { type PublishGate, laneName, versionLabel } from "@/lib/signoffs"
 import { Quote } from "./DossierSignOffs"
 import { LazyDetails } from "./LazyDetails"
 import { Moment } from "./Moment"
@@ -18,7 +18,7 @@ export function WithdrawnSignOffs({ gate }: { gate: PublishGate }) {
           {rows.map((w) => (
             <li key={w.approval} className="flex min-w-0 flex-col gap-1.5">
               <p>
-                <span className="font-medium">{w.lane || "Sign-off without a name"}</span>
+                <span className="font-medium">{laneName(w.lane) || "Sign-off without a name"}</span>
                 {w.required_actor ? `, asked of ${who(w.required_actor)}` : w.required_role ? `, asked of ${oneOfRole(w.required_role)}` : ""}
                 {w.revision ? ` on ${versionLabel(w.revision)}` : ""}.
               </p>

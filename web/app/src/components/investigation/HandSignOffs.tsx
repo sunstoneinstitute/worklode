@@ -12,7 +12,7 @@ import { KeepRefusals } from "@/components/view/kept-refusal"
 import { Section } from "@/components/view/page"
 import { Row, RowList } from "@/components/view/row-list"
 import { type FreeFocus, watchFocus } from "@/lib/focus"
-import { type PublishGate, isInvestigation } from "@/lib/signoffs"
+import { type PublishGate, isInvestigation, laneName } from "@/lib/signoffs"
 import { Moment } from "./Moment"
 import { More } from "./More"
 import { ActForm, Choices, PersonField, SelectField, TextField } from "./fields"
@@ -84,7 +84,7 @@ function Added({ approval: a }: { approval: Approval }) {
     <>
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 wrap-anywhere">
         <AppLink href={`/approvals/${a.id}`} className="font-medium">
-          {a.title}: {a.lane || "sign-off without a name"}
+          {a.title}: {laneName(a.lane) || "sign-off without a name"}
         </AppLink>
         <StateChip state={a.state ?? ""} />
       </p>
