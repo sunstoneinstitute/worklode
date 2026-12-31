@@ -1,5 +1,6 @@
 import { HttpResponse, http } from "msw"
 import type { components } from "@/api/schema"
+import { refuseChanged, shaOf } from "../as-read"
 import { db } from "../db"
 import type { Ok } from "../typed"
 
@@ -8,6 +9,7 @@ type DocVersionPage = Ok<"/api/v1/docs/page/version", "get">
 type Block = components["schemas"]["EditorBlock"]
 type Draft = components["schemas"]["DocDraft"]
 type AcceptInput = components["schemas"]["AcceptDocRulesInput"]
+type AsRead = components["schemas"]["AcceptDocInput"]
 
 const DAY = 86_400_000
 const at = (day: number) => new Date(Date.UTC(2026, 9, 1, 9) + day * DAY).toISOString()
@@ -134,7 +136,7 @@ function seed(): DocPage[] {
       path: "/projects/p1/plan/7",
       edit_path: "/projects/p1/plan/7/edit",
       accept: { allowed: true },
-      publish: { allowed: true, tasks: 2 },
+      publish: { allowed: true, tasks: 2, task_ids: ["WL-8", "WL-9"] },
       approvals: [
         {
           id: 31, entity_kind: "doc", entity_id: "doc:7", entity_ref: "WL-PLAN-7", title: "Launch party", url: "/projects/p1/plan/7", project: "p1", project_name: "Website",
@@ -181,8 +183,27 @@ export function openDrafts({ view, owns = ["WL-RULE-11"] }: { view?: DocPage["vi
   }
 }
 
+/** The text an open candidate revision would land */
+const candidateOf = (page: DocPage) => (page.body ?? "").replace("16 and 24", "16 and 32")
+
+/** The hash of what accepting `body` puts into force: the newest drafts of the rules with it */
+const inForce = (page: DocPage, body = page.body) => shaOf(page.drafts ? [body, page.drafts.rules?.map(({ rule, sha256 }) => [rule, sha256])] : body)
+
+/** The page with what each act on it sends back, and the drafts an accept takes along */
+function hashed(page: DocPage): DocPage {
+  const drafts = page.drafts?.rules?.map(({ rule }) => rule!)
+  const { accept, candidate } = page
+  return {
+    ...page,
+    accept: accept && { drafts, ...accept, sha256: inForce(page) },
+    candidate: candidate && { ...candidate, accept: { drafts, ...candidate.accept, sha256: inForce(page, candidateOf(page)) } },
+    approvals: page.approvals?.map((approval) => ({ ...approval, text_sha256: shaOf(page.body) })),
+  }
+}
+
 /** The page as the server shows it in a view: the one asked for, or the one it opens on */
-function inView(page: DocPage, asked: string | null): DocPage {
+function inView(stored: DocPage, asked: string | null): DocPage {
+  const page = hashed(stored)
   const known = asked === "revision" ? page.compare : asked === "drafts" || asked === "changes" ? page.drafts : undefined
   const view = asked ? (known ? asked : "published") : ((page.drafts ? opensOn : undefined) ?? (page.compare ? "revision" : "published"))
   if (view !== "drafts") return { ...page, view }
@@ -235,7 +256,7 @@ export const handlers = [
     if (!page) return notFound()
     if (url.searchParams.get("body") !== "source") return HttpResponse.json<DocPage>(inView(page, url.searchParams.get("view")))
     const sections = page.text?.sections?.map((s) => ({ ...s, amendments: undefined, pending: undefined, task: undefined }))
-    return HttpResponse.json<DocPage>({ ...page, view: "published", text: { ...page.text, folded: false, sections } })
+    return HttpResponse.json<DocPage>({ ...hashed(page), view: "published", text: { ...page.text, folded: false, sections } })
   }),
   http.get("/api/v1/docs/page/version", ({ request }) => {
     const url = new URL(request.url)
@@ -254,7 +275,7 @@ export const handlers = [
     const page = docPages.find((p) => p.id === Number(params.id))
     if (page?.body === undefined) return undefined
     const which = new URL(request.url).searchParams.get("body")
-    const body = which === "candidate" ? page.body.replace("16 and 24", "16 and 32") : which === "drafts" ? drafted(page.body) : page.body
+    const body = which === "candidate" ? candidateOf(page) : which === "drafts" ? drafted(page.body) : page.body
     return HttpResponse.json({ blocks: whole(page, body), body_sha256: which ?? "published" })
   }),
   http.get("/api/v1/docs/:id/versions/:n", ({ params }) => {
@@ -263,16 +284,20 @@ export const handlers = [
     const body = page.body ?? ""
     return HttpResponse.json({ blocks: whole(page, Number(params.n) === page.version ? body : body.replace("Two sizes", "Three sizes")), body_sha256: `v${params.n}` })
   }),
-  http.post("/api/v1/docs/:id/accept", ({ params }) => {
+  http.post("/api/v1/docs/:id/accept", async ({ params, request }) => {
     const page = docPages.find((p) => p.id === Number(params.id))
     if (!page) return notFound()
-    Object.assign(page, { status: "accepted", accept: undefined })
+    const read = (await request.json()) as AsRead
+    if (read.version !== page.version || read.sha256 !== inForce(page)) return refuseChanged("accepted", page.ref!)
+    Object.assign(page, { status: "accepted", accept: undefined, drafts: undefined })
     return ok()
   }),
-  http.post("/api/v1/docs/:id/revision/accept", ({ params }) => {
+  http.post("/api/v1/docs/:id/revision/accept", async ({ params, request }) => {
     const page = docPages.find((p) => p.id === Number(params.id))
     if (!page) return notFound()
-    Object.assign(page, { version: 3, candidate: undefined, compare: undefined })
+    const read = (await request.json()) as AsRead
+    if (read.version !== page.version || read.sha256 !== inForce(page, candidateOf(page))) return refuseChanged("accepted", page.ref!)
+    Object.assign(page, { version: 3, candidate: undefined, compare: undefined, drafts: undefined })
     return ok()
   }),
   http.post("/api/v1/docs/:id/rules/accept", async ({ params, request }) => {
@@ -288,15 +313,18 @@ export const handlers = [
     return HttpResponse.json({ rules: sent.map((s) => s.rule!), specs: [{ ref: page.ref!, version: page.version! }] })
   }),
   http.post("/api/v1/projects/:id/tasks/publish", async ({ request }) => {
-    const { plan } = (await request.clone().json()) as { plan?: number }
+    const { plan, tasks } = (await request.clone().json()) as components["schemas"]["TaskPublishInput"]
     const page = docPages.find((p) => p.id === plan)
     if (!page) return undefined
+    if (`${tasks}` !== `${page.publish?.task_ids}`) return refuseChanged("published", page.ref!, `the draft tasks of ${page.ref} changed after you read them`)
     page.publish = undefined
     return ok()
   }),
-  http.post("/api/v1/approvals/:id/decide", ({ params }) => {
+  http.post("/api/v1/approvals/:id/decide", async ({ params, request }) => {
     const page = docPages.find((p) => p.approvals?.some((a) => a.id === Number(params.id)))
     if (!page) return undefined
+    const { text_sha256 } = (await request.clone().json()) as components["schemas"]["DecideApprovalInput"]
+    if (text_sha256 !== shaOf(page.body)) return refuseChanged("decided", page.ref!)
     page.approvals = page.approvals?.filter((a) => a.id !== Number(params.id))
     page.reviewers_awaiting = []
     return ok()

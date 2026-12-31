@@ -17,7 +17,7 @@ export function ProjectReviews() {
     <Page title="Reviews">
       <Section title="Waiting for a decision" count={approvals.data?.length || undefined}>
         <QueryPart query={approvals} noun="the approvals">
-          {(rows) => (rows.length === 0 ? <Empty>Nothing in this project waits for a decision.</Empty> : <Waiting rows={rows} />)}
+          {(rows) => (rows.length === 0 ? <Empty>Nothing in this project waits for a decision.</Empty> : <Waiting rows={rows} loading={approvals.isFetching} />)}
         </QueryPart>
       </Section>
       <QueryPart query={reviews} noun="the reviews">
@@ -28,7 +28,7 @@ export function ProjectReviews() {
 }
 
 /** The viewer's own first; otherwise as the server orders them, the ones asked for first first */
-function Waiting({ rows }: { rows: Approval[] }) {
+function Waiting({ rows, loading }: { rows: Approval[]; loading: boolean }) {
   const mine = rows.filter((row) => row.waiting_on === "you")
   const rest = rows.filter((row) => row.waiting_on !== "you")
   return (
@@ -36,7 +36,7 @@ function Waiting({ rows }: { rows: Approval[] }) {
       {(leaving) => (
         <RowList label="Waiting for a decision">
           {[...mine, ...rest].map((row) => (
-            <ApprovalRow key={row.id} approval={row} inProject onDecided={() => leaving(row.id)} />
+            <ApprovalRow key={row.id} approval={row} inProject loading={loading} onDecided={() => leaving(row.id)} />
           ))}
         </RowList>
       )}

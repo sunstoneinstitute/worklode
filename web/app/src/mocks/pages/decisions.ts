@@ -1,5 +1,6 @@
 import { HttpResponse, http } from "msw"
 import type { components } from "@/api/schema"
+import { refuseChanged, shaOf } from "../as-read"
 import type { Ok } from "../typed"
 
 type Decision = components["schemas"]["ProjectDecision"]
@@ -58,9 +59,11 @@ export const reset = () => {
   decisions.rows = seed()
 }
 
+const asked = ({ question, context, response_type, options, min_picks, max_picks }: Decision) => shaOf([question, context, response_type, options, min_picks, max_picks])
+
 export const handlers = [
   http.get("/api/v1/projects/:id/decisions", ({ params }) => {
-    const body: Ok<"/api/v1/projects/{id}/decisions", "get"> = params.id === "p1" ? decisions.rows : []
+    const body: Ok<"/api/v1/projects/{id}/decisions", "get"> = params.id === "p1" ? decisions.rows.map((row) => ({ ...row, sha256: asked(row) })) : []
     return HttpResponse.json(body)
   }),
 
@@ -68,7 +71,9 @@ export const handlers = [
     const decision = decisions.rows.find((d) => d.task === params.id && d.key === params.key)
     if (!decision) return HttpResponse.json({ error: "decision not found" }, { status: 404 })
     if (decision.answer) return HttpResponse.json({ error: `decision ${decision.task}/${decision.key} is already answered` }, { status: 409 })
-    decision.answer = (await request.json()) as components["schemas"]["DecisionAnswer"]
+    const { sha256, ...answer } = (await request.json()) as components["schemas"]["AnswerDecisionInput"]
+    if (sha256 !== asked(decision)) return refuseChanged("recorded", "the question")
+    decision.answer = answer
     Object.assign(decision, { status: "answered", decide: undefined, decided_by: "stig", decided_by_name: "Stig Bakken", decided_at: new Date().toISOString() })
     const body: Ok<"/api/v1/tasks/{id}/decisions/{key}/decide", "post"> = decision
     return HttpResponse.json(body)
