@@ -196,19 +196,20 @@ type appointment struct {
 // account is what the test itself knows of one task.
 type account struct {
 	ref, branch string
-	needs       []string // the tasks its merge waits for
-	held        *reason  // while one of them has not merged
-	asked       *reason  // while somebody wants it changed
-	unseen      *reason  // while an order to merge stands for what nobody saw
-	lost        string   // what the run took back, when nobody has said anything newer
-	asks        string   // the commit that the run last asked GitHub to merge
-	before      string   // how it was left, when an earlier run opened its pull request
-	first       string   // the commit it had then
-	mind        *reason  // while it is a draft that a person made
-	opened      *reason  // once a person has opened its pull request
-	ordered     *reason  // while an order of a person stands
-	tookBack    *reason  // that, when the report says that the run took it back
-	closed      bool     // by a person, and not opened again
+	needs       []string  // the tasks its merge waits for
+	held        *reason   // while one of them has not merged
+	asked       *reason   // while somebody wants it changed
+	unseen      *reason   // while an order to merge stands for what nobody saw
+	lost        string    // what the run took back, when nobody has said anything newer
+	asks        string    // the commit that the run last asked GitHub to merge
+	before      string    // how it was left, when an earlier run opened its pull request
+	first       string    // the commit it had then
+	mind        *reason   // while it is a draft that a person made
+	turning     time.Time // when the run made it a draft, until it has read so
+	opened      *reason   // once a person has opened its pull request
+	ordered     *reason   // while an order of a person stands
+	tookBack    *reason   // that, when the report says that the run took it back
+	closed      bool      // by a person, and not opened again
 	everClosed  bool
 	taken       bool                         // a person did something that ends the run's part
 	hers        bool                         // a person has pushed
@@ -820,7 +821,7 @@ func (n *randomNight) act(what, name string) bool {
 			n.late = n.call + 2 + n.rnd.IntN(20)
 		}
 		// Under one login nobody can tell who was faster.
-		if a.taken = true; !n.hub.OneLogin || name != "github.SetDraft" {
+		if a.taken = true; !n.hub.OneLogin || name != "github.SetDraft" && a.turning.IsZero() {
 			a.mind = &reason{since: max(n.call, n.late)}
 		}
 		n.happens("alice makes #%d of %s a draft before %s", p.Number, a.ref, name)
@@ -1315,7 +1316,20 @@ func (w watchedHub) SetDraft(ctx context.Context, number int64, draft bool) erro
 	if a.opened != nil {
 		n.breaks(seenFirst, "the run changes #%d of %s, which carol opened", number, a.ref)
 	}
-	return w.Hub.SetDraft(ctx, number, draft)
+	at := n.clock.Now()
+	err := w.Hub.SetDraft(ctx, number, draft)
+	if draft && !isRefused(err) {
+		a.turning = at
+	}
+	return err
+}
+
+func (w watchedHub) Turned(ctx context.Context, number int64) (runner.Turned, error) {
+	last, err := w.Hub.Turned(ctx, number)
+	if a := w.n.of(w.n.prs[number-1].Branch); err == nil && last.Draft && !last.At.Before(a.turning) {
+		a.turning = time.Time{}
+	}
+	return last, err
 }
 
 func (w watchedHub) Unqueue(ctx context.Context, number int64) error {

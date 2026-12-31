@@ -837,22 +837,27 @@ func TestNeverSilentAboutADraft(t *testing.T) {
 	}
 }
 
-// TestClosedOverLostWork closes the pull request when the agent has finished its
-// repair, and loses the machine with that.
+// TestClosedOverLostWork has a person close the pull request, or make it their draft,
+// when the agent has finished its repair, and loses the machine with that.
 func TestClosedOverLostWork(t *testing.T) {
-	n, agents := repaired(t, "more.txt", false, nil), 0
-	n.calls.Fault = func(_ int, name string) runnertest.Fault {
-		if name == "server.ReportAgent" {
-			if agents++; agents == 2 {
-				n.hub.Close(1)
-				return runnertest.Kill
+	for reason, does := range map[model.ParkReason]func(*runnertest.Hub){
+		model.ParkClosed: func(h *runnertest.Hub) { h.Close(1) },
+		model.ParkTaken:  func(h *runnertest.Hub) { h.SetDraftAs(1, false); h.SetDraftAs(1, true) },
+	} {
+		n, agents := repaired(t, "more.txt", false, nil), 0
+		n.calls.Fault = func(_ int, name string) runnertest.Fault {
+			if name == "server.ReportAgent" {
+				if agents++; agents == 2 {
+					does(n.hub)
+					return runnertest.Kill
+				}
 			}
+			return runnertest.None
 		}
-		return runnertest.None
-	}
-	n.playGone(true)
-	if a := n.attempt("WL-1"); a.ParkReason != model.ParkClosed || !strings.Contains(a.Note, "look at the machine that ran it") {
-		t.Errorf("it came to %s, %q\n%s", a.ParkReason, a.Note, n.story())
+		n.playGone(true)
+		if a := n.attempt("WL-1"); a.ParkReason != reason || !strings.Contains(a.Note, "look at the machine that ran it") {
+			t.Errorf("it came to %s, %q\n%s", a.ParkReason, a.Note, n.story())
+		}
 	}
 }
 

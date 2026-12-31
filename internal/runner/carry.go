@@ -1048,7 +1048,7 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 	}
 	note = sentence(first, note)
 	note = sentence(note, st.leftNote(false), st.Unseen, r.agreedNote(ctx, s), still, r.hiddenNote(s.ID))
-	if reason == model.ParkClosed && st.Behind {
+	if st.Behind && (reason == model.ParkClosed || s.PR != nil && s.PR.Theirs != "") {
 		note = sentence(note, behindNote)
 	}
 	if reason == model.ParkCrashed {

@@ -231,7 +231,9 @@ func (r *Runner) hold(ctx context.Context, s *seen) (yes Yes, err error) {
 		if yes.Queued {
 			err = r.takeOut(ctx, s, yes)
 		} else if err = cmp.Or(r.agree(s, yes), r.turning(s, "draft")); err == nil {
-			err = r.setDraft(ctx, yes.Number, true)
+			if err = r.setDraft(ctx, yes.Number, true); refused(err) {
+				err = errors.Join(err, r.turning(s, st.Turning))
+			}
 		}
 		if err != nil {
 			return yes, err
