@@ -287,7 +287,7 @@ test("the owner of some drafts accepts those and sees whose the others are", asy
   expect(others.map((item) => item.textContent)).toEqual(["2.1 Sizes (owner stig)"])
   await confirm("Accept 1 draft", "Accept 1 draft of rules in WL-SPEC-4")
   expect(await screen.findByText("Accepted 1 draft. WL-SPEC-4 is now version 3.")).toBeInTheDocument()
-  expect(screen.getByRole("button", { name: "Accept 0 drafts" })).toHaveAttribute("aria-disabled", "true")
+  expect(screen.getByRole("button", { name: "Accept drafts" })).toHaveAttribute("aria-disabled", "true")
   // The message goes with the view it was about
   await userEvent.click((await which()).getByRole("link", { name: "Published" }))
   expect(await screen.findByText(/Every page draws/)).toBeInTheDocument()
@@ -297,7 +297,7 @@ test("the owner of some drafts accepts those and sees whose the others are", asy
 test("someone who owns none of the drafts reads why they cannot accept", async () => {
   openDrafts({ view: "drafts", owns: [] })
   await renderApp(SPEC)
-  const button = await screen.findByRole("button", { name: "Accept 0 drafts", description: "Only a rule's owner accepts its draft, and you own none of these rules." })
+  const button = await screen.findByRole("button", { name: "Accept drafts", description: "Only a rule's owner accepts its draft, and you own none of these rules." })
   expect(button).toHaveAttribute("aria-disabled", "true")
   expect(within(screen.getByRole("list", { name: "For others to accept" })).getAllByRole("listitem")).toHaveLength(2)
 })
