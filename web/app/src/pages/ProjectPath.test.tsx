@@ -562,6 +562,38 @@ describe("a change to what a deliverable is built on", () => {
     expect(step.queryByRole("link", { name: /Say what a change means/ })).not.toBeInTheDocument()
   })
 
+  it("keeps an explanation being written when somebody else's appears, or theirs is taken away", async () => {
+    const user = userEvent.setup()
+    actAs("ingerid")
+    const { queryClient } = await open()
+    const methodology = await card("Methodology")
+    const question = within(methodology.getByRole("region", { name: "Question about Reproducible analysis" }))
+    const box = question.getByRole("textbox", { name: /^What does the change mean here/ })
+    await user.type(box, "Only the count")
+    explained("Nothing changes here.")
+    await act(() => queryClient.invalidateQueries({ queryKey: ["projects", "stage"] }))
+    expect(await question.findByText("Nothing changes here.")).toBeInTheDocument()
+    expect(box).toBeVisible()
+    expect(box).toHaveValue("Only the count")
+    expect(box).toHaveFocus()
+
+    // A newer version takes their note away: what was typed here stays, and is about the older one
+    submitAs("ingerid", ANALYSIS, HASH, "Leaves out two counties.", `https://github.com/sunstoneinstitute/pfas-no-analysis/commit/${HASH}`)
+    await act(() => queryClient.invalidateQueries({ queryKey: ["projects"] }))
+    expect(await question.findByRole("alert")).toHaveTextContent("Read what changed before you explain it.")
+    expect(question.queryByText("Nothing changes here.")).not.toBeInTheDocument()
+    expect(box).toBeVisible()
+    expect(box).toHaveValue("Only the count")
+    await user.click(question.getByRole("button", { name: "I have read what changed" }))
+    await user.click(question.getByRole("button", { name: "Save the explanation" }))
+    expect(await question.findByText("What it means here")).toBeInTheDocument()
+    // Written down, the form folds away until somebody corrects it
+    await waitFor(() => expect(box).not.toBeVisible())
+    await user.click(question.getByRole("button", { name: "Change the explanation" }))
+    expect(box).toBeVisible()
+    expect(box).toHaveValue("Only the count")
+  })
+
   it("tells an approver whom the question waits for while nobody has explained the change", async () => {
     actAs("jonas")
     await open()

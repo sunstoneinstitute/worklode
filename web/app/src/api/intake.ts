@@ -11,16 +11,18 @@ type Decide = Schemas["DecideApprovalInput"]
 
 // Under "ideas", so an edited pitch refreshes the dossier that shows it
 export const intakeKeys = {
-  all: [...queryKeys.ideas.all, "intake"] as const,
+  running: [...queryKeys.ideas.all, "intake"] as const,
+  ended: [...queryKeys.ideas.all, "intake-ended"] as const,
   detail: (task: string) => [...queryKeys.ideas.all, "intake", task] as const,
 }
 
-/** Every shared idea with its place in the pipeline */
-export function useIntake() {
+/** The shared ideas that wait for something, or with `ended` those that became projects or were stopped */
+export function useIntake({ ended = false, enabled = true } = {}) {
   return useQuery({
-    queryKey: intakeKeys.all,
+    queryKey: ended ? intakeKeys.ended : intakeKeys.running,
+    enabled,
     queryFn: async () => {
-      const { data, error, response } = await api.GET("/api/v1/intake")
+      const { data, error, response } = await api.GET("/api/v1/intake", { params: { query: ended ? { ended } : {} } })
       if (error) throw failure(error, response)
       return data.candidates ?? []
     },

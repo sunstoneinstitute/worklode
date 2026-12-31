@@ -131,9 +131,6 @@ func (s *Store) addFinding(ctx context.Context, caller, ideaID, kind, date, summ
 			if err := c.requireOpen(); err != nil {
 				return err
 			}
-			if err := c.requireCarrier(tx, caller); err != nil {
-				return err
-			}
 			if kind == findingKindPreResearch {
 				if !c.preResearchAuthorized() {
 					return intakeRefusal(ErrProcess, "Pre-research starts when Gate 1 is answered with yes. The person who adopted this idea records that.")

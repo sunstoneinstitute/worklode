@@ -1,3 +1,4 @@
+import { useRef } from "react"
 import { useParams } from "@tanstack/react-router"
 import { type ApprovalDetail, type ApprovalHistoryEntry, useApproval, useNoteApproval } from "@/api/approvals"
 import { ApprovalDecision } from "@/components/approval/ApprovalDecision"
@@ -6,11 +7,13 @@ import { ApprovalWithdrawal } from "@/components/approval/WithdrawSignOff"
 import { ReasonForm } from "@/components/approval/ReasonForm"
 import { kindName, plainVersion, sourceName, versionName, waitsFor } from "@/components/approval/words"
 import { asSentence } from "@/lib/sentence"
+import { Button } from "@/components/ui/button"
 import { AppLink } from "@/components/view/app-link"
 import { Chip, StateChip } from "@/components/view/chip"
 import { Empty, Fact, Page, QueryPage, Section } from "@/components/view/page"
 import { RowList } from "@/components/view/row-list"
 import { Time } from "@/components/view/time"
+import { useSeenVersion } from "@/hooks/use-seen-version"
 import { roleLabel } from "@/lib/investigation"
 
 type Reference = NonNullable<ApprovalDetail["governed"]>[number]
@@ -177,7 +180,11 @@ function Acts({ detail }: { detail: ApprovalDetail }) {
 }
 
 function ImpactNote({ detail }: { detail: ApprovalDetail }) {
-  const note = useNoteApproval(String(detail.id), detail.subject_revision)
+  const box = useRef<HTMLDivElement>(null)
+  // The review stays open while what it is built on changes again. A note goes
+  // with the change its writer read, and the server refuses it for a later one.
+  const { seen, changed, markSeen } = useSeenVersion(detail.subject_revision ?? "")
+  const note = useNoteApproval(String(detail.id), seen)
   const refused = detail.write_note?.allowed === false ? detail.write_note.reason : undefined
   return (
     <Section title="Impact note" className="items-start">
@@ -185,14 +192,26 @@ function ImpactNote({ detail }: { detail: ApprovalDetail }) {
       {refused ? (
         <p className="text-text-primary/75">{asSentence(refused)}</p>
       ) : (
-        <ReasonForm
-          // A saved note becomes the text to start the next edit from
-          key={detail.note ?? ""}
-          label="What does the upstream change mean here?"
-          submit="Save note"
-          initial={detail.note ?? ""}
-          onSubmit={(text) => note.mutateAsync(text)}
-        />
+        <div ref={box} tabIndex={-1} className="flex w-full flex-col items-start gap-3 outline-none">
+          {changed ? (
+            <div role="alert" className="flex flex-col items-start gap-2 rounded-card bg-secondary p-3">
+              <p>What this is built on changed again while you had this open. Read what changed before you explain it.</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  markSeen()
+                  box.current?.focus()
+                }}
+              >
+                I have read what changed
+              </Button>
+            </div>
+          ) : null}
+          {/* A saved note is the text the next edit starts from */}
+          <ReasonForm label="What does the upstream change mean here?" submit="Save note" initial={detail.note ?? ""} onSubmit={(text) => note.mutateAsync(text)} />
+        </div>
       )}
     </Section>
   )

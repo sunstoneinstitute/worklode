@@ -178,8 +178,8 @@ func (s *Store) getWritableDocument(ctx context.Context, id, caller string) (*mo
 }
 
 // recordSourceFact makes a write on an idea's source a fact in its dossier:
-// it locks the intake task, refuses an idea that has ended and a caller who may
-// not touch the dossier now, and attributes the event. It does nothing for a project's row.
+// it locks the intake task, refuses an idea that has ended, and attributes the
+// event. It does nothing for a project's row.
 func recordSourceFact(ctx context.Context, tx *sql.Tx, caller, ideaID string, eventID int64) error {
 	if ideaID == "" {
 		return nil
@@ -192,9 +192,6 @@ func recordSourceFact(ctx context.Context, tx *sql.Tx, caller, ideaID string, ev
 		return err
 	}
 	if err := c.requireOpen(); err != nil {
-		return err
-	}
-	if err := c.requireCarrier(tx, caller); err != nil {
 		return err
 	}
 	return AttributeEventToTask(tx, eventID, c.Task.ID)

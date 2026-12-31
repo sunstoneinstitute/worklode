@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import { type ReactNode, useState } from "react"
 import { Link } from "@tanstack/react-router"
 import { useAdopt, useIntake } from "@/api/intake"
 import { useMe } from "@/api/queries"
@@ -9,7 +9,7 @@ import { linkClass } from "@/components/view/app-link"
 import { Chip } from "@/components/view/chip"
 import { Disclosure, Empty, Fact, Page, QueryPart, Section } from "@/components/view/page"
 import { TwoStepButton } from "@/components/view/two-step-button"
-import { type Candidate, waitingFor } from "@/lib/intake"
+import { type IntakeRow, waitingFor } from "@/lib/intake"
 import { formatDay } from "@/lib/investigation"
 
 /**
@@ -30,30 +30,26 @@ export function Intake() {
         meta={<span className="max-w-3xl">Every idea that has been shared. Someone adopts it, Selection finds out whether it is worth a project, and an Editor and the Science Lead decide.</span>}
       >
         <QueryPart query={intake} noun="the shared ideas">
-          {(candidates) => <Groups candidates={candidates} />}
+          {(ideas) => <Groups ideas={ideas} />}
         </QueryPart>
+        <Ended />
       </Page>
     </div>
   )
 }
 
-function Groups({ candidates }: { candidates: Candidate[] }) {
-  const me = useMe()
-  const name = useNames()
+function Groups({ ideas }: { ideas: IntakeRow[] }) {
   // The reader's own turn first, then whoever has waited longest
-  const inPhase = (keep: (c: Candidate) => boolean) =>
-    candidates.filter(keep).sort((a, b) => Number(waitingFor(b, me, name).mine) - Number(waitingFor(a, me, name).mine) || lastChange(a).localeCompare(lastChange(b)))
+  const inPhase = (keep: (c: IntakeRow) => boolean) =>
+    ideas.filter(keep).sort((a, b) => Number(b.your_turn) - Number(a.your_turn) || (a.changed_at ?? "").localeCompare(b.changed_at ?? ""))
   const adoptable = inPhase((c) => c.step === "adopt")
   const selection = inPhase((c) => (c.phase === "idea" && c.step !== "adopt") || c.phase === "selection")
   const editorial = inPhase((c) => c.phase === "editorial")
-  const newestFirst = (keep: (c: Candidate) => boolean) => candidates.filter(keep).sort((a, b) => lastChange(b).localeCompare(lastChange(a)))
-  const promoted = newestFirst((c) => c.phase === "promoted")
-  const killed = newestFirst((c) => c.phase === "killed")
 
-  if (candidates.length === 0) {
+  if (ideas.length === 0) {
     return (
       <Empty>
-        No idea has been shared yet.{" "}
+        No shared idea is open right now.{" "}
         <Link to="/ideas/new" className={linkClass}>
           Write one down
         </Link>
@@ -70,19 +66,33 @@ function Groups({ candidates }: { candidates: Candidate[] }) {
       <Group title="Waiting for someone to adopt" ideas={adoptable} empty="Every shared idea has someone who takes it further." />
       <Group title="In Selection" ideas={selection} empty="No idea is in Selection. Adopt one to start." />
       <Group title="In Editorial Evaluation" ideas={editorial} empty="No idea is waiting for an Editor and the Science Lead." />
-      <div>
-        <Done title="Became projects" ideas={promoted} empty="None yet." />
-        <Done title="Stopped" ideas={killed} empty="None yet." />
-      </div>
     </>
   )
 }
 
-function lastChange(c: Candidate) {
-  return c.facts?.at(-1)?.at ?? c.idea?.shared ?? ""
+/** The ideas that wait for nothing any more, read when somebody asks for them */
+function Ended() {
+  const [asked, setAsked] = useState(false)
+  const ended = useIntake({ ended: true, enabled: asked })
+  const part = (title: string, phase: string) => {
+    const ideas = ended.data?.filter((c) => c.phase === phase).sort((a, b) => (b.changed_at ?? "").localeCompare(a.changed_at ?? ""))
+    return (
+      <Disclosure title={title} count={ideas?.length} onToggle={(open) => open && setAsked(true)}>
+        <QueryPart query={ended} noun="these ideas">
+          {() => (ideas?.length ? <Rows ideas={ideas} /> : <Empty>None yet.</Empty>)}
+        </QueryPart>
+      </Disclosure>
+    )
+  }
+  return (
+    <div>
+      {part("Became projects", "promoted")}
+      {part("Stopped", "killed")}
+    </div>
+  )
 }
 
-function Group({ title, ideas, empty }: { title: string; ideas: Candidate[]; empty: string }) {
+function Group({ title, ideas, empty }: { title: string; ideas: IntakeRow[]; empty: string }) {
   return (
     <Section title={title} count={ideas.length}>
       {ideas.length ? <Rows ideas={ideas} /> : <Empty>{empty}</Empty>}
@@ -90,29 +100,20 @@ function Group({ title, ideas, empty }: { title: string; ideas: Candidate[]; emp
   )
 }
 
-function Done({ title, ideas, empty }: { title: string; ideas: Candidate[]; empty: string }) {
-  return (
-    <Disclosure title={title} count={ideas.length}>
-      {ideas.length ? <Rows ideas={ideas} /> : <Empty>{empty}</Empty>}
-    </Disclosure>
-  )
-}
-
-function Rows({ ideas }: { ideas: Candidate[] }) {
+function Rows({ ideas }: { ideas: IntakeRow[] }) {
   return (
     <ul className="flex flex-col gap-2.5">
       {ideas.map((c) => (
-        <IdeaRow key={c.task?.id} candidate={c} />
+        <IdeaRow key={c.task?.id} idea={c} />
       ))}
     </ul>
   )
 }
 
-function IdeaRow({ candidate: c }: { candidate: Candidate }) {
+function IdeaRow({ idea: c }: { idea: IntakeRow }) {
   const me = useMe()
   const name = useNames()
   const adopt = useAdopt()
-  const waiting = waitingFor(c, me, name)
   let act: ReactNode = null
   if (c.step === "adopt") {
     act = (
@@ -134,13 +135,13 @@ function IdeaRow({ candidate: c }: { candidate: Candidate }) {
           <Link to="/ideas/$ideaId/intake" params={{ ideaId: c.idea?.id ?? "" }} className={`text-base font-medium wrap-anywhere ${linkClass}`}>
             {c.idea?.title || "Untitled idea"}
           </Link>
-          {waiting.mine ? <Chip tone="warn">Your turn</Chip> : null}
+          {c.your_turn ? <Chip tone="warn">Your turn</Chip> : null}
         </div>
-        {c.step === "adopt" ? null : <p>{waiting.text}</p>}
+        {c.step === "adopt" ? null : <p>{waitingFor(c, name)}</p>}
         <p className="flex flex-wrap gap-x-4 gap-y-1 text-13 text-text-primary/75">
           <Fact label="Written by">{name(c.idea?.author ?? "")}</Fact>
           <Fact label="Shared">{c.idea?.shared ? formatDay(c.idea.shared) : ""}</Fact>
-          <Fact label="Last change">{c.facts?.length ? <Moment value={c.facts.at(-1)?.at} /> : ""}</Fact>
+          <Fact label="Last change"><Moment value={c.changed_at} /></Fact>
         </p>
       </div>
       {act}

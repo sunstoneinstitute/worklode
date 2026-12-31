@@ -25,9 +25,25 @@ describe("/intake", () => {
     expect(selection.getByText("You answer Gate 2: is it worth a project?")).toBeInTheDocument()
     const editorial = await group("In Editorial Evaluation")
     expect(editorial.getByText("Waiting for an Editor and the Science Lead to approve it")).toBeInTheDocument()
-    expect(row("Forever chemicals in Norwegian tap water").getByRole("link", { name: "Open the project" })).toHaveAttribute("href", "/projects/pfas")
-    expect(row("Do city bikes replace car trips?").getByText("It was stopped: The trip data has no way to tell which trips replaced a car.")).toBeInTheDocument()
     expect(screen.queryByText("Bob's secret")).not.toBeInTheDocument()
+  })
+
+  it("reads the ideas that ended only when somebody opens them", async () => {
+    const user = userEvent.setup()
+    const asked: string[] = []
+    server.events.on("request:start", ({ request }) => {
+      if (request.url.includes("/api/v1/intake")) asked.push(new URL(request.url).search)
+    })
+    await renderApp("/intake")
+    await group("In Selection")
+    expect(asked).toEqual([""])
+    expect(screen.queryByRole("link", { name: "Do city bikes replace car trips?" })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole("heading", { name: "Stopped" }))
+    expect(await screen.findByText("It was stopped: The trip data has no way to tell which trips replaced a car.")).toBeInTheDocument()
+    await user.click(screen.getByRole("heading", { name: "Became projects" }))
+    expect(row("Forever chemicals in Norwegian tap water").getByRole("link", { name: "Open the project" })).toHaveAttribute("href", "/projects/pfas")
+    expect(asked).toEqual(["", "?ended=true"])
   })
 
   it("names the person an idea waits for when that is someone else", async () => {
@@ -74,7 +90,7 @@ describe("/intake", () => {
   it("says how to start when nothing has been shared", async () => {
     db.ideas.length = 0
     await renderApp("/intake")
-    expect(await screen.findByText(/No idea has been shared yet/)).toBeInTheDocument()
+    expect(await screen.findByText(/No shared idea is open right now/)).toBeInTheDocument()
     expect(screen.getByRole("link", { name: "Write one down" })).toHaveAttribute("href", "/ideas/new")
   })
 

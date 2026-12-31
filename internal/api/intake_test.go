@@ -705,13 +705,10 @@ func TestWhoCanStillSign(t *testing.T) {
 	c = it.ok(id, "both", "POST", "/api/v1/tasks/"+id+"/assign", nil)
 	want(c, []string{"edda"}, []string{"sig"})
 	it.ok(id, "both", "POST", "/api/v1/intake/"+id+"/selection", nil)
-	// An act answers with them too, and the list has them for every idea.
+	// An act answers with them too.
 	var out model.IntakeCandidate
 	decodeBody(t, it.do("both", "POST", "/api/v1/intake/"+id+"/gate1", map[string]any{"value": "no"}), http.StatusOK, &out)
 	want(out, []string{"edda"}, []string{"sig"})
-	var all model.IntakeListResponse
-	it.getInto("/api/v1/intake", &all)
-	want(all.Candidates[0], []string{"edda"}, []string{"sig"})
 	// Having answered a gate counts after handing the idea on.
 	c = it.ok(id, "both", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "sam"})
 	want(c, []string{"edda"}, []string{"sig"})

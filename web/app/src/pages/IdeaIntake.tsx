@@ -120,7 +120,7 @@ function Dossier({ idea }: { idea: Idea }) {
           {shown.proposal ? <Plan idea={shown} candidate={c} /> : null}
           <LitmusTests ideaId={idea.id ?? ""} version={version} candidate={c} />
           <PreResearch ideaId={idea.id ?? ""} version={version} candidate={c} />
-          <Sources idea={shown} version={version} adopter={c ? adopterOf(c) : ""} canChange={!!c && !finished && (mine || adopted)} finished={finished} signing={signing} />
+          <Sources idea={shown} version={version} canChange={!!c && !finished} finished={finished} signing={signing} />
           {c ? <History candidate={c} /> : null}
         </>
       ) : null}
@@ -336,15 +336,13 @@ function getSourceId(source: ProjectDocument) {
 interface SourcesProps {
   idea: Idea
   version: string | undefined
-  adopter: string
   canChange: boolean
   finished: boolean
   signing: boolean
 }
 
-/** The idea's sources: the Documents page's Sources columns and actions for whoever wrote or adopted it, a plain list for everyone else and once the dossier is closed */
-function Sources({ idea, version, adopter, canChange, finished, signing }: SourcesProps) {
-  const name = useNames()
+/** The idea's sources: the Documents page's Sources columns and actions, or a plain list once the dossier is closed */
+function Sources({ idea, version, canChange, finished, signing }: SourcesProps) {
   const sources = useIdeaSources(idea.id ?? "", version)
   const updateMutate = useUpdateDocument().mutate
   const deleteMutate = useDeleteDocument().mutate
@@ -354,7 +352,6 @@ function Sources({ idea, version, adopter, canChange, finished, signing }: Sourc
   const add = useRef<HTMLButtonElement>(null)
 
   if (!canChange) {
-    const author = name(idea.author ?? "")
     return (
       <Section title="Sources">
         <QueryPart query={sources} noun="the sources">
@@ -373,11 +370,6 @@ function Sources({ idea, version, adopter, canChange, finished, signing }: Sourc
             )
           }
         </QueryPart>
-        {finished ? null : (
-          <p className="text-text-primary/75">
-            {adopter && adopter !== idea.author ? `Only ${author}, who wrote the idea, and ${name(adopter)}, who adopted it, can change the sources.` : `Only ${author}, who wrote the idea, can change the sources.`}
-          </p>
-        )}
       </Section>
     )
   }
