@@ -1,5 +1,6 @@
 import { HttpResponse, http } from "msw"
 import type { components } from "@/api/schema"
+import { refuseChanged } from "../as-read"
 import { investigationApproval, investigations } from "../investigation"
 import type { Ok } from "../typed"
 
@@ -22,6 +23,7 @@ function row(id: number, fields: Partial<Detail>): Detail {
     decide: { allowed: true },
     governed: [],
     history: [],
+    text_sha256: fields.entity_kind === "doc" ? `sha of ${fields.title}` : undefined,
     ...fields,
   }
 }
@@ -46,7 +48,7 @@ function seed(): Detail[] {
     row(4, {
       entity_kind: "deliverable", entity_id: "DP-DEL-1", title: "Glacier dataset", url: "/projects/p2/deliverables", project: "p2", project_name: "Data platform",
       subject_revision: "", waiting_on: "someone_else", required_actor: "ada", required_actor_name: "Ada Lovelace",
-      decide: { allowed: false, reason: "nothing has been designated for review yet" },
+      decide: { allowed: false, reason: "no version has been chosen for review yet" },
     }),
     row(5, {
       entity_kind: "pr", entity_id: "acme/site#8", title: "Read the new column", url: "https://github.com/acme/site/pull/8", task: "WL-2", review_kind: "impact",
@@ -107,10 +109,12 @@ export const handlers = [
   }),
 
   http.post("/api/v1/approvals/:id/decide", async ({ params, request }) => {
+    const { verdict, note, revision, text_sha256 } = (await request.clone().json()) as components["schemas"]["DecideApprovalInput"]
     const found = find(params.id)
     if (!found) return // the dossier and version sign-offs of intake.ts and stage.ts
-    const { verdict, note } = (await request.json()) as components["schemas"]["DecideApprovalInput"]
     if (!isOpen(found)) return refuse("this approval has already been decided", 409)
+    if (revision !== found.subject_revision) return refuseChanged("decided", found.entity_ref!, found.entity_kind === "pr" ? `${found.entity_ref} got new commits after you read it` : "the version under review changed after you read it")
+    if (text_sha256 !== found.text_sha256) return refuseChanged("decided", found.entity_ref!)
     if (verdict !== "approve" && !note?.trim()) return refuse("say why in a note: the author needs it to know what to do next", 422)
     found.state = verdict === "approve" ? "approved" : verdict === "reject" ? "rejected" : "changes_requested"
     found.waiting_on = undefined

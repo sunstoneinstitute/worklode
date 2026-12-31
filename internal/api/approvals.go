@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -244,7 +245,7 @@ func (s *server) getApproval(w http.ResponseWriter, r *http.Request) {
 }
 
 // addCallerFacts fills WaitingOn, Decide, WriteNote and Withdraw on each row
-// for r's subject.
+// for r's subject, and what a decision by them sends back.
 func (s *server) addCallerFacts(r *http.Request, rows []*model.AwaitingApproval) error {
 	sub := subjectFrom(r)
 	ids := make([]int64, len(rows))
@@ -282,6 +283,24 @@ func (s *server) addCallerFacts(r *http.Request, rows []*model.AwaitingApproval)
 			act := withdrawAct(sub, &a.Approval, w)
 			a.Withdraw = &act
 		}
+	}
+	return s.addTextHashes(r.Context(), rows)
+}
+
+// addTextHashes fills TextSHA256 on the open approvals of documents.
+func (s *server) addTextHashes(ctx context.Context, rows []*model.AwaitingApproval) error {
+	docs := map[*model.AwaitingApproval]int64{}
+	for _, a := range rows {
+		if id, ok := model.DocIDFromEntityID(a.EntityID); ok && a.EntityKind == "doc" && a.WaitingOn != "" {
+			docs[a] = id
+		}
+	}
+	texts, err := s.st.DocTextSHAs(ctx, slices.Collect(maps.Values(docs)))
+	if err != nil {
+		return err
+	}
+	for a, id := range docs {
+		a.TextSHA256 = texts[id]
 	}
 	return nil
 }
@@ -552,7 +571,7 @@ func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	out, err := s.recordDecision(ctx, writeSource(r), sub, id, verdict, req.Revision, req.Note)
+	out, err := s.recordDecision(ctx, writeSource(r), sub, id, verdict, req)
 	if err != nil {
 		s.approvalActAPIErr(w, err)
 		return
@@ -565,9 +584,9 @@ func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 // names the surface. It counts the attempt on
 // worklode_approval_decisions_total.
 func (s *server) recordDecision(ctx context.Context, source string, sub Subject,
-	id int64, decision, revision, note string) (out model.DecideApprovalResponse, err error) {
+	id int64, decision string, req model.DecideApprovalInput) (out model.DecideApprovalResponse, err error) {
 	err = s.recordEvent(ctx, source, "approval.decided", map[string]any{
-		"approval_id": id, "decision": decision, "actor": sub.ActorID, "note": note, "revision": revision,
+		"approval_id": id, "decision": decision, "actor": sub.ActorID, "note": req.Note, "revision": req.Revision,
 	}, func(tx *sql.Tx, eventID int64) error {
 		in := store.DecideInput{
 			ApprovalID:   id,
@@ -576,8 +595,9 @@ func (s *server) recordDecision(ctx context.Context, source string, sub Subject,
 			Groups:       sub.Groups,
 			HumanSession: sub.humanSession(),
 			Now:          s.st.Now(),
-			Revision:     revision,
-			Note:         note,
+			Revision:     req.Revision,
+			TextSHA256:   req.TextSHA256,
+			Note:         req.Note,
 			EventID:      eventID,
 			Flows:        s.flows,
 		}
@@ -631,7 +651,7 @@ func approvalRefusal(err error) (status int, msg string) {
 	case errors.Is(err, store.ErrApprovalResolved):
 		return http.StatusConflict, "this approval has already been decided"
 	case errors.Is(err, store.ErrNoRevision):
-		return http.StatusUnprocessableEntity, "nothing has been designated for review yet"
+		return http.StatusUnprocessableEntity, "no version has been chosen for review yet"
 	case errors.Is(err, store.ErrStaleRevision):
 		return http.StatusConflict, errVersionMoved
 	case errors.Is(err, store.ErrNoDecisionNote):
@@ -644,7 +664,7 @@ func approvalRefusal(err error) (status int, msg string) {
 		return http.StatusForbidden, "deciding this approval needs a role you do not hold"
 	case errors.Is(err, store.ErrNotPriorApprover):
 		return http.StatusForbidden,
-			"only someone who approved this entity can say whether that decision still holds"
+			"only someone who approved this before can say whether that decision still holds"
 	case errors.Is(err, store.ErrForbidden):
 		// The editorial path words its own refusals
 		return http.StatusForbidden, err.Error()
@@ -695,7 +715,7 @@ var approvalRouteDocs = map[string]routeDoc{
 		},
 	},
 	"POST /api/v1/approvals/{id}/decide": {
-		summary:   "Decide an approval: approve, request changes or reject",
+		summary:   "Decide an approval: approve, request changes or reject; refused when what it is about is no longer what the caller names",
 		request:   model.DecideApprovalInput{},
 		responses: map[int]any{http.StatusOK: model.DecideApprovalResponse{}, http.StatusConflict: model.ErrorResponse{}, http.StatusUnprocessableEntity: model.ErrorResponse{}},
 	},

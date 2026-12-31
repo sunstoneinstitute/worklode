@@ -10,7 +10,8 @@ import { Chip } from "@/components/view/chip"
 import { Disclosure, Empty, Fact, Page, QueryPart, Section } from "@/components/view/page"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { type IntakeRow, waitingFor } from "@/lib/intake"
-import { formatDay, oneOfRole, sentence } from "@/lib/investigation"
+import { formatDay, oneOfRole } from "@/lib/investigation"
+import { asSentence } from "@/lib/sentence"
 
 /**
  * Every shared idea, grouped by where it stands (WL-REQ-342): what it waits
@@ -141,7 +142,7 @@ function IdeaRow({ idea: c }: { idea: IntakeRow }) {
           {c.your_turn ? <Chip tone="warn">Your turn</Chip> : null}
         </div>
         {c.step === "adopt" ? null : <p className="wrap-anywhere">{waitingFor(c, name)}</p>}
-        {c.refusal ? <p>{c.your_turn ? "You say" : `${sentence(oneOfRole(c.refusal.role ?? ""), "")} says`} what happens next.</p> : null}
+        {c.refusal ? <p>{c.your_turn ? "You say" : `${asSentence(oneOfRole(c.refusal.role ?? ""), "")} says`} what happens next.</p> : null}
         <p className="flex flex-wrap gap-x-4 gap-y-1 text-13 text-text-primary/75">
           <Fact label="Written by">{name(c.idea?.author ?? "")}</Fact>
           <Fact label="Shared">{c.idea?.shared ? formatDay(c.idea.shared) : ""}</Fact>

@@ -46,6 +46,7 @@ export function DataTable<T>({
   users = NO_USERS,
   pickableUsers,
   title,
+  titleAs,
   titleIcon,
   toolbarActions,
   onChange,
@@ -175,6 +176,7 @@ export function DataTable<T>({
       <DataTableToolbar
         table={table}
         title={title}
+        titleAs={titleAs}
         titleIcon={titleIcon}
         toolbarActions={toolbarActions}
         addRow={addRow}
@@ -227,9 +229,8 @@ export function DataTable<T>({
                     >
                       <span className="flex items-center gap-2.5 text-sm font-semibold text-text-primary">
                         {canSort ? (
-                          // Its click bubbles to the header cell, which sorts;
-                          // the button is what a keyboard can reach
-                          <button type="button" className="flex cursor-pointer items-center gap-2.5 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ring">
+                          // Its click reaches the header cell, which sorts; the button is there for the keyboard
+                          <button type="button" className="flex cursor-pointer items-center gap-2.5 rounded-sm text-left">
                             {flexRender(header.column.columnDef.header, header.getContext())}
                             <span
                               data-sort-state={sortState || "none"}

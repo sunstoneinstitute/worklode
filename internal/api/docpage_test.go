@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
+	"github.com/sunstoneinstitute/worklode/internal/cli"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/ns"
 )
@@ -326,6 +327,23 @@ func TestDocPageShowsNotes(t *testing.T) {
 	}
 }
 
+// inlineOf is the text `lode show --inline` prints for document id.
+func inlineOf(t *testing.T, h http.Handler, token string, id int64) string {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	c := cli.NewClient(cli.Config{ServerURL: srv.URL, Token: token})
+	d, _, err := c.GetDoc(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := cli.DocShowText(t.Context(), c, d, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return text
+}
+
 // TestDocPageFoldsRuleAmendments: a rule amends edge onto a section's rule
 // folds the amending rule's text beneath that section, attributed to the
 // amending rule and where it is arranged (WL-REQ-165). Before the amending
@@ -334,7 +352,7 @@ func TestDocPageFoldsRuleAmendments(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
 	createProject(t, st, "proj")
-	acceptedSpec(t, h, token, "proj", "025-documents-in-the-backbone", 25) // WL-REQ-1, WL-REQ-2 (§2)
+	amended25 := acceptedSpec(t, h, token, "proj", "025-documents-in-the-backbone", 25) // WL-REQ-1, WL-REQ-2 (sec-2)
 	amender := createDocViaAPI(t, h, token, model.CreateDocInput{
 		Project: "proj", Kind: "spec", Number: 46, Slug: "046-tighter",
 		Body: "---\nstatus: draft\n---\n\n# Tighter\n\n## 1. Tighter model {#sec-1}\n\nThe model now says ten.\n",
@@ -362,6 +380,32 @@ func TestDocPageFoldsRuleAmendments(t *testing.T) {
 	if got := shownText(t, amended.Blocks); got != "Model body." {
 		t.Errorf("the section's own text = %q", got)
 	}
+
+	// A new draft of the amending rule changes nothing here until it is accepted,
+	// on the page and in what `lode show --inline` prints (WL-REQ-1298). It shows
+	// in the drafts of the spec that arranges it (WL-REQ-1924).
+	if rr := doReq(t, h, http.MethodPut, "/api/v1/rules/WL-REQ-3", token,
+		model.EditRuleInput{Heading: "Tighter model", Body: "The model now says eleven.\n"}); rr.Code != http.StatusOK {
+		t.Fatalf("draft of the amending rule = %d %s", rr.Code, rr.Body)
+	}
+	amended = section(t, readDocPage(t, h, token, "/projects/proj/spec/25").Text, "sec-2")
+	if len(amended.Pending) != 0 || len(amended.Amendments) != 1 || shownText(t, amended.Amendments[0]) != "Tighter modelThe model now says ten." {
+		t.Errorf("with a new draft: amendments %+v, pending %+v, want the accepted text", amended.Amendments, amended.Pending)
+	}
+	if got := inlineOf(t, h, token, amended25.ID); !strings.Contains(got, "The model now says ten.") || strings.Contains(got, "eleven") || strings.Contains(got, "Pending") {
+		t.Errorf("lode show --inline with a new draft:\n%s", got)
+	}
+	if got := shownText(t, section(t, readDocPage(t, h, token, "/projects/proj/spec/46?view=drafts").Text, "sec-1").Blocks); got != "The model now says eleven." {
+		t.Errorf("the amending spec's drafts show %q, want the draft", got)
+	}
+	if rr := doReq(t, h, "POST", "/api/v1/rules/WL-REQ-3/accept", token, nil); rr.Code != http.StatusOK {
+		t.Fatalf("accept the draft = %d %s", rr.Code, rr.Body)
+	}
+	amended = section(t, readDocPage(t, h, token, "/projects/proj/spec/25").Text, "sec-2")
+	if len(amended.Amendments) != 1 || shownText(t, amended.Amendments[0]) != "Tighter modelThe model now says eleven." {
+		t.Errorf("after the accept: amendments %+v, want the new text", amended.Amendments)
+	}
+
 	source := readDocPage(t, h, token, "/projects/proj/spec/25?body=source").Text
 	if source.Folded || len(section(t, source, "sec-2").Amendments) != 0 {
 		t.Errorf("the stored source folds amendments in")

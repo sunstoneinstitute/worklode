@@ -935,7 +935,7 @@ func TestNewVersionAsksAgain(t *testing.T) {
 	}
 	old := approve(first)
 	s.refused(http.StatusConflict, "", "rana", "POST", decidePath(first), old)
-	s.refused(http.StatusConflict, "read the current version", "rana", "POST", decidePath(s.lane(p, analysis, "analysis/peer")), old)
+	s.refused(http.StatusConflict, "changed after you read it", "rana", "POST", decidePath(s.lane(p, analysis, "analysis/peer")), old)
 	s.signedOff(p, analysis)
 	s.publish(p, analysis)
 
@@ -1264,7 +1264,7 @@ func TestDecideFromCLIAndMCP(t *testing.T) {
 		t.Errorf("lode approval list = %s, want the revision %s to decide on", out, a.SubjectRevision)
 	}
 	lode("emil", which, "approval", "decide", id, "--verdict", "approve")
-	lode("emil", "read the current version", "approval", "decide", id, "--verdict", "approve", "--revision", "ev1")
+	lode("emil", "changed after you read it", "approval", "decide", id, "--verdict", "approve", "--revision", "ev1")
 	lode("sofia", "role you do not hold", "approval", "decide", id, "--verdict", "approve", "--revision", a.SubjectRevision)
 	lode("emil", "", "approval", "decide", id, "--verdict", "approve", "--revision", a.SubjectRevision)
 
@@ -1276,7 +1276,7 @@ func TestDecideFromCLIAndMCP(t *testing.T) {
 		t.Fatalf("approval_decide shows revision %q, want %q", shown, b.SubjectRevision)
 	}
 	tool("sofia", which, map[string]any{"id": b.ID, "verdict": "approve", "confirmed": true})
-	tool("sofia", "read the current version", map[string]any{"id": b.ID, "verdict": "approve", "confirmed": true, "revision": "ev1"})
+	tool("sofia", "changed after you read it", map[string]any{"id": b.ID, "verdict": "approve", "confirmed": true, "revision": "ev1"})
 	if s.at(i, model.IntakeEditorial, model.StepSignOff, 1); s.editorial(i, "editorial/science-lead").State != "awaiting" {
 		t.Fatal("a refused decision was recorded")
 	}

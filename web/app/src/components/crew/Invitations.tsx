@@ -109,7 +109,6 @@ function Person({
               label={`Add ${i.display_name} to the Crew`}
               submit="Add them to the Crew"
               pending={link.isPending}
-              error={link.error}
               onSubmit={() => {
                 setChecked(true)
                 return actor ? link.mutateAsync({ invitation: i.id ?? 0, actor }) : undefined
@@ -168,7 +167,6 @@ function AddPerson({
         label={label}
         submit={submit}
         pending={invite.isPending}
-        error={invite.error}
         onSubmit={() => {
           setChecked(true)
           if (noName || noEmail) return

@@ -261,6 +261,10 @@ func AddRallyMembers(tx *sql.Tx, now time.Time, rallyID string, taskIDs []string
 // way, so the guard that suppresses a second one recognises the first.
 func AcceptDecisionTitle(planRef string) string { return "Accept " + planRef + "?" }
 
+// acceptDecisionKey is the key of the question MintAcceptDecision poses, which
+// marks it for ListProjectDecisions.
+const acceptDecisionKey = "accept"
+
 // MintAcceptDecision mints the decision task that asks whether a draft plan
 // should be accepted (WL-REQ-1337, case 3), with the one yes/no question that
 // makes it answerable. The rally holds the prompt; accepting the plan stays
@@ -308,7 +312,7 @@ func MintAcceptDecision(tx *sql.Tx, now time.Time, planDoc int64, actorID string
 		return nil, err
 	}
 	if _, err := InsertDecision(tx, t.ID, model.Decision{
-		Key: "accept", Question: model.Markdown(title), ResponseType: "yes_no",
+		Key: acceptDecisionKey, Question: model.Markdown(title), ResponseType: "yes_no",
 	}); err != nil {
 		return nil, err
 	}

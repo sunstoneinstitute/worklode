@@ -15,15 +15,15 @@ export interface NextStepHandle {
 export function NextStep({
   title,
   mine = false,
-  refusalWords,
+  refusalSaid,
   children,
   ref,
 }: {
   title: string
   /** The reader is the one to act */
   mine?: boolean
-  /** Other words for a refusal whose act has left the page */
-  refusalWords?: (error: Error) => ReactNode
+  /** The page says this refusal already, though its act has left the page */
+  refusalSaid?: (error: Error) => boolean
   children?: ReactNode
   ref?: Ref<NextStepHandle>
 }) {
@@ -44,7 +44,7 @@ export function NextStep({
           {title}
         </h2>
       </div>
-      <KeepRefusals words={refusalWords} onKept={() => focus()}>{children}</KeepRefusals>
+      <KeepRefusals saidElsewhere={refusalSaid} onKept={() => focus()}>{children}</KeepRefusals>
     </section>
   )
 }

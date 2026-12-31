@@ -177,6 +177,9 @@ func DiscardRevision(tx *sql.Tx, _ time.Time, id int64, actorID string, eventID 
 // (WL-REQ-170), so a never-published row that disappears is legal; renumbering
 // and excess depth are violations regardless.
 func AcceptRevision(tx *sql.Tx, now time.Time, id int64, actorID string, eventID int64) (*model.Doc, error) {
+	if err := lockDocsThenRules(tx, id); err != nil {
+		return nil, err
+	}
 	d, err := lockDoc(tx, id)
 	if err != nil {
 		return nil, err
@@ -529,11 +532,15 @@ func (s *Store) GetDocRevision(ctx context.Context, id int64) (*model.DocRevisio
 // alone shows its newest accepted text, which may have moved past the copy the
 // candidate opened with (WL-REQ-1298).
 func (s *Store) RevisionText(ctx context.Context, rev *model.DocRevision) (string, error) {
+	return revisionText(ctx, s.db, rev)
+}
+
+func revisionText(ctx context.Context, q rowQueryer, rev *model.DocRevision) (string, error) {
 	doc, err := designdoc.Parse([]byte(rev.Body))
 	if err != nil {
 		return rev.Body, nil // shown as written; accepting it is what refuses it
 	}
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := q.QueryContext(ctx,
 		`SELECT e.anchor, `+ruleRefSQL("p", "r")+`, coalesce(e.copied_heading, ''), coalesce(e.copied_body, ''), v.heading, v.body
 		   FROM doc_revision_rules e
 		   JOIN rules r ON r.id = e.rule_id

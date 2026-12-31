@@ -68,7 +68,7 @@ func TestNewFactAsksForSignOffAgain(t *testing.T) {
 		// What sig read a moment ago is not what is there now.
 		rr := it.do("sig", "POST", fmt.Sprintf("/api/v1/approvals/%d/decide", it.signOff(c, "science-lead").ID),
 			model.DecideApprovalInput{Verdict: "approve", Revision: before.Revision})
-		if rr.Code != http.StatusConflict || !strings.Contains(errorText(rr), "read the current version") {
+		if rr.Code != http.StatusConflict || !strings.Contains(errorText(rr), "changed after you read it") {
 			t.Errorf("%s: deciding on the old dossier = %d %s, want 409", fact.typ, rr.Code, rr.Body)
 		}
 	}
@@ -217,7 +217,7 @@ func TestWhoSignsOffAnIdea(t *testing.T) {
 	approve := model.DecideApprovalInput{Verdict: "approve", Revision: c.Revision}
 
 	it.refused(id, "edda", "POST", path, model.DecideApprovalInput{Verdict: "approve"}, 422, "")
-	it.refused(id, "edda", "POST", path, model.DecideApprovalInput{Verdict: "approve", Revision: "ev1"}, 409, "read the current version")
+	it.refused(id, "edda", "POST", path, model.DecideApprovalInput{Verdict: "approve", Revision: "ev1"}, 409, "changed after you read it")
 	for _, verdict := range []string{"reject", "request_changes"} {
 		it.refused(id, "edda", "POST", path, model.DecideApprovalInput{Verdict: verdict, Revision: c.Revision, Note: " "}, 422, "say why")
 	}

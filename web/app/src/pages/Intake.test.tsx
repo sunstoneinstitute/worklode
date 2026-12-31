@@ -108,7 +108,7 @@ describe("/intake", () => {
     const adoptable = await group("Waiting for someone to adopt")
     await user.click(adoptable.getByRole("button", { name: "Adopt" }))
     await user.click(adoptable.getByRole("button", { name: "Confirm" }))
-    expect(await adoptable.findByRole("alert")).toHaveTextContent("this idea was adopted a moment ago")
+    expect(await adoptable.findByRole("alert")).toHaveTextContent("This idea was adopted a moment ago.")
   })
 
   it("says how to start when nothing has been shared", async () => {

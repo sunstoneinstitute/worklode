@@ -34,7 +34,7 @@ export function ProjectCrew() {
   const roster = useProjectCrew(projectId)
   const closed = useProjectClosed(projectId)
   return (
-    <Page title="Crew" tabTitle={project.data?.name ? `Crew: ${project.data.name}` : "Crew"}>
+    <Page title="Crew" tabTitle={project.data?.name ? `${project.data.name}: Crew` : undefined}>
       {closed ? <p className="rounded-card bg-surface p-5">This project is closed. Its Crew stays here to read, and nobody can join or leave any more.</p> : null}
       <QueryPart query={roster} noun="the Crew">
         {(crew) => <Roster projectId={projectId} crew={crew} closed={closed} staged={isInvestigation(project.data)} />}
@@ -139,7 +139,6 @@ function AddMember({ projectId, crew, offerDeputy }: { projectId: string; crew: 
           label="Add someone to the Crew"
           submit={member ? "Add this role" : "Add to the Crew"}
           pending={add.isPending}
-          error={add.error}
           onSubmit={() => {
             setChecked(true)
             if (!actor || has) return

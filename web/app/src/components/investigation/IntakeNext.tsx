@@ -209,7 +209,6 @@ function HandOver({ candidate, onDone }: ActProps) {
         label="Give the idea to someone"
         submit="Give it to them"
         pending={adopt.isPending}
-        error={adopt.error}
         onSubmit={() => {
           setMissing(!person)
           return person ? perform(adopt, { task: taskOf(candidate), assignee: person }, onDone) : undefined
@@ -262,7 +261,6 @@ function LitmusForm({ candidate, onDone }: ActProps) {
       label="Litmus test result"
       submit="Add the result"
       pending={add.isPending}
-      error={add.error}
       onSubmit={() => {
         setChecked(true)
         return summary.trim() && date ? perform(add, { date, summary: summary.trim(), recommendations: lines(recommendations) }, onDone) : undefined
@@ -298,7 +296,6 @@ function Gate1Form({ candidate, onDone }: ActProps) {
       label="Gate 1"
       submit="Record the answer"
       pending={answer.isPending}
-      error={answer.error}
       onSubmit={() => {
         setChecked(true)
         return value ? perform(answer, { value, notes: notes.trim() }, onDone) : undefined
@@ -337,7 +334,6 @@ function PreResearchForm({ candidate, onDone, before }: ActProps & { before?: st
       label="Pre-research"
       submit={before ? "Save the findings" : "Add the findings"}
       pending={save.isPending}
-      error={save.error}
       onSubmit={() => {
         setChecked(true)
         return found.length ? perform(save, { date: today(), findings: found }, onDone) : undefined
@@ -393,7 +389,6 @@ function Gate2Form({ candidate, onDone }: ActProps) {
       label="Gate 2"
       submit={goes ? "Send to Editorial Evaluation" : picked === "stop" ? "Stop this idea for good" : "Record the answer"}
       pending={answer.isPending}
-      error={answer.error}
       onSubmit={() => {
         setChecked(true)
         if (!picked || notesMissing || (goes && Object.keys(checkPlan(plan, taken)).length)) return
@@ -505,7 +500,6 @@ function NextMove({ candidate, parked, onDone }: ActProps & { parked: boolean })
       label="What happens to this idea"
       submit={words?.submit ?? "Record the answer"}
       pending={answer.isPending}
-      error={answer.error}
       onSubmit={() => {
         setChecked(true)
         if (!move || missing) return

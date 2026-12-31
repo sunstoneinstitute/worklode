@@ -80,7 +80,7 @@ var (
 	// immutable revision the actor actually saw"; with no revision there is
 	// nothing to bind, so the row is a visible gap rather than a decidable
 	// item.
-	ErrNoRevision = errors.New("nothing has been designated for review")
+	ErrNoRevision = errors.New("no version has been chosen for review yet")
 	// ErrUnknownBlob means a task reference names a hash with no blobs row.
 	// Only the insert direction of task_blobs_hash_fkey maps to this: the
 	// delete direction is a GC bug, and must stay a 500.

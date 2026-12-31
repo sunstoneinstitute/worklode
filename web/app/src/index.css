@@ -27,6 +27,7 @@
     --color-chart-1: var(--chart-1);
     --color-ring: var(--ring);
     --color-input: var(--input);
+    --color-input-fill: var(--input-fill);
     --color-border: var(--border);
     --color-destructive: var(--destructive);
     --color-accent-foreground: var(--accent-foreground);
@@ -160,9 +161,15 @@
     --muted-foreground: var(--color-divider-line);
     --accent: var(--color-highlight);
     --accent-foreground: var(--color-text-primary);
-    --destructive: var(--color-accent-warn);
+    /* Darker than the accent: 5:1 as text, 3:1 as the outline of a field with an error */
+    --destructive: color-mix(in srgb, var(--color-accent-warn) 70%, var(--color-text-primary));
     --border: color-mix(in srgb, var(--color-divider-line) 25%, transparent);
-    --input: color-mix(in srgb, var(--color-divider-line) 25%, transparent);
+    /* The outline of a control, at 3:1 or more on the page, a card and --muted
+       (WL-REQ-1761). --border is for dividers and card edges, --input-fill for
+       what a control is filled with: neither says where a control is. */
+    --input: color-mix(in srgb, var(--color-divider-line) 67%, transparent);
+    --input-fill: color-mix(in srgb, var(--color-divider-line) 25%, transparent);
+    /* The mark of focus, at 3:1 or more there too, also at the 80% of a halo */
     --ring: var(--color-primary);
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
@@ -247,8 +254,10 @@
     --accent-foreground: var(--color-text-primary);
     --destructive: var(--color-accent-warn);
     --border: color-mix(in srgb, var(--color-divider-line) 25%, transparent);
-    --input: color-mix(in srgb, var(--color-divider-line) 25%, transparent);
-    --ring: var(--color-primary);
+    --input: color-mix(in srgb, var(--color-divider-line) 43%, transparent);
+    --input-fill: color-mix(in srgb, var(--color-divider-line) 25%, transparent);
+    /* The primary blue is 1.5:1 on this background */
+    --ring: var(--color-highlight);
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
@@ -266,7 +275,12 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
+    }
+  /* The mark of focus where a component draws none of its own (WL-REQ-1761) */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
     }
   body {
     @apply bg-background text-foreground;
@@ -277,11 +291,16 @@
 }
 
 /*
- * Radix dialogs lock page scroll with an injected stylesheet that holds the
- * measured scrollbar width, so the server's policy cannot allow it by hash.
+ * What Radix would put in the page as a <style> of its own, which the server's
+ * policy refuses (noSelectStyle and the alias in vite.config.ts): the scroll
+ * lock of an open dialog, menu or select, and a select's list without a scroll
+ * bar beside its arrows.
  */
 body[data-scroll-locked] {
   overflow: hidden;
+}
+[data-radix-select-viewport] {
+  scrollbar-width: none;
 }
 
 /*
@@ -450,6 +469,22 @@ body[data-scroll-locked] {
   70%, to { opacity: 0; }
 }
 
+/* A box that scrolls sideways is shaded at an edge it goes on past, so a
+   reader sees there is more. The two covers travel with the content and hide
+   the shade at an end that is reached. */
+.scroll-hint {
+  --scroll-cover: var(--color-background);
+  --scroll-shade: color-mix(in srgb, var(--color-text-primary) 15%, transparent);
+  background:
+    linear-gradient(to right, var(--scroll-cover) 40%, transparent) left / calc(var(--spacing) * 12) 100% no-repeat local,
+    linear-gradient(to left, var(--scroll-cover) 40%, transparent) right / calc(var(--spacing) * 12) 100% no-repeat local,
+    linear-gradient(to right, var(--scroll-shade), transparent) left / calc(var(--spacing) * 3.5) 100% no-repeat scroll,
+    linear-gradient(to left, var(--scroll-shade), transparent) right / calc(var(--spacing) * 3.5) 100% no-repeat scroll;
+}
+:is(.bg-surface, .bg-card) .scroll-hint {
+  --scroll-cover: var(--color-surface);
+}
+
 /* BlockNote (src/editor): its own palette, font and spacing replaced by ours.
    These rely on BlockNote's internal class names; recheck them when upgrading.
    [data-color-scheme] raises the specificity above BlockNote's theme rules. */
@@ -474,7 +509,8 @@ body[data-scroll-locked] {
   --bn-font-family: inherit;
 }
 .dark .bn-container.bn-root[data-color-scheme] {
-  --bn-link-color: var(--color-highlight);
+  /* 4.5:1 on a callout's lighter ground too */
+  --bn-link-color: color-mix(in srgb, var(--color-highlight) 80%, white);
 }
 /* BlockNote also hardcodes its Inter stack on this class */
 .bn-container .bn-default-styles {
@@ -510,6 +546,9 @@ body[data-scroll-locked] {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
 }
+.bn-field .bn-source {
+  border-color: var(--input);
+}
 .bn-container .bn-callout {
   display: flex;
   flex-direction: column;
@@ -531,7 +570,7 @@ body[data-scroll-locked] {
 /* The keyboard is in this text: a frame around it, and the caret BodyKeys moves */
 .bn-view.bn-container .bn-editor:focus-visible {
   border-radius: var(--radius-md);
-  outline: 2px solid var(--bn-link-color);
+  outline: 2px solid var(--ring);
   outline-offset: calc(var(--spacing) * 1.5);
 }
 .bn-caret {
@@ -594,6 +633,14 @@ body[data-scroll-locked] {
 /* Text keeps a readable line; tables, code and diagrams take the width */
 .bn-view .bn-block-content:not([data-content-type="table"], [data-content-type="codeBlock"], [data-content-type="source"]) {
   max-width: 75ch;
+}
+/* A table keeps its words whole, and scrolls in its own box when it is too wide */
+.bn-view :is([data-content-type="table"], .bn-html) table {
+  table-layout: auto;
+}
+.bn-view :is([data-content-type="table"], .bn-html) :is(th, td) {
+  word-break: normal;
+  overflow-wrap: normal;
 }
 .bn-view.bn-root .bn-block-content[data-content-type="codeBlock"] {
   background: var(--muted);

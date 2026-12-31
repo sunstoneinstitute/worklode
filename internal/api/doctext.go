@@ -254,14 +254,39 @@ func repeatsTitle(b model.EditorBlock, title string) bool {
 	return strings.TrimSpace(text.String()) == strings.TrimSpace(title)
 }
 
-// ruleFetcher loads a rule by ref for a fold.
-func (s *server) ruleFetcher(ctx context.Context) func(string) (*model.Rule, error) {
-	return func(ref string) (*model.Rule, error) {
+// ruleFetcher reads rules from the store for a fold.
+func (s *server) ruleFetcher(ctx context.Context) designdoc.RuleSource {
+	parse := func(ref string) (designdoc.RuleRef, error) {
 		rr, ok := designdoc.ParseRuleRef(ref)
 		if !ok {
-			return nil, fmt.Errorf("rule ref %q: %w", ref, store.ErrInvalidInput)
+			return rr, fmt.Errorf("rule ref %q: %w", ref, store.ErrInvalidInput)
 		}
-		return s.st.GetRule(ctx, rr.Key, rr.Number)
+		return rr, nil
+	}
+	return designdoc.RuleSource{
+		Rule: func(ref string) (*model.RuleDetail, error) {
+			rr, err := parse(ref)
+			if err != nil {
+				return nil, err
+			}
+			r, err := s.st.GetRule(ctx, rr.Key, rr.Number)
+			if err != nil {
+				return nil, err
+			}
+			accepted, err := s.st.LastAcceptedRuleVersion(ctx, r.ID)
+			return &model.RuleDetail{Rule: *r, LastAcceptedVersion: accepted}, err
+		},
+		Version: func(ref string, version int) (*model.Rule, error) {
+			rr, err := parse(ref)
+			if err != nil {
+				return nil, err
+			}
+			r, err := s.st.GetRuleVersion(ctx, rr.Key, rr.Number, version)
+			if err != nil {
+				return nil, err
+			}
+			return &r.Rule, nil
+		},
 	}
 }
 

@@ -156,7 +156,7 @@ func TestApprovalDecideRevision(t *testing.T) {
 	}
 	moveTo("r2")
 	args := map[string]any{"id": a.ID, "verdict": "approve", "revision": "r1", "confirmed": true}
-	if res := call(t, bob, "approval_decide", args); !res.IsError || !strings.Contains(text(res, 0), "changed since") {
+	if res := call(t, bob, "approval_decide", args); !res.IsError || !strings.Contains(text(res, 0), "changed after you read it") {
 		t.Fatalf("a verdict on r1 with r2 waiting = %+v", res.Content)
 	}
 	// The row moves while the form is open.
@@ -164,7 +164,7 @@ func TestApprovalDecideRevision(t *testing.T) {
 		moveTo("r3")
 		return &sdk.ElicitResult{Action: "accept", Content: map[string]any{"verdict": "approve"}}, nil
 	})
-	if res := call(t, c, "approval_decide", map[string]any{"id": a.ID}); !res.IsError || !strings.Contains(text(res, 0), "changed since") {
+	if res := call(t, c, "approval_decide", map[string]any{"id": a.ID}); !res.IsError || !strings.Contains(text(res, 0), "changed after you read it") {
 		t.Fatalf("a form answered on r2 with r3 waiting = %+v", res.Content)
 	}
 	args["revision"] = "r3"

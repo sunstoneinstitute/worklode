@@ -1,4 +1,5 @@
 import type { components } from "@/api/schema"
+import { asSentence } from "./sentence"
 
 // The words an investigation is told in: the seven stages, the roles that
 // sign off, and what each recorded fact means. One list, so the intake page,
@@ -81,16 +82,13 @@ export function factLabel(type: string) {
 
 /** `domain-experts` as people read it: "Domain experts" */
 function humanize(word: string) {
-  return sentence(word.replaceAll(/[-_/]+/g, " "), "")
+  return asSentence(word.replaceAll(/[-_/]+/g, " "), "")
 }
 
-/** The server's plain message as a sentence: "say why" shows "Say why." */
-export function sentence(message: string, end = ".") {
-  const text = message.trim()
-  if (!text) return ""
-  // An address or an id keeps its spelling: "ada@example.org is already invited"
-  const start = /^[a-z]*[^a-z\s,;:.'’-]/.test(text) ? text[0] : text[0].toUpperCase()
-  return start + text.slice(1) + (/[.!?:]$/.test(text) ? "" : end)
+/** A refusal on a page where the reader cannot see for themselves that nothing changed */
+export function unrecorded(reason: string) {
+  const said = asSentence(reason)
+  return /^Nothing was /.test(said) ? said : `${said} Nothing was recorded.`
 }
 
 /** "Ada, Bob and Eve", or with another last word: "Ada, Bob or Eve" */

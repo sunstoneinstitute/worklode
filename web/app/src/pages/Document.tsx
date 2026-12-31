@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useParams, useRouterState, useSearch } from "@tanstack/react-router"
+import { cn } from "cn"
 import { type AcceptedDrafts, type DocAddress, type DocPage, type DocShown, useAcceptCandidate, useAcceptDoc, useDocPage, usePublishTasks } from "@/api/docs"
 import { DocApprovals } from "@/components/document/DocApprovals"
 import { DocChanges } from "@/components/document/DocChanges"
@@ -8,9 +9,11 @@ import { AcceptDrafts, DraftsNotice, DraftsOutcome } from "@/components/document
 import { NUMBER, ruleAnchor, useDocAddress, versionsPath } from "@/components/document/use-doc-address"
 import { hashElement } from "@/components/document/use-landing"
 import { useThreads } from "@/api/queries"
-import { AppLink, linkClass } from "@/components/view/app-link"
+import { AppLink } from "@/components/view/app-link"
 import { Chip, StateChip } from "@/components/view/chip"
+import { People, ProjectLink } from "@/components/view/names"
 import { Disclosure, Empty, Fact, Page, QueryPage, Section } from "@/components/view/page"
+import { choiceClass, switchClass } from "@/components/view/switch"
 import { Time } from "@/components/view/time"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { Button } from "@/components/ui/button"
@@ -46,7 +49,8 @@ function DocumentAt({ address }: { address: DocAddress }) {
   const query = useDocPage(address, shown)
   return (
     <QueryPage query={query} noun="the document">
-      {(page) => <DocumentPage page={page} />}
+      {/* A comment being written, and what came of an accept, belong to one document */}
+      {(page) => <DocumentPage key={page.id} page={page} />}
     </QueryPage>
   )
 }
@@ -74,15 +78,15 @@ function DocumentPage({ page }: { page: DocPage }) {
       meta={
         <>
           <Fact label="Project">
-            <AppLink href={`/projects/${page.project}`}>{page.project}</AppLink>
+            <ProjectLink id={page.project ?? ""} />
           </Fact>
           <Fact label="Created">
-            <Time value={page.created_at} /> by {page.created_by}
+            <Time value={page.created_at} /> by <People ids={[page.created_by]} />
           </Fact>
           <Fact label="Updated">
             <Time value={page.updated_at} />
           </Fact>
-          {page.owner && page.owner !== page.created_by ? <Fact label="Owner">{page.owner}</Fact> : null}
+          {page.owner && page.owner !== page.created_by ? <Fact label="Owner"><People ids={[page.owner]} /></Fact> : null}
           <Fact label="Issued">{page.issued}</Fact>
           {page.generated_by_task ? (
             <Fact label="Written by">
@@ -95,7 +99,7 @@ function DocumentPage({ page }: { page: DocPage }) {
       <RuleNotice page={page} />
       {tombstone ? (
         <p role="status">
-          {tombstone.deleted_by} deleted this document on <Time value={tombstone.deleted_at} />.{tombstone.justification ? ` Reason: ${tombstone.justification}` : null}
+          <People ids={[tombstone.deleted_by]} /> deleted this document on <Time value={tombstone.deleted_at} />.{tombstone.justification ? ` Reason: ${tombstone.justification}` : null}
         </p>
       ) : null}
       {page.candidate ? <Candidate page={page} /> : null}
@@ -127,12 +131,12 @@ function RuleNotice({ page }: { page: DocPage }) {
 }
 
 function Candidate({ page }: { page: DocPage }) {
-  const accept = useAcceptCandidate(page.id ?? 0)
+  const accept = useAcceptCandidate(page)
   const candidate = page.candidate!
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-card border border-divider-line/40 p-4">
       <p className="max-w-[75ch] min-w-0 flex-1 basis-80">
-        <strong className="font-medium">A candidate revision is open</strong>, by {candidate.created_by} (<Time value={candidate.created_at} />
+        <strong className="font-medium">A candidate revision is open</strong>, by <People ids={[candidate.created_by]} /> (<Time value={candidate.created_at} />
         ). The accepted version stays authoritative until it lands.
       </p>
       <TwoStepButton confirm={`Accept the candidate revision of ${page.ref}`} disabledReason={candidate.accept?.reason} onConfirm={() => accept.mutateAsync()}>
@@ -143,8 +147,8 @@ function Candidate({ page }: { page: DocPage }) {
 }
 
 function Review({ page }: { page: DocPage }) {
-  const accept = useAcceptDoc(page.id ?? 0)
-  const publish = usePublishTasks(page.project ?? "", page.id ?? 0)
+  const accept = useAcceptDoc(page)
+  const publish = usePublishTasks(page)
   const reviewers = page.reviewers ?? []
   const approvals = page.approvals ?? []
   const drafts = `${page.publish?.tasks} draft ${page.publish?.tasks === 1 ? "task" : "tasks"}`
@@ -177,7 +181,7 @@ function Review({ page }: { page: DocPage }) {
           </li>
           {reviewers.map((reviewer) => (
             <li key={reviewer} className="flex items-center gap-2">
-              {reviewer} {page.reviewers_awaiting?.includes(reviewer) ? <Chip tone="warn">awaiting</Chip> : <Chip tone="good">reviewed</Chip>}
+              <People ids={[reviewer]} /> {page.reviewers_awaiting?.includes(reviewer) ? <Chip tone="warn">awaiting</Chip> : <Chip tone="good">reviewed</Chip>}
             </li>
           ))}
         </ul>
@@ -290,7 +294,7 @@ function Body({ page }: { page: DocPage }) {
             <p role="status">
               This shows what {compare.candidate ? `the candidate, version ${compare.to},` : `version ${compare.to}`} changes in version {compare.from}, the last accepted one.
             </p>
-            <DocChanges id={page.id ?? 0} from={compare.from ?? 0} to={compare.candidate ? "candidate" : (compare.to ?? 0)} rules={rules} />
+            <DocChanges id={page.id ?? 0} from={compare.from ?? 0} to={compare.candidate ? "candidate" : (compare.to ?? 0)} sha={compare.candidate ? page.candidate?.text_sha256 : page.text_sha256} rules={rules} />
           </>
         ) : (
           <>
@@ -323,22 +327,17 @@ function Body({ page }: { page: DocPage }) {
 
 const isSource = (page: DocPage) => !page.text?.folded && !page.text?.fold_failed
 
-/** Which text is on screen, and the way to the others */
+/** Which text is on screen, and the way to the others. The current one is a link too, so the focus stays on it. */
 function BodyMode({ page }: { page: DocPage }) {
   const { view, compare } = page
   const source = isSource(page)
-  const mode = (label: string, on: boolean, search: { body?: "text" | "source"; view?: DocShown }) =>
-    on ? (
-      <span aria-current="true" className="font-medium">
-        {label}
-      </span>
-    ) : (
-      <Link to={page.path as never} search={search as never} resetScroll={false} className={linkClass}>
-        {label}
-      </Link>
-    )
+  const mode = (label: string, on: boolean, search: { body?: "text" | "source"; view?: DocShown }) => (
+    <AppLink href={`${page.path}?${new URLSearchParams(search)}`} aria-current={on || undefined} resetScroll={false} className={choiceClass}>
+      {label}
+    </AppLink>
+  )
   return (
-    <nav aria-label="Which text" className="flex flex-wrap gap-x-4 gap-y-1 text-13">
+    <nav aria-label="Which text" className={cn(switchClass, "text-13")}>
       {page.drafts ? (
         <>
           {mode("Published", view === "published" && !source, { view: "published" })}
@@ -369,7 +368,7 @@ function Notes({ page }: { page: DocPage }) {
             <li key={note.id} className="flex min-w-0 flex-col gap-1.5">
               <p className="flex flex-wrap gap-x-3 gap-y-1 text-13 text-text-primary/75">
                 <AppLink href={`#${note.anchor}`}>#{note.anchor}</AppLink>
-                <span>{note.created_by}</span>
+                <span><People ids={[note.created_by]} /></span>
                 <Time value={note.created_at} />
                 {note.task ? <AppLink href={`/tasks/${note.task}`}>{note.task}</AppLink> : null}
               </p>

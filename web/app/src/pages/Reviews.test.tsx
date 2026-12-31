@@ -20,7 +20,8 @@ describe("/reviews", () => {
     expect(within(plan).getByRole("link", { name: "Launch plan" })).toHaveAttribute("href", "/projects/p1/spec/3")
     expect(plan).toHaveTextContent("document WL-SPEC-3")
     expect(plan).toHaveTextContent("Version 1")
-    expect(plan).toHaveTextContent("Lane actor-1")
+    // The reviewer is their own lane, so it is said once
+    expect(plan).not.toHaveTextContent("Lane")
     expect(plan).toHaveTextContent("Waiting for Mona Reviewer")
     expect(within(plan).getByRole("link", { name: "Worklode" })).toHaveAttribute("href", "/projects/p1")
     expect(within(plan).getByRole("link", { name: "History of Launch plan, version 1" })).toHaveAttribute("href", "/approvals/1")
@@ -32,6 +33,17 @@ describe("/reviews", () => {
     expect(within(pr).getByRole("link", { name: "WL-1" })).toHaveAttribute("href", "/tasks/WL-1")
     expect(pr).not.toHaveTextContent("Version")
     expect(within(impact).getAllByRole("button").map((b) => b.textContent)).toEqual(["Confirm decision holds", "Reopen"])
+  })
+
+  it("says the moment a task's version stands for as a time, with the exact one on hover", async () => {
+    const moment = "2026-12-13T10:15:30.12472Z"
+    Object.assign(approvals.rows[0], { entity_kind: "task", entity_id: "WL-1", entity_ref: "WL-1", title: "Draw the legend", url: "/tasks/WL-1", subject_revision: moment })
+    await renderApp("/reviews")
+    const [task] = await rows("Waiting on you")
+    expect(task).toHaveTextContent("As it was on 2026-12-13")
+    expect(task).not.toHaveTextContent(moment)
+    expect(within(task).getByText(/^2026-12-13/)).toHaveAttribute("title", moment)
+    expect(within(task).getByRole("link", { name: /^History of Draw the legend, as it was on 2026-12-13/ })).toBeInTheDocument()
   })
 
   it("keeps a decision the viewer may not make on the page, disabled, with the reason", async () => {
@@ -63,6 +75,30 @@ describe("/reviews", () => {
     await waitFor(() => expect(screen.getByRole("list", { name: "Waiting on you" }).closest("[tabindex]")).toHaveFocus())
   })
 
+  it("leaves the reader where they went on to when the row they decided leaves", async () => {
+    const user = userEvent.setup()
+    let release = () => {}
+    const wait = new Promise<void>((resolve) => (release = resolve))
+    server.use(
+      http.post("/api/v1/approvals/:id/decide", async () => {
+        await wait
+      }),
+    )
+    await renderApp("/reviews")
+    const [plan, , own] = await rows("Waiting on you")
+    await user.click(within(plan).getByRole("button", { name: "Approve" }))
+    await user.click(within(plan).getByRole("button", { name: "Confirm" }))
+    await user.click(within(own).getByRole("button", { name: "Request changes" }))
+    const box = within(own).getByRole("textbox")
+    await user.type(box, "Say ")
+    release()
+    await waitFor(() => expect(plan).not.toBeInTheDocument())
+    await act(async () => {})
+    expect(box).toHaveFocus()
+    await user.keyboard("who pays.")
+    expect(box).toHaveValue("Say who pays.")
+  })
+
   it("asks why before changes are requested, and shows the server's words when nothing was written", async () => {
     const user = userEvent.setup()
     await renderApp("/reviews")
@@ -89,11 +125,11 @@ describe("/reviews", () => {
     await user.click(within(plan).getByRole("button", { name: "Approve" }))
     approvals.rows[0].state = "rejected"
     await user.click(within(plan).getByRole("button", { name: "Confirm" }))
-    expect(await screen.findByText("this approval has already been decided")).toBeInTheDocument()
+    expect(await screen.findByText("This approval has already been decided.")).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole("link", { name: "Launch plan" })).toBeNull())
   })
 
-  it("names versions as people say them, and only tells those who decide that one moved on", async () => {
+  it("names versions as people say them, and shows the newest one", async () => {
     const [plan, , report, dataset] = approvals.rows
     Object.assign(plan, { entity_kind: "task", entity_id: "IDEA-3", title: "Do clinics help?", url: "/ideas/idea_3/intake", subject_revision: "ev17", required_role: "editors", required_actor: "", required_actor_name: "" })
     Object.assign(report, { subject_revision: "v2" })
@@ -113,53 +149,34 @@ describe("/reviews", () => {
     report.subject_revision = "v3"
     await act(() => queryClient.invalidateQueries({ queryKey: ["approvals"] }))
     await waitFor(() => expect(mine("Launch report")).toHaveTextContent("Version 3"))
-    expect(within(mine("Launch report")).queryByRole("alert")).toBeNull()
   })
 
-  it("holds a decision when the version moved on, until the viewer has read it", async () => {
+  it("names the version it decides on, and sends that one when a newer came in", async () => {
     const user = userEvent.setup()
-    const { queryClient } = await renderApp("/reviews")
-    const [plan] = await rows("Waiting on you")
-    await user.click(within(plan).getByRole("button", { name: "Approve" }))
-    approvals.rows[0].subject_revision = "2"
-    await act(() => queryClient.invalidateQueries({ queryKey: ["approvals"] }))
-    expect(await within(plan).findByRole("alert")).toHaveTextContent("A newer version came in while you had this open. Open it and read what changed before you decide.")
-    expect(within(plan).queryByRole("button", { name: "Confirm" })).toBeNull()
-    expect(within(plan).getByRole("button", { name: /^Approve/ })).toHaveAccessibleDescription(/^A newer version came in/)
-    expect(within(plan).getByRole("button", { name: /^Approve/ })).toHaveAttribute("aria-disabled", "true")
-
     const sent: unknown[] = []
     server.events.on("request:start", ({ request }) => {
       if (request.url.endsWith("/decide")) void request.clone().json().then((body) => sent.push(body))
     })
-    await user.click(within(plan).getByRole("button", { name: "I have read the new version" }))
-    expect(plan).toContainElement(document.activeElement as HTMLElement)
-    await user.click(within(plan).getByRole("button", { name: "Approve" }))
-    await user.click(within(within(plan).getByRole("group", { name: "Approve Launch plan, version 2" })).getByRole("button", { name: "Confirm" }))
-    await waitFor(() => expect(sent).toEqual([{ verdict: "approve", revision: "2" }]))
+    const { queryClient } = await renderApp("/reviews")
+    const [plan] = await rows("Waiting on you")
+    approvals.rows[0].subject_revision = "2"
+    await act(() => queryClient.invalidateQueries({ queryKey: ["approvals"] }))
+    await waitFor(() => expect(plan).toHaveTextContent("Version 2"))
+    const approve = async (version: number) => {
+      await user.click(within(plan).getByRole("button", { name: "Approve" }))
+      await user.click(within(within(plan).getByRole("group", { name: `Approve Launch plan, version ${version}` })).getByRole("button", { name: "Confirm" }))
+    }
+    await approve(1)
+    expect(await within(plan).findByRole("alert")).toHaveTextContent("Nothing was decided, because the version under review changed after you read it. The page now has the newest version.")
+    expect(approvals.rows[0].state).toBe("awaiting")
+    await waitFor(() => expect(within(plan).getByRole("button", { name: "Approve" })).toHaveFocus())
+    await approve(2)
+    await waitFor(() => expect(approvals.rows[0].state).toBe("approved"))
+    expect(sent).toMatchObject([{ verdict: "approve", revision: "1" }, { verdict: "approve", revision: "2" }])
     server.events.removeAllListeners()
   })
 
-  it("keeps the focus on the row when an approval was refused because the version moved on", async () => {
-    const user = userEvent.setup()
-    await renderApp("/reviews")
-    const [plan] = await rows("Waiting on you")
-    await user.click(within(plan).getByRole("button", { name: "Approve" }))
-    server.use(
-      http.post("/api/v1/approvals/:id/decide", () => {
-        approvals.rows[0].subject_revision = "2"
-        return HttpResponse.json({ error: "this changed since you opened it: read the current version, then decide" }, { status: 409 })
-      }),
-    )
-    await user.click(within(plan).getByRole("button", { name: "Confirm" }))
-    expect(await within(plan).findByRole("alert")).toHaveTextContent("A newer version came in while you had this open.")
-    await waitFor(() => expect(within(plan).getByRole("button", { name: "Approve" })).toHaveFocus())
-    // Once read, the refusal of the older version is no longer news
-    await user.click(within(plan).getByRole("button", { name: "I have read the new version" }))
-    expect(within(plan).queryByRole("alert")).toBeNull()
-  })
-
-  it("keeps the reason being written when the version moves on, and sends it only after reading", async () => {
+  it("keeps the reason being written when the version moves on", async () => {
     const user = userEvent.setup()
     const { queryClient } = await renderApp("/reviews")
     const [plan] = await rows("Waiting on you")
@@ -167,14 +184,61 @@ describe("/reviews", () => {
     await user.type(within(plan).getByRole("textbox"), "Say who pays.")
     approvals.rows[0].subject_revision = "2"
     await act(() => queryClient.invalidateQueries({ queryKey: ["approvals"] }))
-    await within(plan).findByRole("alert")
     await user.click(within(plan).getByRole("button", { name: "Request changes" }))
-    expect(await within(plan).findByText("Read the new version first, then decide.")).toBeInTheDocument()
+    expect(await within(plan).findByRole("alert")).toHaveTextContent("Nothing was decided, because the version under review changed after you read it.")
     expect(approvals.rows[0].state).toBe("awaiting")
-    await user.click(within(plan).getByRole("button", { name: "I have read the new version" }))
     expect(within(plan).getByRole("textbox")).toHaveValue("Say who pays.")
     await user.click(within(plan).getByRole("button", { name: "Request changes" }))
-    await waitFor(() => expect(approvals.rows[0].state).toBe("changes_requested"))
+    await waitFor(() => expect(approvals.rows[0]).toMatchObject({ state: "changes_requested", decision_note: "Say who pays." }))
+  })
+
+  it("decides a pull request at the commit its row had, though the queue was read again since", async () => {
+    const user = userEvent.setup()
+    const { queryClient } = await renderApp("/reviews")
+    const [pr] = await rows("Assigned to nobody")
+    expect(pr).toHaveTextContent("Commit 27cf0e6")
+    approvals.rows[1].subject_revision = "b".repeat(40)
+    // As the window's focus does when its reader comes back from GitHub
+    await act(() => queryClient.refetchQueries({ queryKey: ["approvals"] }))
+    await waitFor(() => expect(pr).toHaveTextContent("Commit bbbbbbb"))
+    const approve = async () => {
+      await user.click(within(pr).getByRole("button", { name: "Approve" }))
+      await user.click(within(pr).getByRole("button", { name: "Confirm" }))
+    }
+    await approve()
+    expect(await within(pr).findByRole("alert")).toHaveTextContent("Nothing was decided, because acme/site#7 got new commits after you read it. The page now has the newest version.")
+    expect(approvals.rows[1].state).toBe("awaiting")
+    await approve()
+    await waitFor(() => expect(approvals.rows[1].state).toBe("approved"))
+  })
+
+  it("takes what the queue reads as it opens, not the copy it opens on", async () => {
+    const user = userEvent.setup()
+    const { router, queryClient } = await renderApp("/reviews")
+    await rows("Assigned to nobody")
+    await act(() => router.navigate({ to: "/inbox" }))
+    approvals.rows[1].subject_revision = "b".repeat(40)
+    void queryClient.invalidateQueries({ refetchType: "none" })
+    await act(() => router.navigate({ to: "/reviews" }))
+    const [pr] = await rows("Assigned to nobody")
+    await waitFor(() => expect(pr).toHaveTextContent("Commit bbbbbbb"))
+    await user.click(within(pr).getByRole("button", { name: "Approve" }))
+    await user.click(within(pr).getByRole("button", { name: "Confirm" }))
+    await waitFor(() => expect(approvals.rows[1].state).toBe("approved"))
+  })
+
+  it("decides a document as it was when its row was read, and keeps the note", async () => {
+    const user = userEvent.setup()
+    await renderApp("/reviews")
+    const [plan] = await rows("Waiting on you")
+    await user.click(within(plan).getByRole("button", { name: "Reject" }))
+    await user.type(within(plan).getByRole("textbox", { name: "Why is this rejected?" }), "Not ours")
+    approvals.rows[0].text_sha256 = "another"
+    await user.click(within(plan).getByRole("button", { name: "Reject" }))
+    expect(await within(plan).findByRole("alert")).toHaveTextContent("Nothing was decided, because someone changed WL-SPEC-3 after you read it. The page now has the newest version.")
+    expect(approvals.rows[0].state).toBe("awaiting")
+    await user.click(within(plan).getByRole("button", { name: "Reject" }))
+    await waitFor(() => expect(approvals.rows[0]).toMatchObject({ state: "rejected", decision_note: "Not ours" }))
   })
 
   it("says so when nothing waits, and offers a retry when the queue cannot be read", async () => {

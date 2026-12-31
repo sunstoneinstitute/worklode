@@ -6,13 +6,14 @@ import { Fact } from "@/components/view/page"
 import { Row } from "@/components/view/row-list"
 import { Time } from "@/components/view/time"
 import { ApprovalDecision } from "./ApprovalDecision"
-import { kindName, subjectName, versionName, waitsFor } from "./words"
+import { Version } from "./Version"
+import { hasLane, isMoment, kindName, subjectName, versionName, waitsFor } from "./words"
 
-/** One approval that waits for a decision: what it is about, who it waits for, and the decision itself (WL-REQ-1765) */
-export function ApprovalRow({ approval, inProject = false, onDecided }: { approval: Approval; inProject?: boolean; onDecided?: () => void }) {
+/** One approval that waits for a decision: what it is about, who it waits for, and the decision itself (WL-REQ-1765). `loading` is whether its list is still being read. */
+export function ApprovalRow({ approval, inProject = false, loading, onDecided }: { approval: Approval; inProject?: boolean; loading: boolean; onDecided?: () => void }) {
   const version = approval.subject_revision
   return (
-    <Row side={<ApprovalDecision approval={approval} atEnd onDecided={onDecided} />}>
+    <Row side={<ApprovalDecision approval={approval} atEnd follow={loading} onDecided={onDecided} />}>
       <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
         <EntityLink approval={approval} />
         {approval.review_kind === "impact" ? <Chip tone="info">impact review</Chip> : null}
@@ -23,9 +24,13 @@ export function ApprovalRow({ approval, inProject = false, onDecided }: { approv
         </span>
         {approval.project && !inProject ? <AppLink href={`/projects/${approval.project}`}>{approval.project_name || approval.project}</AppLink> : null}
         {approval.task ? <AppLink href={`/tasks/${approval.task}`}>{approval.task}</AppLink> : null}
-        {/* A pull request's version is a commit; its approval page has it in full */}
-        {version && approval.entity_kind !== "pr" ? <Fact label="Version">{versionName(approval)}</Fact> : null}
-        {approval.lane ? (
+        {/* A pull request's version is a commit, named here as GitHub does; its approval page has it in full. An impact review's is a pair. */}
+        {version && (approval.entity_kind !== "pr" || approval.review_kind !== "impact") ? (
+          <Fact label={approval.entity_kind === "pr" ? "Commit" : isMoment(version) ? "As it was on" : "Version"}>
+            <Version value={approval.entity_kind === "pr" ? version.slice(0, 7) : versionName(approval)} />
+          </Fact>
+        ) : null}
+        {hasLane(approval) ? (
           <Fact label="Lane">
             <span className="font-mono">{approval.lane}</span>
           </Fact>

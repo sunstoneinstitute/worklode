@@ -18,7 +18,7 @@ describe("two clicks on one button", () => {
     const act = useMutation({ mutationFn: write })
     return (
       <>
-        <DecisionForm label="Decision" approve="Approve" refuse="Refuse" refuseHint="" pending={act.isPending} error={act.error} onDecide={(verdict) => act.mutateAsync(verdict)} />
+        <DecisionForm label="Decision" approve="Approve" refuse="Refuse" refuseHint="" pending={act.isPending} onDecide={(verdict) => act.mutateAsync(verdict)} />
         <TwoStepButton confirm="Close it" onConfirm={() => act.mutateAsync("close")}>
           Close
         </TwoStepButton>
@@ -173,7 +173,7 @@ describe("a click that was on its way before the act was there", () => {
               First
             </TwoStepButton>
           )}
-          <DecisionForm label="Second" approve="Approve the second" refuse="Refuse it" refuseHint="" pending={false} error={null} onDecide={async (verdict) => acts.push(verdict)} />
+          <DecisionForm label="Second" approve="Approve the second" refuse="Refuse it" refuseHint="" pending={false} onDecide={async (verdict) => acts.push(verdict)} />
         </>
       )
     }

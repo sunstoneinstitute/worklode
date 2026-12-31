@@ -119,7 +119,7 @@ function CrewPanels({ workloads, selectedId }: { workloads: Workload[]; selected
 }
 
 const TOGGLE_CLASSES =
-  "shrink-0 rounded-full border-text-light bg-transparent px-3 text-xs text-text-light hover:bg-text-light hover:text-primary focus-visible:border-text-light focus-visible:ring-text-light/50"
+  "shrink-0 rounded-full border-text-light bg-transparent px-3 text-xs text-text-light hover:bg-text-light hover:text-primary"
 
 function SummaryList({
   title,
@@ -198,7 +198,7 @@ function SummaryCard({ name, summary, crew }: { name: string; summary: Summary; 
     <div
       data-project-summary
       data-view={view === "crew" ? "crew" : undefined}
-      className="group/summary bg-primary px-5 py-panel text-text-light lg:rounded-panel lg:px-panel lg:pb-12.5"
+      className="group/summary bg-primary px-5 py-panel text-text-light [--ring:var(--color-text-light)] lg:rounded-panel lg:px-panel lg:pb-12.5"
     >
       <div data-summary-view="summary" className="flex flex-col gap-2.5 group-data-[view=crew]/summary:hidden">
         <p className="pb-2.5 text-2xl font-extrabold">{name}</p>
@@ -218,15 +218,11 @@ function SummaryCard({ name, summary, crew }: { name: string; summary: Summary; 
         </Button>
 
         {/* The design's progress bar and days remaining are left out: the
-            backbone records neither for a project. Their column stays empty
-            on desktop so the lists keep the right half. */}
-        <div className="flex flex-col gap-10 pt-2 lg:@lg/summary:flex-row lg:@lg/summary:items-start lg:@lg/summary:gap-12.5">
-          <div className="hidden lg:@lg/summary:block lg:@lg/summary:flex-1" />
-
-          <div className="flex flex-col gap-10 lg:@lg/summary:flex-1 lg:@lg/summary:gap-6">
-            <SummaryList title="Past Due Tasks" items={summary.past_due} />
-            <SummaryList title="Awaiting Review" items={summary.awaiting_review} />
-          </div>
+            backbone records neither for a project. The two lists share the
+            width instead. */}
+        <div className="grid grid-cols-1 gap-10 pt-2 lg:@lg/summary:grid-cols-2 lg:pt-6 lg:items-start lg:@lg/summary:gap-12.5">
+          <SummaryList title="Past Due Tasks" items={summary.past_due} />
+          <SummaryList title="Awaiting Review" items={summary.awaiting_review} />
         </div>
       </div>
 
@@ -277,25 +273,21 @@ export function ProjectSummary({ projectId, name = "Project Summary" }: { projec
   const summary = useProjectSummary(projectId)
   const crew = useCrew()
 
-  if (summary.isPending || crew.isPending) {
-    return <LoadingBlock label="Loading project summary" className="h-80" />
-  }
-  if (summary.isError || crew.isError) {
+  if (summary.data && crew.data)
+    // Two columns inside need room: beside an investigation's path there is none
     return (
-      <LoadError
-        message="Couldn't load the project summary."
-        onRetry={() => {
-          if (summary.isError) void summary.refetch()
-          if (crew.isError) void crew.refetch()
-        }}
-      />
+      <div className="@container/summary -mx-5 lg:mx-0">
+        <SummaryCard name={name} summary={summary.data} crew={crew.data} />
+      </div>
     )
-  }
-
-  // Two columns inside need room: beside an investigation's path there is none
+  if (summary.isPending || crew.isPending) return <LoadingBlock label="Loading project summary" className="h-80" />
   return (
-    <div className="@container/summary -mx-5 lg:mx-0">
-      <SummaryCard name={name} summary={summary.data} crew={crew.data} />
-    </div>
+    <LoadError
+      message="Couldn't load the project summary."
+      onRetry={() => {
+        if (summary.isError) void summary.refetch()
+        if (crew.isError) void crew.refetch()
+      }}
+    />
   )
 }

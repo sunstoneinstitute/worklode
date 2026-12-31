@@ -36,6 +36,16 @@ type DecisionAnswer struct {
 	Value    string   `json:"value,omitempty"`
 }
 
+// AnswerDecisionInput is the body of POST
+// /api/v1/tasks/{id}/decisions/{key}/decide: the answer, and in SHA256 the
+// ProjectDecision.SHA256 of the question as the caller read it. An answer to a
+// question that was changed since is refused with a 409. Without SHA256 there is
+// no check.
+type AnswerDecisionInput struct {
+	DecisionAnswer
+	SHA256 string `json:"sha256,omitempty"`
+}
+
 // DecisionInput is the body of a pose (POST /api/v1/tasks/{id}/decisions)
 // and of an edit (PATCH .../decisions/{key}).
 //
@@ -81,11 +91,18 @@ type ProjectDecision struct {
 	Decider       string `json:"decider,omitempty"`
 	DeciderName   string `json:"decider_name,omitempty"`
 	DecidedByName string `json:"decided_by_name,omitempty"`
+	// Accepts is the draft document the question asks to accept, set for the one
+	// a rally poses (WL-REQ-1337): an answer records the decision and leaves the
+	// document a draft.
+	Accepts *SentencePart `json:"accepts,omitempty"`
 	// HoldsUp are the tasks that cannot go on until this one closes.
 	HoldsUp []string `json:"holds_up,omitempty"`
 	// Decide says whether the caller may answer an open question now, by the
 	// same rules the decide route applies.
 	Decide *DecisionAct `json:"decide,omitempty"`
+	// SHA256 is the hash of what the question asks and the answers it takes,
+	// which an answer sends back (AnswerDecisionInput).
+	SHA256 string `json:"sha256"`
 }
 
 // DecisionAct says whether the caller may answer a question. Reason is why

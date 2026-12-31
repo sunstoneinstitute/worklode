@@ -14,7 +14,7 @@ import { Moment } from "@/components/investigation/Moment"
 import { NextStep, type NextStepHandle } from "@/components/investigation/NextStep"
 import { StagePath } from "@/components/investigation/StagePath"
 import { WebLink, WithLinks } from "@/components/investigation/WebLink"
-import { ActForm, TextField, sent } from "@/components/investigation/fields"
+import { ActForm, TextField } from "@/components/investigation/fields"
 import { useNames } from "@/components/investigation/people"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -25,9 +25,11 @@ import { Chip } from "@/components/view/chip"
 import { Disclosure, Empty, Fact, Page, QueryPage, QueryPart, Section } from "@/components/view/page"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { STORY_TYPE_OPTIONS } from "@/lib/content-types"
-import { takeLostFocus } from "@/lib/focus"
+import { useSend } from "@/hooks/use-send"
+import { focusIsLost, takeLostFocus } from "@/lib/focus"
 import { type Candidate, adopterOf, decisionNote, isEarlierRound } from "@/lib/intake"
 import { type LaunchProposal, type WayStage, checkPlan, formatDay, roleLabel } from "@/lib/investigation"
+import { asSentence } from "@/lib/sentence"
 
 // Same outlined style as the tables' toolbar buttons
 const OUTLINED_BUTTON =
@@ -52,7 +54,7 @@ export function IdeaIntake() {
   return (
     <div className="min-h-screen bg-background pt-13 lg:pt-19">
       <QueryPage query={idea} noun="the idea">
-        {(data) => <Dossier idea={data} />}
+        {(data) => <Dossier key={ideaId} idea={data} />}
       </QueryPage>
     </div>
   )
@@ -80,7 +82,7 @@ function Dossier({ idea }: { idea: Idea }) {
   useEffect(() => {
     if (!justShared || !c) return
     setJustShared(false)
-    if (document.activeElement === document.body) next.current?.focus()
+    if (focusIsLost()) next.current?.focus()
   }, [justShared, c])
 
   return (
@@ -134,16 +136,17 @@ function Dossier({ idea }: { idea: Idea }) {
 /** Shown instead of everything intake-side while the idea is private (WL-REQ-1807) */
 function PrivateIdea({ idea, onShared }: { idea: Idea; onShared: () => void }) {
   const share = useShareIdea()
+  const { sending, send } = useSend()
   const [confirming, setConfirming] = useState(false)
   return (
     <NextStep title="Share this idea when it is ready" mine>
       <p>Only you can see it now. Once shared, everyone can read it and someone can adopt it and take it further.</p>
       <div>
-        <Button disabled={share.isPending} onClick={() => setConfirming(true)} className="px-4">
+        <Button disabled={sending} onClick={() => setConfirming(true)} className="px-4">
           Share
         </Button>
       </div>
-      <ConfirmDialog open={confirming} message={SHARE_IDEA_CONFIRM} onConfirm={() => void sent(share.mutateAsync(idea.id ?? "").then(onShared))} onOpenChange={setConfirming} />
+      <ConfirmDialog open={confirming} message={SHARE_IDEA_CONFIRM} onConfirm={() => void send(() => share.mutateAsync(idea.id ?? "").then(onShared))} onOpenChange={setConfirming} />
     </NextStep>
   )
 }
@@ -231,7 +234,6 @@ function PlanForm({ task, proposal, signing, onClose }: { task: string; proposal
       label="Change the project plan"
       submit="Save the plan"
       pending={change.isPending}
-      error={change.error}
       onSubmit={() => {
         setChecked(true)
         return Object.keys(checkPlan(plan, taken)).length === 0 ? perform(change, plan, onClose) : undefined
@@ -416,19 +418,26 @@ function AddSource({ ideaId, signing, onClose }: { ideaId: string; signing: bool
   useEffect(() => box.current?.querySelector("input")?.focus(), [])
   const empty = !title.trim() && !url.trim()
   const badUrl = !!url.trim() && !/^https?:\/\/\S+$/.test(url.trim())
+  // What the server says about the words themselves goes with the field, any other refusal with the button
+  const [refusal, setRefusal] = useState<string>()
   // Both are sent as typed: the server names a source without a title by its address,
   // and a refusal leaves the form as it is
-  const send = () => add.mutateAsync({ name: title.trim(), url: url.trim(), type: "document", status: "draft" }).then(onClose)
-  // What the server says about the words themselves goes with the field
-  const refusal = add.error instanceof HttpError && add.error.status === 422 ? add.error.message : undefined
+  async function send() {
+    setRefusal(undefined)
+    try {
+      await add.mutateAsync({ name: title.trim(), url: url.trim(), type: "document", status: "draft" })
+      onClose()
+    } catch (error) {
+      if (!(error instanceof HttpError && error.status === 422)) throw error
+      setRefusal(asSentence(error.message))
+    }
+  }
   return (
     <div ref={box} className="max-w-xl rounded-card bg-surface p-5">
       <ActForm
         label="Add a source"
         submit="Add the source"
         pending={add.isPending}
-        // The two-step button shows its own refusal
-        error={signing || refusal ? null : add.error}
         onSubmit={() => {
           setChecked(true)
           return empty || badUrl || signing ? undefined : send()
@@ -438,11 +447,7 @@ function AddSource({ ideaId, signing, onClose }: { ideaId: string; signing: bool
             <TwoStepButton
               confirm="Add this source and ask for both approvals again"
               disabledReason={empty ? "give this source a title or an address" : badUrl ? "the link has to start with https://" : undefined}
-              onConfirm={() =>
-                send().catch((error: unknown) => {
-                  if (!(error instanceof HttpError && error.status === 422)) throw error
-                })
-              }
+              onConfirm={send}
             >
               Add the source
             </TwoStepButton>

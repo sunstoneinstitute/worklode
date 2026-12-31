@@ -108,6 +108,9 @@ type AwaitingApproval struct {
 	// withdraw route applies; nil on a row nobody can: one the review flow
 	// asks for, an impact review, and one that has been given.
 	Withdraw *ApprovalAct `json:"withdraw,omitempty"`
+	// TextSHA256 is the hash of the document's text as it stands, on an open
+	// approval of a document. A decision sends it back (DecideApprovalInput).
+	TextSHA256 string `json:"text_sha256,omitempty"`
 }
 
 // ApprovalAct says whether the caller may take one act on an approval. Reason
@@ -234,13 +237,19 @@ type SetDocReviewersInput struct {
 // DecideApprovalInput is the body of POST /api/v1/approvals/{id}/decide
 // (WL-REQ-1608). Verdict is approve, request_changes or reject. Note says why:
 // required to request changes or reject, optional to approve (WL-REQ-1847).
+//
+// Revision and TextSHA256 are what the caller was shown: the approval's
+// subject_revision, which moves with each new commit of a pull request, and on
+// a document its text_sha256. The decision is refused with a 409 when either has
+// changed since. A field left out is not checked.
 type DecideApprovalInput struct {
 	Verdict string `json:"verdict"`
 	Note    string `json:"note,omitempty"`
 	// Revision is the exact version the approver saw: the row's
-	// subject_revision as they read it. Refused with 409 when the entity has
-	// moved on since. An editorial or deliverable sign-off requires it.
-	Revision string `json:"revision,omitempty"`
+	// subject_revision as they read it. An editorial or deliverable sign-off
+	// requires it.
+	Revision   string `json:"revision,omitempty"`
+	TextSHA256 string `json:"text_sha256,omitempty"`
 }
 
 // DecideApprovalResponse is the decided row. PromotedTo is the project the

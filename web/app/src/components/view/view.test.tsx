@@ -96,7 +96,7 @@ describe("TwoStepButton (WL-REQ-1337)", () => {
     render(<TwoStepButton confirm="Accept it" onConfirm={() => Promise.reject(new Error("not the owner"))}>Accept</TwoStepButton>)
     fireEvent.click(screen.getByRole("button", { name: "Accept" }))
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }))
-    expect(await screen.findByRole("alert")).toHaveTextContent("not the owner")
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not the owner.")
   })
 
   it("stays visible with its reason when the viewer may not use it", () => {

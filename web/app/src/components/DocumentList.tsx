@@ -4,10 +4,11 @@ import { useCrew, useProjectDocuments } from "@/api/queries"
 import type { ProjectDocument } from "@/api/types"
 import { TrashIcon } from "@/components/icons"
 import { Button } from "@/components/ui/button"
-import { DataTable, type DataTableColumn, type DataTableUser, type TableHelpers } from "@/components/ui/data-table"
+import { DataTable, type DataTableColumn, type DataTableUser } from "@/components/ui/data-table"
 import { Input } from "@/components/ui/input"
 import { LoadError, LoadingBlock } from "@/components/ui/load-state"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { useSend } from "@/hooks/use-send"
 import { useTableUrlState } from "@/hooks/use-table-url-state"
 import { DOCUMENT_CATEGORY_OPTIONS, DOCUMENT_STATUS_OPTIONS, DOCUMENT_TYPE_OPTIONS } from "@/lib/content-types"
 
@@ -103,7 +104,6 @@ export function DocumentList({ projectId }: { projectId: string }) {
   const createDocument = useCreateProjectDocument(projectId)
   const updateMutate = useUpdateDocument().mutate
   const deleteMutate = useDeleteDocument().mutate
-  const createMutate = createDocument.mutate
   const urlState = useTableUrlState(COLUMNS)
   const users = useMemo<DataTableUser[]>(
     () => (crew.data ?? []).map((c) => ({ id: c.actor ?? "", name: c.display_name || (c.actor ?? "") })),
@@ -114,15 +114,10 @@ export function DocumentList({ projectId }: { projectId: string }) {
     [updateMutate],
   )
   const onRemoveRow = useCallback((id: string) => deleteMutate(id), [deleteMutate])
-  const onAddRow = useCallback(
-    (row: ProjectDocument) =>
-      createMutate({ name: row.name, url: row.url, category: row.category, type: "document", status: "draft" }),
-    [createMutate],
-  )
 
-  if (documents.isPending) return <LoadingBlock label="Loading documents" className="h-80" />
-  if (documents.isError) {
-    return <LoadError message="Couldn't load documents." onRetry={() => void documents.refetch()} />
+  if (!documents.data) {
+    if (documents.isError) return <LoadError message="Couldn't load documents." onRetry={() => void documents.refetch()} />
+    return <LoadingBlock label="Loading documents" className="h-80" />
   }
 
   return (
@@ -133,32 +128,34 @@ export function DocumentList({ projectId }: { projectId: string }) {
       users={users}
       onUpdateRow={onUpdateRow}
       onRemoveRow={onRemoveRow}
-      onAddRow={onAddRow}
       title="Files & links"
       {...urlState}
-      toolbarActions={({ addRow }) => <NewDocument addRow={addRow} pending={createDocument.isPending} />}
+      toolbarActions={<NewDocument onAdd={(fields) => createDocument.mutateAsync({ ...fields, type: "document", status: "draft" })} />}
     />
   )
 }
 
-function NewDocument({ addRow, pending }: { pending: boolean } & TableHelpers<ProjectDocument>) {
+function NewDocument({ onAdd }: { onAdd: (fields: { name: string; url: string; category: string }) => Promise<unknown> }) {
   const [name, setName] = useState("")
   const [url, setUrl] = useState("")
   const [category, setCategory] = useState("")
+  const { sending, send } = useSend()
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault()
-    addRow({ name: name.trim(), url: url.trim(), category })
+    // What was typed stays until the document is in the register
+    if (!(await send(() => onAdd({ name: name.trim(), url: url.trim(), category })))) return
     setName("")
     setUrl("")
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-wrap items-center gap-2.5">
+    <form onSubmit={(event) => void submit(event)} aria-busy={sending} className="flex flex-wrap items-center gap-2.5">
       <Input
         aria-label="New document name"
         placeholder="New document"
         value={name}
+        readOnly={sending}
         onChange={(e) => setName(e.target.value)}
         className="w-56"
       />
@@ -167,6 +164,7 @@ function NewDocument({ addRow, pending }: { pending: boolean } & TableHelpers<Pr
         placeholder="URL"
         type="url"
         value={url}
+        readOnly={sending}
         onChange={(e) => setUrl(e.target.value)}
         className="w-56"
       />
@@ -182,7 +180,7 @@ function NewDocument({ addRow, pending }: { pending: boolean } & TableHelpers<Pr
           ))}
         </SelectContent>
       </Select>
-      <Button type="submit" size="sm" disabled={!name.trim() || !category || pending}>
+      <Button type="submit" size="sm" disabled={!name.trim() || !category || sending}>
         Add document
       </Button>
     </form>

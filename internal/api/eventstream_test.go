@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
@@ -122,7 +123,13 @@ type sseStream struct {
 // the refusal cases can use it too.
 func streamRequest(t *testing.T, ctx context.Context, f streamFixture, query, token, lastEventID string) *http.Response {
 	t.Helper()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.url+"/api/v1/events/stream"+query, nil)
+	return streamRequestAt(t, ctx, f, "/api/v1/events/stream"+query, token, lastEventID)
+}
+
+// streamRequestAt is streamRequest for any event stream, by its path.
+func streamRequestAt(t *testing.T, ctx context.Context, f streamFixture, path, token, lastEventID string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.url+path, nil)
 	if err != nil {
 		t.Fatalf("build request: %v", err)
 	}
@@ -136,7 +143,7 @@ func streamRequest(t *testing.T, ctx context.Context, f streamFixture, query, to
 	// request context is what ends it.
 	resp, err := (&http.Client{}).Do(req)
 	if err != nil {
-		t.Fatalf("GET /api/v1/events/stream%s: %v", query, err)
+		t.Fatalf("GET %s: %v", path, err)
 	}
 	return resp
 }
@@ -148,7 +155,13 @@ func streamRequest(t *testing.T, ctx context.Context, f streamFixture, query, to
 // real net/http flusher would either 500 or block here.
 func openEventStream(t *testing.T, ctx context.Context, f streamFixture, query, token, lastEventID string) *sseStream {
 	t.Helper()
-	resp := streamRequest(t, ctx, f, query, token, lastEventID)
+	return openEventStreamAt(t, ctx, f, "/api/v1/events/stream"+query, token, lastEventID)
+}
+
+// openEventStreamAt is openEventStream for any event stream, by its path.
+func openEventStreamAt(t *testing.T, ctx context.Context, f streamFixture, path, token, lastEventID string) *sseStream {
+	t.Helper()
+	resp := streamRequestAt(t, ctx, f, path, token, lastEventID)
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
 		t.Fatalf("stream status = %d, want 200", resp.StatusCode)
@@ -564,32 +577,60 @@ func TestEventStreamEndsOnShutdown(t *testing.T) {
 }
 
 // TestEventStreamEndsOnRevokedToken covers re-authentication (WL-RULE-1918):
-// an open stream checks its subject on every poll, so revoking its token, or
-// taking away the admin role it was opened under, ends the stream at the
+// every open stream checks its subject on every poll, so revoking its token,
+// or taking away the admin role it was opened under, ends the stream at the
 // next poll and nothing recorded afterwards reaches the client.
 func TestEventStreamEndsOnRevokedToken(t *testing.T) {
 	t.Parallel()
 	api.SetStreamPollInterval(t, 20*time.Millisecond)
 	api.SetStreamHeartbeatInterval(t, 50*time.Millisecond)
-	for name, revoke := range map[string]func(f streamFixture) error{
-		"revoked token": func(f streamFixture) error {
-			return f.st.RevokeToken(context.Background(), f.adminToken)
+	streams := map[string]struct {
+		// open seeds what the stream needs and returns its path; record makes
+		// something the stream would send.
+		open   func(t *testing.T, f streamFixture) string
+		record func(t *testing.T, f streamFixture, path string)
+	}{
+		"event log": {
+			open: func(*testing.T, streamFixture) string { return "/api/v1/events/stream?type=stream.revoked" },
+			record: func(t *testing.T, f streamFixture, _ string) {
+				recordStreamEvent(t, f.st, "sr-1", "stream.revoked", []byte(`{}`))
+			},
 		},
-		"lost role": func(f streamFixture) error {
-			return f.st.UpsertHumanActor(context.Background(), "alice", "Alice", false, "", "", nil)
+		"task activity": {
+			open: func(t *testing.T, f streamFixture) string {
+				return "/api/v1/tasks/" + seedActivityTask(t, f.st, f.h, f.adminToken, "proj") + "/activity/events"
+			},
+			record: func(t *testing.T, f streamFixture, path string) {
+				if n, err := f.st.AppendTaskActivity(t.Context(), []model.TaskActivity{{
+					Task: strings.Split(path, "/")[4], Actor: "alice", Agent: "claude-code", Session: "s", At: time.Now(), Event: "claude_code.user_prompt",
+				}}); err != nil || n != 1 {
+					t.Fatalf("record activity: %d rows, %v", n, err)
+				}
+			},
 		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			f := newStreamTestServer(t)
-			s := openEventStream(t, context.Background(), f, "?type=stream.revoked", f.adminToken, "")
-			s.awaitLive(t)
-			if err := revoke(f); err != nil {
-				t.Fatal(err)
-			}
-			recordStreamEvent(t, f.st, "sr-1", "stream.revoked", []byte(`{}`))
-			s.awaitEnd(t)
-		})
+	}
+	for stream, sc := range streams {
+		for name, revoke := range map[string]func(f streamFixture) error{
+			"revoked token": func(f streamFixture) error {
+				return f.st.RevokeToken(context.Background(), f.adminToken)
+			},
+			"lost role": func(f streamFixture) error {
+				return f.st.UpsertHumanActor(context.Background(), "alice", "Alice", false, "", "", nil)
+			},
+		} {
+			t.Run(stream+", "+name, func(t *testing.T) {
+				t.Parallel()
+				f := newStreamTestServer(t)
+				path := sc.open(t, f)
+				s := openEventStreamAt(t, context.Background(), f, path, f.adminToken, "")
+				s.awaitLive(t)
+				if err := revoke(f); err != nil {
+					t.Fatal(err)
+				}
+				sc.record(t, f, path)
+				s.awaitEnd(t)
+			})
+		}
 	}
 }
 

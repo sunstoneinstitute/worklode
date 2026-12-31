@@ -2,13 +2,12 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"net/http"
 
 	"github.com/sunstoneinstitute/worklode/internal/mdblocks"
 	"github.com/sunstoneinstitute/worklode/internal/mdrender"
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
 // The body editor's wire form (WL-REQ-1867): a GET with ?as=blocks adds the
@@ -37,8 +36,7 @@ func bodyBlocks(subject string, body model.Markdown) (model.BlocksBody, error) {
 	if err != nil {
 		return model.BlocksBody{}, err
 	}
-	sum := sha256.Sum256([]byte(body))
-	return model.BlocksBody{Blocks: blocks, BodySHA256: hex.EncodeToString(sum[:])}, nil
+	return model.BlocksBody{Blocks: blocks, BodySHA256: store.TextSHA256(string(body))}, nil
 }
 
 // readingBlocks is bodyBlocks for a page that only shows the body: with

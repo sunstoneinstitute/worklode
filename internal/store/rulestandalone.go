@@ -101,14 +101,14 @@ func (s *Store) RuleAcceptOwner(ctx context.Context, id int64) (string, error) {
 // reviewers of every bumped spec also owe an approval of the spec's new
 // version and a review task is minted for them and the rule owner. A first
 // version amends nothing and passes no gate.
-func (s *Store) AcceptRule(ctx context.Context, projectKey string, number int64, substantive bool, actor string) (r *model.Rule, err error) {
+func (s *Store) AcceptRule(ctx context.Context, projectKey string, number int64, in model.AcceptRuleInput, actor string) (r *model.Rule, err error) {
 	defer func() { s.metrics.ruleOp("accept", err) }()
 	ref := designdoc.FormatRuleRef(projectKey, number, "")
 	extID, err := randomExternalID()
 	if err != nil {
 		return nil, err
 	}
-	payload, err := EventPayload(map[string]any{"actor": actor, "rule": ref, "substantive": substantive})
+	payload, err := EventPayload(map[string]any{"actor": actor, "rule": ref, "substantive": in.Substantive})
 	if err != nil {
 		return nil, err
 	}
@@ -118,8 +118,14 @@ func (s *Store) AcceptRule(ctx context.Context, projectKey string, number int64,
 		if err != nil {
 			return err
 		}
-		rd, err := lockRuleDraft(tx, id)
+		if err := lockDocsThenRules(tx, 0, id); err != nil {
+			return err
+		}
+		rd, err := readRuleDraft(tx, id)
 		if err != nil {
+			return err
+		}
+		if err := rd.checkSeen(in); err != nil {
 			return err
 		}
 		if err := rd.acceptableBy(actor); err != nil {
@@ -132,7 +138,7 @@ func (s *Store) AcceptRule(ctx context.Context, projectKey string, number int64,
 		if err != nil {
 			return err
 		}
-		return gateRuleVersion(tx, now, rd.review(actor, bumped), substantive, eventID)
+		return gateRuleVersion(tx, now, rd.review(actor, bumped), in.Substantive, eventID)
 	})
 	if err != nil {
 		return nil, err
@@ -149,13 +155,13 @@ type ruleDraft struct {
 	heading, body               string
 }
 
-// lockRuleDraft locks rule id and reads its newest version.
-func lockRuleDraft(tx *sql.Tx, id int64) (ruleDraft, error) {
+// readRuleDraft reads the newest version of rule id, which the caller has locked.
+func readRuleDraft(tx *sql.Tx, id int64) (ruleDraft, error) {
 	rd := ruleDraft{id: id, ref: ruleRefOf(tx, id)}
 	if err := tx.QueryRow(`
 		SELECT r.status, coalesce(`+ruleOwnerSQL+`, ''), r.version, r.project_id, v.heading, v.body
 		  FROM rules r JOIN rule_versions v ON v.rule_id = r.id AND v.version = r.version
-		 WHERE r.id = $1 FOR NO KEY UPDATE OF r`, id).
+		 WHERE r.id = $1`, id).
 		Scan(&rd.status, &rd.owner, &rd.version, &rd.project, &rd.heading, &rd.body); err != nil {
 		return rd, fmt.Errorf("read rule %s: %w", rd.ref, err)
 	}

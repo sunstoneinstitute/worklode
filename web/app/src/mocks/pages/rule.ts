@@ -1,4 +1,6 @@
 import { http, HttpResponse, delay } from "msw"
+import type { components } from "@/api/schema"
+import { refuseChanged, shaOf } from "../as-read"
 import { db } from "../db"
 import { asBlocks, ruleByRef } from "../handlers"
 import type { Ok } from "../typed"
@@ -51,12 +53,12 @@ function detail(ref: string): Detail | undefined {
   const full: Detail = { version: 1, body: "", owner: "", tags: [], arranged_in: [], covered_by: [], governed_tasks: [], edges: [], ...more, ...rule }
   full.last_accepted_version = full.status === "draft" ? older.find((v) => v.accepted)?.version : full.version
   if (full.status !== "draft") return full
-  const substantive = (full.version ?? 1) > 1
+  const draft = { substantive: (full.version ?? 1) > 1, sha256: shaOf([full.heading, full.body]) }
   const accept: Detail["accept"] = !db.me.id
-    ? { allowed: false, reason: "sign in to accept", substantive }
+    ? { allowed: false, reason: "sign in to accept", ...draft }
     : full.owner && full.owner !== db.me.id
-      ? { allowed: false, reason: `Only ${full.owner}, who owns it, can accept this draft.`, substantive }
-      : { allowed: true, substantive }
+      ? { allowed: false, reason: `Only ${full.owner}, who owns it, can accept this draft.`, ...draft }
+      : { allowed: true, ...draft }
   return { ...full, accept }
 }
 
@@ -95,13 +97,15 @@ export const handlers = [
     return HttpResponse.json(body)
   }),
 
-  http.post("/api/v1/rules/:id/accept", async ({ params }) => {
+  http.post("/api/v1/rules/:id/accept", async ({ params, request }) => {
     await delay(LATENCY_MS)
     const rule = ruleByRef(String(params.id))
-    const accept = detail(String(params.id))?.accept
+    const { accept, version } = detail(String(params.id)) ?? {}
+    const read = (await request.json()) as components["schemas"]["AcceptRuleInput"]
     if (!rule) return notFound()
     if (!accept) return HttpResponse.json({ error: "only a draft rule can be accepted" }, { status: 422 })
     if (!accept.allowed) return HttpResponse.json({ error: accept.reason }, { status: 403 })
+    if (read.version !== version || read.sha256 !== accept.sha256) return refuseChanged("accepted", rule.ref!)
     rule.status = "accepted"
     const body: Ok<"/api/v1/rules/{id}/accept", "post"> = rule
     return HttpResponse.json(body)

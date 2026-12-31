@@ -651,7 +651,7 @@ describe("a change to what a deliverable is built on", () => {
     // A newer version takes the explanation away, unseen
     submitAs("ingerid", ANALYSIS, HASH, "Leaves out two counties.", `https://github.com/sunstoneinstitute/pfas-no-analysis/commit/${HASH}`)
     await user.click(question.getByRole("button", { name: "Yes, it still holds" }))
-    expect(await question.findByRole("alert")).toHaveTextContent(/Nothing was recorded\.$/)
+    expect(await question.findByRole("alert")).toHaveTextContent("Nothing was decided, because the version under review changed after you read it.")
     expect(await question.findByText(/^Nobody has written yet what this change means/)).toBeInTheDocument()
     expect(question.getByRole("button", { name: "Yes, it still holds" })).toBeDisabled()
     expect(question.getByRole("textbox", { name: "Note" })).toHaveValue("Fine by me.")
@@ -769,7 +769,7 @@ describe("submitting a version", () => {
     await user.type(report.getByLabelText("Exact version"), "Draft 2")
     server.use(http.post("/api/v1/deliverables/:id/versions", () => HttpResponse.error()))
     await user.click(report.getByRole("button", { name: "Submit this version" }))
-    expect(await report.findByRole("alert")).toHaveTextContent(/^The connection failed. Check above whether it was saved, then try again.$/)
+    expect(await report.findByRole("alert")).toHaveTextContent(/^The server did not answer. Check on this page whether it was saved, then try again.$/)
     expect(report.getByLabelText("Exact version")).toHaveValue("Draft 2")
     expect(report.getByRole("button", { name: "Submit this version" })).toHaveFocus()
   })

@@ -82,14 +82,13 @@ func (s *Store) SupersedeRules(ctx context.Context, project, actor string, in mo
 	return res, nil
 }
 
-// resolveSupersede resolves every ref, locks the rules involved in id order
-// (two refactors over overlapping maps cannot deadlock), validates the map,
-// and works out what applying it changes. It writes only what ensureRules
-// mints for a document that predates the rule tables. The lock is NO KEY
-// UPDATE: a Govern insert holds KEY SHARE on the rule through the
-// task_governed_by FK while its caller holds a plan row that
-// SetRuleStatus's MarkPlansStale waits on, so FOR UPDATE would close a
-// deadlock cycle.
+// resolveSupersede resolves every ref, locks the rules involved and their
+// documents (lockDocsThenRules), validates the map, and works out what
+// applying it changes. It writes only what ensureRules mints for a document
+// that predates the rule tables. The lock on a rule is NO KEY UPDATE: a Govern
+// insert holds KEY SHARE on the rule through the task_governed_by FK while its
+// caller holds a plan row that SetRuleStatus's MarkPlansStale waits on, so FOR
+// UPDATE would close a deadlock cycle.
 func resolveSupersede(tx *sql.Tx, project string, entries []model.SupersedeEntry) ([]supersedeLine, model.SupersedeResult, error) {
 	var res model.SupersedeResult
 	if len(entries) == 0 {
@@ -129,13 +128,16 @@ func resolveSupersede(tx *sql.Tx, project string, entries []model.SupersedeEntry
 		}
 	}
 
+	if err := lockDocsThenRules(tx, 0, ids...); err != nil {
+		return nil, res, err
+	}
 	status := map[int64]string{}
 	ref := map[int64]string{}
 	rows, err := tx.Query(
 		`SELECT c.id, c.status, `+ruleRefSQL("p", "c")+` FROM rules c JOIN projects p ON p.id = c.project_id
-		  WHERE c.id = ANY($1) ORDER BY c.id FOR NO KEY UPDATE OF c`, ids)
+		  WHERE c.id = ANY($1)`, ids)
 	if err != nil {
-		return nil, res, fmt.Errorf("lock rules: %w", err)
+		return nil, res, fmt.Errorf("read rules: %w", err)
 	}
 	for rows.Next() {
 		var id int64

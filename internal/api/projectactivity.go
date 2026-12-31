@@ -207,6 +207,8 @@ var activityLines = map[string]activityLine{
 	"milestone.created":            {by: "added the milestone {milestone}", plain: "The milestone {milestone} was added"},
 	"milestone.deleted":            {by: "deleted the milestone {milestone}", plain: "The milestone {milestone} was deleted"},
 	"deliverable.created":          {by: "declared the deliverable {deliverable}", plain: "The deliverable {deliverable} was declared"},
+	"deliverable.updated": {by: "changed the milestone of the deliverable {deliverable}",
+		plain: "The milestone of the deliverable {deliverable} was changed"},
 	"deliverable.reported": {by: "reported the deliverable {deliverable} as {state}",
 		plain: "The deliverable {deliverable} was reported as {state}"},
 	"deliverable.version_submitted": {by: "submitted a version of the deliverable {deliverable}",
@@ -231,7 +233,7 @@ var activityLines = map[string]activityLine{
 // changed on the task, so the recorded changes are listed with it.
 var activityShowsChanges = map[string]bool{
 	"task.updated": true, "task.transition": true, "task.gap_found": true, "task.decided": true,
-	"lease.expired": true, "push": true, "merge.local": true, "deployment_status": true, "release.published": true,
+	"push": true, "merge.local": true, "deployment_status": true, "release.published": true,
 	"pull_request.opened": true, "pull_request.reopened": true, "pull_request.closed": true,
 	"pull_request.ready_for_review": true, "pull_request.converted_to_draft": true,
 }
@@ -594,6 +596,14 @@ func (a *activityEvent) entry(changes []store.EventTaskChange) model.ProjectActi
 			text = activityVerb.ReplaceAllString(line.by, "$2 was $1$3")
 		}
 	}
+	shows := activityShowsChanges[a.event.Type] || activityShowsChanges[a.family()]
+	if a.event.Type == "lease.expired" {
+		if a.wentBackToReady(changes) {
+			text += ", so it went back to ready"
+		} else {
+			shows = true
+		}
+	}
 	if len(a.tasks()) > 1 {
 		text = strings.NewReplacer("{it} was ", "{it} were ", "{it} is ", "{it} are ").Replace(text)
 	}
@@ -616,7 +626,7 @@ func (a *activityEvent) entry(changes []store.EventTaskChange) model.ProjectActi
 	if len(e.Sentence) > 0 {
 		e.Sentence[0].Text = upperFirst(e.Sentence[0].Text)
 	}
-	if typ := a.event.Type; activityShowsChanges[typ] || activityShowsChanges[a.family()] {
+	if shows {
 		e.Changes = a.changes(changes)
 	}
 	e.Note = cutText(firstNonEmpty(a.str("justification"), a.str("request", "justification"), a.str("reason"), a.str("message"), a.str("note")), activityNoteMax)
@@ -832,6 +842,14 @@ func (a *activityEvent) subject() []model.SentencePart {
 		return []model.SentencePart{{Text: "“" + a.names.Ideas[a.attr.ID] + "”", URL: "/ideas/" + url.PathEscape(a.attr.ID) + "/intake"}}
 	}
 	return []model.SentencePart{{Text: "the project"}}
+}
+
+// wentBackToReady reports whether all the event did was put its one task back
+// to ready, which a sentence about a claim that ran out can say itself.
+func (a *activityEvent) wentBackToReady(recorded []store.EventTaskChange) bool {
+	var c stateChange
+	return len(a.attr.Tasks) < 2 && len(recorded) == 1 &&
+		json.Unmarshal(recorded[0].Change, &c) == nil && c.Field == "state" && c.New == "ready"
 }
 
 // changes words the task changes the event recorded, for the project's own

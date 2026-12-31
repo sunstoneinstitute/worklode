@@ -84,6 +84,19 @@ describe("a private idea", () => {
     const shared = await next("Someone has to adopt this idea")
     await waitFor(() => expect(shared.getByRole("heading", { level: 2 })).toHaveFocus())
   })
+
+  it("opens each idea on its pitch, with no form left open from the one before", async () => {
+    const user = userEvent.setup()
+    db.ideas.push({ ...db.ideas.find((i) => i.id === MINE)!, id: "idea_000000000009", title: "Another of mine" })
+    const { router, queryClient } = await renderApp(`/ideas/${MINE}/intake`)
+    queryClient.setQueryData(["ideas", "detail", "idea_000000000009"], db.ideas.at(-1))
+    await user.click(await screen.findByRole("button", { name: "Edit pitch" }))
+    await user.type(within(await screen.findByRole("dialog", { name: "Edit idea" })).getByLabelText("Idea"), "Meant for the first")
+    await act(() => router.navigate({ to: "/ideas/$ideaId/intake", params: { ideaId: "idea_000000000009" }, ignoreBlocker: true }))
+    expect(await screen.findByRole("heading", { name: "Another of mine" })).toBeInTheDocument()
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    expect(screen.queryByDisplayValue(/Meant for the first/)).not.toBeInTheDocument()
+  })
 })
 
 describe("a shared idea before Selection", () => {
@@ -94,7 +107,7 @@ describe("a shared idea before Selection", () => {
     const card = await next("Someone has to adopt this idea")
     await user.click(card.getByRole("button", { name: "Adopt this idea" }))
     await user.click(card.getByRole("button", { name: "Confirm" }))
-    expect(await card.findByRole("alert")).toHaveTextContent("somebody else adopted this idea")
+    expect(await card.findByRole("alert")).toHaveTextContent("Somebody else adopted this idea.")
     await act(() => new Promise(requestAnimationFrame))
     expect(card.getByRole("button", { name: "Adopt this idea" })).toHaveFocus()
   })
@@ -430,7 +443,7 @@ describe("Selection", () => {
     const card = await next(/^Gate 2/)
     await user.click(card.getByRole("radio", { name: /^Not now/ }))
     await user.click(card.getByRole("button", { name: "Record the answer" }))
-    expect(await card.findByRole("alert")).toHaveTextContent(/^The connection failed. Check above whether it was saved, then try again.$/)
+    expect(await card.findByRole("alert")).toHaveTextContent(/Check on this page whether it was saved, then try again\.$/)
     // The answer stays, and so does the reader's place
     expect(card.getByRole("radio", { name: /^Not now/ })).toBeChecked()
     expect(card.getByRole("button", { name: "Record the answer" })).toHaveFocus()
@@ -457,7 +470,7 @@ describe("Selection", () => {
     const card = await next(/^Gate 2/)
     await user.click(card.getByRole("radio", { name: /^Not now/ }))
     await user.click(card.getByRole("button", { name: "Record the answer" }))
-    expect(await card.findByRole("alert")).toHaveTextContent(/^The request was refused. Nothing was recorded.$/)
+    expect(await card.findByRole("alert")).toHaveTextContent(/^You are not allowed to do this. Nothing was recorded.$/)
   })
 })
 
@@ -562,7 +575,7 @@ describe("Editorial Evaluation", () => {
     await user.click(editor.getByRole("button", { name: "Approve this version" }))
 
     expect(await screen.findByText("The dossier changed while you had it open. Read the changes before you decide.")).toBeInTheDocument()
-    expect(editor.getByRole("alert")).toHaveTextContent("Nothing was recorded.")
+    expect(editor.getByRole("alert")).toHaveTextContent("Nothing was decided, because the version under review changed after you read it.")
     expect(screen.getAllByText(/A source was added/)[0]).toBeInTheDocument()
     expect(editor.getByRole("button", { name: "Approve this version" })).toBeDisabled()
     // What was typed stays

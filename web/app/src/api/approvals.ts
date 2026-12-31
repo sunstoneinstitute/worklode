@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { toast } from "sonner"
 import { api } from "./client"
-import { HttpError, failure } from "./queries"
+import { failure } from "./queries"
 import type { components, paths } from "./schema"
 
 export type Approval = components["schemas"]["AwaitingApproval"]
@@ -34,16 +33,15 @@ export function useApproval(id: string) {
   })
 }
 
-/** What a decision sends: the verdict, why, and the version on screen, so a version that has moved on since is refused */
+/** What a decision sends: the verdict, why, and the version and the text it is about */
 function decideBody(approval: Approval, verdict: Verdict, note: string): components["schemas"]["DecideApprovalInput"] {
-  return { verdict, note: note.trim() || undefined, revision: approval.subject_revision }
+  return { verdict, note: note.trim() || undefined, revision: approval.subject_revision, text_sha256: approval.text_sha256 }
 }
 
 /**
- * Decides one approval. A decision moves documents, tasks, the brief and the
- * inbox as well, so everything on screen is read again, after a refusal too:
- * a 409 means the approval changed under the viewer. That one is also a
- * toast, since the row it was refused on may have left the list.
+ * Decides one approval, as it stands in `approval`. A decision moves documents,
+ * tasks, the brief and the inbox as well, so everything on screen is read again,
+ * after a refusal too: a 409 means the approval changed under the viewer.
  */
 export function useDecideApproval() {
   const queryClient = useQueryClient()
@@ -56,19 +54,16 @@ export function useDecideApproval() {
       if (error) throw failure(error, response)
       return data
     },
-    onError: (error) => {
-      if (error instanceof HttpError && error.status === 409) toast.error(error.message)
-    },
     onSettled: () => queryClient.invalidateQueries(),
   })
 }
 
 /** Writes the note on an open impact review: what the upstream change means here. `revision` is the change the writer read about. */
-export function useNoteApproval(id: string, revision?: string) {
+export function useNoteApproval(id: string) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async (note: string) => {
-      const { data, error, response } = await api.POST("/api/v1/approvals/{id}/note", { params: { path: { id } }, body: { note, revision } })
+    mutationFn: async (body: components["schemas"]["ApprovalNoteInput"]) => {
+      const { data, error, response } = await api.POST("/api/v1/approvals/{id}/note", { params: { path: { id } }, body })
       if (error) throw failure(error, response)
       return data
     },

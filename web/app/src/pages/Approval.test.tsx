@@ -20,13 +20,13 @@ describe("/approvals/$approvalId", () => {
     expect(within(decision).queryByRole("button")).toBeNull()
 
     const [first, second] = within(await section("Decision history")).getAllByRole("listitem")
-    expect(first).toHaveTextContent("1changes requested")
+    expect(first).toHaveTextContent("Version 1changes requested")
     expect(first).toHaveTextContent("Decided by Stig Bakken")
     expect(first).toHaveTextContent("Two icons mean the same thing.")
     expect(within(first).getByRole("link")).toHaveAttribute("href", "/approvals/8")
     expect(within(first).getByRole("link")).not.toHaveAttribute("aria-current")
     expect(within(second).getByRole("link")).toHaveAttribute("aria-current", "page")
-    expect(await section("Governed references")).toHaveTextContent("None recorded.")
+    expect(await section("What it builds on")).toHaveTextContent("No specs, plans or rules are recorded for it.")
   })
 
   it("says why changes were requested, and why the viewer cannot decide it again", async () => {
@@ -44,7 +44,7 @@ describe("/approvals/$approvalId", () => {
     expect(within(decision).queryByRole("button")).toBeNull()
     expect(screen.getByRole("link", { name: "Read the pull request on GitHub" })).toHaveAttribute("href", "https://github.com/acme/site/pull/7")
     expect(screen.getByRole("link", { name: "Compare with the version decided before" })).toHaveAttribute("href", expect.stringContaining("/compare/aaa111..."))
-    const [known, gone] = within(await section("Governed references")).getAllByRole("listitem")
+    const [known, gone] = within(await section("What it builds on")).getAllByRole("listitem")
     expect(known).toHaveTextContent("document Launch plan WL-SPEC-3 at version 3")
     expect(within(known).getByRole("link", { name: "Launch plan" })).toHaveAttribute("href", "/projects/p1/spec/3")
     expect(gone).toHaveTextContent("pull request acme/gone#1 at version abc")
@@ -83,7 +83,7 @@ describe("/approvals/$approvalId", () => {
     await waitFor(() => expect(approvals.rows[4]).toMatchObject({ state: "changes_requested", decision_note: "The header breaks" }))
   })
 
-  it("holds an impact note to the change its writer has read", async () => {
+  it("refuses an impact note about a change its writer has not read, and keeps the words", async () => {
     const user = userEvent.setup()
     const sent: unknown[] = []
     server.events.on("request:start", ({ request }) => {
@@ -97,16 +97,15 @@ describe("/approvals/$approvalId", () => {
     // The change moves on while they write: the server takes the old note away
     Object.assign(approvals.rows[4], { subject_revision: "c0ffee+acme/pipeline#12@beef", note: undefined })
     await act(() => queryClient.invalidateQueries({ queryKey: ["approvals"] }))
-    expect(await within(note).findByRole("alert")).toHaveTextContent("What this is built on changed again while you had this open. Read what changed before you explain it.")
-    // What was typed is still there, in the same box
+    expect(await within(note).findByText("Nobody has written what the change means here.")).toBeInTheDocument()
+    // What was typed is still there, in the same box, and there is no new text to choose
     expect(box).toBeInTheDocument()
     expect(box).toHaveValue("The column is ignored here.\nLook at the header. Still so.")
+    expect(within(note).getByRole("status")).toBeEmptyDOMElement()
 
     await user.click(within(note).getByRole("button", { name: "Save note" }))
-    await waitFor(() => expect(within(note).getByText(/read what changed now, then write the note/)).toBeInTheDocument())
+    expect(await within(note).findByRole("alert")).toHaveTextContent("This changed since you opened it: read what changed now, then write the note.")
     expect(box).toHaveValue("The column is ignored here.\nLook at the header. Still so.")
-    await user.click(within(note).getByRole("button", { name: "I have read what changed" }))
-    expect(note).toContainElement(document.activeElement as HTMLElement)
     await user.click(within(note).getByRole("button", { name: "Save note" }))
     await waitFor(() => expect(within(note).getByText(/Still so\.$/, { selector: "blockquote" })).toBeInTheDocument())
     expect(sent).toMatchObject([{ revision: before }, { revision: "c0ffee+acme/pipeline#12@beef" }])
@@ -128,6 +127,57 @@ describe("/approvals/$approvalId", () => {
     expect(await within(note).findByText("Theirs, again.")).toBeInTheDocument()
     expect(box).toBeInTheDocument()
     expect(box).toHaveValue("Theirs. And mine.")
+  })
+
+  it("keeps a note being typed when somebody else saves one, and lets its writer choose", async () => {
+    const user = userEvent.setup()
+    const { queryClient } = await renderApp("/approvals/5")
+    const note = await section("Impact note")
+    const box = within(note).getByRole("textbox", { name: "What does the upstream change mean here?" })
+    await user.clear(box)
+    await user.type(box, "My own words")
+    const arrives = async (text: string) => {
+      approvals.rows[4].note = text
+      await act(() => queryClient.refetchQueries({ queryKey: ["approvals"] }))
+      expect(await within(note).findByText(text, { selector: "blockquote" })).toBeInTheDocument()
+    }
+    await arrives("Words of another")
+    expect(box).toHaveValue("My own words")
+    expect(box).toHaveFocus()
+    expect(within(note).getByRole("status")).toHaveTextContent("This was changed while you were writing.")
+
+    // Saving replaces it
+    await user.click(within(note).getByRole("button", { name: "Save note" }))
+    expect(await within(note).findByText("My own words", { selector: "blockquote" })).toBeInTheDocument()
+    expect(within(note).getByRole("status")).toBeEmptyDOMElement()
+    expect(box).toHaveValue("My own words")
+
+    // The other's words are one click away
+    await user.type(box, " and more")
+    await arrives("Later words")
+    await user.click(within(note).getByRole("button", { name: "Use the new text instead" }))
+    expect(box).toHaveValue("Later words")
+    expect(box).toHaveFocus()
+    expect(within(note).getByRole("status")).toBeEmptyDOMElement()
+
+    // Nothing typed since, so the box follows
+    await arrives("The last words")
+    expect(box).toHaveValue("The last words")
+  })
+
+  it("keeps a note with the approval it was written for", async () => {
+    const user = userEvent.setup()
+    delete approvals.rows[4].note
+    approvals.rows.push({ ...approvals.rows[4], id: 9, title: "Read the old column" })
+    const { router } = await renderApp("/approvals/9")
+    await screen.findByRole("heading", { level: 1, name: "Read the old column" })
+    await act(() => router.navigate({ to: "/approvals/$approvalId", params: { approvalId: "5" } }))
+    await screen.findByRole("heading", { level: 1, name: "Read the new column" })
+    const box = () => within(screen.getByRole("region", { name: "Impact note" })).getByRole("textbox")
+    await user.type(box(), "About the new column")
+    await act(() => router.navigate({ to: "/approvals/$approvalId", params: { approvalId: "9" } }))
+    await screen.findByRole("heading", { level: 1, name: "Read the old column" })
+    expect(box()).toHaveValue("")
   })
 
   it("is not found for an approval that does not exist", async () => {

@@ -169,7 +169,7 @@ function factOn(c: Candidate | undefined, type: string, ideaId?: unknown) {
   try {
     mustBeWritable(c)
   } catch (e) {
-    if (e instanceof Refusal) return HttpResponse.json({ error: e.message, fields: e.fields }, { status: e.status })
+    if (e instanceof Refusal) return HttpResponse.json({ error: e.message, fields: e.fields, changed: e.changed }, { status: e.status })
     throw e
   }
   recordFact(c, type)

@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router"
 import type { Deliverable } from "@/api/planning"
 import { linkClass } from "@/components/view/app-link"
 import { Chip } from "@/components/view/chip"
-import { sentence } from "@/lib/investigation"
+import { asSentence } from "@/lib/sentence"
 import { type ProjectStage, liveOf, opensIn, plainReason, standing, versionLabel } from "@/lib/signoffs"
 
 /**
@@ -18,7 +18,7 @@ export function DeliverableStanding({ projectId, deliverable, stage }: { project
   return (
     <div className="flex flex-col items-start gap-1.5">
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        {gate.version ? <span>{sentence(versionLabel(gate.version), "")}</span> : null}
+        {gate.version ? <span>{asSentence(versionLabel(gate.version), "")}</span> : null}
         <Chip tone={tone}>{label}</Chip>
         {gate.published && gate.impact?.length ? <Chip tone="bad">Approval in doubt</Chip> : null}
       </p>

@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeAll, beforeEach, expect, test, vi } from "vitest"
+import { HttpResponse, http } from "msw"
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest"
 import type { components } from "@/api/schema"
 import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
@@ -24,6 +25,8 @@ beforeEach(() => {
   db.docs.push({ id: 90, ref: "WEB-PLAN-90", project: "web", kind: "plan", number: 90, title: "Web plan", status: "draft", version: 2, body: "plan ø text here\n" })
   db.tasks.push({ id: "WEB-9", project: "web", kind: "feature", title: "Ninth task", state: "ready", priority: "medium", body: "task text\n" })
 })
+
+afterEach(() => server.events.removeAllListeners())
 
 // The editor is a textbox, the read-only view a document
 const body = () => screen.findByLabelText("Body")
@@ -58,6 +61,113 @@ test("a selection starts a thread anchored to its bytes and quote", async () => 
   expect(sent[0]).toEqual({ anchor: { rule: 7, version: 1, byte_start: 3, byte_end: 9, quote: "vøice" }, intent: "question", body: "why?" })
   await waitFor(() => expect(document.querySelector(".bn-thread-mark")).toHaveTextContent("vøice"))
   expect(screen.getByRole("region", { name: "Comments" })).toHaveTextContent("Question")
+})
+
+/** A rule page with a comment being written on "vøice" */
+async function writing(path = "/projects/web/rule/7/edit") {
+  const app = await renderApp(path)
+  await waitFor(async () => expect(await body()).toHaveAttribute("contenteditable", path.endsWith("edit") ? "true" : "false"))
+  await selectChars(3, 8)
+  await userEvent.type(within(await screen.findByRole("form", { name: "New comment" })).getByLabelText("Comment"), "why?")
+  return app
+}
+const form = () => within(screen.getByRole("form", { name: "New comment" }))
+/** The caret in the body, as a click leaves it */
+async function click(at: number) {
+  const { editor } = (await body()) as unknown as { editor: Tiptap }
+  const pos = charToPos(editor.view.state.doc, at, false)!
+  act(() => editor.commands.setTextSelection({ from: pos, to: pos }))
+}
+function sentThreads() {
+  const sent: components["schemas"]["OpenThreadInput"][] = []
+  server.events.on("request:start", async ({ request }) => {
+    if (request.method === "POST" && request.url.endsWith("/threads")) sent.push(await request.clone().json())
+  })
+  return sent
+}
+
+test("a click in the text keeps a comment being written, and the text it is on", async () => {
+  const sent = sentThreads()
+  await writing()
+  await click(1)
+  expect(form().getByLabelText("Comment")).toHaveValue("why?")
+  expect(screen.getByRole("form", { name: "New comment" })).toHaveTextContent("On this text:vøice")
+  await userEvent.click(form().getByRole("button", { name: "Comment" }))
+  await waitFor(() => expect(sent).toHaveLength(1))
+  expect(sent[0]).toEqual({ anchor: { rule: 7, version: 1, byte_start: 3, byte_end: 9, quote: "vøice" }, intent: "note", body: "why?" })
+  await waitFor(() => expect(screen.queryByRole("form", { name: "New comment" })).not.toBeInTheDocument())
+  expect(screen.getByRole("heading", { name: "Comments" })).toHaveFocus()
+})
+
+test("a new selection moves a comment being written only when its writer says so", async () => {
+  const sent = sentThreads()
+  await writing()
+  await selectChars(0, 2)
+  expect(screen.getByRole("form", { name: "New comment" })).toHaveTextContent("On this text:vøice")
+  expect(form().getByRole("status")).toHaveTextContent("You have selected other text.")
+  await userEvent.click(form().getByRole("button", { name: "Comment on the new selection instead" }))
+  expect(screen.getByRole("form", { name: "New comment" })).toHaveTextContent("On this text:v1")
+  expect(form().getByRole("status")).toBeEmptyDOMElement()
+  expect(form().getByLabelText("Comment")).toHaveFocus()
+  await userEvent.click(form().getByRole("button", { name: "Comment" }))
+  await waitFor(() => expect(sent).toHaveLength(1))
+  expect(sent[0]).toMatchObject({ anchor: { byte_start: 0, byte_end: 2, quote: "v1" }, body: "why?" })
+})
+
+test("a form with nothing in it follows the selection, and goes with it or on Cancel", async () => {
+  await writing()
+  await userEvent.click(form().getByRole("button", { name: "Cancel" }))
+  expect(screen.queryByRole("form", { name: "New comment" })).not.toBeInTheDocument()
+  await selectChars(0, 2)
+  expect(form().getByLabelText("Comment")).toHaveValue("")
+  expect(screen.getByRole("form", { name: "New comment" })).toHaveTextContent("On this text:v1")
+  await selectChars(3, 8)
+  expect(screen.getByRole("form", { name: "New comment" })).toHaveTextContent("On this text:vøice")
+  await click(1)
+  expect(screen.queryByRole("form", { name: "New comment" })).not.toBeInTheDocument()
+})
+
+test("a comment being written stays on the version it is about", async () => {
+  const sent = sentThreads()
+  const { queryClient } = await writing("/projects/web/rule/7")
+  Object.assign(db.rules.find((r) => r.id === 7)!, { version: 2, body: "new words and v1 vøice text\n" })
+  await act(() => queryClient.refetchQueries({ queryKey: ["rules"] }))
+  await waitFor(async () => expect(await body()).toHaveTextContent("new words"))
+  expect(screen.getByRole("form", { name: "New comment" })).toHaveTextContent("On this text of version 1:vøice")
+  await userEvent.click(form().getByRole("button", { name: "Comment" }))
+  await waitFor(() => expect(sent).toHaveLength(1))
+  expect(sent[0]).toMatchObject({ anchor: { version: 1, byte_start: 3, byte_end: 9, quote: "vøice" }, body: "why?" })
+})
+
+test("a comment or a reply the server refuses keeps its text and says so", async () => {
+  db.threads.push(thread({ id: 1, anchor: { rule: 7, version: 1 } }))
+  server.use(
+    http.post("/api/v1/docs/:id/threads", () => HttpResponse.json({ error: "the text has changed" }, { status: 409 })),
+    http.post("/api/v1/threads/:tid/messages", () => HttpResponse.json({ error: "try later" }, { status: 503 })),
+  )
+  await writing()
+  await userEvent.click(form().getByRole("button", { name: "Comment" }))
+  expect(await screen.findByText("Couldn't comment: the text has changed")).toBeInTheDocument()
+  expect(form().getByLabelText("Comment")).toHaveValue("why?")
+  const reply = screen.getByRole("textbox", { name: "Reply" })
+  await userEvent.type(reply, "because")
+  await userEvent.click(screen.getByRole("button", { name: "Reply" }))
+  expect(await screen.findByText("Couldn't reply: try later")).toBeInTheDocument()
+  expect(reply).toHaveValue("because")
+})
+
+test("a reply being written stays when somebody closes its comment", async () => {
+  db.threads.push(thread({ id: 1, anchor: { rule: 7, version: 1 } }))
+  const { queryClient } = await renderApp("/projects/web/rule/7")
+  await userEvent.type(await screen.findByRole("textbox", { name: "Reply" }), "because")
+  db.threads[0].status = "resolved"
+  await act(() => queryClient.refetchQueries({ queryKey: ["threads"] }))
+  expect(await screen.findByText("This comment is closed and takes no reply. What you wrote is still here to copy.")).toBeInTheDocument()
+  const reply = screen.getByRole("textbox", { name: "Reply" })
+  expect(reply).toHaveValue("because")
+  expect(screen.queryByRole("button", { name: "Reply" })).not.toBeInTheDocument()
+  await userEvent.clear(reply)
+  expect(reply).not.toBeInTheDocument()
 })
 
 test("open threads are highlighted as decorations and the saved body carries no marks", async () => {

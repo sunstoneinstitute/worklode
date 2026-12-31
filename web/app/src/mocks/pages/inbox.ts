@@ -5,7 +5,7 @@ const inbox: Ok<"/api/v1/inbox", "get"> = {
   buckets: [
     {
       label: "Reviews assigned to you",
-      items: [{ text: "Read a change's diff from GitHub", href: "https://github.com/sunstoneinstitute/worklode/pull/12", project: "p1", since: "2026-10-01T08:00:00Z" }],
+      items: [{ text: "Read a change's diff from GitHub", ref: "sunstoneinstitute/worklode#12", href: "https://github.com/sunstoneinstitute/worklode/pull/12", project: "p1", since: "2026-10-01T08:00:00Z" }],
     },
     {
       label: "Work assigned to you",

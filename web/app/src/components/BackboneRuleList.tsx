@@ -1,33 +1,27 @@
 import type { Rule } from "@/api/types"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { TableCell, TableRow } from "@/components/ui/table"
+import { RefLink } from "@/components/view/app-link"
+import { StateChip } from "@/components/view/chip"
+import { Empty } from "@/components/view/page"
+import { ScrollTable } from "@/components/view/scroll-table"
 
 /** A read-only list of rules; they are written through `lode rule` (WL-REQ-1805) */
 export function BackboneRuleList({ rules, empty }: { rules: Rule[]; empty: string }) {
-  if (rules.length === 0) return <p className="py-5 text-sm text-text-primary">{empty}</p>
+  if (rules.length === 0) return <Empty>{empty}</Empty>
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead>Ref</TableHead>
-          <TableHead>Heading</TableHead>
-          <TableHead>Kind</TableHead>
-          <TableHead>Status</TableHead>
+    <ScrollTable label="Rules" columns={["Reference", "Heading", "Kind", "Status"]}>
+      {rules.map((rule) => (
+        <TableRow key={rule.ref}>
+          <TableCell>
+            <RefLink refId={rule.ref ?? ""} />
+          </TableCell>
+          <TableCell className="min-w-44 whitespace-normal wrap-anywhere">{rule.heading}</TableCell>
+          <TableCell>{rule.kind}</TableCell>
+          <TableCell>
+            <StateChip state={rule.status ?? ""} />
+          </TableCell>
         </TableRow>
-      </TableHeader>
-      <TableBody>
-        {rules.map((rule) => (
-          <TableRow key={rule.ref}>
-            <TableCell>
-              <a href={`/${rule.ref}`} className="underline-offset-2 hover:text-highlight hover:underline">
-                {rule.ref}
-              </a>
-            </TableCell>
-            <TableCell>{rule.heading}</TableCell>
-            <TableCell>{rule.kind}</TableCell>
-            <TableCell>{rule.status}</TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+      ))}
+    </ScrollTable>
   )
 }

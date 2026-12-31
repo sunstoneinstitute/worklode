@@ -34,7 +34,7 @@ func TestApprovalDecide(t *testing.T) {
 		t.Fatalf("seed approval: %v", err)
 	}
 	if _, err := runLode(t, "approval", "decide", strconv.FormatInt(id, 10), "--verdict", "approve", "--revision", "r0"); err == nil ||
-		!strings.Contains(err.Error(), "changed since you opened it") {
+		!strings.Contains(err.Error(), "changed after you read it") {
 		t.Errorf("deciding an older revision: err = %v, want the refusal", err)
 	}
 	out, err := runLode(t, "approval", "decide", strconv.FormatInt(id, 10),

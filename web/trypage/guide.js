@@ -79,6 +79,7 @@ const ASKS = [
       "The story needs four sign-offs on each version.",
       "A sign-off you add by hand holds publishing up too.",
       "The deputy may move stages and close, like the lead.",
+      "When the sign-off of a live piece is opened again, the piece counts as not published. The project cannot close until somebody signs it off again.",
       "A running project cannot be cancelled halfway.",
     ],
   },
@@ -210,7 +211,7 @@ export function guide(host, { personas, version, keeps, start, close }) {
 }
 
 const NOT_YET = [
-  "The last hidden run used 40% of the tests: 73,335 of 73,339 steps went right. One allowed step was refused, so the three after it were not reached. No forbidden step was accepted. All tests are running now. This page is slightly newer than the version they test.",
+  "In the last hidden run, 7,513 of 7,516 made-up projects went exactly as the process says. No forbidden step was accepted. In the other three, an allowed step was refused: one is a mistake in the test, and two depend on your answer about pieces that have to be signed off again, under “Are these choices right?”. This page is newer than the version those tests used, so they run once more.",
   "No real past project has been replayed, and no colleague has tried it.",
   "This is not in production. Nothing here is connected to your real Worklode.",
 ]

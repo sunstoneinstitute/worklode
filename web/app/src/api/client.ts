@@ -21,14 +21,40 @@ const dropDraftsOn401: Middleware = {
   },
 }
 
+/** What to tell a reader about an error the server gave no words for */
+export function wordless(status: number) {
+  if (status === 401) return "You are signed out. Load the page again to sign in."
+  if (status === 403) return "You are not allowed to do this."
+  if (status === 404) return "The server does not have this."
+  if (status === 413) return "This is too large to send."
+  if (status === 429) return "The server is busy. Try again in a moment."
+  if (status >= 500) return `The server cannot answer now (error ${status}). Try again in a moment.`
+  return `The server refused this without a reason (error ${status}).`
+}
+
 /**
- * openapi-fetch reports a failure without a body, which is what a proxy may
- * send, as no error at all: an act that failed would read as done.
+ * Gives an error answer without a JSON body, such as a proxy's while the server
+ * restarts, a body like the server's own errors. openapi-fetch says there is no
+ * `error` when that body is empty, so a write that failed would count as done
+ * for every caller that asks `if (error)`.
  */
-const failWithoutBody: Middleware = {
+const nameEveryFailure: Middleware = {
   async onResponse({ response }) {
-    if (response.ok || (await response.clone().text())) return response
-    return Response.json({}, { status: response.status, statusText: response.statusText })
+    if (response.status < 400) return
+    const said: unknown = await response
+      .clone()
+      .json()
+      .catch(() => undefined)
+    if (said && typeof said === "object") return
+    const { status, statusText } = response
+    return new Response(JSON.stringify({ error: wordless(status) }), { status, statusText, headers: { "Content-Type": "application/json" } })
+  },
+}
+
+/** A request that got no answer. A browser's own words for it are "Failed to fetch". A request the page itself called off stays as it is. */
+const nameNoAnswer: Middleware = {
+  onError({ error }) {
+    if (error instanceof TypeError) return new Error("The server did not answer. Check your connection and try again.", { cause: error })
   },
 }
 
@@ -40,4 +66,4 @@ export const api = createClient<paths>({
   // This indirection reads globalThis.fetch at call time instead.
   fetch: (...args: Parameters<typeof fetch>) => globalThis.fetch(...args),
 })
-api.use(writeHeaders, dropDraftsOn401, failWithoutBody)
+api.use(writeHeaders, dropDraftsOn401, nameEveryFailure, nameNoAnswer)

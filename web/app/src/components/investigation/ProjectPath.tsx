@@ -6,12 +6,12 @@ import { useCloseProject, useEnterStage, useProjectStage, useSubmitters } from "
 import { useMe, useProjectCrew } from "@/api/queries"
 import { problemOf } from "@/components/view/act-problem"
 import { RefLink, linkClass } from "@/components/view/app-link"
-import { Refused } from "@/components/view/kept-refusal"
+import { Refusal } from "@/components/view/refusal"
 import { Disclosure, Empty, QueryPart, Section } from "@/components/view/page"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { useHashTarget } from "@/hooks/use-hash-target"
 import { type FreeFocus } from "@/lib/focus"
-import { type WayStage, stageLabel } from "@/lib/investigation"
+import { type WayStage, stageLabel, unrecorded } from "@/lib/investigation"
 import { PROJECT_STAGES, type ProjectStage, liveOf, opensIn, waitsForMe } from "@/lib/signoffs"
 import { DeliverablePath } from "./DeliverablePath"
 import { Quote } from "./DossierSignOffs"
@@ -157,7 +157,7 @@ function StageNext({ projectId, stage, onDone, ref }: StageProps & { ref: Ref<Ne
   }
 
   return (
-    <NextStep ref={ref} title={title} refusalWords={(error) => (error === enter.error ? null : undefined)} mine={leads && ((!!next && !unfinished.length && !stage.next_blocked) || (!!here && !next && !stage.close_blocked))}>
+    <NextStep ref={ref} title={title} refusalSaid={(error) => error === enter.error} mine={leads && ((!!next && !unfinished.length && !stage.next_blocked) || (!!here && !next && !stage.close_blocked))}>
       {!tried || said ? null : tried === here ? (
         <p role="alert">
           {problemOf(enter.error!) === "unknown"
@@ -165,7 +165,7 @@ function StageNext({ projectId, stage, onDone, ref }: StageProps & { ref: Ref<Ne
             : `Someone else moved the project to ${stageLabel(here)} while you had this open.`}
         </p>
       ) : (
-        <Refused error={enter.error} />
+        <Refusal error={enter.error!} words={unrecorded} />
       )}
       {body}
       <CarriedOver stage={stage} />
@@ -322,7 +322,7 @@ function MoveOn(props: MoveProps) {
         label={`Move on to ${stageLabel(next)}`}
         submit={`Move on to ${stageLabel(next)}`}
         pending={enter.isPending}
-        error={enter.variables?.stage === next ? enter.error : null}
+        saidElsewhere={enter.variables?.stage !== next}
         onSubmit={() => {
           reason.check()
           return reason.sent ? perform(enter, { stage: next, notes: reason.sent }, onDone).then(reason.clear) : undefined
@@ -356,7 +356,7 @@ function GoBack(props: MoveProps) {
         label="Go back to an earlier stage"
         submit={`Go back to ${stageLabel(to)}`}
         pending={enter.isPending}
-        error={enter.variables?.stage === to ? enter.error : null}
+        saidElsewhere={enter.variables?.stage !== to}
         onSubmit={() => {
           reason.check()
           if (!reason.sent) return
@@ -403,7 +403,6 @@ function Close({ projectId, stage, onDone, reason }: StageProps & { reason: Reas
       label="Close the project"
       submit="Close this project for good"
       pending={close.isPending}
-      error={close.error}
       onSubmit={() => {
         reason.check()
         return reason.sent ? perform(close, reason.sent, onDone) : undefined

@@ -100,14 +100,9 @@ func (c *Cache) sourceHTML(keys ProjectKeys, props json.RawMessage, doc bool) (j
 // <details> arrives as blocks of its own.
 func joinElements(body string, blocks []model.EditorBlock) []model.EditorBlock {
 	out := make([]model.EditorBlock, 0, len(blocks))
+	closers := closingBlocks(blocks)
 	for i := 0; i < len(blocks); i++ {
-		b := blocks[i]
-		last := i
-		for open, j := openElements(b), i+1; open > 0 && j < len(blocks); j++ {
-			if open += openElements(blocks[j]); open <= 0 {
-				last = j
-			}
-		}
+		b, last := blocks[i], closers[i]
 		start, end := b.Range.Start, blocks[last].Range.End
 		if last > i && 0 <= start && start < end && end <= len(body) {
 			if props, err := json.Marshal(sourceProps{Markdown: body[start:end]}); err == nil {
@@ -118,6 +113,30 @@ func joinElements(body string, blocks []model.EditorBlock) []model.EditorBlock {
 		out = append(out, b)
 	}
 	return out
+}
+
+// closingBlocks is, for each block, the index of the block that closes the
+// elements it opens. It is the block's own index when the block opens none, or
+// when nothing closes them. Each block is read once and leaves the stack once,
+// so a long body of elements nobody closes costs no more than any other.
+func closingBlocks(blocks []model.EditorBlock) []int {
+	type opener struct{ block, depth int }
+	var open []opener // blocks still to be closed, each deeper than the last
+	closers := make([]int, len(blocks))
+	depth := 0 // elements open before block i
+	for i, b := range blocks {
+		closers[i] = i
+		before := depth
+		depth += openElements(b)
+		for len(open) > 0 && depth <= open[len(open)-1].depth {
+			closers[open[len(open)-1].block] = i
+			open = open[:len(open)-1]
+		}
+		if depth > before {
+			open = append(open, opener{i, before})
+		}
+	}
+	return closers
 }
 
 // elementTag is a tag of an element that is written around other blocks.
@@ -157,13 +176,13 @@ func linkRuns(runs []model.InlineContent, keys ProjectKeys, self string) []model
 			return model.InlineContent{Type: "text", Text: run.Text[start:end], Styles: run.Styles, Offset: run.Offset + start}
 		}
 		marks := designdoc.FindTermMarks(run.Text)
+		// inMark is asked about one reference after another, so a mark that ends
+		// before this one is of no use to the next.
 		inMark := func(start, end int) bool {
-			for _, m := range marks {
-				if start < m.End && end > m.Start {
-					return true
-				}
+			for len(marks) > 0 && marks[0].End <= start {
+				marks = marks[1:]
 			}
-			return false
+			return len(marks) > 0 && marks[0].Start < end
 		}
 		for _, line := range textLine.FindAllStringIndex(run.Text, -1) {
 			for _, m := range findRefs([]byte(run.Text[line[0]:line[1]]), keys, self) {

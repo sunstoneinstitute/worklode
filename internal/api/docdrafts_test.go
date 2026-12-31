@@ -71,6 +71,7 @@ func TestDocPageDrafts(t *testing.T) {
 		{"cy", "drafts", "", "you own none of these rules"},
 		{"ada", "drafts", "WL-REQ-1", ""},
 		{"bob", "published", "WL-REQ-2", ""},
+		{"nobody", "published", "", "sign in to accept"},
 	} {
 		p := as(tc.who, "")
 		if p.View != tc.view || p.Drafts == nil || len(p.Drafts.Rules) != 2 {

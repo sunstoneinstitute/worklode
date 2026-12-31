@@ -538,23 +538,24 @@ func OpenApprovalsForEntity(tx *sql.Tx, entityKind, entityID string) ([]Approval
 
 // ResolveApproval stamps state, resolving_actor and resolved_at for a verdict
 // given outside Worklode, as the pull request review ingest does. It carries
-// no decision note and drops the one an earlier decision left. There is no
-// state guard here: callers reach the row through OpenApprovalForLane (or
-// their own open-state check) first.
+// no decision note and is no self-review, and drops what an earlier decision
+// left of either. There is no state guard here: callers reach the row through
+// OpenApprovalForLane (or their own open-state check) first.
 func ResolveApproval(tx *sql.Tx, id int64, state string,
 	resolvingActor *string, at time.Time) error {
-	return resolveApproval(tx, id, state, resolvingActor, nil, at)
+	return resolveApproval(tx, id, state, resolvingActor, nil, nil, at)
 }
 
 // resolveApproval is the one write of a decision's columns, shared by
-// ResolveApproval and DecideApproval so the two paths cannot drift.
+// ResolveApproval and DecideApproval so the two paths cannot drift. selfReviewer
+// is the author when they decided on their own work, nil otherwise.
 func resolveApproval(tx *sql.Tx, id int64, state string,
-	resolvingActor, note *string, at time.Time) error {
+	resolvingActor, note, selfReviewer *string, at time.Time) error {
 	_, err := tx.Exec(
 		`UPDATE approvals SET state = $1, resolving_actor = $2, resolved_at = $3,
-		   decision_note = $4
-		 WHERE id = $5`,
-		state, resolvingActor, at.UTC(), note, id)
+		   decision_note = $4, exception_authorized_by = $5
+		 WHERE id = $6`,
+		state, resolvingActor, at.UTC(), note, selfReviewer, id)
 	if err != nil {
 		return fmt.Errorf("resolve approval %d: %w", id, err)
 	}
@@ -573,14 +574,15 @@ type DecideInput struct {
 	// HumanSession is true when a human decides on their own credential: a
 	// cockpit session or a `lode login` token, never a task-scoped one.
 	HumanSession bool
-	Now          time.Time
-	// Revision is the subject_revision the decider read. A sign-off on the
-	// editorial path must carry it; any decision that carries one is refused
-	// when the row has moved on.
-	Revision string
 	// Note says why. A decision that sends the work back or refuses it must
 	// carry one (WL-REQ-1847).
 	Note string
+	// Revision and TextSHA256 are the subject_revision and the document's text
+	// the decider was shown, "" for a caller who does not say (checkApprovalSeen).
+	// A sign-off on the editorial path must carry its revision.
+	Revision   string
+	TextSHA256 string
+	Now        time.Time
 	// EventID is the event recording this decision. A promotion hangs its
 	// writes on it.
 	EventID int64
@@ -634,6 +636,9 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkApprovalSeen(tx, a, in); err != nil {
+		return nil, err
+	}
 	var note *string
 	if n := strings.TrimSpace(in.Note); n != "" {
 		note = &n
@@ -642,21 +647,15 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 	switch {
 	case governed && in.Revision == "":
 		return nil, fmt.Errorf("%w: say which version you are deciding on", ErrInvalidInput)
-	case in.Revision != "" && in.Revision != a.SubjectRevision:
-		return nil, ErrStaleRevision
 	case note == nil && state != "approved":
 		return nil, ErrNoDecisionNote
 	}
+	a.ExceptionAuthorizedBy = nil
 	if selfReview {
-		if _, err := tx.Exec(
-			`UPDATE approvals SET exception_authorized_by = $2 WHERE id = $1`,
-			a.ID, in.ActorID); err != nil {
-			return nil, fmt.Errorf("record self-review on approval %d: %w", a.ID, err)
-		}
 		a.ExceptionAuthorizedBy = &in.ActorID
 	}
 
-	if err := resolveApproval(tx, a.ID, state, &in.ActorID, note, in.Now); err != nil {
+	if err := resolveApproval(tx, a.ID, state, &in.ActorID, note, a.ExceptionAuthorizedBy, in.Now); err != nil {
 		return nil, err
 	}
 	if err := clearPatchedOnFullApproval(tx, a, state); err != nil {
@@ -704,7 +703,7 @@ func reopenDependentReview(tx *sql.Tx, now time.Time, impact *Approval) error {
 	}
 	if _, err := tx.Exec(
 		`UPDATE approvals SET state = 'awaiting', resolving_actor = NULL,
-		   resolved_at = NULL, decision_note = NULL
+		   resolved_at = NULL, decision_note = NULL, exception_authorized_by = NULL
 		 WHERE id = $1`, approved.ID); err != nil {
 		return fmt.Errorf("reopen review %d after an impact decision: %w", approved.ID, err)
 	}
@@ -857,13 +856,13 @@ func deliverableAuthor(d string) string {
 }
 
 // ReopenApproval flips changes_requested back to awaiting (WL-REQ-124's
-// re-request edge), clearing resolving_actor, resolved_at and the decision's
-// note. No-op on any
-// other state, including approved.
+// re-request edge), clearing what the decision left: resolving_actor,
+// resolved_at, its note and who reviewed their own work. No-op on any other
+// state, including approved.
 func ReopenApproval(tx *sql.Tx, id int64) error {
 	_, err := tx.Exec(
 		`UPDATE approvals SET state = 'awaiting', resolving_actor = NULL,
-		   resolved_at = NULL, decision_note = NULL
+		   resolved_at = NULL, decision_note = NULL, exception_authorized_by = NULL
 		 WHERE id = $1 AND state = 'changes_requested'`,
 		id)
 	if err != nil {
@@ -1470,6 +1469,14 @@ func (s *Store) GetApprovalDetail(ctx context.Context, id int64) (*model.Approva
 	return d, nil
 }
 
+// decisionSourceSQL reads the source of approval $1's decision at $2. The time
+// bound tells this decision from one on the same row before it was reopened.
+// received_at is stamped just before the decision itself.
+const decisionSourceSQL = `SELECT source FROM events
+	WHERE type = 'approval.decided' AND payload->'approval_id' = to_jsonb($1::bigint)
+	  AND received_at BETWEEN $2::timestamptz - interval '1 minute' AND $2::timestamptz + interval '1 minute'
+	ORDER BY id DESC LIMIT 1`
+
 // decisionSource says where a decision was made (WL-REQ-1766): the source of
 // the approval.decided event that recorded it, or "github" for a pull
 // request's row the review webhook resolved, which records no such event. ""
@@ -1479,13 +1486,7 @@ func (s *Store) decisionSource(ctx context.Context, a *Approval) (string, error)
 		return "", nil
 	}
 	var source string
-	// The time bound tells this decision from one on the same row before it
-	// was reopened. received_at is stamped just before the decision itself.
-	err := s.db.QueryRowContext(ctx,
-		`SELECT source FROM events
-		  WHERE type = 'approval.decided' AND payload->'approval_id' = to_jsonb($1::bigint)
-		    AND received_at BETWEEN $2::timestamptz - interval '1 minute' AND $2::timestamptz + interval '1 minute'
-		  ORDER BY id DESC LIMIT 1`, a.ID, *a.ResolvedAt).Scan(&source)
+	err := s.db.QueryRowContext(ctx, decisionSourceSQL, a.ID, *a.ResolvedAt).Scan(&source)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		if a.EntityKind == "pr" {
@@ -1510,14 +1511,15 @@ const designationScope = `lane = '' AND review_kind = 'review'`
 // required_actor and who filed it from the newest decided review row. A designation that moved
 // something (rebind or candidate) then fans the change out to the entities
 // governed by it — see impactFanOut. Returns the outcome and how many impact
-// rows opened, both for the caller's metric.
+// rows opened, both for the caller's metric. It locks the open row, so a
+// decision being made on it keeps the revision that was decided.
 func DesignateRevision(tx *sql.Tx, now time.Time,
 	entityKind, entityID, newRevision string) (RevisionOutcome, int, error) {
 	open, err := scanApproval(tx.QueryRow(
 		`SELECT `+approvalColumns+` FROM approvals
 		 WHERE entity_kind = $1 AND entity_id = $2 AND `+designationScope+`
 		   AND state IN ('awaiting', 'changes_requested')
-		 ORDER BY id DESC LIMIT 1`,
+		 ORDER BY id DESC LIMIT 1 FOR UPDATE`,
 		entityKind, entityID))
 	if errors.Is(err, sql.ErrNoRows) {
 		open = nil

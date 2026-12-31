@@ -130,9 +130,12 @@ export function toIsoDate(date: Date) {
 
 export function DateCell({
   value,
+  label,
   onChange,
 }: {
   value: string
+  /** What the date is, as the column says it: the button's name when no date is set */
+  label: string
   onChange: (nextIso: string) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -142,8 +145,13 @@ export function DateCell({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         {/* The icon hints that the date can be changed; it brightens with the text */}
-        <button type="button" className="group inline-flex cursor-pointer items-center gap-1.5 text-left whitespace-nowrap">
-          {value ? formatIsoDate(value) : <span className="sr-only">Pick a date</span>}
+        <button
+          type="button"
+          aria-label={value ? undefined : `Set: ${label}`}
+          title={value ? undefined : `Set: ${label}`}
+          className="group inline-flex cursor-pointer items-center gap-1.5 text-left whitespace-nowrap"
+        >
+          {formatIsoDate(value)}
           <CalendarIcon size={16} className="text-muted-foreground group-hover:text-highlight" />
         </button>
       </PopoverTrigger>

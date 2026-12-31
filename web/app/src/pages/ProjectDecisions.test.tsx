@@ -91,6 +91,16 @@ it("answers a yes-or-no question, and Escape closes the form", async () => {
   await waitFor(() => expect(answerOf("print")).toEqual({ value: "unsure" }))
 })
 
+it("says beside a question to accept a plan that an answer does not accept it, with the way to the plan", async () => {
+  const question = decisions.rows.find((d) => d.key === "unit")!
+  question.accepts = { text: "WL-PLAN-7", url: "/projects/p1/plan/7" }
+  await renderApp(url)
+  const [unit] = await list("Questions of WL-3")
+  expect(unit).toHaveTextContent("An answer here does not accept the plan. Accept it on the page of WL-PLAN-7.")
+  expect(within(unit).getByRole("link", { name: "WL-PLAN-7" })).toHaveAttribute("href", "/projects/p1/plan/7")
+  expect(screen.getAllByText(/does not accept the plan/)).toHaveLength(1)
+})
+
 it("takes an option or words of the viewer's own, and says what else an answer does", async () => {
   const { user, row } = await open("WL-3", "unit")
   expect(row.getByText(/WL-3 is then assigned to you\. This is the last question, so it also closes WL-3\./)).toBeInTheDocument()
@@ -108,6 +118,21 @@ it("shows a refusal beside the form and keeps what was written", async () => {
   await user.click(row.getByRole("button", { name: "Record answer" }))
   expect(await row.findByText("Task WL-1 is blocked.")).toBeInTheDocument()
   expect(row.getByRole("radio", { name: "Yes" })).toBeChecked()
+})
+
+it("does not record an answer to a question that was reworded since, and keeps the choice", async () => {
+  const { user, row } = await open("WL-1", "date")
+  await user.click(row.getByRole("radio", { name: "Week 40: after the talk" }))
+  await user.type(row.getByLabelText("Reason"), "The hall is free")
+  const question = decisions.rows.find((d) => d.key === "date")!
+  question.options = [{ label: "Week 40", description: "before the talk" }, { label: "Week 42" }]
+  await user.click(row.getByRole("button", { name: "Record answer" }))
+  expect(await row.findByRole("alert")).toHaveTextContent("Nothing was recorded, because someone changed the question after you read it. The page now has the newest version.")
+  expect(answerOf("date")).toBeUndefined()
+  expect(row.getByRole("radio", { name: "Week 40: before the talk" })).toBeChecked()
+  expect(row.getByRole("radio", { name: "Week 42" })).toBeInTheDocument()
+  await user.click(row.getByRole("button", { name: "Record answer" }))
+  await waitFor(() => expect(answerOf("date")).toEqual({ picked: ["Week 40"], notes: "The hall is free" }))
 })
 
 it("draws the background only once it is opened", async () => {

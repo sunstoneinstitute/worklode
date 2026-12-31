@@ -1,22 +1,26 @@
 import { HttpError } from "@/api/queries"
+import { asSentence } from "@/lib/sentence"
 import { linkClass } from "./app-link"
 
 /** Red enough to notice and dark enough to read, in both themes */
 export const PROBLEM_TEXT = "text-[color-mix(in_srgb,var(--color-accent-warn)_70%,var(--color-text-primary))]"
 
-/** What became of an act that failed: the server said no, it asked to sign in, or no answer came */
+/** What became of an act that failed: the server said no, it asked to sign in, or nobody knows because no answer came */
 export function problemOf(error: Error): "refused" | "signed-out" | "unknown" {
   if (error instanceof HttpError) return error.status === 401 ? "signed-out" : error.status < 500 ? "refused" : "unknown"
-  // What fetch throws when no answer came
-  return error instanceof TypeError ? "unknown" : "refused"
+  // What fetch throws when no answer came, which the client puts in words
+  return (error.cause ?? error) instanceof TypeError ? "unknown" : "refused"
 }
+
+/** The client's advice for a read, which is safe to repeat at once */
+const ADVICE = / (?:Check your connection and try|Try) again(?: in a moment)?\.$/
 
 /**
  * Why an act failed, in words a person can use. A refusal is the server's own
- * reason, which `words` may turn into a sentence. Without an answer the act may
+ * reason, which `words` may turn into other words. Without an answer the act may
  * have been recorded all the same, so the reader is told to look first.
  */
-export function ActProblem({ error, words = (reason) => reason }: { error: Error; words?: (reason: string) => string }) {
+export function ActProblem({ error, words = asSentence }: { error: Error; words?: (reason: string) => string }) {
   switch (problemOf(error)) {
     case "signed-out":
       return (
@@ -30,9 +34,8 @@ export function ActProblem({ error, words = (reason) => reason }: { error: Error
         </>
       )
     case "unknown":
-      return "The connection failed. Check above whether it was saved, then try again."
+      return `${asSentence(error.message.replace(ADVICE, "") || "The server did not answer")} Check on this page whether it was saved, then try again.`
     default:
-      // An answer without a reason has only its status line: "403 Forbidden"
-      return words(/^\d{3}(\s|$)/.test(error.message) || !error.message ? "The request was refused." : error.message)
+      return words(error.message || "The request was refused.")
   }
 }

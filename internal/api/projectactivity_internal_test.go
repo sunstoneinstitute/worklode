@@ -22,7 +22,7 @@ func activityText(e model.ProjectActivityEntry) string {
 	return b.String()
 }
 
-func wordedEvent(t *testing.T, typ, source, payload string, attr model.EventAttribution) model.ProjectActivityEntry {
+func wordedEvent(t *testing.T, typ, source, payload string, attr model.EventAttribution, changes ...store.EventTaskChange) model.ProjectActivityEntry {
 	t.Helper()
 	a := &activityEvent{
 		project: "p", attr: attr, projects: map[string]string{"AB": "p"},
@@ -45,7 +45,35 @@ func wordedEvent(t *testing.T, typ, source, payload string, attr model.EventAttr
 		t.Fatal(err)
 	}
 	a.findActor()
-	return a.entry(nil)
+	return a.entry(changes)
+}
+
+// TestClaimRanOutSaysWhereItsTaskWent: the change a claim that ran out makes is
+// part of its sentence, and any other is still listed with it.
+func TestClaimRanOutSaysWhereItsTaskWent(t *testing.T) {
+	task := model.EventAttribution{Kind: model.EventEntityTask, ID: "AB-1", Project: "p"}
+	const ranOut = "The claim on [AB-1 One](/projects/p/bug/1) ran out"
+	change := func(old, now string) store.EventTaskChange {
+		raw, err := json.Marshal(stateChange{Field: "state", Old: old, New: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store.EventTaskChange{Task: "AB-1", Change: raw}
+	}
+	for _, c := range []struct {
+		changes []store.EventTaskChange
+		want    string
+		listed  int
+	}{
+		{nil, ranOut, 0},
+		{[]store.EventTaskChange{change("in_progress", "ready")}, ranOut + ", so it went back to ready", 0},
+		{[]store.EventTaskChange{change("in_review", "blocked")}, ranOut, 1},
+	} {
+		e := wordedEvent(t, "lease.expired", "system", `{}`, task, c.changes...)
+		if got := activityText(e); got != c.want || len(e.Changes) != c.listed {
+			t.Errorf("%v reads %q with %q listed, want %q with %d", c.changes, got, e.Changes, c.want, c.listed)
+		}
+	}
 }
 
 // TestActivityWording pins how an event reads: who did it, the passive when
@@ -100,6 +128,14 @@ func TestActivityWording(t *testing.T) {
 		{"milestone.created", "cli", `{"id":"AB-MILE-1","title":"Beta {it}","created_by":"ann"}`, project,
 			"Ann Lee added the milestone [“Beta {it}”](/projects/p/milestones#AB-MILE-1)"},
 		{"approval.decided", "cli", `{"actor":"ann","approval_id":7}`, project, "Ann Lee decided [an approval](/approvals/7)"},
+		{"approval.decided", "cli", `{"actor":"ann","approval_id":7,"decision":"approve","entity_kind":"pr","entity_id":"o/r#5"}`, task,
+			"Ann Lee approved [pull request o/r#5](/approvals/7)"},
+		{"approval.decided", "cli", `{"actor":"ann","approval_id":7,"decision":"reject","entity_kind":"doc","title":"Loads"}`, doc,
+			"Ann Lee turned down [“Loads”](/approvals/7)"},
+		{"approval.decided", "web", `{"actor":"ann","approval_id":7,"decision":"approve","review_kind":"impact","entity_kind":"doc","title":"Loads"}`, doc,
+			"Ann Lee said that the sign-offs of [“Loads”](/approvals/7) still hold"},
+		{"approval.required", "cli", `{"actor":"ann","entity_kind":"deliverable","title":"Report"}`, project,
+			"Ann Lee asked for a sign-off of the deliverable [“Report”](/projects/p/deliverables)"},
 		// A task the store no longer names keeps its id.
 		{"task.done", "cli", `{"actor":"bo"}`, model.EventAttribution{Kind: model.EventEntityTask, ID: "AB-404", Project: "p"}, "Bo Ek marked [AB-404](/tasks/AB-404) done"},
 		// A type nobody has worded still reads as words, never as data.

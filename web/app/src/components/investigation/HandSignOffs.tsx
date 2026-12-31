@@ -128,7 +128,7 @@ function AddSignOff({ gates, onDone }: { gates: PublishGate[]; onDone: (free: Fr
   }
 
   return (
-    <ActForm label="Add a sign-off" submit="Add the sign-off" pending={add.isPending} error={add.error} onSubmit={send}>
+    <ActForm label="Add a sign-off" submit="Add the sign-off" pending={add.isPending} onSubmit={send}>
       <SelectField
         label="Deliverable"
         placeholder="Pick a deliverable"

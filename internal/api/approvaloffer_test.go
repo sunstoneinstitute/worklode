@@ -105,7 +105,7 @@ func TestVersionOfferMatchesDecide(t *testing.T) {
 	}
 
 	e.enter("research")
-	check(e.row(analysis, "analysis/peer", "").ID, map[string]string{"ana": "nothing has been designated"})
+	check(e.row(analysis, "analysis/peer", "").ID, map[string]string{"ana": "no version has been chosen"})
 	e.submit(dataset, "d1")
 	if err := st.UpsertHumanActor(t.Context(), "cora", "cora", false, "corah", "", []string{"user", "analysis-reviewers"}); err != nil {
 		t.Fatal(err)

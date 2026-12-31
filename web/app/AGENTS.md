@@ -74,10 +74,19 @@ are intentionally asymmetric:
   mapped to `--color-highlight`, used for hover/emphasis states) — exposing
   both under the same utility name would silently let one override the
   other. Reference them via `var(--color-accent-warn)` etc. (see
-  `--destructive`, which does exactly this) until something needs a real
+  `--destructive`, which does this, darker in light mode so it reads as text)
+  until something needs a real
   `bg-accent-warn`-style utility, at which point give it a non-colliding
   name.
-
+- Outlines have their own tokens, since WL-REQ-1761 wants 3:1 for them on the
+  page and on cards. `border-input` is the outline of anything a person can
+  use; `border-border` is for dividers and card edges, and is much fainter.
+  `bg-input-fill` is what a control is filled with. `--ring` marks focus: the
+  primary blue in light mode, the highlight in dark mode, where the primary is
+  1.5:1. Whatever Tab reaches gets an outline in it, 2px clear. A component that
+  drops that (`outline-none`) draws `ring-ring/80` in its place, and a ground
+  that is blue in both modes sets `[--ring:var(--color-text-light)]`. `TestBrowser`
+  measures all of this, and the contrast of text, on the pages it opens at 320px.
 
 The dark-mode toggle (`src/hooks/use-dark-mode.ts`) keeps the choice in
 `localStorage` under `worklode.theme` (WL-REQ-1772).
@@ -194,6 +203,8 @@ writing markup of your own:
   handing it those. It is marked `aria-current` only when the caller passes it:
   a navigation entry does, a mention of the open page does not (WL-REQ-331).
   `RefLink` links a bare ref.
+- `names.tsx`: `People` and `ProjectLink`, for a person or project the server
+  names by id only. A page never shows the bare id where it knows the name.
 - `chip.tsx`: `StateChip` for any stored state word, `EvidenceChip` for how a
   state is known, `Chip` for other labels.
 - `fact-card.tsx`: `FactCard`, one fact on its own card under a quiet heading.
@@ -219,6 +230,59 @@ A write marks everything read so far as old (`markStale` in
 `src/api/query-client.ts`), so any page reads its data again when it next shows.
 `useMutation` does this by itself; a write sent any other way calls `markStale`.
 A write that changes the page it is on also invalidates that page's own query.
+
+What a person types stays on its page until the server has it:
+
+- A page that has its data keeps it when a later read fails. `QueryPage` and
+  `QueryPart` do this. A page that reads `isError` itself looks at `data` first.
+- The router keeps a page's state when only a parameter in the address changes.
+  So give the part that holds typed text a `key`, the record's id.
+  `ProjectLayout` does this for the project.
+- A form sends with `useSend` (`src/hooks/use-send.ts`), so that two clicks send
+  once, and empties itself only when `send` says that the write went through.
+- A form that somebody else's act can take away or fill in stays mounted in one
+  place. Its box follows the stored text only until something is typed.
+
+What went wrong with an act stays on the page until the reader acts again or
+closes it:
+
+- `useRefusal` (`src/hooks/use-refusal.ts`) holds it and `Refusal`
+  (`src/components/view/refusal.tsx`) shows it. `ActForm`, `ReasonForm` and
+  `TwoStepButton` do both by themselves.
+- When the act leaves the page before its answer, the refusal goes to the
+  `KeepRefusals` (`src/components/view/kept-refusal.tsx`) around it, and the
+  focus moves there. Without one it goes to the corner. Put `KeepRefusals`
+  around acts that somebody else's act can take off the page: `NextStep` and a
+  deliverable's card have one. Do not key such an act by a version or a stage.
+  Give `TwoStepButton` the version as `subject`.
+- `ActProblem` words it. Only a 4xx says that the act was refused. No answer or a
+  5xx says to check on the page first, and a 401 offers to sign in again.
+
+A click and the focus belong to what the reader was doing:
+
+- A click counts only for an act that has stood on the page for a moment
+  (`useAimed`, `src/hooks/use-aimed.ts`), so the second half of a double click
+  never takes the next act. `ActForm`, `ReasonForm`, `AnswerForm`,
+  `TwoStepButton` and `ConfirmDialog` do this by themselves. Name the act in an
+  `ActForm`'s `label`, and give the next act another label. Tests set the wait to
+  0 (`src/test/setup.ts`); a script that drives a browser has to wait for it.
+- A focus move that comes later than its act asks `watchFocus`
+  (`src/lib/focus.ts`) first. An act is over only once the pages it changes are
+  read again. By then the reader may be writing in the next field, and stays
+  there.
+
+An act by which someone agrees to what they read, such as an accept, an approval
+or an answer, sends back what the page showed: the version, and the hash the
+server gave with the text (WL-REQ-1925). The server refuses it with a 409 that
+names what changed. The mutation reads the page again before it settles, and
+`HttpError.changed` marks the refusal. A page that shows the text sets
+`refetchOnWindowFocus: false` on its query, so the text a reader accepts is the
+one they read. A row about a text that is read elsewhere sends what it first
+showed, which `src/hooks/use-as-read.ts` keeps. The pages of an idea and of a
+deliverable show the thing itself and are read again under their reader, so they
+hold the decision instead (`useSeenVersion`) until the reader says that they read
+the change. The mocks refuse an act that
+does not say what it is about (`src/mocks/as-read.ts`).
 
 Show a missing fact as missing. A panel with no data is left out or says so in
 one line ("None."), and a page never makes up a count, a state or a record that
@@ -250,10 +314,8 @@ While rules of a spec have drafts, the page has three views, `?view=published`,
 server picks the one that opens and builds its text: `page.view` says which it
 is, `page.drafts` lists the drafts and whether the reader may accept some.
 `SpecDrafts.tsx` holds the notice and the accept (WL-REQ-1925), which sends each
-draft's version and hash as read; a 409 names the rules that changed since. The
-page is not read again when its window gets the focus, so the text a reader
-accepts is the text they read. Comments count into the stored text, so the views
-with other text take none.
+draft's version and hash as read; a 409 names the rules that changed since.
+Comments count into the stored text, so the views with other text take none.
 
 A page that shows what changed between two versions uses
 `src/components/view/BodyChanges.tsx` (WL-REQ-1912):
@@ -271,6 +333,9 @@ A page that shows what changed between two versions uses
   its `rule-<n>` id and a link to edit it.
 - `<TextChange before={text} after={text} />` does the same for a heading or a
   title. Give `Page` a `tabTitle` beside it.
+- `switchClass` and `choiceClass` (`src/components/view/switch.ts`) are the look
+  of a switch between the texts of one page. It follows from `aria-current` on a
+  link or `aria-pressed` on a button, so set that and nothing else.
 - `<ChangesSwitch from={n} to={n} newer="Draft" />` switches between the changes
   and `?view=draft`, the newer text alone. Draw it when the newest version is
   not accepted and `last_accepted_version` is set. The page reads `view` itself.
@@ -365,31 +430,17 @@ Rules they share:
   `refused`) until somebody who holds that role has it revised, parks it or
   closes it (`SentBackStep` in `IntakeNext`). Everybody else reads whose turn it
   is. `/intake` keeps these ideas in a group of their own.
-- A sign-off sends the revision that was on screen. `useSeenVersion` holds the
-  decision when a newer version arrives, until the reader says they read it.
-  The parts of a dossier are read per version (`version` in their query keys),
-  so none of them can be older than the version being decided on. The approval
-  queue holds its decisions the same way.
+- A sign-off always sends the revision that was on screen: the server takes none
+  without it. The parts of a dossier are read per version (`version` in their
+  query keys), so none of them can be older than the version being decided on.
 - Someone who may not act sees why, and who can. `whoami` names the caller's
   groups for this; the server still decides.
 - An act's hook is `useAct` (`src/api/intake.ts`): it refreshes the queries on
   success and on refusal. Forms are `ActForm`, which keeps what was typed.
-  Its `onSubmit` returns the act's promise, so the form sends one act at a time.
+  Its `onSubmit` returns the act's promise, so the form sends one act at a time
+  and shows its refusal.
   Take the act with `perform`, which moves the focus once the page shows the
   new state: `mutate`'s `onSuccess` does not run when the act removes its form.
-- A focus move that comes later than its act asks `watchFocus`
-  (`src/lib/focus.ts`) first. An act is over only once the pages it changes are
-  read again. By then the reader may be writing in the next field, and stays
-  there.
-- A click counts only for an act that has stood on the page for a moment
-  (`useAimed`, `src/hooks/use-aimed.ts`), so the second half of a double click
-  never takes the next act. `ActForm`, `ReasonForm`, `TwoStepButton` and
-  `ConfirmDialog` do this by themselves. Name the act in an `ActForm`'s `label`,
-  and give the next act another label. Tests set the wait to 0
-  (`src/test/setup.ts`); a script that drives a browser has to wait for it.
-- What went wrong is worded by `ActProblem` (`src/components/view/`). Only a
-  4xx says that nothing was recorded. A lost connection or a 5xx says to look
-  first, and a 401 offers to sign in again.
 - A link somebody typed in is a `WebLink`, which opens a new tab, so nothing
   typed on the page is lost.
 - Versions, stages, roles and events get their words in
@@ -405,16 +456,6 @@ Rules they share:
   so to a page that is not about the stages, such as the task list. What an
   investigation delivers is changed by its Crew or an administrator only:
   `usePlanLock` says whether the viewer may, and `PlanNote` why not.
-- A form that somebody else's act can take away or fill in stays mounted in one
-  place, so what was typed is kept. Its box follows the stored text only until
-  something is typed.
-- An act that somebody else's act can take off the page stands inside
-  `KeepRefusals` (`NextStep` and a deliverable's card have one). Its refusal then
-  stays until the reader acts again, and the focus moves to the card. `ActForm`,
-  `ReasonForm` and `TwoStepButton` hand theirs over by themselves. Do not key
-  them by a version or a stage: give `TwoStepButton` the version as `subject`.
-- A read that fails later on takes nothing away. Look at a query's `data` before
-  its `isError`, as `QueryPage` and `QueryPart` do.
 
 MSW answers `/api/v1/*` with dummy data in `pnpm dev`
 (`src/mocks/browser.ts`) and in tests (`src/mocks/node.ts`). `pnpm dev` shows
@@ -472,7 +513,8 @@ paints each open thread's byte range as a ProseMirror decoration, never a mark,
 and maps a selection to the anchor's bytes and quote through `bytes.ts`
 against the blocks as loaded. `CommentPanel.tsx` lists the threads and opens,
 replies to and resolves them through the thread routes; the mocks keep them in
-`db.threads`. A task body has none.
+`db.threads`. A comment with words in it stays on the text it was started on,
+whatever is selected since, until its writer moves it. A task body has none.
 
 ## DataTable: generic, schema-driven table component
 

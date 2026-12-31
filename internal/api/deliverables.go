@@ -301,11 +301,15 @@ func (s *server) patchDeliverable(w http.ResponseWriter, r *http.Request) {
 	err := s.recordEvent(r.Context(), "cli", "deliverable.updated", map[string]string{
 		"deliverable": id,
 		"milestone":   *req.Milestone,
+		"actor":       actorIDFrom(r),
 	}, func(tx *sql.Tx, eventID int64) error {
 		if err := requirePlanAuthority(tx, "deliverable", id, subjectFrom(r)); err != nil {
 			return err
 		}
 		if err := store.SetDeliverableMilestone(tx, s.st.Now(), id, *req.Milestone); err != nil {
+			return err
+		}
+		if err := store.AttributeEventToDeliverable(tx, eventID, id); err != nil {
 			return err
 		}
 		return store.LogChange(tx, "deliverable", id, eventID,

@@ -452,7 +452,7 @@ func TestDecideVersionRefusals(t *testing.T) {
 	verdict := func(v, revision, note string) model.DecideApprovalInput {
 		return model.DecideApprovalInput{Verdict: v, Revision: revision, Note: note}
 	}
-	e.refused(http.StatusUnprocessableEntity, "POST", decidePath(waiting.ID), ana, verdict("approve", "", ""), "nothing has been designated")
+	e.refused(http.StatusUnprocessableEntity, "POST", decidePath(waiting.ID), ana, verdict("approve", "", ""), "no version has been chosen")
 
 	// The submitter holds the role too, and still may not decide.
 	if err := e.st.UpsertHumanActor(t.Context(), "cora", "cora", false, "corah", "", []string{"user", "analysis-reviewers"}); err != nil {
@@ -475,7 +475,7 @@ func TestDecideVersionRefusals(t *testing.T) {
 
 	// The row moves with the new version, so what ana read is out of date.
 	e.submit(analysis, commit(2))
-	e.refused(http.StatusConflict, "POST", path, ana, verdict("approve", "v1", ""), "changed since you opened it")
+	e.refused(http.StatusConflict, "POST", path, ana, verdict("approve", "v1", ""), "changed after you read it")
 	if a := e.row(analysis, "analysis/peer", "v2"); a.State != "awaiting" {
 		t.Errorf("after the refusals the row is %+v", a)
 	}
@@ -585,7 +585,7 @@ func TestUpstreamChangeAsksOnlyDependents(t *testing.T) {
 	hold := model.DecideApprovalInput{Verdict: "approve", Revision: q[0].SubjectRevision}
 	e.refused(http.StatusForbidden, "POST", decidePath(q[0].ID), e.person["journalists"], hold, "still holds")
 	e.refused(http.StatusConflict, "POST", decidePath(q[0].ID), e.person["science-leads"],
-		model.DecideApprovalInput{Verdict: "approve", Revision: "v1+" + e.id[analysis] + "@v2"}, "changed since")
+		model.DecideApprovalInput{Verdict: "approve", Revision: "v1+" + e.id[analysis] + "@v2"}, "changed after you read it")
 	e.want(http.StatusOK, "POST", decidePath(q[0].ID), e.person["science-leads"], hold, nil)
 	if g := e.gate(methodology, ""); !g.Allowed {
 		t.Errorf("gate of the methodology after confirming = %+v", g)
@@ -1413,7 +1413,7 @@ func TestDecideVersionFromTheWebApp(t *testing.T) {
 	}
 	e.submit(analysis, commit(2))
 	reject := model.DecideApprovalInput{Verdict: "reject", Revision: "v1", Note: "The model leaks."}
-	if rr := decide(id, reject); rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "changed since you opened it") {
+	if rr := decide(id, reject); rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "changed after you read it") {
 		t.Errorf("a decision on the old version = %d %s", rr.Code, rr.Body.String())
 	}
 	reject.Revision = "v2"
@@ -1489,7 +1489,7 @@ func TestSignoffMetrics(t *testing.T) {
 		`worklode_publish_gate_total{outcome="not_found"} 1`,
 		`worklode_publish_gate_total{outcome="error"} 0`,
 		`worklode_deliverable_reports_total{outcome="refused",source="cli"} 1`,
-		`worklode_approval_decisions_total{decision="approve",outcome="stale_revision"} 1`,
+		`worklode_approval_decisions_total{decision="approve",outcome="conflict"} 1`,
 		`worklode_approval_decisions_total{decision="approve",outcome="refused_process"} 1`,
 	} {
 		if !strings.Contains(metrics, want+"\n") {

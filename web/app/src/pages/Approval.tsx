@@ -1,19 +1,19 @@
-import { useRef } from "react"
 import { useParams } from "@tanstack/react-router"
 import { type ApprovalDetail, type ApprovalHistoryEntry, useApproval, useNoteApproval } from "@/api/approvals"
+import { HttpError } from "@/api/queries"
 import { ApprovalDecision } from "@/components/approval/ApprovalDecision"
 import { EntityLink } from "@/components/approval/ApprovalRow"
 import { ApprovalWithdrawal } from "@/components/approval/WithdrawSignOff"
 import { ReasonForm } from "@/components/approval/ReasonForm"
-import { kindName, plainVersion, sourceName, versionName, waitsFor } from "@/components/approval/words"
+import { Version } from "@/components/approval/Version"
+import { hasLane, isMoment, kindName, sourceName, versionName, waitsFor } from "@/components/approval/words"
 import { asSentence } from "@/lib/sentence"
-import { Button } from "@/components/ui/button"
 import { AppLink } from "@/components/view/app-link"
 import { Chip, StateChip } from "@/components/view/chip"
 import { Empty, Fact, Page, QueryPage, Section } from "@/components/view/page"
 import { RowList } from "@/components/view/row-list"
 import { Time } from "@/components/view/time"
-import { useSeenVersion } from "@/hooks/use-seen-version"
+import { useAsRead } from "@/hooks/use-as-read"
 import { roleLabel } from "@/lib/investigation"
 
 type Reference = NonNullable<ApprovalDetail["governed"]>[number]
@@ -25,13 +25,14 @@ export function Approval() {
   return (
     <div className="min-h-screen bg-background pt-13 lg:pt-19">
       <QueryPage query={approval} noun="this approval">
-        {(detail) => <ApprovalBody detail={detail} />}
+        {/* What is being written belongs to one approval */}
+        {(detail) => <ApprovalBody key={detail.id} detail={detail} loading={approval.isFetching} />}
       </QueryPage>
     </div>
   )
 }
 
-function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
+function ApprovalBody({ detail, loading }: { detail: ApprovalDetail; loading: boolean }) {
   const impact = detail.review_kind === "impact"
   const name = detail.title || detail.entity_ref || ""
   return (
@@ -60,7 +61,7 @@ function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
               <AppLink href={`/tasks/${detail.task}`}>{detail.task}</AppLink>
             </Fact>
           ) : null}
-          {detail.lane ? (
+          {hasLane(detail) ? (
             <Fact label="Lane">
               <span className="font-mono wrap-anywhere">{detail.lane}</span>
             </Fact>
@@ -68,7 +69,7 @@ function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
           {/* On anything but a pull request the server's author is whoever asked, named next */}
           <Fact label="Author">{detail.entity_kind === "pr" ? detail.author : null}</Fact>
           <Fact label="Role needed">{detail.required_role ? roleLabel(detail.required_role) : null}</Fact>
-          <Fact label="Asked for">
+          <Fact label="Asked">
             {detail.created_by_name || detail.created_by ? `by ${detail.created_by_name || detail.created_by} ` : ""}
             <Time value={detail.created_at} />
           </Fact>
@@ -84,7 +85,7 @@ function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
           )}
         </p>
         <p className="wrap-anywhere">
-          {impact ? "Approved before at version " : "Version "}
+          {impact ? "Approved before at version " : isMoment(detail.subject_revision) ? `The ${kindName(detail.entity_kind)} as it was on ` : "Version "}
           <Version value={impact ? detail.reviewed_revision : versionName(detail)} />
           {impact || !detail.compare_url ? null : (
             <>
@@ -101,9 +102,9 @@ function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
           </p>
         ) : null}
       </div>
-      <Decision detail={detail} />
+      <Decision detail={detail} loading={loading} />
       <ApprovalWithdrawal approval={detail} />
-      {impact ? <ImpactNote detail={detail} /> : null}
+      {impact ? <ImpactNote detail={detail} loading={loading} /> : null}
       <Section title="Decision history" count={detail.history?.length}>
         <RowList label="Decision history">
           {(detail.history ?? []).map((entry) => (
@@ -111,7 +112,7 @@ function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
           ))}
         </RowList>
       </Section>
-      <Section title="Governed references">
+      <Section title="What it builds on">
         {detail.governed?.length ? (
           <ul className="flex flex-col gap-2">
             {detail.governed.map((reference) => (
@@ -121,14 +122,14 @@ function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
             ))}
           </ul>
         ) : (
-          <Empty>None recorded.</Empty>
+          <Empty>No specs, plans or rules are recorded for it.</Empty>
         )}
       </Section>
     </Page>
   )
 }
 
-function Decision({ detail }: { detail: ApprovalDetail }) {
+function Decision({ detail, loading }: { detail: ApprovalDetail; loading: boolean }) {
   const open = detail.state === "awaiting" || detail.state === "changes_requested"
   const decided = !!detail.resolved_at || !!detail.resolving_actor
   const by = detail.resolving_actor_name || detail.resolving_actor
@@ -159,7 +160,7 @@ function Decision({ detail }: { detail: ApprovalDetail }) {
       ) : (
         <p>Not decided yet.{waitsFor(detail) ? ` Waiting for ${waitsFor(detail)}.` : ""}</p>
       )}
-      {open ? <Acts detail={detail} /> : null}
+      {open ? <Acts detail={detail} loading={loading} /> : null}
     </Section>
   )
 }
@@ -168,8 +169,8 @@ function Decision({ detail }: { detail: ApprovalDetail }) {
  * What the viewer can do here: decide an impact review, or their own work
  * where that is allowed. Any other decision is made in the Reviews queue.
  */
-function Acts({ detail }: { detail: ApprovalDetail }) {
-  if (detail.review_kind === "impact" || detail.decide?.self_review || !detail.subject_revision) return <ApprovalDecision approval={detail} />
+function Acts({ detail, loading }: { detail: ApprovalDetail; loading: boolean }) {
+  if (detail.review_kind === "impact" || detail.decide?.self_review || !detail.subject_revision) return <ApprovalDecision approval={detail} follow={loading} />
   if (detail.decide?.allowed === false) return <p>{asSentence(detail.decide.reason ?? "you cannot decide this approval")}</p>
   if (detail.state !== "awaiting") return null
   return (
@@ -179,39 +180,28 @@ function Acts({ detail }: { detail: ApprovalDetail }) {
   )
 }
 
-function ImpactNote({ detail }: { detail: ApprovalDetail }) {
-  const box = useRef<HTMLDivElement>(null)
+function ImpactNote({ detail, loading }: { detail: ApprovalDetail; loading: boolean }) {
   // The review stays open while what it is built on changes again. A note goes
   // with the change its writer read, and the server refuses it for a later one.
-  const { seen, changed, markSeen } = useSeenVersion(detail.subject_revision ?? "")
-  const note = useNoteApproval(String(detail.id), seen)
+  const [revision, takeNewest] = useAsRead(detail.subject_revision, loading)
+  const note = useNoteApproval(String(detail.id))
   const refused = detail.write_note?.allowed === false ? detail.write_note.reason : undefined
+  async function save(text: string) {
+    try {
+      await note.mutateAsync({ note: text, revision })
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 409) takeNewest()
+      throw error
+    }
+  }
   return (
     <Section title="Impact note" className="items-start">
       {detail.note ? <Quote>{detail.note}</Quote> : <Empty>Nobody has written what the change means here.</Empty>}
       {refused ? (
         <p className="text-text-primary/75">{asSentence(refused)}</p>
       ) : (
-        <div ref={box} tabIndex={-1} className="flex w-full flex-col items-start gap-3 outline-none">
-          {changed ? (
-            <div role="alert" className="flex flex-col items-start gap-2 rounded-card bg-secondary p-3">
-              <p>What this is built on changed again while you had this open. Read what changed before you explain it.</p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  markSeen()
-                  box.current?.focus()
-                }}
-              >
-                I have read what changed
-              </Button>
-            </div>
-          ) : null}
-          {/* A saved note is the text the next edit starts from */}
-          <ReasonForm label="What does the upstream change mean here?" submit="Save note" initial={detail.note ?? ""} onSubmit={(text) => note.mutateAsync(text)} />
-        </div>
+        // A saved note is the text the next edit starts from
+        <ReasonForm label="What does the upstream change mean here?" submit="Save note" initial={detail.note ?? ""} onSubmit={save} />
       )}
     </Section>
   )
@@ -222,15 +212,16 @@ function HistoryRow({ entry, current }: { entry: ApprovalHistoryEntry; current: 
   return (
     <li className="flex min-w-0 flex-col gap-1 py-4">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-        <AppLink href={`/approvals/${entry.id}`} aria-current={current ? "page" : undefined} className="font-mono text-13 wrap-anywhere">
-          {entry.subject_revision || "no version yet"}
+        <AppLink href={`/approvals/${entry.id}`} aria-current={current ? "page" : undefined} className="text-13 wrap-anywhere">
+          {isMoment(entry.subject_revision) ? "As it was on " : "Version "}
+          <Version value={entry.subject_revision} />
         </AppLink>
         <StateChip state={entry.state ?? ""} />
         {entry.review_kind === "impact" ? <Chip tone="info">impact review</Chip> : null}
         {current ? <span className="text-13 text-text-primary/75">this approval</span> : null}
       </div>
       <p className="flex flex-wrap gap-x-4 gap-y-1 text-13 text-text-primary/75">
-        {entry.lane ? (
+        {hasLane(entry) ? (
           <Fact label="Lane">
             <span className="font-mono wrap-anywhere">{entry.lane}</span>
           </Fact>
@@ -259,10 +250,6 @@ function ReferenceName({ reference }: { reference: Reference }) {
       {reference.url && !reference.title ? null : id}
     </>
   )
-}
-
-function Version({ value }: { value?: string }) {
-  return value ? <span className="font-mono text-13">{plainVersion(value)}</span> : <span className="text-text-primary/75">not chosen yet</span>
 }
 
 /** What somebody wrote, with their line breaks */

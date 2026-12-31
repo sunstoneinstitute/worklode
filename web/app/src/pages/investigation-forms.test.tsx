@@ -39,14 +39,14 @@ const forms: Form[] = [
   { path: "/projects/pfas/crew", as: "ingerid", form: "Invite someone", open: "Invite someone who has never signed in", type: { Name: "Kari Dahl", Email: "kari@example.org" }, send: "Invite them" },
   { path: "/projects/pfas", as: "ingerid", form: "Go back to an earlier stage", type: { "Why does the project go back?": "The data changed." }, send: "Go back to Research" },
   { path: "/projects/pfas/deliverables", as: "tomas", form: "Add a sign-off", open: "Add a sign-off", pick: { Deliverable: "Dataset / data product" }, type: { Name: "legal", Role: "lawyers" }, send: "Add the sign-off" },
-  { path: "/projects/p1/milestones", form: "WL-MILE-2 — Publication", type: { "Deliverable id": "WL-DEL-1" }, send: "Add reference" },
+  { path: "/projects/p1/milestones", form: "Publication", type: { "Add a deliverable it depends on": "WL-DEL-1" }, send: "Add" },
 ]
 
 async function fill(user: UserEvent, f: Form) {
   if (f.as) actAs(f.as)
   const { queryClient } = await renderApp(f.path)
   if (f.open) await user.click((await screen.findAllByText(f.open, { selector: "summary, button" }))[0])
-  const form = within(await screen.findByRole(/^\w+-MILE/.test(f.form) ? "region" : "form", { name: f.form }))
+  const form = within(await screen.findByRole(f.path.endsWith("/milestones") ? "region" : "form", { name: f.form }))
   for (const [label, option] of Object.entries(f.pick ?? {})) {
     await user.click(form.getByLabelText(label))
     await user.click(screen.getByRole("option", { name: option }))
@@ -95,8 +95,7 @@ describe("a page that is read again, first without success", () => {
   it.each(written)("$path keeps what is typed in: $form", async (f) => {
     const { form, queryClient } = await fill(userEvent.setup(), f)
     const boxes = Object.entries(f.type).map(([label, text]) => ({ box: form.getByLabelText(label), text }))
-    // The task list and the summary beside the project's path are not part of it
-    const missing = () => screen.queryAllByText(/(Couldn't load|could not be read)(?! (the project summary|tasks)\.)/).map((e) => e.textContent)
+    const missing = () => screen.queryAllByText(/Couldn't load|could not be read/).map((e) => e.textContent)
     const keeps = () => {
       for (const { box, text } of boxes) {
         expect(box).toBeInTheDocument()

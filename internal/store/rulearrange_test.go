@@ -371,7 +371,7 @@ func TestAcceptRevisionKeepsRuleText(t *testing.T) {
 				t.Fatal(err)
 			}
 			if acceptRule {
-				if _, err := s.AcceptRule(ctx, "P1", r.Number, false, "stig"); err != nil {
+				if _, err := s.AcceptRule(ctx, "P1", r.Number, model.AcceptRuleInput{}, "stig"); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -463,7 +463,7 @@ func TestAcceptRevisionRestoredRuleText(t *testing.T) {
 	if _, err := s.EditRule(ctx, "P1", 3, model.EditRuleInput{Heading: "Two", Body: "C2.\n"}, "stig"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AcceptRule(ctx, "P1", 3, false, "stig"); err != nil {
+	if _, err := s.AcceptRule(ctx, "P1", 3, model.AcceptRuleInput{}, "stig"); err != nil {
 		t.Fatal(err)
 	}
 	if err := updateRevision(t, s, a.ID, strings.Replace(rev.Body, "\nC.\n", "\nC2.\n", 1)); err != nil {

@@ -10,7 +10,8 @@ import { TwoStepButton } from "@/components/view/two-step-button"
 import { useSeenVersion } from "@/hooks/use-seen-version"
 import { type FreeFocus } from "@/lib/focus"
 import { type Approval, decisionNote } from "@/lib/intake"
-import { list, oneOfRole, roleLabel, sentence, stageLabel } from "@/lib/investigation"
+import { list, oneOfRole, roleLabel, stageLabel } from "@/lib/investigation"
+import { asSentence } from "@/lib/sentence"
 import {
   type DeliverableVersion,
   type ImpactQuestion as Question,
@@ -66,7 +67,7 @@ export function DeliverablePath({
   const submitting = useRef<HTMLDetailsElement>(null)
   const versions = useDeliverableVersions(id, gate.version ?? "")
   const current = versions.data?.find((v) => v.revision === gate.version)
-  const version = sentence(versionLabel(gate.version), "")
+  const version = asSentence(versionLabel(gate.version), "")
   const me = useMe()
   // Only someone about to decide has to be told that the version moved under them
   const decides = !!current && mayDecide(gate, current.created_by ?? "", me) !== ""
@@ -135,7 +136,7 @@ export function DeliverablePath({
         {gate.version && opens && !closed ? <p className="text-text-primary/75">New versions can come in once the project is back in {stageLabel(opens)}.</p> : null}
 
         {closed || opens ? null : gate.submit_blocked ? (
-          <p>{sentence(gate.submit_blocked)}</p>
+          <p>{asSentence(gate.submit_blocked)}</p>
         ) : onCrew ? (
           <More ref={submitting} title={gate.version ? "Submit a new version" : "Submit the first version"}>
             {gate.version && gate.sign_offs?.length ? <p className="pb-3">A new version needs every sign-off again. The ones given so far stay in the history.</p> : null}
@@ -175,7 +176,7 @@ function CurrentVersion({ gate, version }: { gate: PublishGate; version: Deliver
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <p>
-        <span className="font-medium">{sentence(versionLabel(gate.version), "")}</span>
+        <span className="font-medium">{asSentence(versionLabel(gate.version), "")}</span>
         {version ? (
           <>
             {" "}
@@ -241,7 +242,6 @@ function SignOff({ approval: a, gate, submitter, closed, paused, onDone }: { app
       refuseHint="Needed when you ask for changes: say what has to be different."
       pending={decide.isPending}
       paused={paused}
-      error={decide.error}
       onDecide={(verdict, text) => perform(decide, { id: a.id ?? 0, verdict: verdict === "approve" ? "approve" : "request_changes", note: text, revision: a.subject_revision }, onDone)}
     />
   )
@@ -258,7 +258,7 @@ function SignOff({ approval: a, gate, submitter, closed, paused, onDone }: { app
           ) : closed ? (
             "Was not given"
           ) : (
-            `${again?.approvedBy ? `${sentence(who(again.approvedBy), "")} had approved it. ` : ""}${block || "Waiting for you."}`
+            `${again?.approvedBy ? `${asSentence(who(again.approvedBy), "")} had approved it. ` : ""}${block || "Waiting for you."}`
           )}
         </span>
       </p>
@@ -280,7 +280,7 @@ function OpenedAgain({ gate }: { gate: PublishGate }) {
       <h4 className="font-medium">Opened again because the {c.name?.toLowerCase()} changed</h4>
       <WhatChanged change={c} />
       <p className="pt-1.5">
-        {sentence(who(c.answered_by ?? ""), "")} looked at the change and said that the approvals no longer hold, <Moment value={c.answered_at} />.
+        {asSentence(who(c.answered_by ?? ""), "")} looked at the change and said that the approvals no longer hold, <Moment value={c.answered_at} />.
       </p>
       {c.answer ? <Quote>{c.answer}</Quote> : null}
     </section>
@@ -299,7 +299,7 @@ function WhatChanged({ change: c, before }: { change: UpstreamChange; before?: s
   return (
     <>
       <p>
-        {sentence(who(c.submitted_by ?? ""), "")} submitted {versionLabel(c.revision)} of the {c.name?.toLowerCase()}, <Moment value={c.submitted_at} />
+        {asSentence(who(c.submitted_by ?? ""), "")} submitted {versionLabel(c.revision)} of the {c.name?.toLowerCase()}, <Moment value={c.submitted_at} />
         {before ? `; this was built on ${versionLabel(before)}` : ""}.
         {url ? (
           <>
@@ -359,9 +359,9 @@ function ImpactQuestion({
   const title = mine
     ? `${upstreamName} changed after you approved this ${gate.name?.toLowerCase()}. Does your approval still hold?`
     : `${upstreamName} changed after ${list(approvers.map(name)) || "someone"} approved this. Does ${approvers.length > 1 ? "their" : "the"} approval still hold?`
-  const newer = `${sentence(versionLabel(upstream?.revision), "")} of the ${upstreamName.toLowerCase()}`
+  const newer = `${asSentence(versionLabel(upstream?.revision), "")} of the ${upstreamName.toLowerCase()}`
   let wait = ""
-  if (!mayAnswer) wait = sentence(question.decide?.reason ?? "")
+  if (!mayAnswer) wait = asSentence(question.decide?.reason ?? "")
   else if (!loaded) wait = `${newer} is loading. You can answer once it is on screen.`
   else if (seen.changed) wait = "Read what changed first, then answer."
   const waiting = list(approvers.map(name)) || "someone who approved it"
@@ -398,7 +398,7 @@ function ImpactQuestion({
       {closed ? null : mayExplain ? (
         <ExplainImpact question={question} revision={seen.seen} onDone={onDone} />
       ) : question.note || mine ? null : (
-        <p>{sentence(question.write_note?.reason ?? "")}</p>
+        <p>{asSentence(question.write_note?.reason ?? "")}</p>
       )}
       {closed ? (
         <p>Nobody had answered this when the project closed.</p>
@@ -410,11 +410,10 @@ function ImpactQuestion({
           refuseHint="Needed when it does not hold: say what has to be checked. Every sign-off on this version then opens again."
           pending={decide.isPending}
           paused={paused || wait}
-          error={decide.error}
           onDecide={(verdict, note) => perform(decide, { id: question.id ?? 0, verdict: verdict === "approve" ? "approve" : "request_changes", note, revision: question.subject_revision }, onDone)}
         />
       ) : mine ? (
-        <p>{sentence(question.decide?.reason ?? "")}</p>
+        <p>{asSentence(question.decide?.reason ?? "")}</p>
       ) : question.note ? (
         <p>Waiting for {waiting} to answer.</p>
       ) : (
@@ -466,7 +465,6 @@ function ExplainImpact({ question, revision, onDone }: { question: Question; rev
           label="What the change means here"
           submit="Save the explanation"
           pending={explain.isPending}
-          error={explain.error}
           onSubmit={() => {
             setChecked(true)
             return note.trim()
@@ -501,7 +499,7 @@ function PublishState({ gate, live, closed, onDone }: { gate: PublishGate; live:
         </p>
       ) : older ? (
         <p>
-          {sentence(versionLabel(live.version), "")} is live, not this one. Publish {versionLabel(gate.version)} when it is ready.
+          {asSentence(versionLabel(live.version), "")} is live, not this one. Publish {versionLabel(gate.version)} when it is ready.
         </p>
       ) : null}
       {reasons.length && !closed ? (
@@ -516,7 +514,7 @@ function PublishState({ gate, live, closed, onDone }: { gate: PublishGate; live:
           <p>This version may go out. Publish it where people find it, then say so here.</p>
           <TwoStepButton
             subject={gate.version}
-            confirm={`${sentence(versionLabel(gate.version), "")} of ${gate.name} is live now`}
+            confirm={`${asSentence(versionLabel(gate.version), "")} of ${gate.name} is live now`}
             onConfirm={() => perform(report, gate.version ?? "", onDone)}
           >
             Report as published
@@ -549,7 +547,7 @@ function EarlierVersion({ deliverable, version }: { deliverable: string; version
   return (
     <li className="flex min-w-0 flex-col gap-1">
       <p>
-        <span className="font-medium">{sentence(versionLabel(version.revision), "")}</span> by {who(version.created_by ?? "")}, <Moment value={version.created_at} />
+        <span className="font-medium">{asSentence(versionLabel(version.revision), "")}</span> by {who(version.created_by ?? "")}, <Moment value={version.created_at} />
         {version.url ? (
           <>
             {" · "}

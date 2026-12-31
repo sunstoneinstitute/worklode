@@ -1,11 +1,22 @@
 import type { Approval, ApprovalDetail } from "@/api/approvals"
 import { SIGN_OFF_ROLES, oneOfRole } from "@/lib/investigation"
+import { formatTime } from "@/components/view/time"
 
 const KINDS: Record<string, string> = { doc: "document", pr: "pull request", task: "task", deliverable: "deliverable" }
 
 /** An entity kind as people say it: `pr` reads "pull request" */
 export function kindName(kind = "") {
   return KINDS[kind] ?? kind
+}
+
+/** Whether an approval's lane says more than who it waits for: a document's reviewer is a lane of their own (WL-REQ-170) */
+export function hasLane(approval: { lane?: string; required_actor?: string | null }) {
+  return !!approval.lane && approval.lane !== approval.required_actor
+}
+
+/** A task has no version of its own, so a decision on one is about how it stood at a moment */
+export function isMoment(version = "") {
+  return /^\d{4}-\d\d-\d\dT/.test(version)
 }
 
 /** An idea's dossier has no version numbers: an exact version is the event that made it, `ev42` */
@@ -33,7 +44,8 @@ export function subjectName(approval: Approval) {
   const { own } = parts(approval.subject_revision)
   // A commit says nothing in a sentence
   if (!own || approval.entity_kind === "pr") return name
-  return isDossier(own) ? `“${name}”, the latest version` : `${name}, version ${plainVersion(own)}`
+  if (isDossier(own)) return `“${name}”, the latest version`
+  return isMoment(own) ? `${name}, as it was on ${formatTime(own)}` : `${name}, version ${plainVersion(own)}`
 }
 
 /** Who an open approval waits for: a person, or anyone holding a role */

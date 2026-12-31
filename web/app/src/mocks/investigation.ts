@@ -91,11 +91,18 @@ export class Refusal extends Error {
   status: number
   /** The message by the field it is about, when the server names one */
   fields?: Record<string, string>
+  /** What changed after the page showed it, on a refusal to act on the new version */
+  changed?: string
   constructor(status: number, message: string, field?: string) {
     super(message)
     this.status = status
     if (field) this.fields = { [field]: message }
   }
+}
+
+/** The version a decision names is not the one under review any more */
+export function versionMoved(a: Approval) {
+  return Object.assign(new Refusal(409, "nothing was decided, because the version under review changed after you read it"), { changed: a.entity_id })
 }
 
 let lastId = 1000
@@ -434,7 +441,7 @@ export function decideVersion(inv: Investigation, d: MockDeliverable, a: Approva
   if (!isOpen(a)) throw new Refusal(409, "this approval has already been decided")
   if (!newest) throw new Refusal(422, "nothing has been designated for review yet")
   if (!input.revision) throw new Refusal(422, "say which version you are deciding on")
-  if (input.revision !== a.subject_revision) throw new Refusal(409, "this changed since you opened it: read the current version, then decide")
+  if (input.revision !== a.subject_revision) throw versionMoved(a)
   if (input.verdict !== "approve" && !input.note?.trim()) throw new Refusal(422, "say why")
   if (isImpact(a)) {
     if (a.state !== "awaiting") throw new Refusal(409, "this approval has already been decided")

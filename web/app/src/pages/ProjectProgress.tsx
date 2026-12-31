@@ -22,10 +22,10 @@ import { NotFound } from "@/pages/NotFound"
 
 /** What the page groups specs by (WL-REQ-1335) */
 const GROUPS: Record<string, { label: string; meaning: string }> = {
-  active: { label: "Active", meaning: "work is claimable now" },
-  planning: { label: "Needs planning", meaning: "a human has to plan or accept" },
-  no_record: { label: "No execution record", meaning: "the record is missing, not the work" },
-  built: { label: "Built", meaning: "nothing to do" },
+  active: { label: "Active", meaning: "Accepted plans have open tasks." },
+  planning: { label: "Needs planning", meaning: "Somebody has to write or accept a plan." },
+  no_record: { label: "No execution record", meaning: "A plan is accepted but has no tasks. The work may be done all the same." },
+  built: { label: "Built", meaning: "Nothing left to do." },
 }
 
 /**
@@ -128,9 +128,9 @@ function Band({ rally, status }: { rally?: RallyBand; status: FeedStatus }) {
           <span title={rally.title} className="min-w-0 truncate">
             {rally.title}
           </span>{" "}
-          <span className="whitespace-nowrap text-text-primary/75">
+          <span title="Landed means merged or deployed" className="whitespace-nowrap text-text-primary/75">
             {rally.landed} of {rally.members}
-            <span className="max-sm:sr-only"> members</span> landed
+            <span className="max-sm:sr-only"> {rally.members === 1 ? "task" : "tasks"}</span> landed
           </span>
         </>
       ) : (

@@ -67,7 +67,7 @@ describe("the deliverables of an investigation", () => {
     await act(() => queryClient.invalidateQueries())
     await waitFor(() => expect(screen.queryByRole("button", { name: "Report" })).not.toBeInTheDocument())
     expect(screen.queryByRole("link", { name: "Declare a deliverable" })).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Add reference" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Add" })).not.toBeInTheDocument()
     expect(screen.getByText("This project is closed, so nothing here can change any more.")).toBeInTheDocument()
   })
 
@@ -79,7 +79,7 @@ describe("the deliverables of an investigation", () => {
     expect(screen.getByRole("link", { name: "See who is on the Crew" })).toHaveAttribute("href", "/projects/pfas/crew")
     expect(screen.queryByRole("button", { name: "Report" })).not.toBeInTheDocument()
     expect(screen.queryByRole("link", { name: "Declare a deliverable" })).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Add reference" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Add" })).not.toBeInTheDocument()
   })
 
   it.each(["ingerid", "an administrator"])("offer every act to %s", async (who) => {
@@ -88,7 +88,7 @@ describe("the deliverables of an investigation", () => {
     withMilestone()
     await renderApp("/projects/pfas/milestones")
     expect(await screen.findByRole("button", { name: "Report" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Add reference" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Add" })).toBeInTheDocument()
     expect(screen.queryByText(/^Only the Crew/)).not.toBeInTheDocument()
   })
 
@@ -159,15 +159,15 @@ describe("/projects/$projectId/deliverables", () => {
     expect(data).toHaveAttribute("id", "WL-DEL-1")
     expect(data).toHaveTextContent("Casualty datapackage")
     expect(data).toHaveTextContent("Verified records. One row per event.")
-    expect(data).toHaveTextContent("verified by bigquery://proj.releases.casualties")
+    expect(data).toHaveTextContent("Checked at bigquery://proj.releases.casualties")
     expect(within(data).getByRole("link", { name: "https://example.org/casualties" })).toHaveAttribute("rel", "noreferrer")
     expect(data).toHaveTextContent("published")
     expect(data).toHaveTextContent("reported 2026-10-05 10:00")
-    expect(data).toHaveTextContent("declared by stig · 2026-10-01 09:00")
+    await waitFor(() => expect(data).toHaveTextContent("declared by Stig Bakken · 2026-10-01 09:00"))
     expect(data).not.toHaveTextContent("User-reported")
 
     const launch = await row("Deliverables with no milestone")
-    expect(launch).toHaveTextContent("identified by label worklode.deliverable=WL/launch-report")
+    expect(launch).toHaveTextContent("Recognised by the label worklode.deliverable=WL/launch-report")
     expect(launch).toHaveTextContent("declareddeclared 2026-10-02 09:00")
   })
 

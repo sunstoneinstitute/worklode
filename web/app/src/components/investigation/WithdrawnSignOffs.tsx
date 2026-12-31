@@ -1,4 +1,5 @@
-import { oneOfRole, sentence } from "@/lib/investigation"
+import { oneOfRole } from "@/lib/investigation"
+import { asSentence } from "@/lib/sentence"
 import { type PublishGate, versionLabel } from "@/lib/signoffs"
 import { Quote } from "./DossierSignOffs"
 import { LazyDetails } from "./LazyDetails"
@@ -23,11 +24,11 @@ export function WithdrawnSignOffs({ gate }: { gate: PublishGate }) {
               </p>
               {w.decided_by ? (
                 <p>
-                  {sentence(who(w.decided_by), "")} had {w.state === "rejected" ? "turned it down" : "asked for changes"}.
+                  {asSentence(who(w.decided_by), "")} had {w.state === "rejected" ? "turned it down" : "asked for changes"}.
                 </p>
               ) : null}
               <p>
-                {sentence(who(w.withdrawn_by ?? ""), "")} withdrew it, <Moment value={w.withdrawn_at} />.
+                {asSentence(who(w.withdrawn_by ?? ""), "")} withdrew it, <Moment value={w.withdrawn_at} />.
               </p>
               <Quote>{w.reason ?? ""}</Quote>
             </li>

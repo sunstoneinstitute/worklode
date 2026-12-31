@@ -1,8 +1,10 @@
-import { type MouseEvent, type ReactNode, memo, useEffect, useRef, useState } from "react"
+import { type MouseEvent, type ReactNode, memo, useEffect, useId, useRef, useState } from "react"
 import { cn } from "cn"
 import type { ProgressActs, ProgressOffer, ProgressPlan, ProgressSpec, ProgressTask, Touches } from "@/api/progress"
 import { AppLink, linkClass } from "@/components/view/app-link"
+import { Refusal } from "@/components/view/refusal"
 import { TwoStepButton } from "@/components/view/two-step-button"
+import { asSentence } from "@/lib/sentence"
 import { type Cell, CellStrip } from "./CellStrip"
 import { StateLabel } from "./StateLabel"
 import { STALL_TONE, TASK_FILL, planLineId, sectionNumber, sectionState } from "./states"
@@ -69,7 +71,7 @@ export const SpecRow = memo(function SpecRow({
 
   const buttons: Record<string, { label: string; confirm: string; send: () => Promise<unknown> }> = {
     accept: { label: "Accept", confirm: `Accept ${ref}`, send: () => acts.accept(doc, doc) },
-    plan: { label: "Plan", confirm: `Mint a planning task for ${ref}`, send: () => acts.plan(doc) },
+    plan: { label: "Plan", confirm: `Create a planning task for ${ref}`, send: () => acts.plan(doc) },
     rally: {
       label: "Rally",
       confirm: `Add ${ref} to the rally`,
@@ -106,7 +108,7 @@ export const SpecRow = memo(function SpecRow({
             aria-controls={detailId}
             aria-label={`Plans and sections of ${ref}`}
             onClick={() => onToggle(doc)}
-            className="cursor-pointer rounded-sm px-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="cursor-pointer rounded-sm px-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/80"
           >
             <span aria-hidden="true" className={cn("inline-block transition-transform motion-reduce:transition-none", open && "rotate-90")}>
               ›
@@ -119,7 +121,7 @@ export const SpecRow = memo(function SpecRow({
           <CellStrip label={`Sections of ${ref}`} cells={cells} />
         </div>
         <div className="col-span-full min-w-0 text-text-primary/75 lg:col-span-1">
-          <span className="wrap-anywhere">{spec.next?.text}</span>{" "}
+          <span className="wrap-anywhere">{asSentence(spec.next?.text ?? "")}</span>{" "}
           {counts && counts.length > 0 ? (
             <span className="block">
               {counts.map(({ state = "", count }, index) => (
@@ -133,7 +135,7 @@ export const SpecRow = memo(function SpecRow({
             </span>
           ) : null}
         </div>
-        <div className="col-span-full flex flex-wrap items-center gap-1.5 lg:col-span-1 lg:justify-end">
+        <div className="col-span-full flex flex-wrap items-start gap-1.5 lg:col-span-1 lg:justify-end">
           {planning ? <AppLink href={`/tasks/${planning}`}>Planning: {planning}</AppLink> : null}
           <Offers offers={spec.acts} buttons={buttons} setNote={setNote} onSettled={keepFocus} />
         </div>
@@ -203,8 +205,9 @@ function reviewButton(projectId: string, ref: string, setNote: (note: ReactNode)
 
 /**
  * The acts the server offers, each a two-step button, refused ones with their
- * reason. What came of one goes in the row's note, which outlives a button
- * that the next read takes away.
+ * reason and, where the reader can see to it, a link to its page. What came of
+ * one goes in the row's note, which outlives a button that the next read takes
+ * away.
  */
 function Offers({
   offers,
@@ -217,10 +220,11 @@ function Offers({
   setNote: (note: ReactNode) => void
   onSettled?: () => void
 }) {
-  return (offers ?? []).map(({ act = "", reason }) => {
+  const id = useId()
+  return (offers ?? []).map(({ act = "", reason, link }) => {
     const button = buttons[act]
     if (!button) return null
-    return (
+    const twoStep = (
       <TwoStepButton
         key={act}
         size="xs"
@@ -228,18 +232,33 @@ function Offers({
         overlay
         confirm={button.confirm}
         disabledReason={reason}
+        reasonId={link ? `${id}-${act}` : undefined}
         onConfirm={async () => {
           setNote(undefined)
           try {
             await button.send()
           } catch (error) {
-            setNote(<span className={STALL_TONE.failing}>{error instanceof Error && error.message ? error.message : "The request was refused."}</span>)
+            setNote(<Refusal error={error instanceof Error ? error : new Error()} onDismiss={() => setNote(undefined)} />)
           }
           onSettled?.()
         }}
       >
         {button.label}
       </TwoStepButton>
+    )
+    if (!reason) return twoStep
+    return link ? (
+      <span key={act} className="inline-flex flex-wrap items-center gap-x-1.5">
+        {twoStep}
+        <AppLink id={`${id}-${act}`} href={link.url ?? ""} title={reason} className="text-13">
+          {link.text}
+        </AppLink>
+      </span>
+    ) : (
+      // Where the button prints its reason, the two have a line to themselves
+      <span key={act} className="max-sm:w-full">
+        {twoStep}
+      </span>
     )
   })
 }
@@ -258,7 +277,7 @@ function Detail({ projectId, spec, touches, acts, keepFocus }: { projectId: stri
         <p className="text-text-primary/75">No plan covers this spec.</p>
       )}
       {sections && sections.length > 0 ? (
-        <div role="region" aria-label={`Sections of ${ref}, table`} tabIndex={0} className="max-w-full overflow-x-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+        <div role="region" aria-label={`Sections of ${ref}, table`} tabIndex={0} className="max-w-full overflow-x-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/80">
           <table className="w-full min-w-md border-collapse text-left">
             <thead>
               <tr className="text-text-primary/60">

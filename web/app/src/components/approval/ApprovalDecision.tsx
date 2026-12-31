@@ -1,10 +1,11 @@
-import { useId, useRef, useState } from "react"
+import { useId, useState } from "react"
 import { cn } from "cn"
 import { toast } from "sonner"
 import { type Approval, type Verdict, useDecideApproval } from "@/api/approvals"
+import { HttpError } from "@/api/queries"
 import { Button } from "@/components/ui/button"
 import { TwoStepButton } from "@/components/view/two-step-button"
-import { useSeenVersion } from "@/hooks/use-seen-version"
+import { useAsRead } from "@/hooks/use-as-read"
 import { asSentence } from "@/lib/sentence"
 import { ReasonForm } from "./ReasonForm"
 import { subjectName } from "./words"
@@ -34,87 +35,75 @@ const IMPACT: Act[] = [
  * The decision on one approval. The server says whether the viewer may take
  * it; a viewer who may not sees the buttons disabled, with its reason.
  * `onDecided` runs once the decision is in and the page is read again.
- * An open approval can move on to a newer version while it is on screen; then
- * deciding waits until the viewer says they read that one.
  * In a row it sits at the right (`atEnd`); in the text of a page it does not.
+ *
+ * The decision is about the version and the text its reader saw. They read it
+ * elsewhere, so it is what stood when this page had loaded (`useAsRead`). When
+ * that has moved on the server refuses, and says what changed.
+ * `follow` takes what stands now: while the page still loads, and always on one
+ * that shows the text itself.
  */
-export function ApprovalDecision({ approval, atEnd, onDecided }: { approval: Approval; atEnd?: boolean; onDecided?: () => void }) {
+export function ApprovalDecision({ approval, atEnd, follow = false, onDecided }: { approval: Approval; atEnd?: boolean; follow?: boolean; onDecided?: () => void }) {
   const decide = useDecideApproval()
+  const [read, takeNewest] = useAsRead(approval, follow)
   const [asking, setAsking] = useState<Act | null>(null)
   // Cancelling the form puts focus back on the button that opened it
   const [cancelled, setCancelled] = useState<Verdict>()
   const reasonId = useId()
-  const box = useRef<HTMLDivElement>(null)
-  const { changed, markSeen } = useSeenVersion(approval.subject_revision ?? "")
 
   if (!approval.subject_revision) return <p className="text-text-primary/75">No version has been chosen for review yet.</p>
 
-  const what = subjectName(approval)
+  // The question names what the decision is sent for, also when the row shows a newer one by now
+  const what = subjectName(read)
   const refused = approval.decide?.allowed === false ? asSentence(approval.decide.reason ?? "you cannot decide this approval") : undefined
-  const waits = refused ?? (changed ? "read the new version first" : undefined)
   const acts = approval.review_kind === "impact" ? IMPACT : REVIEW
   const note = cn("text-13 text-text-primary/75", atEnd && "text-balance sm:max-w-80")
 
-  const movedOn = changed && !refused ? (
-    <div role="alert" className={cn("flex flex-col items-start gap-2 rounded-card bg-secondary p-3", atEnd && "text-balance sm:max-w-80 sm:items-end sm:text-right")}>
-      <p id={reasonId}>A newer version came in while you had this open. Open it and read what changed before you decide.</p>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        onClick={() => {
-          markSeen()
-          box.current?.focus()
-        }}
-      >
-        I have read the new version
-      </Button>
-    </div>
-  ) : null
-
   async function send(act: Act, note?: string) {
-    if (changed) throw new Error("Read the new version first, then decide")
-    await decide.mutateAsync({ approval, verdict: act.verdict, note })
+    const { subject_revision, text_sha256 } = read
+    try {
+      await decide.mutateAsync({ approval: { ...approval, subject_revision, text_sha256 }, verdict: act.verdict, note })
+    } catch (error) {
+      if (error instanceof HttpError && error.changed) takeNewest()
+      throw error
+    }
     toast.success(`${act.done} ${what}`)
     onDecided?.()
   }
 
   if (asking) {
     return (
-      <div ref={box} tabIndex={-1} className="flex flex-col gap-3 outline-none">
-        {movedOn}
-        <ReasonForm
-          label={asking.ask ?? ""}
-          submit={asking.label}
-          autoFocus
-          onSubmit={async (note) => {
-            await send(asking, note)
-            setAsking(null)
-          }}
-          onCancel={() => {
-            setCancelled(asking.verdict)
-            setAsking(null)
-          }}
-        />
-      </div>
+      <ReasonForm
+        label={asking.ask ?? ""}
+        submit={asking.label}
+        act={`${asking.label}: ${what}`}
+        autoFocus
+        onSubmit={async (note) => {
+          await send(asking, note)
+          setAsking(null)
+        }}
+        onCancel={() => {
+          setCancelled(asking.verdict)
+          setAsking(null)
+        }}
+      />
     )
   }
   return (
-    <div ref={box} tabIndex={-1} className={cn("flex flex-col gap-1.5 outline-none", atEnd && "sm:items-end sm:text-right")}>
-      {movedOn}
+    <div className={cn("flex flex-col gap-1.5", atEnd && "sm:items-end sm:text-right")}>
       <div role="group" aria-label={`Decide ${what}`} className={cn("flex flex-wrap items-center gap-2", atEnd && "sm:justify-end")}>
         {acts.map((act) =>
-          act.ask && !waits ? (
+          act.ask && !refused ? (
             <Button key={act.verdict} type="button" variant="outline" autoFocus={cancelled === act.verdict} onClick={() => setAsking(act)}>
               {act.label}
             </Button>
           ) : (
             <TwoStepButton
               key={act.verdict}
-              subject={approval.subject_revision}
+              subject={read.subject_revision}
               variant={act.ask ? "outline" : "default"}
               confirm={`${act.label === "Approve" ? "Approve" : "Confirm the decision on"} ${what}`}
-              disabledReason={waits}
+              disabledReason={refused}
               reasonId={reasonId}
               onConfirm={() => send(act)}
             >

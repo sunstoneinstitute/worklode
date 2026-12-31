@@ -1,6 +1,6 @@
 import type { components } from "@/api/schema"
 import { type Idea, db, idea } from "./db"
-import { type Approval, Refusal, createInvestigation, newApproval, nextId } from "./investigation"
+import { type Approval, Refusal, createInvestigation, newApproval, nextId, versionMoved } from "./investigation"
 import { PEOPLE, me, nameOf } from "./people"
 
 // Shared ideas on their way to a project: the rules of Selection and Editorial
@@ -371,7 +371,7 @@ export function decideEditorial(c: Candidate, a: Approval, input: Schemas["Decid
   mustBeWritable(c)
   if (!isOpen(a)) throw new Refusal(409, "this approval has already been decided")
   if (!input.revision) throw new Refusal(422, "say which version you are deciding on")
-  if (input.revision !== a.subject_revision) throw new Refusal(409, "this changed since you opened it: read the current version, then decide")
+  if (input.revision !== a.subject_revision) throw versionMoved(a)
   const author = db.ideas.find((i) => i.id === c.idea)?.author
   if (me() === author) throw new Refusal(403, "you wrote this idea, so someone else has to decide it")
   if (me() === c.task.assignee) throw new Refusal(403, "you adopted this idea, so someone else has to decide it")

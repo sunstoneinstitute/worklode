@@ -180,8 +180,9 @@ func (s *server) taskActivity(w http.ResponseWriter, r *http.Request) {
 // the list answers with. A client that reads the list and then follows from
 // its newest id misses nothing, and a reconnecting browser sends the last id
 // it had. It polls, sends a heartbeat comment while idle, and ends when
-// either the client or the server's background context goes away. An unknown
-// task is a 404, not an endless empty stream.
+// either the client or the server's background context goes away. Every poll
+// checks the subject again and ends the stream of one that may no longer read
+// it (WL-RULE-1918). An unknown task is a 404, not an endless empty stream.
 func (s *server) streamTaskActivity(w http.ResponseWriter, r *http.Request) {
 	var p model.TaskActivityStreamParams
 	if err := readQuery(r, &p); err != nil {
@@ -221,6 +222,10 @@ func (s *server) streamTaskActivity(w http.ResponseWriter, r *http.Request) {
 	lastWrite := time.Now()
 
 	for {
+		if _, err := s.reauthenticate(ctx, r); err != nil {
+			s.streamEnd(ctx, "re-authenticate", err)
+			return
+		}
 		rows, err := s.st.TaskActivityAfter(ctx, t.ID, cursor, activityPageSize)
 		if err != nil {
 			s.streamEnd(ctx, "list task activity", err)

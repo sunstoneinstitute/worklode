@@ -18,7 +18,8 @@ import {
   signersOf,
 } from "@/lib/intake"
 import { type FreeFocus } from "@/lib/focus"
-import { factLabel, list, oneOfRole, roleLabel, sentence } from "@/lib/investigation"
+import { factLabel, list, oneOfRole, roleLabel } from "@/lib/investigation"
+import { asSentence } from "@/lib/sentence"
 import { DecisionForm } from "./DecisionForm"
 import { DossierVersion, Moment } from "./Moment"
 import { useNames, useWho } from "./people"
@@ -166,10 +167,9 @@ function SignOff({
           label={`${label} decision`}
           approve="Approve this version"
           refuse="Send it back"
-          refuseHint={`Needed when you send it back. ${sentence(oneOfRole(role), "")} then says what happens next: another round of Selection, a pause, or the end.`}
+          refuseHint={`Needed when you send it back. ${asSentence(oneOfRole(role), "")} then says what happens next: another round of Selection, a pause, or the end.`}
           pending={decide.isPending}
           paused={paused}
-          error={decide.error}
           onDecide={(verdict, note) => perform(decide, { id: open.id ?? 0, verdict: verdict === "approve" ? "approve" : "reject", note, revision: candidate.revision }, onDecided)}
         />
       )}

@@ -2,7 +2,8 @@ import type { components } from "@/api/schema"
 import type { Project, WhoAmI } from "@/api/types"
 import type { Tone } from "@/components/view/chip"
 import type { Approval } from "./intake"
-import { oneOfRole, sentence, stageLabel } from "./investigation"
+import { oneOfRole, stageLabel } from "./investigation"
+import { asSentence } from "./sentence"
 
 export type PublishGate = components["schemas"]["PublishGate"]
 export type DeliverableVersion = components["schemas"]["DeliverableVersion"]
@@ -118,7 +119,7 @@ export function otherReasons(gate: PublishGate) {
 
 /** A publish gate's reason without the names only the server uses: "Waiting for the editor to sign off." */
 export function plainReason(reason: string) {
-  return sentence(reason.replace(LANE, "$1.$3").replaceAll(/\bv(\d+)\b/g, "version $1"))
+  return asSentence(reason.replace(LANE, "$1.$3").replaceAll(/\bv(\d+)\b/g, "version $1"))
 }
 
 const FULL_HASH = /(?:^|[^0-9a-f])([0-9a-f]{40})(?:[^0-9a-f]|$)/i

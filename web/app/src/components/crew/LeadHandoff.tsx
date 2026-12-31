@@ -29,7 +29,6 @@ export function AskForHandoff({ projectId, crew, lead }: { projectId: string; cr
           label="Hand off the lead"
           submit="Ask them"
           pending={ask.isPending}
-          error={ask.error}
           onSubmit={() => {
             setChecked(true)
             return to ? ask.mutateAsync(to) : undefined

@@ -1,6 +1,7 @@
 import type { components } from "@/api/schema"
 import type { WhoAmI } from "@/api/types"
-import { list, oneOfRole, roleLabel, sentence } from "./investigation"
+import { list, oneOfRole, roleLabel } from "./investigation"
+import { asSentence } from "./sentence"
 
 type Schemas = components["schemas"]
 export type Candidate = Schemas["IntakeCandidate"]
@@ -82,7 +83,7 @@ export function holdsRole(me: WhoAmI, role: string) {
 
 /** Who sent the idea back or parked it, and whose turn it is */
 export function sentBackTitle({ role = "", parked }: IntakeRefusal) {
-  return `The ${roleLabel(role)} ${parked ? "parked this idea" : "sent this back"}. ${sentence(oneOfRole(role), "")} says what happens next.`
+  return `The ${roleLabel(role)} ${parked ? "parked this idea" : "sent this back"}. ${asSentence(oneOfRole(role), "")} says what happens next.`
 }
 
 /** One line: what a shared idea waits for, and on whom */

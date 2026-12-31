@@ -14,7 +14,6 @@ export function DecisionForm({
   refuseHint,
   pending,
   paused = "",
-  error,
   onDecide,
 }: {
   /** Names the form for screen readers: "Editor decision" */
@@ -26,7 +25,6 @@ export function DecisionForm({
   pending: boolean
   /** Why deciding has to wait; the note typed so far stays */
   paused?: string
-  error: Error | null
   /** Sends the decision; returns the act's promise */
   onDecide: (verdict: "approve" | "refuse", note: string) => Promise<unknown>
 }) {
@@ -40,7 +38,6 @@ export function DecisionForm({
       submit={approve}
       pending={pending}
       disabled={paused !== ""}
-      error={error}
       onSubmit={() => {
         setMissing(false)
         return onDecide("approve", note.trim())

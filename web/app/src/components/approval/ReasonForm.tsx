@@ -1,19 +1,22 @@
-import { type FormEvent, useId, useState } from "react"
+import { type FormEvent, useId, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { ActProblem, PROBLEM_TEXT } from "@/components/view/act-problem"
-import { useKeptRefusal } from "@/components/view/kept-refusal"
+import { Refusal } from "@/components/view/refusal"
 import { actAnswered, useAimed } from "@/hooks/use-aimed"
-import { asSentence } from "@/lib/sentence"
+import { useRefusal } from "@/hooks/use-refusal"
+import { useSend } from "@/hooks/use-send"
 
 /**
  * A few words that go with an act: why changes are needed, what a change
  * means here. The server says when they are missing or refused; its words
- * show under the box, and what was typed stays.
+ * show under the box, and what was typed stays. `initial` is the text already
+ * stored, which the page shows above the form. The box follows it until someone
+ * types in it.
  */
 export function ReasonForm({
   label,
   submit,
+  act = submit,
   initial = "",
   autoFocus,
   onSubmit,
@@ -22,65 +25,100 @@ export function ReasonForm({
   label: string
   /** The submit button's words */
   submit: string
+  /** The act named in full, for a refusal that outlives the form */
+  act?: string
   initial?: string
   autoFocus?: boolean
   onSubmit: (text: string) => Promise<unknown>
   onCancel?: () => void
 }) {
   const id = useId()
-  // Until something is typed the box follows `initial`; what was typed stays
-  const [typed, setTyped] = useState<string>()
-  const text = typed ?? initial
-  const [sending, setSending] = useState(false)
-  const [error, setError] = useState<Error>()
-  const { acting, refused } = useKeptRefusal(error)
+  const box = useRef<HTMLTextAreaElement>(null)
+  const [text, setText] = useState(initial)
+  /** The stored text that the one in the box started from */
+  const [from, setFrom] = useState(initial)
+  const [stored, setStored] = useState(initial)
+  const { sending, send } = useSend()
+  const { error, attempt, clear } = useRefusal()
   const aimed = useAimed(label)
 
-  async function send(event: FormEvent) {
+  function start(over: string) {
+    setText(over)
+    setFrom(over)
+  }
+
+  if (initial !== stored) {
+    setStored(initial)
+    if (text === from) start(initial)
+  }
+  // A text that was taken away replaces nothing
+  const overtaken = !sending && stored !== "" && stored !== from && text !== from && text !== stored
+
+  function cancel() {
+    if (!onCancel) return
+    clear()
+    onCancel()
+  }
+
+  async function submitted(event: FormEvent) {
     event.preventDefault()
-    if (sending || !aimed()) return
-    setSending(true)
-    setError(undefined)
-    acting()
-    try {
-      await onSubmit(text)
-      setTyped(undefined)
-    } catch (e) {
-      setError(e instanceof Error ? e : new Error())
-      refused(e)
-    }
+    if (!aimed()) return
+    await send(() =>
+      attempt(act, async () => {
+        await onSubmit(text)
+        setFrom(text)
+      }),
+    )
     actAnswered()
-    setSending(false)
   }
 
   return (
-    <form onSubmit={(event) => void send(event)} aria-busy={sending} className="flex w-full flex-col gap-2 text-left sm:w-100">
+    <form onSubmit={(event) => void submitted(event)} aria-busy={sending} className="flex w-full flex-col gap-2 text-left sm:w-100">
       <label htmlFor={id} className="font-medium">
         {label}
       </label>
       <Textarea
+        ref={box}
         id={id}
         value={text}
         rows={3}
+        readOnly={sending}
         autoFocus={autoFocus}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? `${id}-error` : undefined}
-        onChange={(event) => setTyped(event.target.value)}
+        onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === "Escape") onCancel?.()
+          if (event.key === "Escape") cancel()
         }}
       />
       {error ? (
-        <p id={`${id}-error`} role="alert" className={PROBLEM_TEXT}>
-          <ActProblem error={error} words={asSentence} />
+        <p id={`${id}-error`}>
+          <Refusal error={error} />
         </p>
       ) : null}
+      <div role="status" className="flex flex-col items-start gap-2 empty:hidden">
+        {overtaken ? (
+          <>
+            <p>This was changed while you were writing. The new text is above. Saving yours replaces it.</p>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                start(stored)
+                box.current?.focus()
+              }}
+            >
+              Use the new text instead
+            </Button>
+          </>
+        ) : null}
+      </div>
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={sending}>
           {sending ? "Working…" : submit}
         </Button>
         {onCancel ? (
-          <Button type="button" variant="outline" disabled={sending} onClick={onCancel}>
+          <Button type="button" variant="outline" disabled={sending} onClick={cancel}>
             Cancel
           </Button>
         ) : null}

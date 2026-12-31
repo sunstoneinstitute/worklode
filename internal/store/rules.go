@@ -449,8 +449,8 @@ func reviseRule(tx *sql.Tx, id int64, heading, body string, eventID int64) (int6
 }
 
 // publishDocSections marks a document's sections published and its arranged
-// rules accepted. Accepting a document accepts every draft rule it
-// arranges and writes nothing else (S11). Each accepted rule is logged under
+// rules accepted. Accepting a document accepts every draft rule version it
+// shows and writes nothing else (S11). Each accepted rule is logged under
 // eventID on its arranging documents. It returns acceptDocRules' result.
 func publishDocSections(tx *sql.Tx, docID, eventID int64) ([]int64, map[int64]int, error) {
 	if _, err := tx.Exec(`UPDATE doc_sections SET published = true WHERE doc_id = $1`, docID); err != nil {
@@ -468,12 +468,56 @@ func publishDocSections(tx *sql.Tx, docID, eventID int64) ([]int64, map[int64]in
 	return ids, bumped, nil
 }
 
-// acceptDocRules accepts every draft rule a document's current
-// arrangement holds (S11). Called both when a document is accepted and when
-// ensureRules backfills the arrangement of a document that was already
-// accepted before the rule tables existed. A plan contains no rules
-// (WL-REQ-165); the d.kind <> 'plan' guard keeps accepting a plan from
-// ever flipping a rule.
+// lockDocsThenRules locks what a write of rules ruleIDs, or of document docID (0
+// for none) and its rules, goes on to write: the documents in id order, then the
+// rules in id order. The documents are docID, the specs that arrange one of the
+// rules, which move when it is accepted (WL-REQ-1298), and the accepted plans
+// that cover one, which become stale (WL-REQ-170).
+//
+// A transaction that writes rules and documents calls it before it locks either,
+// so that two of them wait for each other in one order and do not deadlock. Only
+// a spec that starts to arrange one of the rules after this read is locked late.
+func lockDocsThenRules(tx *sql.Tx, docID int64, ruleIDs ...int64) error {
+	if _, err := tx.Exec(
+		`WITH held(id) AS (`+docAndNamedRulesSQL+`)
+		 SELECT d.id FROM docs d
+		  WHERE d.id = $1
+		     OR (d.deleted_at IS NULL AND d.kind <> 'plan'
+		         AND d.id IN (SELECT dr.doc_id FROM doc_rules dr JOIN held ON held.id = dr.rule_id))
+		     OR (d.deleted_at IS NULL AND d.status = 'accepted'
+		         AND d.id IN (SELECT c.plan_id FROM covered_rules c JOIN held ON held.id = c.rule_id))
+		  ORDER BY d.id FOR UPDATE OF d`, docID, ruleIDs); err != nil {
+		return fmt.Errorf("lock the documents of rules %v and doc %d: %w", ruleIDs, docID, err)
+	}
+	return lockRules(tx, docID, ruleIDs...)
+}
+
+// lockRules locks rules ruleIDs and those of document docID in id order. A write
+// that holds docID and touches no other document needs only this. The lock is NO
+// KEY UPDATE for the reason resolveSupersede gives.
+func lockRules(tx *sql.Tx, docID int64, ruleIDs ...int64) error {
+	if _, err := tx.Exec(
+		`SELECT id FROM rules WHERE id IN (`+docAndNamedRulesSQL+`) ORDER BY id FOR NO KEY UPDATE`,
+		docID, ruleIDs); err != nil {
+		return fmt.Errorf("lock rules %v and those of doc %d: %w", ruleIDs, docID, err)
+	}
+	return nil
+}
+
+// docAndNamedRulesSQL is the ids of rules $2 and of those document $1 arranges,
+// in its text or in its open revision.
+const docAndNamedRulesSQL = `SELECT unnest($2::bigint[])
+	UNION SELECT rule_id FROM doc_rules WHERE doc_id = $1 AND rule_id IS NOT NULL
+	UNION SELECT rule_id FROM doc_revision_rules WHERE doc_id = $1 AND rule_id IS NOT NULL`
+
+// acceptDocRules accepts every draft rule version a document's current
+// arrangement holds (S11). A rule the document shows at an older version keeps
+// its newer draft: that text is not in the document its reader accepts, and it
+// is accepted on its own (AcceptRule, AcceptDocRules). Called both when a
+// document is accepted and when ensureRules backfills the arrangement of a
+// document that was already accepted before the rule tables existed. A plan
+// contains no rules (WL-REQ-165); the d.kind <> 'plan' guard keeps accepting a
+// plan from ever flipping a rule.
 //
 // Every other spec arranging a rule this accepts moves to the accepted
 // version, an accepted one through a version bump (WL-REQ-1298). It
@@ -485,7 +529,7 @@ func acceptDocRules(tx *sql.Tx, docID int64) ([]int64, map[int64]int, error) {
 		  WHERE status = 'draft'
 		    AND id IN (
 		      SELECT dc.rule_id FROM doc_rules dc JOIN docs d ON d.id = dc.doc_id
-		       WHERE dc.doc_id = $1 AND d.kind <> 'plan')
+		       WHERE dc.doc_id = $1 AND d.kind <> 'plan' AND dc.rule_version = rules.version)
 		 RETURNING id`, docID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("accept rules of doc %d: %w", docID, err)

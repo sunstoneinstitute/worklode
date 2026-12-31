@@ -116,20 +116,20 @@ func TestAcceptRule(t *testing.T) {
 	if _, err := s.AddRule(ctx, model.AddRuleInput{Project: "p1", Heading: "H", Body: "B."}, "stig"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AcceptRule(ctx, "P1", 1, false, "ada"); !errors.Is(err, ErrForbidden) {
+	if _, err := s.AcceptRule(ctx, "P1", 1, model.AcceptRuleInput{}, "ada"); !errors.Is(err, ErrForbidden) {
 		t.Errorf("non-owner accept: %v, want ErrForbidden", err)
 	}
-	r, err := s.AcceptRule(ctx, "P1", 1, false, "stig")
+	r, err := s.AcceptRule(ctx, "P1", 1, model.AcceptRuleInput{}, "stig")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if r.Status != "accepted" || r.Version != 1 {
 		t.Errorf("accepted rule = %s v%d", r.Status, r.Version)
 	}
-	if _, err := s.AcceptRule(ctx, "P1", 1, false, "stig"); !errors.Is(err, ErrBadTransition) {
+	if _, err := s.AcceptRule(ctx, "P1", 1, model.AcceptRuleInput{}, "stig"); !errors.Is(err, ErrBadTransition) {
 		t.Errorf("second accept: %v, want ErrBadTransition", err)
 	}
-	if _, err := s.AcceptRule(ctx, "P1", 99, false, "stig"); !errors.Is(err, ErrNotFound) {
+	if _, err := s.AcceptRule(ctx, "P1", 99, model.AcceptRuleInput{}, "stig"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("missing rule: %v, want ErrNotFound", err)
 	}
 	if got := testutil.ToFloat64(s.metrics.ruleOps.WithLabelValues("accept", "ok")); got != 1 {
@@ -178,7 +178,7 @@ func TestAcceptRuleBumpsArrangingSpecs(t *testing.T) {
 	if err := editRule(t, s, "P1", 3, model.EditRuleInput{Heading: "Two", Body: "C changed."}, "stig"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AcceptRule(ctx, "P1", 3, false, "stig"); err != nil {
+	if _, err := s.AcceptRule(ctx, "P1", 3, model.AcceptRuleInput{}, "stig"); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []int64{a.ID, b.ID} {
@@ -254,7 +254,7 @@ func testAcceptRuleSubstantive(t *testing.T, specs int, reviewers []string, appr
 	if err := editRule(t, s, "P1", 1, model.EditRuleInput{Heading: "One", Body: "A narrowed."}, "stig"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AcceptRule(ctx, "P1", 1, true, "stig"); err != nil {
+	if _, err := s.AcceptRule(ctx, "P1", 1, model.AcceptRuleInput{Substantive: true}, "stig"); err != nil {
 		t.Fatal(err)
 	}
 	var reviews, about int
@@ -399,7 +399,7 @@ func TestAcceptRuleUnderOpenRevision(t *testing.T) {
 	if err := editRule(t, s, "P1", 3, model.EditRuleInput{Heading: "Two", Body: "C changed."}, "stig"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AcceptRule(ctx, "P1", 3, false, "stig"); err != nil {
+	if _, err := s.AcceptRule(ctx, "P1", 3, model.AcceptRuleInput{}, "stig"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := acceptRevision(t, s, a.ID, "stig"); err != nil {
@@ -460,10 +460,10 @@ func TestAcceptRuleOwnedByArrangingSpec(t *testing.T) {
 	if _, err := arrangeRule(t, s, b.ID, model.ArrangeRuleInput{Rule: "P1-REQ-3"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AcceptRule(ctx, "P1", 3, false, "ada"); !errors.Is(err, ErrForbidden) {
+	if _, err := s.AcceptRule(ctx, "P1", 3, model.AcceptRuleInput{}, "ada"); !errors.Is(err, ErrForbidden) {
 		t.Errorf("later spec's owner accept: %v, want ErrForbidden", err)
 	}
-	if _, err := s.AcceptRule(ctx, "P1", 3, false, "stig"); err != nil {
+	if _, err := s.AcceptRule(ctx, "P1", 3, model.AcceptRuleInput{}, "stig"); err != nil {
 		t.Fatalf("first spec's owner accept: %v", err)
 	}
 
@@ -473,7 +473,7 @@ func TestAcceptRuleOwnedByArrangingSpec(t *testing.T) {
 	}
 	num := r.Number
 	setRuleOwner(t, s, "P1", num, "")
-	_, err = s.AcceptRule(ctx, "P1", num, false, "stig")
+	_, err = s.AcceptRule(ctx, "P1", num, model.AcceptRuleInput{}, "stig")
 	if !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "lode rule set owner") {
 		t.Errorf("unarranged ownerless accept: %v, want ErrForbidden naming lode rule set owner", err)
 	}

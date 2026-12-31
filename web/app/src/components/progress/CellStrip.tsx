@@ -1,6 +1,7 @@
 import { type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react"
 import { cn } from "cn"
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
+import { ClosedByReader } from "@/hooks/use-refusal"
 
 export interface Cell {
   key: string
@@ -114,8 +115,16 @@ function Tip({
 }) {
   const content = useRef<HTMLDivElement>(null)
   const escaped = useRef(false)
+  const closed = useRef(false)
   return (
-    <Popover open onOpenChange={(open) => open || onClose()}>
+    <Popover
+      open
+      onOpenChange={(open) => {
+        if (open) return
+        closed.current = true
+        onClose()
+      }}
+    >
       <PopoverAnchor virtualRef={{ current: anchor }} />
       <PopoverContent
         ref={content}
@@ -142,7 +151,7 @@ function Tip({
         }}
       >
         <p>{cell.label}</p>
-        {pinned ? cell.detail : null}
+        {pinned ? <ClosedByReader value={closed}>{cell.detail}</ClosedByReader> : null}
       </PopoverContent>
     </Popover>
   )

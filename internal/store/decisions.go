@@ -304,6 +304,9 @@ func listDecisions(tx *sql.Tx, taskID string) ([]model.Decision, error) {
 type ProjectDecisionRow struct {
 	model.ProjectDecision
 	Bar AnswerBar
+	// Accepting is the draft document the question asks to accept, nil for every
+	// question but MintAcceptDecision's
+	Accepting *model.Doc
 }
 
 // ListProjectDecisions returns every question posed on a project's live
@@ -326,6 +329,8 @@ func (s *Store) ListProjectDecisions(ctx context.Context, projectID, actorID str
 		              OR (`+planBlockedCondition+`) AS blocked,
 		          EXISTS (SELECT 1 FROM project_participants pp
 		                   WHERE pp.project_id = t.project_id AND pp.actor_id = $2) AS crew,
+		          CASE WHEN ad.id IS NOT NULL THEN jsonb_build_object('id', ad.id, 'project', ad.project_id,
+		               'project_key', adp.key, 'kind', ad.kind, 'number', ad.number) END AS accepting,
 		          (SELECT count(*) FROM decisions o WHERE o.task_id = t.id AND o.answer IS NULL) AS unanswered,
 		          COALESCE((SELECT jsonb_agg(w.id ORDER BY w.created_at, w.id)
 		                      FROM task_edges e
@@ -339,15 +344,18 @@ func (s *Store) ListProjectDecisions(ctx context.Context, projectID, actorID str
 		     JOIN tasks t ON t.id = d.task_id AND t.deleted_at IS NULL
 		     LEFT JOIN actors asg ON asg.id = t.assignee
 		     LEFT JOIN actors decider ON decider.id = d.decided_by
+		     LEFT JOIN docs ad ON ad.id = t.about_doc AND ad.status = 'draft' AND ad.deleted_at IS NULL
+		                      AND t.kind = 'decision' AND d.key = $3 AND d.response_type = 'yes_no'
+		     LEFT JOIN projects adp ON adp.id = ad.project_id
 		    WHERE t.project_id = $1)
 		 SELECT `+decisionColumns+`, title, state, kind, assignee, assignee_name, decider_name,
-		        blocked, crew, unanswered, holds_up, status
+		        blocked, crew, unanswered, holds_up, status, accepting
 		   FROM posed
 		  ORDER BY status <> 'open',
 		           CASE WHEN status = 'open' THEN task_created END,
 		           CASE WHEN status <> 'open' THEN COALESCE(decided_at, task_updated) END DESC,
 		           task_id, position, id`,
-		projectID, actorID)
+		projectID, actorID, acceptDecisionKey)
 	if err != nil {
 		return nil, fmt.Errorf("list decisions of project %s: %w", projectID, err)
 	}
@@ -356,13 +364,18 @@ func (s *Store) ListProjectDecisions(ctx context.Context, projectID, actorID str
 		var kind string
 		var blocked, crew bool
 		var unanswered int
-		var holdsUp []byte
+		var holdsUp, accepting []byte
 		d, err := scanDecision(extraColumns{row, []any{&r.TaskTitle, &r.TaskState, &kind, &r.Decider, &r.DeciderName,
-			&r.DecidedByName, &blocked, &crew, &unanswered, &holdsUp, &r.Status}})
+			&r.DecidedByName, &blocked, &crew, &unanswered, &holdsUp, &r.Status, &accepting}})
 		if err != nil {
 			return r, err
 		}
 		r.Decision = d
+		if accepting != nil {
+			if err := json.Unmarshal(accepting, &r.Accepting); err != nil {
+				return r, fmt.Errorf("decode what %s asks to accept: %w", d.Task, err)
+			}
+		}
 		if r.Status != "open" {
 			return r, nil
 		}
@@ -607,8 +620,9 @@ func answerBar(state string, blocked bool, assignee, actorID string, crew bool) 
 // Errors: ErrNotFound for an unknown task, actor or key; ErrBadTransition if
 // the task is past deciding or the row is already answered; ErrInvalidInput
 // if the task is blocked, assigned to someone else, or the answer does not
-// satisfy the row's response_type.
-func (s *Store) RecordDecision(ctx context.Context, taskID, key, actorID string, a model.DecisionAnswer) (*model.Decision, error) {
+// satisfy the row's response_type; ChangedError if in names another question
+// than the one posed now.
+func (s *Store) RecordDecision(ctx context.Context, taskID, key, actorID string, in model.AnswerDecisionInput) (*model.Decision, error) {
 	extID, err := randomExternalID()
 	if err != nil {
 		return nil, err
@@ -624,99 +638,95 @@ func (s *Store) RecordDecision(ctx context.Context, taskID, key, actorID string,
 			if err := refuseIntakeTask(tx, taskID); err != nil {
 				return err
 			}
-			recorded, err = RecordDecisionTx(tx, s.nowFn(), taskID, key, actorID, a, eventID)
-			return err
+			if err := requireActor(tx, actorID); err != nil {
+				return err
+			}
+			project, state, assignee, err := lockTaskOwnership(tx, taskID)
+			if err != nil {
+				return err
+			}
+			// The kind decides whether the last answer closes the task. It is
+			// read under the lock lockTaskOwnership just took.
+			var kind string
+			if err := tx.QueryRow(`SELECT kind FROM tasks WHERE id = $1`, taskID).Scan(&kind); err != nil {
+				return fmt.Errorf("read kind of task %s: %w", taskID, err)
+			}
+			blocked, err := IsBlocked(tx, taskID)
+			if err != nil {
+				return err
+			}
+			// Crew membership is checked below, under the lock that keeps it
+			// true until the task is assigned.
+			switch answerBar(state, blocked, assignee, actorID, true) {
+			case AnswerDraft:
+				return fmt.Errorf("task %s is a draft: ready it before deciding: %w", taskID, ErrBadTransition)
+			case AnswerClosed:
+				return fmt.Errorf("task %s is %s: nothing left to decide: %w", taskID, state, ErrBadTransition)
+			case AnswerBlocked:
+				return fmt.Errorf("task %s is blocked: %w", taskID, ErrInvalidInput)
+			case AnswerAssigned:
+				return fmt.Errorf("task %s: assigned to %s, who decides it; unassign first: %w",
+					taskID, actorName(tx, assignee), ErrInvalidInput)
+			}
+			posed, err := lockDecision(tx, taskID, key)
+			if err != nil {
+				return err
+			}
+			if in.SHA256 != "" && in.SHA256 != DecisionSHA256(posed) {
+				return changed("recorded", "the question")
+			}
+			if err := validateAnswer(posed, in.DecisionAnswer); err != nil {
+				return err
+			}
+
+			now := s.nowFn().UTC().Truncate(time.Second)
+			if assignee == "" {
+				if err := requireCrewMember(tx, project, actorID); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(
+					`UPDATE tasks SET assignee = $1, updated_at = $2 WHERE id = $3`,
+					actorID, now, taskID,
+				); err != nil {
+					return fmt.Errorf("assign task %s: %w", taskID, err)
+				}
+				// old is always "" here: this branch only runs when the task
+				// was unassigned.
+				if err := LogChange(tx, "task", taskID, eventID,
+					map[string]string{"field": "assignee", "old": "", "new": actorID}); err != nil {
+					return err
+				}
+			}
+
+			recorded, err = answerDecision(tx, now, taskID, key, actorID, in.DecisionAnswer)
+			if err != nil {
+				return err
+			}
+			policy, err := taskKindPolicy(kind)
+			if err != nil {
+				return err
+			}
+			if !policy.ClosesOnAnswers {
+				return nil
+			}
+			var open int
+			if err := tx.QueryRow(
+				`SELECT count(*) FROM decisions WHERE task_id = $1 AND answer IS NULL`, taskID,
+			).Scan(&open); err != nil {
+				return fmt.Errorf("count unanswered decisions of %s: %w", taskID, err)
+			}
+			if open > 0 {
+				return nil
+			}
+			// state came from lockTaskOwnership's FOR UPDATE read, so the
+			// transition needs no re-read.
+			return transitionKnown(tx, now, taskID, state, state, "merged", eventID)
 		})
 	s.metrics.decision("answer", decisionOutcome(err))
 	if err != nil {
 		return nil, err
 	}
 	return recorded, nil
-}
-
-// RecordDecisionTx is RecordDecision inside a transaction the caller already
-// has open, attributed to the caller's event.
-func RecordDecisionTx(tx *sql.Tx, now time.Time, taskID, key, actorID string, a model.DecisionAnswer, eventID int64) (*model.Decision, error) {
-	if err := requireActor(tx, actorID); err != nil {
-		return nil, err
-	}
-	project, state, assignee, err := lockTaskOwnership(tx, taskID)
-	if err != nil {
-		return nil, err
-	}
-	// The kind decides whether the last answer closes the task. It is
-	// read under the lock lockTaskOwnership just took.
-	var kind string
-	if err := tx.QueryRow(`SELECT kind FROM tasks WHERE id = $1`, taskID).Scan(&kind); err != nil {
-		return nil, fmt.Errorf("read kind of task %s: %w", taskID, err)
-	}
-	blocked, err := IsBlocked(tx, taskID)
-	if err != nil {
-		return nil, err
-	}
-	// Crew membership is checked below, under the lock that keeps it true
-	// until the task is assigned.
-	switch answerBar(state, blocked, assignee, actorID, true) {
-	case AnswerDraft:
-		return nil, fmt.Errorf("task %s is a draft: ready it before deciding: %w", taskID, ErrBadTransition)
-	case AnswerClosed:
-		return nil, fmt.Errorf("task %s is %s: nothing left to decide: %w", taskID, state, ErrBadTransition)
-	case AnswerBlocked:
-		return nil, fmt.Errorf("task %s is blocked: %w", taskID, ErrInvalidInput)
-	case AnswerAssigned:
-		return nil, fmt.Errorf("task %s: assigned to %s, who decides it; unassign first: %w",
-			taskID, actorName(tx, assignee), ErrInvalidInput)
-	}
-	posed, err := lockDecision(tx, taskID, key)
-	if err != nil {
-		return nil, err
-	}
-	if err := validateAnswer(posed, a); err != nil {
-		return nil, err
-	}
-
-	now = now.UTC().Truncate(time.Second)
-	if assignee == "" {
-		if err := requireCrewMember(tx, project, actorID); err != nil {
-			return nil, err
-		}
-		if _, err := tx.Exec(
-			`UPDATE tasks SET assignee = $1, updated_at = $2 WHERE id = $3`,
-			actorID, now, taskID,
-		); err != nil {
-			return nil, fmt.Errorf("assign task %s: %w", taskID, err)
-		}
-		// old is always "" here: this branch only runs when the task
-		// was unassigned.
-		if err := LogChange(tx, "task", taskID, eventID,
-			map[string]string{"field": "assignee", "old": "", "new": actorID}); err != nil {
-			return nil, err
-		}
-	}
-
-	recorded, err := answerDecision(tx, now, taskID, key, actorID, a)
-	if err != nil {
-		return nil, err
-	}
-	policy, err := taskKindPolicy(kind)
-	if err != nil {
-		return nil, err
-	}
-	if !policy.ClosesOnAnswers {
-		return recorded, nil
-	}
-	var open int
-	if err := tx.QueryRow(
-		`SELECT count(*) FROM decisions WHERE task_id = $1 AND answer IS NULL`, taskID,
-	).Scan(&open); err != nil {
-		return nil, fmt.Errorf("count unanswered decisions of %s: %w", taskID, err)
-	}
-	if open > 0 {
-		return recorded, nil
-	}
-	// state came from lockTaskOwnership's FOR UPDATE read, so the
-	// transition needs no re-read.
-	return recorded, transitionKnown(tx, now, taskID, state, state, "merged", eventID)
 }
 
 // answerDecision writes an answer its caller has checked onto one row. An

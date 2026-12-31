@@ -68,19 +68,30 @@ func readEventKey(payload []byte) eventKey {
 }
 
 // AttributeEventToApproval adds to the event of an act on an approval which
-// project it is in, and what is up for approval as people call it. Like
+// project it is in, the task or document that is up for approval, and that
+// thing as people call it. A pull request goes by its task. Like
 // MergeEventPayload it is only for the apply callback of that event.
 func AttributeEventToApproval(tx *sql.Tx, eventID, approvalID int64) error {
-	var project, entityKind, reviewKind, entityID, title string
+	var project, entityKind, reviewKind, entityID, title, task string
+	var doc int64
 	if err := tx.QueryRow(
-		`SELECT coalesce(`+approvalProjectID+`, ''), a.entity_kind, a.review_kind, a.entity_id, coalesce(`+approvalEntityTitle+`, '')
+		`SELECT coalesce(`+approvalProjectID+`, ''), a.entity_kind, a.review_kind, a.entity_id, coalesce(`+approvalEntityTitle+`, ''),
+		        coalesce(t.id, tk.id, ''), coalesce(d.id, 0)
 		   FROM approvals a `+approvalEntityJoins+` WHERE a.id = $1`,
-		approvalID).Scan(&project, &entityKind, &reviewKind, &entityID, &title); err != nil {
+		approvalID).Scan(&project, &entityKind, &reviewKind, &entityID, &title, &task, &doc); err != nil {
 		return fmt.Errorf("what approval %d is about: %w", approvalID, err)
 	}
-	return MergeEventPayload(tx, eventID, map[string]any{
-		"project": project, "entity_kind": entityKind, "entity_id": entityID, "review_kind": reviewKind, "title": title,
-	})
+	fields := map[string]any{
+		"approval_id": approvalID,
+		"project":     project, "entity_kind": entityKind, "entity_id": entityID, "review_kind": reviewKind, "title": title,
+	}
+	if task != "" {
+		fields["task"] = task
+	}
+	if doc != 0 {
+		fields["doc"] = doc
+	}
+	return MergeEventPayload(tx, eventID, fields)
 }
 
 // AttributeEventToDeliverable is AttributeEventToApproval for the event of an

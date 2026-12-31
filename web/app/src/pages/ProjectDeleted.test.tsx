@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react"
+import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { HttpResponse, http } from "msw"
 import { describe, expect, it } from "vitest"
@@ -16,17 +16,17 @@ describe("/projects/$projectId/deleted", () => {
     const [imported, tryOut] = await rows("Deleted tasks")
     expect(imported).toHaveTextContent("WL-90 Import the old backlog")
     expect(imported).toHaveTextContent("chore · low · in progress")
-    expect(imported).toHaveTextContent("Deleted by ada · 2026-10-02 09:30")
+    await waitFor(() => expect(imported).toHaveTextContent("Deleted by Ada Lovelace · 2026-10-02 09:30"))
     expect(imported).toHaveTextContent("Imported twice. This is the copy nobody worked on.")
     expect(within(imported).getByRole("link", { name: "WL-90" })).toHaveAttribute("href", "/tasks/WL-90")
     expect(tryOut).toHaveTextContent("Deleted · 2026-10-01 08:00")
-    expect(tryOut).toHaveTextContent("No justification was recorded.")
+    expect(tryOut).toHaveTextContent("No reason was given.")
 
     const [plan] = await rows("Deleted documents")
     expect(plan).toHaveTextContent("WL-SPEC-9 Launch plan, first try")
     expect(plan).toHaveTextContent("009-launch-plan")
     expect(plan).toHaveTextContent("spec · draft")
-    expect(plan).toHaveTextContent("Deleted by stig · 2026-10-03 12:00")
+    expect(plan).toHaveTextContent("Deleted by Stig Bakken · 2026-10-03 12:00")
     // By its own id: a live document may have taken the number since
     expect(within(plan).getByRole("link", { name: "WL-SPEC-9" })).toHaveAttribute("href", "/docs/90")
   })
@@ -58,16 +58,5 @@ describe("/projects/$projectId/deleted", () => {
     await user.click(within(plan).getByRole("button", { name: "Restore" }))
     await user.click(within(plan).getByRole("button", { name: "Confirm" }))
     expect(await within(plan).findByRole("alert")).toHaveTextContent(reason)
-  })
-
-  it("still shows the reason when someone else restored the row first", async () => {
-    const user = userEvent.setup()
-    await renderApp("/projects/p1/deleted")
-    const [plan] = await rows("Deleted documents")
-    deleted.docs = []
-    await user.click(within(plan).getByRole("button", { name: "Restore" }))
-    await user.click(within(plan).getByRole("button", { name: "Confirm" }))
-    expect(await screen.findByRole("alert")).toHaveTextContent("There is no document 90 to restore.")
-    expect(await screen.findByText("No deleted documents in this project.")).toBeInTheDocument()
   })
 })

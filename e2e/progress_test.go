@@ -187,7 +187,7 @@ func TestProgressOverAMintedPlan(t *testing.T) {
 	pollProgressRow(t, rowURL, "the task is merged",
 		func(row model.ProgressSpec) bool { return taskPosition(row, accepted.Tasks[0].ID) == "merged" })
 
-	wantNext := fmt.Sprintf("1 open task(s) in %s", plan.Ref)
+	wantNext := fmt.Sprintf("1 open task in %s", plan.Ref)
 
 	// 3. The JSON API: the spec is in the active group with that next act.
 	p, _, err := planner.ProjectProgress(ctx, "prog")

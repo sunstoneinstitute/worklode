@@ -1,7 +1,9 @@
 import { type FormEvent, type ReactNode, useId, useState } from "react"
 import type { Decision, DecisionAnswer } from "@/api/decisions"
 import { ActProblem } from "@/components/view/act-problem"
-import { asSentence } from "@/lib/sentence"
+import { actAnswered, useAimed } from "@/hooks/use-aimed"
+import { useRefusal } from "@/hooks/use-refusal"
+import { useSend } from "@/hooks/use-send"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { YES_NO, picksHint } from "./words"
@@ -13,16 +15,22 @@ import { YES_NO, picksHint } from "./words"
  */
 export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decision; onSubmit: (answer: DecisionAnswer) => Promise<unknown>; onCancel: () => void }) {
   const id = useId()
-  const [picked, setPicked] = useState<string[]>([])
+  const [chosen, setChosen] = useState<string[]>([])
   const [value, setValue] = useState("")
   // Picking and writing are two answers to a question that takes either
   const [own, setOwn] = useState(false)
   const [text, setText] = useState("")
-  const [sending, setSending] = useState(false)
-  const [error, setError] = useState<ReactNode>("")
+  const { sending, send } = useSend()
+  // What is missing, or why the server refused the answer
+  const [problem, setProblem] = useState("")
+  const refusal = useRefusal()
+  const error = problem || (refusal.error && <ActProblem error={refusal.error} />)
+  const aimed = useAimed(decision.key ?? "")
 
   const type = decision.response_type
   const options = decision.options ?? []
+  // Someone may have taken an option away since
+  const picked = chosen.filter((label) => options.some((option) => option.label === label))
   const several = type === "multi_select"
   const writes = type === "freetext" || own
 
@@ -44,25 +52,26 @@ export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decisio
     return type === "single_select_notes" ? { picked, notes: text } : { picked }
   }
 
-  async function send(event: FormEvent) {
+  async function submitted(event: FormEvent) {
     event.preventDefault()
-    if (sending) return
-    const problem = missing()
-    setError(problem)
-    if (problem) return
-    setSending(true)
-    try {
-      await onSubmit(answer())
-    } catch (e) {
-      setError(<ActProblem error={e instanceof Error ? e : new Error()} words={asSentence} />)
-    }
-    setSending(false)
+    if (sending || !aimed()) return
+    refusal.clear()
+    const gap = missing()
+    setProblem(gap)
+    if (gap) return
+    await send(() => refusal.attempt(`Answer ${decision.task}/${decision.key}`, () => onSubmit(answer())))
+    actAnswered()
+  }
+
+  function cancel() {
+    refusal.clear()
+    onCancel()
   }
 
   function pick(label: string, on: boolean) {
     setOwn(false)
-    if (!several) return setPicked([label])
-    setPicked((now) => (on ? [...now, label] : now.filter((other) => other !== label)))
+    if (!several) return setChosen([label])
+    setChosen((now) => (on ? [...now, label] : now.filter((other) => other !== label)))
   }
 
   const box = (label: string, autoFocus: boolean) => (
@@ -76,9 +85,9 @@ export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decisio
 
   return (
     <form
-      onSubmit={(event) => void send(event)}
+      onSubmit={(event) => void submitted(event)}
       onKeyDown={(event) => {
-        if (event.key === "Escape") onCancel()
+        if (event.key === "Escape") cancel()
       }}
       aria-busy={sending}
       className="flex w-full max-w-160 flex-col gap-3 pt-1"
@@ -128,7 +137,7 @@ export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decisio
         <Button type="submit" disabled={sending}>
           {sending ? "Working…" : "Record answer"}
         </Button>
-        <Button type="button" variant="outline" disabled={sending} onClick={onCancel}>
+        <Button type="button" variant="outline" disabled={sending} onClick={cancel}>
           Cancel
         </Button>
       </div>

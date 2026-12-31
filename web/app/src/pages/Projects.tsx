@@ -4,9 +4,13 @@ import { DataTable, type DataTableColumn } from "@/components/ui/data-table"
 import { LoadError, LoadingBlock } from "@/components/ui/load-state"
 import { AppLink } from "@/components/view/app-link"
 import { Main } from "@/components/view/main"
+import { usePageTitle } from "@/hooks/use-page-title"
 import { useTableUrlState } from "@/hooks/use-table-url-state"
 
 type Row = { id: string; name: string; key: string; horizon: string; repos: string }
+
+// WL-RULE-1445
+const HORIZON: Record<string, string> = { bounded: "it has an end", standing: "no planned end" }
 
 const COLUMNS: DataTableColumn<Row>[] = [
   {
@@ -26,8 +30,8 @@ const COLUMNS: DataTableColumn<Row>[] = [
     ),
   },
   { key: "key", label: "Key", type: "text", width: "w-30", filterable: false },
-  { key: "horizon", label: "Horizon", type: "text", width: "w-40", filterable: false },
-  { key: "repos", label: "Repos", type: "text", filterable: false },
+  { key: "horizon", label: "Horizon", type: "text", width: "w-60", filterable: false, render: (row) => (HORIZON[row.horizon] ? `${row.horizon}, ${HORIZON[row.horizon]}` : row.horizon) },
+  { key: "repos", label: "Repositories", type: "text", filterable: false },
 ]
 
 // Module-level so DataTable gets a stable function; a new one each render
@@ -37,13 +41,13 @@ function getRowId(row: Row) {
 }
 
 export function Projects() {
+  usePageTitle("Projects")
   const projects = useProjects()
   const urlState = useTableUrlState(COLUMNS)
 
   let content
   if (projects.isPending) content = <LoadingBlock label="Loading projects" className="h-64" />
-  else if (projects.isError)
-    content = <LoadError message="Couldn't load projects." onRetry={() => void projects.refetch()} />
+  else if (!projects.data) content = <LoadError message="Couldn't load projects." onRetry={() => void projects.refetch()} />
   else {
     const rows: Row[] = projects.data.map((project) => ({
       id: project.id ?? "",
@@ -61,6 +65,7 @@ export function Projects() {
         data={rows}
         getRowId={getRowId}
         title="Projects"
+        titleAs="h1"
       />
     )
   }

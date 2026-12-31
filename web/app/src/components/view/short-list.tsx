@@ -19,7 +19,7 @@ export function ShortList<T>({ items, label, more, children }: { items: T[]; lab
     <>
       {rows(items.slice(0, SHOWN), label)}
       <details>
-        <summary className="cursor-pointer rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+        <summary className="cursor-pointer rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/80">
           {items.length - SHOWN} {more}
         </summary>
         <div className="pt-2">{rows(items.slice(SHOWN), `${label}, the rest`)}</div>

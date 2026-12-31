@@ -8,10 +8,12 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { PROBLEM_TEXT } from "@/components/view/act-problem"
-import { Refused, useKeptRefusal } from "@/components/view/kept-refusal"
+import { Refusal } from "@/components/view/refusal"
 import { actAnswered, useAimed } from "@/hooks/use-aimed"
+import { useRefusal } from "@/hooks/use-refusal"
 import { useSend } from "@/hooks/use-send"
 import { watchFocus } from "@/lib/focus"
+import { unrecorded } from "@/lib/investigation"
 
 // The form parts of an investigation's acts: each field says what it is for,
 // and what is wrong with it, to screen readers too.
@@ -190,11 +192,6 @@ export function Choices({
   )
 }
 
-/** Waits for an act whose refusal shows from its `error`, so nothing is left to catch */
-export async function sent(act: unknown) {
-  await Promise.resolve(act).catch(() => {})
-}
-
 export interface ActFormHandle {
   /** Takes an act that another button of the form stands for, as the main button takes `onSubmit` */
   take: (act: () => Promise<unknown> | undefined) => void
@@ -203,7 +200,7 @@ export interface ActFormHandle {
 /**
  * One act as a form: its fields, its button, and the refusal beside it.
  * `onSubmit` checks the fields first; the first invalid field takes the focus.
- * It returns the act's promise (`perform`), whose refusal comes in as `error`,
+ * It returns the act's promise (`perform`), whose refusal shows here,
  * or nothing when a field stopped it. The form sends one act at a time, and
  * takes no click that was meant for the act before (`useAimed`): so `label` has
  * to name this act and no other.
@@ -213,7 +210,7 @@ export function ActForm({
   submit,
   pending,
   disabled = false,
-  error,
+  saidElsewhere = false,
   onSubmit,
   extra,
   act,
@@ -226,7 +223,8 @@ export function ActForm({
   /** An act that shares this one's mutation is running */
   pending: boolean
   disabled?: boolean
-  error?: Error | null
+  /** The page says why this was refused in another place */
+  saidElsewhere?: boolean
   onSubmit: () => Promise<unknown> | undefined
   /** More buttons beside the main one */
   extra?: ReactNode
@@ -241,20 +239,16 @@ export function ActForm({
     // After the errors have rendered
     requestAnimationFrame(() => free() && form.current?.querySelector<HTMLElement>("[aria-invalid=true], fieldset[aria-describedby] input")?.focus())
   }
-  const { acting, refused } = useKeptRefusal(error)
+  const refusal = useRefusal()
   const { sending, send } = useSend()
   const aimed = useAimed(label)
   const busy = pending || sending
   const take = (start: () => Promise<unknown> | undefined) => {
     if (busy || disabled || !aimed()) return
-    acting()
+    refusal.clear()
     const act = start()
-    if (act) void send(() => act.catch(tell)).then(actAnswered)
+    if (act) void send(() => refusal.attempt(label, () => act)).then(actAnswered)
     focusProblem()
-  }
-  const tell = (thrown: unknown) => {
-    refused(thrown)
-    throw thrown
   }
   useImperativeHandle(ref, () => ({ take }))
   return (
@@ -269,7 +263,7 @@ export function ActForm({
       className="flex min-w-0 flex-col gap-4"
     >
       {children}
-      <Refused error={error} />
+      {refusal.error && !saidElsewhere ? <Refusal error={refusal.error} words={unrecorded} /> : null}
       <div className="flex flex-wrap items-center gap-2.5">
         {act ?? (
           // A disabled button loses the focus, and a refusal would leave it nowhere

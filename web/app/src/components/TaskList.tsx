@@ -7,11 +7,12 @@ import { useProjectClosed } from "@/api/stage"
 import type { Project, Task } from "@/api/types"
 import { TrashIcon } from "@/components/icons"
 import { Button } from "@/components/ui/button"
-import { DataTable, type DataTableColumn, type DataTableUser, ReadOnlyBadge, type TableHelpers, formatIsoDate, userHandle } from "@/components/ui/data-table"
+import { DataTable, type DataTableColumn, type DataTableUser, ReadOnlyBadge, formatIsoDate, userHandle } from "@/components/ui/data-table"
 import { Input } from "@/components/ui/input"
 import { LoadError, LoadingBlock } from "@/components/ui/load-state"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { EvidenceChip, evidenceLabel } from "@/components/view/chip"
+import { useSend } from "@/hooks/use-send"
 import { useTableUrlState } from "@/hooks/use-table-url-state"
 
 // Worklode's task states. The server decides which a task can move to and
@@ -201,17 +202,13 @@ export function TaskList({
 
   const updateMutate = updateTask.mutate
   const deleteMutate = deleteTask.mutate
-  const createMutate = createTask.mutate
   const onUpdateRow = useCallback((id: string, patch: Partial<Task>) => updateMutate({ id, patch }), [updateMutate])
   const onRemoveRow = useCallback((id: string) => deleteMutate(id), [deleteMutate])
-  const onAddRow = useCallback(
-    (row: Task) =>
-      createMutate({ title: row.title, project: projectId ?? row.project, kind: "feature", priority: "medium" }),
-    [createMutate, projectId],
-  )
 
-  if (tasks.isPending) return <LoadingBlock label="Loading tasks" className="h-80" />
-  if (tasks.isError) return <LoadError message="Couldn't load tasks." onRetry={() => void tasks.refetch()} />
+  if (!tasks.data) {
+    if (tasks.isError) return <LoadError message="Couldn't load tasks." onRetry={() => void tasks.refetch()} />
+    return <LoadingBlock label="Loading tasks" className="h-80" />
+  }
 
   return (
     <DataTable
@@ -222,15 +219,14 @@ export function TaskList({
       users={users}
       onUpdateRow={onUpdateRow}
       onRemoveRow={onRemoveRow}
-      onAddRow={onAddRow}
       title="Tasks"
+      titleAs={syncWithUrl ? "h1" : "h2"}
       {...urlState}
-      toolbarActions={({ addRow }) =>
+      toolbarActions={
         closed ? null : (
           <NewTask
             projects={showProject ? (projects.data ?? []) : undefined}
-            addRow={addRow}
-            pending={createTask.isPending}
+            onAdd={(title, project) => createTask.mutateAsync({ title, project: projectId ?? project, kind: "feature", priority: "medium" })}
           />
         )
       }
@@ -240,28 +236,29 @@ export function TaskList({
 
 function NewTask({
   projects,
-  addRow,
-  pending,
+  onAdd,
 }: {
   /** Offered as a picker when set (on /tasks); otherwise the list's own project is used */
   projects?: Project[]
-  pending: boolean
-} & TableHelpers<Task>) {
+  onAdd: (title: string, project: string) => Promise<unknown>
+}) {
   const [title, setTitle] = useState("")
   const [project, setProject] = useState("")
+  const { sending, send } = useSend()
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault()
-    addRow({ title: title.trim(), project })
-    setTitle("")
+    // The title stays until the task exists
+    if (await send(() => onAdd(title.trim(), project))) setTitle("")
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-wrap items-center gap-2.5 max-md:w-full">
+    <form onSubmit={(event) => void submit(event)} aria-busy={sending} className="flex flex-wrap items-center gap-2.5 max-md:w-full">
       <Input
         aria-label="New task title"
         placeholder="New task"
         value={title}
+        readOnly={sending}
         onChange={(e) => setTitle(e.target.value)}
         className="min-w-0 max-md:flex-1 md:w-56"
       />
@@ -279,7 +276,7 @@ function NewTask({
           </SelectContent>
         </Select>
       )}
-      <Button type="submit" size="sm" disabled={!title.trim() || (projects && !project) || pending}>
+      <Button type="submit" size="sm" disabled={!title.trim() || (projects && !project) || sending}>
         Add task
       </Button>
     </form>

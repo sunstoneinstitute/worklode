@@ -263,9 +263,9 @@ func TestAssembleInboxItems(t *testing.T) {
 	})
 	want := []model.InboxBucket{
 		{Label: "Reviews assigned to you", Items: []model.InboxItem{
-			{Text: "PR 1", Href: "https://example.test/pr/1", Project: "alpha", Since: fixedNow.Add(-26 * time.Hour)},
+			{Text: "PR 1", Href: "https://example.test/pr/1", Ref: "org/repo#1", Project: "alpha", Since: fixedNow.Add(-26 * time.Hour)},
 			{Text: "org/repo#2", Href: "https://github.com/org/repo/pull/2", Project: "alpha", Since: fixedNow.Add(-time.Hour)},
-			{Text: "Change", Href: "/projects/alpha/feature/10", Project: "alpha", Since: fixedNow},
+			{Text: "Change", Href: "/projects/alpha/feature/10", Ref: "ALPHA-10", Project: "alpha", Since: fixedNow},
 		}},
 		{Label: "Work assigned to you", Items: []model.InboxItem{
 			{Text: "ALPHA-10 ALPHA-10 title", Href: "/projects/alpha/feature/10", Project: "alpha", Since: fixedNow.Add(-3 * time.Hour)},

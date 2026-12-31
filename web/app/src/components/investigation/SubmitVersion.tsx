@@ -43,7 +43,6 @@ export function SubmitVersion({ deliverable, name, needsCommit, onDone }: { deli
       label={`New version of ${name}`}
       submit="Submit this version"
       pending={submit.isPending}
-      error={submit.error}
       onSubmit={() => {
         setChecked(true)
         if (problem || urlProblem) return

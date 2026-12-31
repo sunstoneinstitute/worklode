@@ -270,7 +270,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Decide an approval: approve, request changes or reject */
+        /** Decide an approval: approve, request changes or reject; refused when what it is about is no longer what the caller names */
         post: {
             parameters: {
                 query?: never;
@@ -1722,7 +1722,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Accept a document, minting a plan's tasks */
+        /** Accept a document, minting a plan's tasks; refused when its text is no longer the one the caller names */
         post: {
             parameters: {
                 query?: never;
@@ -1732,7 +1732,11 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["AcceptDocInput"];
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -1741,6 +1745,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["AcceptDocResponse"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -2493,7 +2506,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Land the candidate revision as the next version */
+        /** Land the candidate revision as the next version; refused when its text is no longer the one the caller names */
         post: {
             parameters: {
                 query?: never;
@@ -2503,7 +2516,11 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["AcceptDocInput"];
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -2512,6 +2529,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Doc"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -7676,7 +7702,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Publish one draft task, or every draft task of a plan, from a page */
+        /** Publish one draft task, or every draft task of a plan, from a page; refused when the plan's draft tasks are no longer the ones the caller names */
         post: {
             parameters: {
                 query?: never;
@@ -7699,6 +7725,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["TaskPublishResponse"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -9181,7 +9216,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Accept a rule's newest draft version; owner only. Specs arranging it move to it, and a substantive version mints a review when several specs arrange the rule and another reviewer owes an approval */
+        /** Accept a rule's newest draft version; owner only, and refused when it is no longer the draft the caller names. Specs arranging it move to it, and a substantive version mints a review when several specs arrange the rule and another reviewer owes an approval */
         post: {
             parameters: {
                 query?: never;
@@ -9204,6 +9239,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Rule"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -11116,7 +11160,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Answer a posed question */
+        /** Answer a posed question; refused when it is no longer the question the caller names */
         post: {
             parameters: {
                 query?: never;
@@ -11129,7 +11173,7 @@ export interface paths {
             };
             requestBody?: {
                 content: {
-                    "application/json": components["schemas"]["DecisionAnswer"];
+                    "application/json": components["schemas"]["AnswerDecisionInput"];
                 };
             };
             responses: {
@@ -11140,6 +11184,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Decision"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -12606,6 +12659,10 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AcceptDocInput: {
+            sha256?: string;
+            version?: number;
+        };
         AcceptDocResponse: {
             body?: string;
             /** Format: date-time */
@@ -12645,7 +12702,9 @@ export interface components {
             rules?: components["schemas"]["AcceptDocRule"][] | null;
         };
         AcceptRuleInput: {
+            sha256?: string;
             substantive?: boolean;
+            version?: number;
         };
         AcceptedDocRules: {
             rules?: string[] | null;
@@ -12712,6 +12771,13 @@ export interface components {
             agent_version?: string;
             session_id?: string;
             usage?: components["schemas"]["SessionUsageBucket"][];
+        };
+        AnswerDecisionInput: {
+            freetext?: string;
+            notes?: string;
+            picked?: string[];
+            sha256?: string;
+            value?: string;
         };
         ApplyApprovalFlowInput: {
             name?: string;
@@ -12786,6 +12852,7 @@ export interface components {
             state?: string;
             subject_revision?: string;
             task?: string;
+            text_sha256?: string;
             title?: string;
             upstream?: components["schemas"]["GovernedReference"];
             url?: string;
@@ -12872,6 +12939,7 @@ export interface components {
             state?: string;
             subject_revision?: string;
             task?: string;
+            text_sha256?: string;
             title?: string;
             url?: string;
             waiting_on?: string;
@@ -13310,6 +13378,7 @@ export interface components {
         DecideApprovalInput: {
             note?: string;
             revision?: string;
+            text_sha256?: string;
             verdict?: string;
         };
         DecideApprovalResponse: {
@@ -13559,6 +13628,7 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
             created_by?: string;
+            text_sha256?: string;
         };
         DocColumnsInput: {
             issued?: null | string;
@@ -13722,6 +13792,7 @@ export interface components {
             slug?: string;
             status?: string;
             text?: components["schemas"]["DocText"];
+            text_sha256?: string;
             title?: string;
             tombstone?: components["schemas"]["Tombstone"];
             /** Format: date-time */
@@ -13766,6 +13837,7 @@ export interface components {
         DocPublish: {
             allowed?: boolean;
             reason?: string;
+            task_ids?: string[] | null;
             tasks?: number;
         };
         DocRef: {
@@ -14031,6 +14103,7 @@ export interface components {
             to_kind?: string;
         };
         ErrorResponse: {
+            changed?: string;
             error?: string;
             fields?: {
                 [key: string]: string;
@@ -14304,6 +14377,7 @@ export interface components {
         InboxItem: {
             href?: string;
             project?: string;
+            ref?: string;
             /** Format: date-time */
             since?: string;
             text?: string;
@@ -14747,6 +14821,7 @@ export interface components {
         };
         ProgressOffer: {
             act?: string;
+            link?: components["schemas"]["SentencePart"];
             reason?: string;
         };
         ProgressPR: {
@@ -14885,6 +14960,7 @@ export interface components {
             next_before?: number;
         };
         ProjectDecision: {
+            accepts?: components["schemas"]["SentencePart"];
             answer?: components["schemas"]["DecisionAnswer"];
             context?: string;
             context_blocks?: components["schemas"]["EditorBlock"][];
@@ -14907,6 +14983,7 @@ export interface components {
             question?: string;
             question_blocks?: components["schemas"]["EditorBlock"][];
             response_type?: string;
+            sha256?: string;
             status?: string;
             task?: string;
             task_state?: string;
@@ -15403,6 +15480,7 @@ export interface components {
         RuleAccept: {
             allowed?: boolean;
             reason?: string;
+            sha256?: string;
             substantive?: boolean;
         };
         RuleArrangement: {
@@ -15993,6 +16071,7 @@ export interface components {
             /** Format: int64 */
             plan?: number;
             task?: string;
+            tasks?: string[];
         };
         TaskPublishResponse: {
             published?: string[] | null;

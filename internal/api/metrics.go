@@ -1112,7 +1112,7 @@ func (s *server) observeAPISessionRequest(outcome string) {
 var (
 	approvalDecisionKinds    = []string{"approve", "request_changes", "reject", decisionInvalid}
 	approvalDecisionOutcomes = []string{"resolved", "refused_self", "refused_role",
-		"refused_prior", "refused_stale", "forbidden", "refused_process", "stale_revision",
+		"refused_prior", "refused_stale", "forbidden", "refused_process",
 		"no_revision", "conflict", "not_found", "invalid", "error"}
 )
 
@@ -1179,7 +1179,8 @@ func approvalDecisionOutcome(err error) string {
 		return "resolved"
 	case errors.Is(err, store.ErrNotFound):
 		return "not_found"
-	case errors.Is(err, store.ErrApprovalResolved), errors.Is(err, store.ErrKeyTaken):
+	case errors.Is(err, store.ErrApprovalResolved), errors.Is(err, store.ErrKeyTaken),
+		errors.Is(err, store.ErrStaleRevision), errors.As(err, new(*store.ChangedError)):
 		return "conflict"
 	case errors.Is(err, store.ErrSelfApproval):
 		return "refused_self"
@@ -1189,8 +1190,6 @@ func approvalDecisionOutcome(err error) string {
 		return "refused_prior"
 	case errors.Is(err, store.ErrNoRevision):
 		return "no_revision"
-	case errors.Is(err, store.ErrStaleRevision):
-		return "stale_revision"
 	case errors.Is(err, store.ErrProcess), errors.Is(err, store.ErrProjectClosed):
 		return "refused_process"
 	case errors.Is(err, store.ErrForbidden):
