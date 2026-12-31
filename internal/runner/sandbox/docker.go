@@ -3,6 +3,7 @@ package sandbox
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,6 +38,7 @@ type Docker struct {
 
 	mu       sync.Mutex
 	info     *daemon            // nil until it is known
+	seen     map[int64]seen     // the workspaces, with an account of their own
 	watching map[int64]*watched // the running agents, for their disk
 	looking  bool               // whether look runs
 }
@@ -51,12 +54,19 @@ type DockerConfig struct {
 	// socket, so a meter that starts again reaches the agents that are still
 	// running. An agent runs under another uid than a runner that is root, so
 	// the socket must be open to everybody (mode 0666). The directory's parent
-	// may be closed: only the daemon has to pass it.
+	// may be closed: only the daemon's account has to pass it.
 	Sockets func(agentID int64) string
 	// Logs is the directory that keeps the end of every agent's log, as
 	// <agent>.log, when its sandbox is removed. Empty keeps none.
 	Logs   string
 	Limits Limits
+	// Account is who the daemon runs as when that is not the runner's own
+	// account: a rootless daemon of another one, which can read nothing of the
+	// runner's. The workspace is then a volume in that daemon, see volume.go. It
+	// has to get into the directory that Sockets names, and into DockerRootDir
+	// the runner has to: it looks there how much of the disk is free. Nil is a
+	// daemon of the runner's own, or the system's.
+	Account *Account
 	// Command is the docker command, "docker" when empty.
 	Command string
 }
@@ -69,6 +79,13 @@ const (
 	startPatience = 2 * time.Minute
 	// exportPatience is how long one export may take.
 	exportPatience = 15 * time.Minute
+	// dockerPatience is how long any other command may take, such as one that
+	// deletes a large workspace.
+	dockerPatience = 10 * time.Minute
+	// maxAnswer is how much one command may print, and maxSaid how much of what
+	// it complains about is kept.
+	maxAnswer = 16 << 20
+	maxSaid   = 64 << 10
 )
 
 // NewDocker returns a launcher for the daemon the docker command talks to.
@@ -83,7 +100,7 @@ func NewDocker(cfg DockerConfig) (*Docker, error) {
 		cfg.Command = "docker"
 	}
 	cfg.Limits = cfg.Limits.withDefaults()
-	return &Docker{cfg: cfg, watching: map[int64]*watched{}}, nil
+	return &Docker{cfg: cfg, watching: map[int64]*watched{}, seen: map[int64]seen{}}, nil
 }
 
 var _ runner.Launcher = (*Docker)(nil)
@@ -131,6 +148,15 @@ func (d *Docker) daemon(ctx context.Context) (daemon, error) {
 	}
 	if err := i.check(); err != nil {
 		return daemon{}, err
+	}
+	if i.has("rootless") || d.cfg.Account != nil {
+		uid, known, err := d.daemonUID(ctx)
+		if err != nil && d.cfg.Account != nil {
+			return daemon{}, err
+		}
+		if err := d.checkAccount(uid, known); err != nil {
+			return daemon{}, err
+		}
 	}
 	if !i.CPUQuota {
 		slog.Warn("this Docker daemon cannot limit CPU, so an agent may use every core")
@@ -212,6 +238,12 @@ func createArgs(s Settings) ([]string, error) {
 				mount += ",readonly"
 			}
 			args = append(args, "--mount", mount)
+		case m.Volume != "":
+			mount := "type=volume,src=" + m.Volume + ",dst=" + m.Path
+			if m.ReadOnly {
+				mount += ",readonly"
+			}
+			args = append(args, "--mount", mount)
 		case m.Memory != 0:
 			args = append(args, "--tmpfs", fmt.Sprintf("%s:rw,nosuid,nodev,mode=1777,size=%d", m.Path, m.Memory))
 		default:
@@ -263,24 +295,38 @@ func (d *Docker) Start(ctx context.Context, spec runner.Spec) error {
 	if err != nil {
 		return err
 	}
-	uid, gid := sandboxUser(info)
-	args, err := createArgs(agentSettings(spec, d.cfg.Image, d.cfg.Sockets(spec.Agent.ID), base, uid, gid, info.fit(d.cfg.Limits)))
+	uid, gid := d.sandboxUser(info)
+	settings := agentSettings(spec, d.cfg.Image, d.cfg.Sockets(spec.Agent.ID), base, uid, gid, info.fit(d.cfg.Limits))
+	workspace := spec.Workspace
+	if d.cfg.Account != nil {
+		settings.inVolume()
+		workspace = ""
+	}
+	args, err := createArgs(settings)
 	if err != nil {
 		return err
 	}
-	if err := d.handOver(ctx, spec.Workspace, uid, gid); err != nil {
-		return fmt.Errorf("hand over the workspace: %w", err)
+	if workspace != "" {
+		if err := d.handOver(ctx, workspace, uid, gid); err != nil {
+			return fmt.Errorf("hand over the workspace: %w", err)
+		}
 	}
 	// The wrapper keeps the agent's log in the workspace. What it prints itself
 	// is a line or two.
 	args = append([]string{"create", "--log-opt", "max-size=1m"}, args...)
 	out, err := d.docker(ctx, args...)
 	id := strings.TrimSpace(string(out))
+	if !dockerID.MatchString(id) {
+		id, err = "", cmp.Or(err, errors.New("docker create: it printed no id"))
+	}
+	if err == nil && workspace == "" {
+		err = d.fill(ctx, id, spec.Workspace, uid, gid)
+	}
 	if err == nil {
 		err = d.feed(ctx, id, in)
 	}
 	if err == nil {
-		d.watch(spec.Agent.ID, id, spec.Workspace)
+		d.watch(spec.Agent.ID, id, workspace)
 		return nil
 	}
 	// Whatever got started has no complete input and does nothing.
@@ -290,13 +336,20 @@ func (d *Docker) Start(ctx context.Context, spec runner.Spec) error {
 	if id != "" {
 		err = errors.Join(err, d.discard(cleanup, id))
 	}
-	return errors.Join(err, d.takeBack(cleanup, spec.Workspace))
+	if workspace == "" {
+		return err
+	}
+	return errors.Join(err, d.takeBack(cleanup, workspace))
 }
 
 // sandboxUser is who an agent runs as, in the numbers of the container. Never
 // root, and always somebody who may write to the workspace.
-func sandboxUser(info daemon) (uid, gid int) {
+func (d *Docker) sandboxUser(info daemon) (uid, gid int) {
 	switch {
+	case d.cfg.Account != nil:
+		// Group 0 in there would be the agents' account's out here, and that
+		// opens its Docker socket.
+		return workerUID, workerUID
 	case info.has("rootless"):
 		// Group 0 in there is the runner's own group out here. It lets the
 		// runner read what the agent writes.
@@ -389,7 +442,7 @@ func (d *Docker) feed(ctx context.Context, id string, in []byte) error {
 	// container goes on.
 	cmd := exec.CommandContext(ctx, d.cfg.Command, "start", "--attach", "--interactive", id) //nolint:gosec // the operator's docker command
 	cmd.Stdin = bytes.NewReader(in)
-	var stderr bytes.Buffer
+	stderr := capped{max: maxSaid, drop: true}
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -398,7 +451,7 @@ func (d *Docker) feed(ctx context.Context, id string, in []byte) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	line, readErr := bufio.NewReader(stdout).ReadString('\n')
+	line, readErr := bufio.NewReader(io.LimitReader(stdout, maxSaid)).ReadString('\n')
 	cancel()
 	_ = cmd.Wait()
 	if line == "ready\n" {
@@ -427,11 +480,15 @@ type container struct {
 		FinishedAt time.Time
 	}
 	Config struct {
-		Image  string
 		User   string
 		Labels map[string]string
 	}
+	Mounts []struct{ Type, Name, Destination string }
 }
+
+// dockerID is what Docker calls a container, and a volume that nobody has named.
+// Whatever a daemon says ends up in the next command, so it is checked.
+var dockerID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // inspect returns the containers among ids that exist.
 func (d *Docker) inspect(ctx context.Context, ids ...string) ([]container, error) {
@@ -446,6 +503,11 @@ func (d *Docker) inspect(ctx context.Context, ids ...string) ([]container, error
 	var found []container
 	if err := json.Unmarshal(out, &found); err != nil {
 		return nil, fmt.Errorf("read docker's answer: %w", err)
+	}
+	for _, c := range found {
+		if !dockerID.MatchString(c.ID) {
+			return nil, fmt.Errorf("docker names a container %q, which is no id", c.ID)
+		}
 	}
 	return found, nil
 }
@@ -469,7 +531,13 @@ func (d *Docker) find(ctx context.Context, agentID int64) (container, error) {
 func (d *Docker) labelled(ctx context.Context, role, label string, id int64) ([]string, error) {
 	out, err := d.docker(ctx, "container", "ls", "--all", "--quiet", "--no-trunc",
 		"--filter", "label="+LabelRole+"="+role, "--filter", "label="+label+"="+strconv.FormatInt(id, 10))
-	return strings.Fields(string(out)), err
+	ids := strings.Fields(string(out))
+	for _, id := range ids {
+		if err == nil && !dockerID.MatchString(id) {
+			return nil, fmt.Errorf("docker names a container %q, which is no id", id)
+		}
+	}
+	return ids, err
 }
 
 // List implements runner.Launcher. It also begins to look after the disk of a
@@ -488,13 +556,28 @@ func (d *Docker) List(ctx context.Context, runID int64) ([]runner.Status, error)
 			return nil, err
 		}
 	}
-	var list []runner.Status
+	agents := map[int64]container{}
 	for _, c := range found {
 		id, err := strconv.ParseInt(c.Config.Labels[LabelAgent], 10, 64)
 		if err != nil {
 			return nil, fmt.Errorf("container %s has no agent id", c.ID)
 		}
-		workspace := c.Config.Labels[labelWorkspace]
+		// One that never ran is what a Start left that did not get to its end.
+		// The next Start clears it away, or Remove.
+		if c.State.Status != "created" {
+			agents[id] = c
+		}
+	}
+	var inside map[int64]seen
+	if d.cfg.Account != nil {
+		inside = d.lookAll(ctx, agents)
+	}
+	var list []runner.Status
+	for id, c := range agents {
+		workspace := ""
+		if d.cfg.Account == nil {
+			workspace = c.Config.Labels[labelWorkspace]
+		}
 		if c.State.Running {
 			d.watch(id, c.ID, workspace)
 		} else {
@@ -504,12 +587,21 @@ func (d *Docker) List(ctx context.Context, runID int64) ([]runner.Status, error)
 			AgentID:   id,
 			Alive:     c.State.Running,
 			StartedAt: c.State.StartedAt,
-			ActiveAt:  lastActive(workspace),
 		}
 		if !s.Alive {
 			s.EndedAt = c.State.FinishedAt
 			s.ExitCode = c.State.ExitCode
-			s.Result = readResult(workspace)
+		}
+		if workspace != "" {
+			s.ActiveAt = lastActive(workspace)
+			if !s.Alive {
+				s.Result = readResult(workspace)
+			}
+		} else {
+			s.ActiveAt = inside[id].active()
+			if !s.Alive {
+				s.Result = parseResult([]byte(inside[id].Result))
+			}
 		}
 		list = append(list, s)
 	}
@@ -563,8 +655,15 @@ func (d *Docker) Export(ctx context.Context, agentID int64, w io.Writer) error {
 	}
 	name := "worklode-export-" + strconv.FormatInt(agentID, 10) + "-" + strings.ToLower(rand.Text()[:8])
 	labels := c.Config.Labels
-	settings := exportSettings(agentID, name, c.Config.Image,
+	settings := exportSettings(agentID, name, d.cfg.Image,
 		labels[labelWorkspace], labels[labelBranch], labels[labelBase], uid, gid)
+	if d.cfg.Account != nil {
+		volume := c.workspaceVolume()
+		if volume == "" {
+			return fmt.Errorf("agent %d has no workspace", agentID)
+		}
+		settings.Mounts[0] = Mount{Path: workspacePath, Volume: volume, ReadOnly: true}
+	}
 	settings.Limits = info.fit(settings.Limits)
 	args, err := createArgs(settings)
 	if err != nil {
@@ -579,8 +678,8 @@ func (d *Docker) Export(ctx context.Context, agentID int64, w io.Writer) error {
 	defer stop()
 	cmd := exec.CommandContext(ctx, d.cfg.Command, args...) //nolint:gosec // the operator's docker command
 	cmd.Stdin = bytes.NewReader(script)
-	cmd.Stdout = w
-	var stderr bytes.Buffer
+	cmd.Stdout = &atMost{w, d.cfg.Limits.DiskBytes}
+	stderr := capped{max: maxSaid, drop: true}
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		// The command may have died without its container.
@@ -606,8 +705,22 @@ func (d *Docker) Remove(ctx context.Context, agentID int64) error {
 		return fmt.Errorf("agent %d is still running", agentID)
 	}
 	d.unwatch(agentID)
-	if err := errors.Join(d.endHelpers(ctx, RoleExport, agentID), d.endHelpers(ctx, roleMeasure, agentID)); err != nil {
+	if err := errors.Join(d.endHelpers(ctx, RoleExport, agentID), d.endHelpers(ctx, roleMeasure, agentID), d.endHelpers(ctx, roleLook, agentID)); err != nil {
 		return err
+	}
+	if d.cfg.Account != nil {
+		if d.cfg.Logs != "" {
+			if s, err := d.lookInto(ctx, agentID, c.workspaceVolume(), maxLog); err == nil {
+				writeLog(d.cfg.Logs, agentID, []byte(s.Log))
+			}
+		}
+		if err := d.discard(ctx, c.ID); err != nil { // the workspace goes with it
+			return err
+		}
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		delete(d.seen, agentID)
+		return nil
 	}
 	workspace := c.Config.Labels[labelWorkspace]
 	if err := d.takeBack(ctx, workspace); err != nil {
@@ -646,10 +759,13 @@ func (d *Docker) discard(ctx context.Context, ids ...string) error {
 // docker runs one docker command and returns what it printed, also when it
 // failed.
 func (d *Docker) docker(ctx context.Context, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, dockerPatience)
+	defer cancel()
 	cmd := exec.CommandContext(ctx, d.cfg.Command, args...) //nolint:gosec // the operator's docker command
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	stdout, stderr := capped{max: maxAnswer}, capped{max: maxSaid, drop: true}
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	out := stdout.Bytes()
 	if err != nil {
 		verb := args[0]
 		if verb == "container" {

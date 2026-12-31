@@ -20,7 +20,8 @@ import (
 
 // This file is everything the host does with a workspace an agent has had in
 // its hands. All of it goes through os.Root, which refuses to leave the
-// directory whatever symlinks are in it, and none of it runs git.
+// directory whatever symlinks are in it, and none of it runs git. For a workspace
+// in a volume docker/worker/look.py does the same, see volume.go.
 
 const (
 	resultFile = ".git/.worklode-result"
@@ -56,6 +57,10 @@ func readResult(workspace string) *runner.Result {
 	if err != nil {
 		return nil
 	}
+	return parseResult(b)
+}
+
+func parseResult(b []byte) *runner.Result {
 	var res runner.Result
 	if json.Unmarshal(b, &res) != nil || res.Outcome == "" {
 		return nil
@@ -86,7 +91,13 @@ func keepLog(workspace, dir string, agentID int64) {
 		return
 	}
 	b, err := io.ReadAll(io.NewSectionReader(f, max(0, info.Size()-maxLog), maxLog))
-	if err != nil || os.MkdirAll(dir, 0o700) != nil {
+	if err == nil {
+		writeLog(dir, agentID, b)
+	}
+}
+
+func writeLog(dir string, agentID int64, b []byte) {
+	if os.MkdirAll(dir, 0o700) != nil {
 		return
 	}
 	text := strings.Map(func(r rune) rune {

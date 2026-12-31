@@ -116,7 +116,7 @@ func newDocker(t *testing.T, m *fakeMeter, limits Limits) *Docker {
 	// The defaults want more room than a developer's machine may have.
 	limits.DiskBytes = cmp.Or(limits.DiskBytes, 4*gib)
 	limits.FreeBytes = cmp.Or(limits.FreeBytes, gib)
-	l, err := NewDocker(DockerConfig{Image: testImage(t), Sockets: m.sockets, Logs: t.TempDir(), Limits: limits})
+	l, err := NewDocker(DockerConfig{Image: testImage(t), Sockets: m.sockets, Logs: t.TempDir(), Limits: limits, Account: agentsAccount()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestDockerIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	uid, gid := sandboxUser(info)
+	uid, gid := l.sandboxUser(info)
 	if out := output(t, ws, "id -u; id -G"); uid == 0 || out != fmt.Sprintf("%d\n%d", uid, gid) {
 		t.Errorf("uid and groups: %q", out)
 	}
@@ -316,7 +316,7 @@ func TestDockerIsolation(t *testing.T) {
 
 	// The socket's directory has a parent that is closed on the host. The
 	// mount passed it.
-	if info, err := os.Stat(filepath.Dir(m.dir)); err != nil || info.Mode().Perm() != 0o700 {
+	if info, err := os.Stat(filepath.Dir(m.dir)); err != nil || info.Mode().Perm()&0o067 != 0 {
 		t.Errorf("the parent of the socket's directory: %v, %v", info, err)
 	}
 	if keys, _ := m.calls(); !slices.Equal(keys, []string{testMeterKey}) {
@@ -339,7 +339,7 @@ func TestDockerIsolation(t *testing.T) {
 		"docker logs":            dockerOutput(t, "logs", agentName(spec.Agent.ID)),
 		"docker top":             dockerOutput(t, "top", agentName(spec.Agent.ID), "-eo", "pid,args"),
 		"the image":              dockerOutput(t, "history", "--no-trunc", testImage(t)),
-		"the workspace's config": func() string { b, _ := os.ReadFile(filepath.Join(ws, ".git/config")); return string(b) }(),
+		"the workspace's config": func() string { b, _ := peek(ws, ".git/config"); return string(b) }(),
 	} {
 		for _, secret := range []string{testToken, testMeterKey, canary, "Build the task."} {
 			if strings.Contains(text, secret) {
@@ -360,8 +360,7 @@ func TestDockerLimits(t *testing.T) {
 			`write bomb.py import os, time\nwhile True:\n  try:\n    os.fork()\n  except OSError:\n    open("full", "w").close()\n    time.sleep(0.05)\n`,
 			"sh python3 bomb.py & sleep 2; true", "hang"))
 		start(t, l, spec)
-		full := filepath.Join(spec.Workspace, ".worktrees", testBranch, "full")
-		eventually(t, spec.Workspace, "the bomb hits the limit", func() bool { _, err := os.Stat(full); return err == nil })
+		eventually(t, spec.Workspace, "the bomb hits the limit", func() bool { _, err := peek(spec.Workspace, ".worktrees/"+testBranch+"/full"); return err == nil })
 		if n := strings.Count(dockerOutput(t, "top", agentName(spec.Agent.ID), "-eo", "pid"), "\n") - 1; n < 100 || n > 150 {
 			t.Errorf("%d processes, want at most 150 and close to it", n)
 		}
@@ -556,8 +555,7 @@ ready()`},
 			spec := testSpec(nextID(), p.workspace(t), steps(
 				"write fill.py "+strings.ReplaceAll(fillDisk+tc.program, "\n", `\n`), "sh python3 fill.py"))
 			start(t, l, spec)
-			ready := filepath.Join(spec.Workspace, ".worktrees", testBranch, "ready")
-			eventually(t, spec.Workspace, "the disk is filled", func() bool { _, err := os.Stat(ready); return err == nil })
+			eventually(t, spec.Workspace, "the disk is filled", func() bool { _, err := peek(spec.Workspace, ".worktrees/"+testBranch+"/ready"); return err == nil })
 			// A launcher that has not measured yet does so at once.
 			l = newDocker(t, m, Limits{DiskBytes: 150 << 20})
 			eventually(t, spec.Workspace, "the sandbox ends", func() bool { return !status(t, l, spec.RunID).Alive })
@@ -577,8 +575,7 @@ fd = fill("/scratch/c"); os.unlink("/scratch/c"); more = [os.dup(fd), mmap.mmap(
 os.memfd_create("not on disk"); open("/dev/shm/neither", "w").write("x" * (50 << 20))
 ready()`, "\n", `\n`), "sh python3 fill.py"))
 	start(t, l, spec)
-	ready := filepath.Join(spec.Workspace, ".worktrees", testBranch, "ready")
-	eventually(t, spec.Workspace, "the disk is filled", func() bool { _, err := os.Stat(ready); return err == nil })
+	eventually(t, spec.Workspace, "the disk is filled", func() bool { _, err := peek(spec.Workspace, ".worktrees/"+testBranch+"/ready"); return err == nil })
 	c, err := l.find(t.Context(), spec.Agent.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -597,7 +594,7 @@ func TestDockerLeavesTheHostRoom(t *testing.T) {
 	p, m := newProject(t), newMeter(t)
 	spec := testSpec(nextID(), p.workspace(t), steps("hang"))
 	start(t, newDocker(t, m, Limits{}), spec)
-	free, err := freeSpace(spec.Workspace)
+	free, err := freeSpace(filepath.Dir(spec.Workspace))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -679,16 +676,22 @@ func TestDockerRemovesEverything(t *testing.T) {
 	p.export(t, l, spec.Agent.ID)
 	volumes := strings.Fields(dockerOutput(t, "inspect", "--format",
 		`{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{end}}{{end}}`, agentName(spec.Agent.ID)))
-	if len(volumes) != 1 {
-		t.Fatalf("volumes = %v, want the scratch space", volumes)
+	want := 1 // the scratch space
+	if l.cfg.Account != nil {
+		want = 2 // and the workspace
+	}
+	if len(volumes) != want {
+		t.Fatalf("volumes = %v, want %d", volumes, want)
 	}
 	for range 2 {
 		if err := l.Remove(t.Context(), spec.Agent.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := exec.Command("docker", "volume", "inspect", volumes[0]).Run(); err == nil {
-		t.Error("the scratch space is still there")
+	for _, volume := range volumes {
+		if err := exec.Command("docker", "volume", "inspect", volume).Run(); err == nil {
+			t.Error("a volume is still there")
+		}
 	}
 	if left := dockerOutput(t, "ps", "--all", "--quiet", "--filter", "label="+LabelAgent+"="+strconv.FormatInt(spec.Agent.ID, 10)); left != "" {
 		t.Errorf("containers left: %s", left)
@@ -752,6 +755,15 @@ func TestCreateArgs(t *testing.T) {
 		t.Errorf("%d host paths, want 2", n)
 	}
 
+	// In a volume, the meter's socket is all that is left of the host.
+	inside := agentSettings(spec, "worker:1", "/srv/meter/9", "abc", 10001, 10001, Limits{}.withDefaults())
+	inside.inVolume()
+	args, err = createArgs(inside)
+	if line = strings.Join(args, " "); err != nil || strings.Contains(line, "/srv/ws") || strings.Count(line, "type=bind") != 1 ||
+		!strings.Contains(line, "--mount type=volume,dst=/workspace,") {
+		t.Errorf("%v in: %s", err, line)
+	}
+
 	args, err = createArgs(exportSettings(9, "x", "worker:1", "/srv/ws", "b", "abc", 1007, 1007))
 	if err != nil {
 		t.Fatal(err)
@@ -792,8 +804,12 @@ func TestDaemon(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if uid, gid := sandboxUser(rootless); uid != workerUID || gid != 0 {
+	if uid, gid := (&Docker{}).sandboxUser(rootless); uid != workerUID || gid != 0 {
 		t.Errorf("rootless runs as %d:%d", uid, gid)
+	}
+	// The group 0 of another account's daemon opens that daemon's socket.
+	if uid, gid := (&Docker{cfg: DockerConfig{Account: &Account{}}}).sandboxUser(rootless); uid != workerUID || gid != workerUID {
+		t.Errorf("in another account's daemon it runs as %d:%d", uid, gid)
 	}
 	// Docker refuses more cores than there are, and any limit it cannot keep.
 	for _, c := range []struct {

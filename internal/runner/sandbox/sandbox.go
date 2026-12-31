@@ -20,7 +20,8 @@
 // The workspace is the runner's until Start and hostile from then on. The host
 // only ever lists it, reads its Result as a plain file and deletes it, and all
 // three stay inside it whatever symlinks it holds. Git runs on it inside a
-// sandbox, in Export too.
+// sandbox, in Export too. With an account of its own for the agents' daemon the
+// host does not touch it at all.
 //
 // # The Docker daemon
 //
@@ -28,11 +29,15 @@
 // every docker command. It touches only what carries its own labels, so it can
 // share a daemon with others.
 //
-// Whoever may use a system daemon is root on its host. A rootless daemon of a
-// dedicated user takes that away, and a way out of a container then ends as
-// nobody in particular. The runner has to be that same user. Rootless Docker
-// enforces a limit only when the user's systemd has the cgroup controller for
-// it, which takes cgroup v2:
+// Whoever may use a system daemon is root on its host. A rootless daemon takes
+// that away, and whoever gets out of a container is then the user that the
+// daemon runs as. That can be the runner's own, who can read the runner's
+// credentials, or one that has nothing (DockerConfig.Account). With the second
+// the two share no files: a workspace is a volume of the daemon, see volume.go.
+// The daemon itself is then not trusted either, because that user is the daemon.
+//
+// Rootless Docker enforces a limit only when the user's systemd has the cgroup
+// controller for it, which takes cgroup v2:
 //
 //   - memory and processes: delegated by default. Without them, or without
 //     systemd, Docker would drop the limits in silence. Start refuses then,
@@ -224,6 +229,7 @@ const (
 	roleOwner  = "owner" // changes who owns a workspace, for a rootless daemon
 
 	roleMeasure = "measure" // finds out how much disk a sandbox takes
+	roleLook    = "look"    // says what is in a workspace that is a volume
 )
 
 // Where things are inside a sandbox. The paths of the workspace end up in the
@@ -257,9 +263,10 @@ type Settings struct {
 // Mount is one writable or shared place in a sandbox.
 type Mount struct {
 	Path   string
-	Source string // a host directory; empty for scratch space
+	Source string // a host directory; empty for a volume or scratch space
+	Volume string // one that exists already; empty for scratch space
 	Memory int64  // for scratch space: bytes of memory it may take; 0 puts it on disk
-	// ReadOnly applies to a host directory.
+	// ReadOnly applies to a host directory and to a volume.
 	ReadOnly bool
 }
 
@@ -358,6 +365,13 @@ func agentSettings(spec runner.Spec, image, sockets, base string, uid, gid int, 
 		},
 		Limits: limits,
 	}
+}
+
+// inVolume takes the host out of a sandbox's workspace: it is a volume without a
+// name, which goes with the container.
+func (s *Settings) inVolume() {
+	delete(s.Labels, labelWorkspace)
+	s.Mounts[0] = Mount{Path: workspacePath}
 }
 
 // exportSettings is the sandbox that reads a workspace, live or dead, and
