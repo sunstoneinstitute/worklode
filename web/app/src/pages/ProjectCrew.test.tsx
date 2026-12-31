@@ -213,6 +213,20 @@ describe("handing off the lead", () => {
     expect(await screen.findByText(/This handoff is over and another one is under way/)).toBeInTheDocument()
   })
 
+  it("asks again before it cancels a handoff that took the place of the one read", async () => {
+    const user = userEvent.setup()
+    ask()
+    actAs("ingerid")
+    const { queryClient } = await open()
+    const card = await pending()
+    await user.click(card.getByRole("button", { name: "Cancel the handoff" }))
+    db.leadHandoffs.pfas = { ...db.leadHandoffs.pfas, id: 8, to: "jonas", requested_at: "2026-11-11T09:00:00Z" }
+    await act(() => queryClient.invalidateQueries())
+    expect(await card.findByRole("heading", { name: "Jonas Berg is asked to take over the lead from Ingerid Solheim" })).toBeInTheDocument()
+    expect(card.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument()
+    expect(card.getByRole("button", { name: "Cancel the handoff" })).toBeInTheDocument()
+  })
+
   it("leaves a closed project's Crew to read only", async () => {
     investigations.get("pfas")!.closed = { at: "2026-12-04T10:00:00Z", by: "ingerid" }
     actAs("ingerid")
