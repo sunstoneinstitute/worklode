@@ -246,6 +246,26 @@ func TestRecommendDearerSetup(t *testing.T) {
 	}
 }
 
+// With several setups undecided, the reason names the one the fewest more tasks
+// would settle, not the cheapest.
+func TestReasonNamesTheSetupNearestSettled(t *testing.T) {
+	rec := Recommend("feature", join(
+		runsOf(baseSetup, 63, 4, allPass),
+		runsOf(cheapSetup, 63, 0.5, failing(0, 8)),
+		runsOf(midSetup, 63, 1, failing(0, 3))), testPolicy)
+	cheap, mid := evidenceFor(t, rec, cheapSetup), evidenceFor(t, rec, midSetup)
+	if rec.Status != model.SetupBaseline || cheap.Verdict != model.EvidenceUndecided || mid.Verdict != model.EvidenceUndecided {
+		t.Fatalf("got %s, %s and %s; want the baseline and two undecided", rec.Status, cheap.Verdict, mid.Verdict)
+	}
+	if rec.Evidence[0].Setup != cheapSetup || mid.MoreTasks == nil || cheap.MoreTasks == nil || *mid.MoreTasks >= *cheap.MoreTasks {
+		t.Fatalf("fixture no longer has a cheaper setup further from settled: %+v", rec.Evidence)
+	}
+	want := fmt.Sprintf("%s passed 95%% against 100%% on 63 shared tasks; about %d more shared tasks", midSetup, *mid.MoreTasks)
+	if !strings.Contains(rec.Reason, want) {
+		t.Errorf("reason = %q, want it to hold %q", rec.Reason, want)
+	}
+}
+
 func TestRecommendZeroPasses(t *testing.T) {
 	none := failing(0, 1000)
 	// Nobody passes: nothing qualifies, however many tasks.

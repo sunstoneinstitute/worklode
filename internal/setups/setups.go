@@ -297,6 +297,7 @@ func baselineReason(kind string, base results, evidence []model.SetupEvidence, m
 	e := evidence[0]
 	switch e.Verdict {
 	case model.EvidenceUndecided:
+		e = nearestSettled(evidence)
 		s := fmt.Sprintf("no cheaper setup is proven yet: %s", comparison(e))
 		if e.MoreTasks == nil {
 			return s + "; too close to the limit for more tasks to settle"
@@ -316,6 +317,20 @@ func baselineReason(kind string, base results, evidence []model.SetupEvidence, m
 		}
 		return s
 	}
+}
+
+// nearestSettled is the undecided setup the fewest more tasks would settle, so
+// the reason names the trial most worth running. Setups no number of tasks
+// settles come last; ties keep the order of evidence.
+func nearestSettled(evidence []model.SetupEvidence) model.SetupEvidence {
+	best := evidence[0]
+	for _, e := range evidence[1:] {
+		if e.Verdict == model.EvidenceUndecided && e.MoreTasks != nil &&
+			(best.MoreTasks == nil || *e.MoreTasks < *best.MoreTasks) {
+			best = e
+		}
+	}
+	return best
 }
 
 // betterNote names the setup that clearly passes more often than the baseline,
