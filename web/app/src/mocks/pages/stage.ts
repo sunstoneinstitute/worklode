@@ -16,6 +16,7 @@ import {
   reportDeliverable,
   seedInvestigations,
   submitVersion,
+  noteOutdated,
 } from "../investigation"
 import type { Ok } from "../typed"
 import { REPORT_STATES } from "./planning"
@@ -140,7 +141,7 @@ export const handlers = [
     if (!row) return
     return act(async () => {
       const input = (await request.json()) as Schemas["ApprovalNoteInput"]
-      if (input.revision && input.revision !== row.approval.subject_revision) throw new Refusal(409, "this changed since you opened it: read what changed now, then write the note")
+      if (input.revision && input.revision !== row.approval.subject_revision) throw noteOutdated(row.approval)
       explainImpact(row.inv, row.deliverable, row.approval, input.note ?? "")
       const body: Ok<"/api/v1/approvals/{id}/note", "post"> = row.approval
       return HttpResponse.json(body)

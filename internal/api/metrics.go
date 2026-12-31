@@ -1144,7 +1144,7 @@ func approvalActOutcome(err error) string {
 		return "recorded"
 	case errors.Is(err, store.ErrNotFound):
 		return "not_found"
-	case errors.Is(err, store.ErrApprovalResolved):
+	case errors.Is(err, store.ErrApprovalResolved), errors.As(err, new(*store.ChangedError)):
 		return "conflict"
 	case errors.Is(err, store.ErrForbidden), errors.Is(err, store.ErrSelfApproval),
 		errors.Is(err, store.ErrProcess), errors.Is(err, store.ErrProjectClosed):

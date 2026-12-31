@@ -84,6 +84,12 @@ const step = async (what, act) => {
   await act()
   console.log(`${(performance.now() - started).toFixed(0).padStart(6)} ms  ${what}`)
 }
+// A click on an act that only just appeared does not count: it could be the second half of a double click
+const press = async (button) => {
+  await button.waitFor()
+  await tab.waitForTimeout(700)
+  await button.click()
+}
 const shot = async (name) => flags.shots && tab.screenshot({ path: path.join(flags.shots, `${name}.png`) })
 if (flags.shots) fs.mkdirSync(flags.shots, { recursive: true })
 const page = tab.frameLocator("iframe").first()
@@ -136,7 +142,7 @@ try {
     await page.getByRole("button", { name: "Explain what the new dataset means for the analysis" }).click()
     await page.getByLabel("What does the change mean here?").fill("Two of 400 sensors are gone. No figure changes.")
     await shot("0-impact")
-    await page.getByRole("button", { name: "Save the explanation" }).click()
+    await press(page.getByRole("button", { name: "Save the explanation" }))
     await page.getByText("What it means here").waitFor()
   })
   await page.locator("#bar-guide").click()
@@ -147,11 +153,11 @@ try {
   await step("the editor sends the idea back, and then has it revised", async () => {
     const decision = page.getByRole("form", { name: "Editor decision" })
     await decision.getByLabel("Note").fill("Too wide.")
-    await decision.getByRole("button", { name: "Send it back" }).click()
+    await press(decision.getByRole("button", { name: "Send it back" }))
     await page.getByText("The Editor sent this back. An Editor says what happens next.").waitFor()
     await shot("0-sent-back")
     await page.getByText("Have it revised").click()
-    await page.getByRole("button", { name: "Start another round of Selection" }).click()
+    await press(page.getByRole("button", { name: "Start another round of Selection" }))
     await page.getByText(/adds the litmus test result/).first().waitFor()
   })
   await page.locator("#bar-who").selectOption({ label: "Nora Lind, journalist" })
@@ -167,11 +173,7 @@ try {
     await list.getByText(title).waitFor()
   })
   const row = list.locator("tr", { hasText: title })
-  const confirm = async () => {
-    // A click right after the dialog opened does not count: it could be half a double click
-    await page.waitForTimeout(700)
-    await page.getByRole("dialog").or(page.getByRole("alertdialog")).getByRole("button", { name: /share|confirm|yes/i }).click()
-  }
+  const confirm = () => press(page.getByRole("dialog").or(page.getByRole("alertdialog")).getByRole("button", { name: /share|confirm|yes/i }))
   await step("the journalist shares it", async () => {
     await row.hover()
     await row.getByRole("button", { name: "Share idea" }).click()

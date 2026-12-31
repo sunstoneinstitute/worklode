@@ -158,15 +158,15 @@ func CheckImpactNote(a *Approval, f DecisionFacts) error {
 	return f.note.mayWrite()
 }
 
-// CheckRevision refuses an act on an approval that is about another revision
-// than the one the caller read. The caller holds the row's lock.
-func CheckRevision(tx *sql.Tx, id int64, revision string) error {
-	var current string
-	if err := tx.QueryRow(`SELECT subject_revision FROM approvals WHERE id = $1`, id).Scan(&current); err != nil {
+// CheckNoteSeen refuses a note on an impact question that is about another
+// revision than the one its writer read. The caller holds the row's lock.
+func CheckNoteSeen(tx *sql.Tx, id int64, revision string) error {
+	var current, entity string
+	if err := tx.QueryRow(`SELECT subject_revision, entity_id FROM approvals WHERE id = $1`, id).Scan(&current, &entity); err != nil {
 		return fmt.Errorf("revision of approval %d: %w", id, err)
 	}
 	if current != revision {
-		return ErrStaleRevision
+		return &ChangedError{Act: "recorded", What: entity, Why: "there was another change after you read about this one"}
 	}
 	return nil
 }

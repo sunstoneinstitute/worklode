@@ -449,18 +449,14 @@ func (s *server) noteApprovalAPI(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if req.Revision != "" {
-			if err := store.CheckRevision(tx, id, req.Revision); err != nil {
+			if err := store.CheckNoteSeen(tx, id, req.Revision); err != nil {
 				return err
 			}
 		}
 		return store.AttributeEventToApproval(tx, eventID, id)
 	})
 	s.observeApprovalAct("note", approvalActOutcome(err))
-	switch {
-	case errors.Is(err, store.ErrStaleRevision):
-		writeErr(w, http.StatusConflict, "this changed since you opened it: read what changed now, then write the note")
-		return
-	case err != nil:
+	if err != nil {
 		s.approvalActAPIErr(w, err)
 		return
 	}

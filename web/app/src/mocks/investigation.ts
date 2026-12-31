@@ -105,6 +105,12 @@ export function versionMoved(a: Approval) {
   return Object.assign(new Refusal(409, "nothing was decided, because the version under review changed after you read it"), { changed: a.entity_id })
 }
 
+export const NOTE_OUTDATED = "nothing was recorded, because there was another change after you read about this one"
+/** The change a note is about was followed by another one */
+export function noteOutdated(a: Approval) {
+  return Object.assign(new Refusal(409, NOTE_OUTDATED), { changed: a.entity_id })
+}
+
 let lastId = 1000
 export function nextId() {
   return ++lastId

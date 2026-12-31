@@ -104,7 +104,7 @@ describe("/approvals/$approvalId", () => {
     expect(within(note).getByRole("status")).toBeEmptyDOMElement()
 
     await user.click(within(note).getByRole("button", { name: "Save note" }))
-    expect(await within(note).findByRole("alert")).toHaveTextContent("This changed since you opened it: read what changed now, then write the note.")
+    expect(await within(note).findByRole("alert")).toHaveTextContent("Nothing was recorded, because there was another change after you read about this one. The page now has the newest version.")
     expect(box).toHaveValue("The column is ignored here.\nLook at the header. Still so.")
     await user.click(within(note).getByRole("button", { name: "Save note" }))
     await waitFor(() => expect(within(note).getByText(/Still so\.$/, { selector: "blockquote" })).toBeInTheDocument())

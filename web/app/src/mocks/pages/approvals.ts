@@ -1,7 +1,7 @@
 import { HttpResponse, http } from "msw"
 import type { components } from "@/api/schema"
 import { refuseChanged } from "../as-read"
-import { investigationApproval, investigations } from "../investigation"
+import { NOTE_OUTDATED, investigationApproval, investigations } from "../investigation"
 import type { Ok } from "../typed"
 
 type Detail = Ok<"/api/v1/approvals/{id}", "get">
@@ -131,7 +131,7 @@ export const handlers = [
     if (!found) return
     const { note, revision } = (await request.json()) as components["schemas"]["ApprovalNoteInput"]
     if (!note?.trim()) return refuse("an impact note needs text", 422)
-    if (revision && revision !== found.subject_revision) return refuse("this changed since you opened it: read what changed now, then write the note", 409)
+    if (revision && revision !== found.subject_revision) return HttpResponse.json({ error: NOTE_OUTDATED, changed: found.entity_id }, { status: 409 })
     found.note = note
     const body: Ok<"/api/v1/approvals/{id}/note", "post"> = found
     return HttpResponse.json(body)

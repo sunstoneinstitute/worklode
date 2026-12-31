@@ -238,7 +238,7 @@ func TestImpactNoteComesFirst(t *testing.T) {
 	q = e.impact(methodology, "awaiting")[0]
 	late := model.ApprovalNoteInput{Note: "Two cities.", Revision: seen}
 	path := fmt.Sprintf("/api/v1/approvals/%d/note", q.ID)
-	if rr := sessionAPI(t, h, session["cora"], "POST", path, late); rr.Code != http.StatusConflict || !strings.Contains(errorText(rr), "changed since you opened it") {
+	if rr := sessionAPI(t, h, session["cora"], "POST", path, late); rr.Code != http.StatusConflict || !strings.Contains(errorText(rr), "another change after you read") {
 		t.Errorf("a note on the version before = %d %s", rr.Code, rr.Body)
 	}
 	if page := approvalPage(t, h, session["cora"], q.ID); page.Note != nil || page.WaitingOn != "you" {
