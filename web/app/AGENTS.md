@@ -241,7 +241,19 @@ What a person types stays on its page until the server has it:
 - A form sends with `useSend` (`src/hooks/use-send.ts`), so that two clicks send
   once, and empties itself only when `send` says that the write went through.
 - A form that somebody else's act can take away or fill in stays mounted in one
-  place. Its box follows the stored text only until something is typed.
+  place. Its box follows the stored text only until something is typed. Put it
+  outside a `QueryPart` whose read may fail.
+- An act that is not possible all the time stands in a `More`
+  (`src/components/investigation/More.tsx`). Say why it cannot be taken now in
+  `gone`: its form then leaves only while nothing is written in it. Otherwise it
+  stays, with the reason and a button that discards the text. `More` closes and
+  empties its form after the act, and `plain` shows it open, without its line.
+- When a form leaves the page all the same, what was written in it goes to the
+  `KeepWritten` (`src/components/view/keep-written.tsx`) around it, to copy or
+  discard. `Page` and `KeepRefusals` have one. `ActForm`, `ReasonForm` and
+  `AnswerForm` hand it over by themselves; any other form uses `useWritten`
+  (`src/hooks/use-written.ts`). A form that its reader can close passes
+  `onCancel` to `ActForm`, so that a cancelled text is not kept.
 
 What went wrong with an act stays on the page until the reader acts again or
 closes it:
@@ -262,10 +274,11 @@ A click and the focus belong to what the reader was doing:
 
 - A click counts only for an act that has stood on the page for a moment
   (`useAimed`, `src/hooks/use-aimed.ts`), so the second half of a double click
-  never takes the next act. An act that was disabled until now counts as new. `ActForm`, `ReasonForm`, `AnswerForm`,
-  `TwoStepButton` and `ConfirmDialog` do this by themselves. Name the act in an
-  `ActForm`'s `label`, and give the next act another label. Tests set the wait to
-  0 (`src/test/setup.ts`); a script that drives a browser has to wait for it.
+  never takes the next act. An act that was disabled until now counts as new.
+  `ActForm`, `ReasonForm`, `AnswerForm`, `TwoStepButton` and `ConfirmDialog` do
+  this by themselves. Name the act in an `ActForm`'s `label`, and give the next
+  act another label. Say in `paused` why an act has to wait. Tests set the wait
+  to 0 (`src/test/setup.ts`); a script that drives a browser has to wait for it.
 - A focus move that comes later than its act asks `watchFocus`
   (`src/lib/focus.ts`) first. An act is over only once the pages it changes are
   read again. By then the reader may be writing in the next field, and stays

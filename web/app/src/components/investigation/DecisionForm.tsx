@@ -1,5 +1,6 @@
 import { useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
+import { usePaused } from "@/hooks/use-written"
 import { ActForm, type ActFormHandle, TextArea } from "./fields"
 
 /**
@@ -31,13 +32,14 @@ export function DecisionForm({
   const [note, setNote] = useState("")
   const [missing, setMissing] = useState(false)
   const form = useRef<ActFormHandle>(null)
+  const why = usePaused(paused, pending)
   return (
     <ActForm
       ref={form}
       label={label}
       submit={approve}
       pending={pending}
-      disabled={paused !== ""}
+      paused={paused}
       onSubmit={() => {
         setMissing(false)
         return onDecide("approve", note.trim())
@@ -46,7 +48,7 @@ export function DecisionForm({
         <Button
           type="button"
           variant="outline"
-          disabled={paused !== ""}
+          disabled={why !== ""}
           aria-disabled={pending || undefined}
           className="px-4 aria-disabled:opacity-50"
           onClick={() =>
@@ -72,7 +74,6 @@ export function DecisionForm({
         }}
         error={missing ? "Write the reason first, so the others know what to change." : undefined}
       />
-      {paused ? <p className="font-medium">{paused}</p> : null}
     </ActForm>
   )
 }

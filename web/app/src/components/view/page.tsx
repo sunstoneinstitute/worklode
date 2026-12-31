@@ -3,6 +3,7 @@ import type { UseQueryResult } from "@tanstack/react-query"
 import { cn } from "cn"
 import { HttpError } from "@/api/queries"
 import { LoadError, LoadingBlock } from "@/components/ui/load-state"
+import { KeepWritten } from "@/components/view/keep-written"
 import { Main } from "@/components/view/main"
 import { usePageTitle } from "@/hooks/use-page-title"
 import { NotFound } from "@/pages/NotFound"
@@ -40,7 +41,7 @@ export function Page({
         </div>
         {meta ? <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-text-primary/75">{meta}</div> : null}
       </header>
-      {children}
+      <KeepWritten>{children}</KeepWritten>
     </Main>
   )
 }

@@ -446,6 +446,53 @@ describe("signing off a version", () => {
     expect(shown.queryByText(/legal|added by hand|to sign off/)).not.toBeInTheDocument()
   })
 
+  it("keeps a note being written when the sign-off is refused or asked for again meanwhile", async () => {
+    const user = userEvent.setup()
+    actAs("jonas")
+    const { queryClient } = await open()
+    const report = await card("Scientific report")
+    const field = within(report.getByRole("form", { name: /Domain Expert/ })).getByRole("textbox")
+    await user.type(field, "Table 2 mixes two units.")
+    const row = project.deliverables[REPORT].approvals.find((a) => a.required_role === "domain-experts" && a.state === "awaiting")!
+    // Another Domain Expert asks for changes, and the sign-off stays open
+    Object.assign(row, { state: "changes_requested", resolving_actor: "marit", resolved_at: "2026-11-07T10:00:00Z", decision_note: "Chapter 3 is missing." })
+    await act(() => queryClient.invalidateQueries({ queryKey: ["projects", "stage"] }))
+    expect(await report.findByText(/Marit Holt asked for changes/)).toBeInTheDocument()
+    expect(field).toBeVisible()
+    expect(field).toHaveValue("Table 2 mixes two units.")
+    expect(field).toHaveFocus()
+
+    Object.assign(row, { state: "awaiting", resolving_actor: null, resolved_at: null, decision_note: null })
+    await act(() => queryClient.invalidateQueries({ queryKey: ["projects", "stage"] }))
+    await waitFor(() => expect(report.queryByText(/Marit Holt asked for changes/)).not.toBeInTheDocument())
+    expect(field).toHaveValue("Table 2 mixes two units.")
+    expect(field).toHaveFocus()
+
+    // Given by somebody else, it cannot be given again: the note waits until its writer lets go of it
+    Object.assign(row, { state: "approved", resolving_actor: "marit", resolved_at: "2026-11-07T11:00:00Z" })
+    await act(() => queryClient.invalidateQueries({ queryKey: ["projects", "stage"] }))
+    expect(await report.findByText("Marit Holt gave this sign-off while you were writing.")).toBeInTheDocument()
+    expect(field).toHaveValue("Table 2 mixes two units.")
+    await user.click(report.getByRole("button", { name: "Discard what you wrote" }))
+    expect(field).not.toBeInTheDocument()
+  })
+
+  it("empties the note once changes are asked for, and folds the form away", async () => {
+    const user = userEvent.setup()
+    actAs("jonas")
+    await open()
+    const report = await card("Scientific report")
+    const form = within(report.getByRole("form", { name: /Domain Expert/ }))
+    await user.type(form.getByRole("textbox"), "Table 2 mixes two units.")
+    await user.click(form.getByRole("button", { name: "Ask for changes" }))
+    const again = await report.findByText("Decide again")
+    const field = () => within(report.getByRole("form", { name: /Domain Expert/, hidden: true })).getByRole("textbox", { hidden: true })
+    await waitFor(() => expect(field()).not.toBeVisible())
+    await user.click(again)
+    expect(field()).toBeVisible()
+    expect(field()).toHaveValue("")
+  })
+
   it("holds a decision when a newer version came in, until the reader has read it", async () => {
     const user = userEvent.setup()
     actAs("jonas")
@@ -586,6 +633,23 @@ describe("a change to what a deliverable is built on", () => {
     // It can still be corrected, but is no longer what everyone waits for
     expect(question.getByText("Change the explanation")).toBeInTheDocument()
     expect(step.queryByRole("link", { name: /Say what a change means/ })).not.toBeInTheDocument()
+  })
+
+  it("keeps the words of an explanation when its question is gone", async () => {
+    const user = userEvent.setup()
+    actAs("ingerid")
+    const { queryClient } = await open()
+    const methodology = await card("Methodology")
+    const box = methodology.getByRole("textbox", { name: /^What does the change mean here/ })
+    await user.type(box, "Only the count in section 2 moves.")
+    // A new version of the methodology is built on the change, so nobody has to ask any more
+    submitAs("liv", METHODOLOGY, "Methodology, 9 November")
+    await act(() => queryClient.invalidateQueries({ queryKey: ["projects", "stage"] }))
+    const kept = within(await methodology.findByRole("region", { name: "What you wrote under “What the change means here”" }))
+    expect(box).not.toBeInTheDocument()
+    expect(kept.getByText("Only the count in section 2 moves.")).toBeInTheDocument()
+    await user.click(kept.getByRole("button", { name: "Discard it" }))
+    await waitFor(() => expect(methodology.getByRole("heading", { level: 3 })).toHaveFocus())
   })
 
   it("keeps an explanation being written when somebody else's appears, or theirs is taken away", async () => {
@@ -792,6 +856,32 @@ describe("submitting a version", () => {
     expect(report.getByText("New versions can come in once the project is back in Report.")).toBeInTheDocument()
     expect(report.queryByText("Submit a new version")).not.toBeInTheDocument()
     expect(await (await card("Reproducible analysis")).findByText("Submit a new version")).toBeInTheDocument()
+  })
+
+  it("keeps a version being written when the project goes back a stage, until it can be sent", async () => {
+    const user = userEvent.setup()
+    actAs("tomas")
+    const { queryClient } = await open()
+    const report = await card("Scientific report")
+    await user.click(await report.findByText("Submit a new version"))
+    const field = report.getByLabelText("What changed?")
+    await user.type(field, "Two wells more.")
+    project.history.push({ stage: "research", reason: "The data changed.", decided_at: "2026-11-07T10:00:00Z" })
+    await act(() => queryClient.invalidateQueries({ queryKey: ["projects", "stage"] }))
+    const form = within(await report.findByRole("form", { name: "New version of Scientific report" }))
+    expect(await form.findByText("New versions can come in once the project is back in Report.")).toBeInTheDocument()
+    expect(form.getByRole("button", { name: "Submit this version" })).toBeDisabled()
+    expect(field).toHaveValue("Two wells more.")
+    expect(field).toHaveFocus()
+
+    project.history.push({ stage: "report", reason: "", decided_at: "2026-11-07T11:00:00Z" })
+    await act(() => queryClient.invalidateQueries({ queryKey: ["projects", "stage"] }))
+    await waitFor(() => expect(form.getByRole("button", { name: "Submit this version" })).toBeEnabled())
+    await user.type(form.getByLabelText("Exact version"), "Draft 2")
+    await user.click(form.getByRole("button", { name: "Submit this version" }))
+    expect(await report.findByText("Version 2")).toBeInTheDocument()
+    await waitFor(() => expect(report.getByLabelText("What changed?")).not.toBeVisible())
+    expect(report.getByLabelText("What changed?")).toHaveValue("")
   })
 
   it("names every field in its cards for a screen reader", async () => {

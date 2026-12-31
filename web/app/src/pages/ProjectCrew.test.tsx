@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent, { type UserEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { db } from "@/mocks/db"
@@ -209,6 +209,7 @@ describe("handing off the lead", () => {
     db.leadHandoffs.pfas = { id: 8, project: "pfas", from: "ingerid", to: "jonas", state: "pending", requested_at: "2026-11-11T09:00:00Z" }
     await user.click(card.getByRole("button", { name: "Confirm" }))
     // The button is gone with the handoff it was about; the reason stays
+    await waitFor(() => expect(card.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument())
     expect(await screen.findByText(/This handoff is over and another one is under way/)).toBeInTheDocument()
   })
 
@@ -234,6 +235,19 @@ describe("invitations", () => {
     await user.click(form.getByRole("button", { name: "Invite them" }))
     return form
   }
+
+  it("keeps the name that was being written when the project is closed meanwhile", async () => {
+    const user = userEvent.setup()
+    seedExampleProject()
+    actAs("ingerid")
+    const { queryClient } = await renderApp("/projects/pfas/crew")
+    await user.click(await screen.findByText("Invite someone who has never signed in"))
+    await user.type(within(screen.getByRole("form", { name: "Invite someone" })).getByLabelText("Name"), "Kari Lie")
+    investigations.get("pfas")!.closed = { at: "2026-12-04T10:00:00Z", by: "ingerid" }
+    await act(() => queryClient.invalidateQueries())
+    expect(await screen.findByRole("region", { name: "What you wrote under “Invite someone”" })).toHaveTextContent("Kari Lie")
+    expect(screen.queryByRole("form", { name: "Invite someone" })).not.toBeInTheDocument()
+  })
 
   it("needs a name and says that nobody is written to", async () => {
     const user = userEvent.setup()

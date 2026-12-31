@@ -162,7 +162,7 @@ function AddPerson({
   const noName = !person.display_name.trim()
   const noEmail = byEmail && !person.email.trim()
   return (
-    <More title={title}>
+    <More title={title} stays>
       <ActForm
         label={label}
         submit={submit}

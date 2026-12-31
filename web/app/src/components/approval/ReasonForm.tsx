@@ -5,6 +5,7 @@ import { Refusal } from "@/components/view/refusal"
 import { actAnswered, useAimed } from "@/hooks/use-aimed"
 import { useRefusal } from "@/hooks/use-refusal"
 import { useSend } from "@/hooks/use-send"
+import { useWritten } from "@/hooks/use-written"
 
 /**
  * A few words that go with an act: why changes are needed, what a change
@@ -41,6 +42,7 @@ export function ReasonForm({
   const { sending, send } = useSend()
   const { error, attempt, clear } = useRefusal()
   const aimed = useAimed(label)
+  const written = useWritten(act)
 
   function start(over: string) {
     setText(over)
@@ -57,23 +59,26 @@ export function ReasonForm({
   function cancel() {
     if (!onCancel) return
     clear()
+    written.drop()
     onCancel()
   }
 
   async function submitted(event: FormEvent) {
     event.preventDefault()
     if (!aimed()) return
-    await send(() =>
-      attempt(act, async () => {
+    await send(() => {
+      const going = attempt(act, async () => {
         await onSubmit(text)
         setFrom(text)
-      }),
-    )
+      })
+      written.sent(going)
+      return going
+    })
     actAnswered()
   }
 
   return (
-    <form onSubmit={(event) => void submitted(event)} aria-busy={sending} className="flex w-full flex-col gap-2 text-left sm:w-100">
+    <form onSubmit={(event) => void submitted(event)} onChange={written.onChange} aria-busy={sending} className="flex w-full flex-col gap-2 text-left sm:w-100">
       <label htmlFor={id} className="font-medium">
         {label}
       </label>
