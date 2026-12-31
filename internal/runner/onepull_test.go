@@ -263,11 +263,22 @@ func TestMergedWithoutTheRepairOfALostMachine(t *testing.T) {
 }
 
 // TestLostDuringTheDeploy loses the machine after a merge that the run asked for
-// itself. There is nothing in it that a person would have to look at.
+// itself, or that has all that its agent did. Nobody has to look for more.
 func TestLostDuringTheDeploy(t *testing.T) {
-	for _, queue := range []bool{false, true} {
+	for what, queue := range map[string]bool{"the run merges it": false, "the run queues it": true, "a person merges it before a rebase": false} {
 		n, over := repaired(t, "more.txt", queue, nil), false
-		n.calls.Fault = func(int, string) runnertest.Fault {
+		person := what == "a person merges it before a rebase"
+		if person {
+			n.hub.UpToDate, n.hub.Checks = true, nil
+		}
+		n.calls.Fault = func(_ int, name string) runnertest.Fault {
+			switch {
+			case !person:
+			case name == "github.OpenPullRequest" && n.calls.Count(name) == 1:
+				n.remote.Land(runnertest.Commit{Msg: "Theirs", Files: map[string]string{"theirs.txt": "a"}})
+			case name == "repo.Push" && n.calls.Count(name) == 2:
+				ends["merged"](n.hub)
+			}
 			if as := n.server.Record().Attempts; !over && len(as) > 0 && as[0].State == model.AttemptMerged {
 				over = true
 				return runnertest.Kill
@@ -282,7 +293,7 @@ func TestLostDuringTheDeploy(t *testing.T) {
 		n.gone()
 		n.play()
 		if a := n.attempt("WL-1"); a.State != model.AttemptLanded || a.Note != "" || strings.Contains(n.server.Record().EndNote, "WL-1") {
-			t.Errorf("a queue: %t: %s, %q, and the run ends with %q\n%s", queue, a.State, a.Note, n.server.Record().EndNote, n.story())
+			t.Errorf("%s: %s, %q, and the run ends with %q\n%s", what, a.State, a.Note, n.server.Record().EndNote, n.story())
 		}
 	}
 }

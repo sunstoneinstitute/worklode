@@ -669,7 +669,7 @@ func (r *Runner) rebase(ctx context.Context, s *seen) error {
 	}
 	if sha != old {
 		next := *st.Save
-		next.SHA = sha
+		next.SHA, next.Was = sha, append(slices.Clone(next.Was), old)
 		if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Save = &next }); err != nil {
 			return err
 		}

@@ -226,7 +226,7 @@ func (st attemptState) mergedNote(number int64, head string) string {
 	if out == "" && st.Shown != "" {
 		out = fmt.Sprintf("#%d has merged, and nobody knows whether a person has seen the last push of the run. Look at what landed.", number)
 	}
-	if s := st.Save; s != nil && s.Agent != 0 && (s.Changed && s.SHA != head || s.Snapshot != "" || s.Other > 0) {
+	if s := st.Save; s != nil && s.Agent != 0 && (s.Changed && s.SHA != head && !slices.Contains(s.Was, head) || s.Snapshot != "" || s.Other > 0) {
 		out = sentence(out, fmt.Sprintf("#%d has merged, and not all that the last agent did is in it: the rest is on the machine that ran it, %s.", number, hostname()))
 	}
 	return out
@@ -268,6 +268,8 @@ type save struct {
 	Saved
 	Agent int64     `json:"agent"`
 	At    time.Time `json:"at"` // when the export began
+	// Was are the commits that held the same work before the run rebased it.
+	Was []string `json:"was,omitempty"`
 }
 
 // key names what a save holds.
