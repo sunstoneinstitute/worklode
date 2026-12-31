@@ -198,9 +198,11 @@ const manyFiles = 300
 //
 // It does not ask which package uses which. Both changes passed their checks
 // together with the default branch, so that is no sign of trouble by itself. A
-// deployDependsOn edge is certain, and that there is none proves nothing.
+// deployDependsOn edge is certain, and that there is none proves nothing. The
+// merge of the other one is all that such an edge asks for in one repository
+// (WL-REQ-1901). It is the failed deploy that holds the change here.
 func (p *pass) dependsOn(a, merged Attempt) string {
-	if a.MergeOrder != nil && slices.Contains(a.MergeOrder.After, merged.Task) {
+	if goesAfter(a, merged.Task) {
 		return "has to be deployed after it"
 	}
 	k := [2]int64{a.ID, merged.ID}

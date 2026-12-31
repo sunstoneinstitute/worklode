@@ -223,30 +223,46 @@ SELECT DISTINCT de.environment, b.id, b.title, b.state, CAST(split_part(b.id, '-
 // that its repository deploys, the row is missing because this server has heard
 // of no deploy, and that is no reason to merge what depends on one.
 //
-// It binds `we`, `wb`, `wr`, `ws`, `ww` and `wd`.
+// The work of a prerequisite is its own and that of every live childOf
+// descendant, without a completed or abandoned task and what is below it, as in
+// deploySatisfied.
+//
+// It binds `wa`, `we`, `wb`, `wr`, `ws`, `ww`, `wd`, `wt`, `wc` and `wk`.
 func mergeOrder(task, repo, merged string) string {
-	work := `(SELECT ww.repo FROM github_pull_requests ww WHERE ww.task_id = wb.id
-	          UNION SELECT ww.repo FROM task_commits ww WHERE ww.task_id = wb.id)`
-	// The other repositories of the prerequisite: where its work is or, before
-	// it has any, those of its project.
-	elsewhere := `EXISTS (SELECT 1 FROM project_repos wr
-	   WHERE wr.repo <> ` + repo + `
-	     AND CASE WHEN EXISTS ` + work + ` THEN wr.repo IN ` + work + ` ELSE wr.project_id = wb.project_id END AND `
+	const open = `wt.state NOT IN ('abandoned','completed')`
+	// The tasks of the seed, a query for id and state, and those below them.
+	below := func(seed string) string {
+		return `(WITH RECURSIVE wt(id, state) AS (` + seed + `
+	       UNION
+	       SELECT wc.id, wc.state FROM wt JOIN task_edges wk ON wk.to_task = wt.id AND wk.type = 'childOf'
+	         JOIN tasks wc ON wc.id = wk.from_task AND wc.deleted_at IS NULL
+	        WHERE ` + open + `)
+	     SELECT wt.id FROM wt WHERE ` + open + `)`
+	}
+	all := `ANY (ARRAY` + below(`SELECT wb.id, wb.state`) + `)`
+	work := `(SELECT ww.repo FROM github_pull_requests ww WHERE ww.task_id = ` + all + `
+	          UNION SELECT ww.repo FROM task_commits ww WHERE ww.task_id = ` + all + `)`
+	elsewhere := `EXISTS (SELECT 1 FROM project_repos wr WHERE wr.repo <> ` + repo + ` AND `
 	heard := `EXISTS (SELECT 1 FROM env_deploys wd WHERE wd.repo = wr.repo)`
-	number := `CAST(split_part(wb.id, '-', 2) AS INTEGER), wb.id`
+	number := func(alias string) string {
+		return `CAST(split_part(` + alias + `.id, '-', 2) AS INTEGER), ` + alias + `.id`
+	}
 	return `(SELECT jsonb_build_object(
-	     'after', coalesce(jsonb_agg(wb.id ORDER BY ` + number + `), '[]'),
+	     'after', (SELECT coalesce(jsonb_agg(wa.id ORDER BY ` + number("wa") + `), '[]') FROM ` + below(`
+	       SELECT wc.id, wc.state FROM task_edges wk JOIN tasks wc ON wc.id = wk.to_task AND wc.deleted_at IS NULL
+	        WHERE wk.from_task = `+task+` AND wk.type = 'deployDependsOn'`) + ` wa),
 	     'waits_for', coalesce(jsonb_agg(jsonb_build_object(
-	          'task', wb.id, 'title', wb.title, 'state', wb.state, 'needs', ws.needs) ORDER BY ` + number + `)
+	          'task', wb.id, 'title', wb.title, 'state', wb.state, 'needs', ws.needs) ORDER BY ` + number("wb") + `)
 	        FILTER (WHERE ws.needs IS NOT NULL), '[]'))
 	  FROM task_edges we JOIN tasks wb ON wb.id = we.to_task AND wb.deleted_at IS NULL
 	  CROSS JOIN LATERAL (SELECT CASE
 	        WHEN ` + merged + ` THEN NULL
 	        WHEN ` + deploySatisfied("wb", repo) + ` THEN
-	             CASE WHEN wb.state NOT IN ('abandoned', 'completed')
-	                   AND ` + elsewhere + `wr.done_state = 'deployed_prod' AND NOT ` + heard + `)
+	             CASE WHEN ` + elsewhere + `wr.repo IN ` + work + ` AND wr.done_state = 'deployed_prod' AND NOT ` + heard + `)
 	                  THEN '` + string(model.NeedsLook) + `' END
-	        WHEN ` + elsewhere + `(wr.done_state = 'deployed_prod' OR ` + heard + `)) THEN '` + string(model.NeedsDeploy) + `'
+	        -- Before a prerequisite has any work, that of its project's repositories.
+	        WHEN ` + elsewhere + `CASE WHEN EXISTS ` + work + ` THEN wr.repo IN ` + work + ` ELSE wr.project_id = wb.project_id END
+	             AND (wr.done_state = 'deployed_prod' OR ` + heard + `)) THEN '` + string(model.NeedsDeploy) + `'
 	        ELSE '` + string(model.NeedsMerge) + `' END AS needs) ws
 	 WHERE we.from_task = ` + task + ` AND we.type = 'deployDependsOn')`
 }

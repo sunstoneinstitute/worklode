@@ -36,7 +36,9 @@ func Remember(f Facts, done []Action) map[string]Outage {
 	p := newPass(f)
 	out := map[string]Outage{}
 	for sig, o := range f.Outages {
-		if p.remembered(o) && !p.passedSince(sig, o) {
+		// Checks that pass after an update do not end the row: main may have moved
+		// on once more.
+		if p.remembered(o) && (strings.HasPrefix(sig, askedToUpdate) || !p.passedSince(sig, o)) {
 			o.Tasks = slices.Clone(o.Tasks)
 			out[sig] = o
 		}
@@ -160,7 +162,7 @@ func (p *pass) classify(a Attempt, c Check) Verdict {
 	}
 	for name, known := range p.Outages {
 		// Another failure is what the earlier runs were repeated for.
-		seen.New = seen.New || !mine && !strings.HasPrefix(name, askedToMerge) && !strings.HasPrefix(name, askedToRebase) && p.remembered(known) && slices.Contains(known.Tasks, a.Task)
+		seen.New = seen.New || !mine && !strings.HasPrefix(name, askedToMerge) && !strings.HasPrefix(name, askedToRebase) && !strings.HasPrefix(name, askedToUpdate) && p.remembered(known) && slices.Contains(known.Tasks, a.Task)
 	}
 	return Classify(c, a.Change.Diff, seen)
 }
