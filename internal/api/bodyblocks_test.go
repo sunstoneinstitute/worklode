@@ -104,6 +104,29 @@ func TestTaskBlocks(t *testing.T) {
 	}
 }
 
+// TestPreviewBody: a draft renders as a saved body does, its references
+// linked, and markup nobody may run stays out of it.
+func TestPreviewBody(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": "T", "priority": "medium", "kind": "chore"})
+	const path = "/api/v1/projects/proj/preview"
+
+	var got model.BlocksBody
+	rr := doReq(t, h, http.MethodPost, path, token, model.PreviewBodyInput{Body: "**Bold** and WL-1\n\n<script>x()</script>\n"})
+	decodeInto(t, rr, &got)
+	if rr.Code != http.StatusOK || len(got.Blocks) == 0 || got.Blocks[0].Type != "paragraph" {
+		t.Fatalf("preview: %d %+v", rr.Code, got.Blocks)
+	}
+	if body := rr.Body.String(); !strings.Contains(body, `"href":"/tasks/WL-1"`) || strings.Contains(body, "script") {
+		t.Errorf("preview = %s, want WL-1 linked and no script", body)
+	}
+	if rr := doReq(t, h, http.MethodPost, "/api/v1/projects/nope/preview", token, model.PreviewBodyInput{Body: "x"}); rr.Code != http.StatusNotFound {
+		t.Errorf("unknown project: %d, want 404", rr.Code)
+	}
+}
+
 // TestDocBlocks: GET /docs/{id}?as=blocks serves any document, PUT
 // /docs/{id}/body takes blocks for a plan and refuses them for a spec, whose
 // text changes through its rules (WL-REQ-1300).

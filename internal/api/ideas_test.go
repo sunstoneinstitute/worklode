@@ -2,8 +2,10 @@ package api_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,6 +67,61 @@ func openReq(h http.Handler, method, path, body string) *httptest.ResponseRecord
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
 	return rr
+}
+
+// TestPrivateIdeaIsNoReferrer: what a private idea mentions says so to its
+// author alone, on every kind of thing it can mention, until it is shared.
+func TestPrivateIdeaIsNoReferrer(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	get := func(who, path string, v any) {
+		t.Helper()
+		decodeBody(t, it.do(who, "GET", path, nil), http.StatusOK, v)
+	}
+	post := func(path string, body, v any) {
+		t.Helper()
+		decodeBody(t, it.do("admin", "POST", path, body), http.StatusCreated, v)
+	}
+	task := createTaskViaAPI(t, it.h, it.tokens["admin"], map[string]any{"project": "intake", "title": "Count dams", "priority": "medium", "kind": "feature"})["id"].(string)
+	var m model.Milestone
+	post("/api/v1/projects/intake/milestones", model.CreateMilestoneInput{Title: "Fieldwork"}, &m)
+	var d model.Deliverable
+	post("/api/v1/projects/intake/deliverables", model.CreateDeliverableInput{Name: "Map"}, &d)
+	var rule model.Rule
+	post("/api/v1/rules", model.AddRuleInput{Project: "intake", Heading: "Count twice", Body: "Count."}, &rule)
+	var doc model.Doc
+	post("/api/v1/docs", model.CreateDocInput{Project: "intake", Kind: "spec", Number: 1, Slug: "001-dams", Body: "# Dams\n\n## 1. Which {#sec-1}\n\nAll.\n"}, &doc)
+	docRef := strings.TrimSuffix(task, "-1") + "-SPEC-1"
+
+	pages := []string{"/api/v1/tasks/" + task, "/api/v1/milestones/" + m.ID, "/api/v1/deliverables/" + d.ID,
+		"/api/v1/rules/" + rule.Ref, fmt.Sprintf("/api/v1/docs/%d", doc.ID)}
+	idea := decodeIdea(t, it.do("ada", "POST", "/api/v1/ideas", map[string]any{"title": "Dry rivers", "type": "general",
+		"body": strings.Join([]string{"After", task, m.ID, d.ID, rule.Ref, docRef}, " ")}), http.StatusCreated)
+	mentioned := func(who string) (out []string) {
+		t.Helper()
+		for _, page := range pages {
+			var refs model.InlineRefs
+			get(who, page, &refs)
+			for _, r := range refs.In {
+				if r.FromKind == model.NodeKindIdea {
+					out = append(out, page)
+				}
+			}
+		}
+		return out
+	}
+	if got := mentioned("ada"); !slices.Equal(got, pages) {
+		t.Errorf("ada sees her private idea on %v, want %v", got, pages)
+	}
+	for _, who := range []string{"rob", "admin", "bot", ""} {
+		if got := mentioned(who); got != nil {
+			t.Errorf("%q learns of a private idea from %v", who, got)
+		}
+	}
+	decodeIdea(t, it.do("ada", "POST", "/api/v1/ideas/"+idea.ID+"/share", nil), http.StatusOK)
+	if got := mentioned("rob"); !slices.Equal(got, pages) {
+		t.Errorf("rob sees the shared idea on %v, want %v", got, pages)
+	}
 }
 
 // TestIdeasAPI drives the private/shared matrix of WL-REQ-1799 over HTTP:

@@ -27,9 +27,6 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-// errClosedProject refuses a write in a closed project, in words.
-var errClosedProject = fmt.Errorf("%w: you can still read everything in it, but nothing changes any more", ErrProjectClosed)
-
 // requireOpenProject locks the project row and refuses a closed project with
 // ErrProjectClosed. The lock leaves room for the key-share locks other
 // inserts take on the row, so filing a task never waits on a sign-off.
@@ -44,7 +41,7 @@ func requireOpenProject(tx *sql.Tx, projectID string) error {
 		return fmt.Errorf("lock project %s: %w", projectID, err)
 	}
 	if closed {
-		return errClosedProject
+		return ErrProjectClosed
 	}
 	return nil
 }
@@ -70,6 +67,27 @@ func flowDeliverable(f model.ApprovalFlow, name string) (*model.FlowDeliverable,
 		}
 	}
 	return nil, i
+}
+
+// flowPieceNamed says which of the pieces a project's flow lays out is called
+// name, whatever its case, and which deliverable of the project already is that
+// piece; empty when there is none. The stages count each piece by its name and
+// nobody can remove one, so a second would block the project for good. The
+// caller holds the project's lock.
+func flowPieceNamed(tx *sql.Tx, projectID, name string) (piece, deliverable string, err error) {
+	snap, err := ProjectApprovalFlow(tx, projectID)
+	if err != nil || snap == nil {
+		return "", "", err
+	}
+	fd, _ := flowDeliverable(snap.Flow, name)
+	if fd == nil {
+		return "", "", nil
+	}
+	have, err := deliverablesNamed(tx, projectID, fd.Name)
+	if err != nil || len(have) == 0 {
+		return "", "", err
+	}
+	return fd.Name, have[0].id, nil
 }
 
 // flowSubject is one deliverable whose project's flow governs it, read under
@@ -136,24 +154,34 @@ func revisionName(n int) string { return fmt.Sprintf("v%d", n) }
 
 // namedRevisionSQL resolves raw, a revision ("v3") or an exact ref, to the
 // revision of one deliverable's version, the newest when several carry the
-// ref. It is empty when raw is the revision of one version and the ref of
-// another, because guessing could name content nobody signed off, and NULL
+// ref. A ref names its content whenever it was submitted, but a number is
+// Worklode's only for a version that existed at the moment at: before that,
+// whoever said "v3" was counting for themselves. The answer is empty when raw
+// is the revision of one version and the ref of another, or the number of a
+// later one, because guessing could name content nobody signed off, and NULL
 // when raw names nothing.
-func namedRevisionSQL(deliverableID, raw string) string {
-	return `(SELECT CASE WHEN bool_or('v' || dv.n = ` + raw + `)
-	                 AND bool_or(dv.ref = ` + raw + ` AND 'v' || dv.n <> ` + raw + `)
-	                THEN '' ELSE 'v' || max(dv.n) END
+func namedRevisionSQL(deliverableID, raw, at string) string {
+	byNumber := `('v' || dv.n = ` + raw + ` AND dv.created_at <= ` + at + `)`
+	byRef := `dv.ref = ` + raw
+	return `(SELECT CASE WHEN count(*) = 0 THEN NULL
+	                WHEN bool_or(` + byNumber + `) AND bool_or(` + byRef + ` AND 'v' || dv.n <> ` + raw + `) THEN ''
+	                ELSE coalesce('v' || max(dv.n) FILTER (WHERE ` + byNumber + ` OR ` + byRef + `), '') END
 	   FROM deliverable_versions dv
 	  WHERE dv.deliverable_id = ` + deliverableID + `
-	    AND (dv.ref = ` + raw + ` OR 'v' || dv.n = ` + raw + `))`
+	    AND (` + byRef + ` OR 'v' || dv.n = ` + raw + `))`
 }
 
 // reportedRevisionSQL is the version one artifact_evidence row e reports on.
 // A person's report was resolved when it was filed; an emitter's own version
-// string is resolved on read and shown as it came when nothing matches.
+// string is resolved on read and shown as it came when nothing matches. An
+// emitter dates its own report, but it cannot have known more than Worklode did
+// when the report came in. A clock with whole seconds means any moment of that
+// second.
 var reportedRevisionSQL = `CASE
 	WHEN e.provenance = 'user_reported' AND e.detail->>'revision' <> '' THEN e.detail->>'revision'
-	ELSE COALESCE(` + namedRevisionSQL("e.entity_id", "e.version") + `, e.version) END`
+	ELSE COALESCE(` + namedRevisionSQL("e.entity_id", "e.version",
+	`LEAST(e.occurred_at + CASE WHEN e.occurred_at = date_trunc('second', e.occurred_at)
+	                            THEN interval '999999 microseconds' ELSE interval '0' END, (SELECT ev.received_at FROM events ev WHERE ev.id = e.event_id))`) + `, e.version) END`
 
 // PublishGates answers the publish gate for the current version of every
 // deliverable of a project, in the flow's order; deliverables the flow does
@@ -212,7 +240,7 @@ func PublishGateFor(q queryer, deliverableID, version string) (*model.PublishGat
 // says in words why it names none.
 func namedRevision(q queryer, deliverableID, version string) (revision, problem string, err error) {
 	var named sql.NullString
-	if err := q.QueryRowContext(context.Background(), `SELECT `+namedRevisionSQL("$1", "$2"),
+	if err := q.QueryRowContext(context.Background(), `SELECT `+namedRevisionSQL("$1", "$2", "'infinity'"),
 		deliverableID, version).Scan(&named); err != nil {
 		return "", "", fmt.Errorf("version %q of %s: %w", version, deliverableID, err)
 	}
@@ -302,8 +330,9 @@ func loadSignOffs(q queryer, projectID string) (*signOffs, error) {
 }
 
 // gate answers for one revision of d. Allowed means: it is the current
-// version, every sign-off the flow requires is given on it, no upstream
-// change waits for an answer, and the project is open.
+// version, every sign-off is given on it, those the flow requires and those
+// added by hand, no upstream change waits for an answer, and the project is
+// open.
 func (p *signOffs) gate(d model.Deliverable, revision string) model.PublishGate {
 	g := model.PublishGate{Deliverable: d.ID, Name: d.Name, Version: revision,
 		Reasons: []string{}, SignOffs: []Approval{}, Impact: []model.ImpactQuestion{}}
@@ -356,29 +385,49 @@ func (p *signOffs) gate(d model.Deliverable, revision string) model.PublishGate 
 	return g
 }
 
-// lanesAt returns the sign-offs the flow requires of d as they stand at one
-// revision, and what is still missing, in words.
+// addedByHand reports whether somebody asked for a sign-off that no flow did
+// (WL-REQ-1607). The flow's own rows carry its actor, also when a later flow
+// drops their lane.
+func addedByHand(a Approval) bool { return a.CreatedBy == nil || *a.CreatedBy != FlowActorID }
+
+// lanesAt returns the sign-offs d needs as they stand at one revision, those
+// the flow requires and then those added by hand, and what is still missing,
+// in words.
 func (p *signOffs) lanesAt(d model.Deliverable, lanes []model.ApprovalRequirement, revision string) (rows []Approval, waiting []string) {
+	at := slices.DeleteFunc(slices.Clone(p.approvals[d.ID]), func(a Approval) bool {
+		return a.ReviewKind == "impact" || a.SubjectRevision != revision
+	})
+	required := make([]Approval, 0, len(lanes)+len(at))
 	for _, l := range lanes {
-		i := slices.IndexFunc(p.approvals[d.ID], func(a Approval) bool {
-			return a.ReviewKind != "impact" && a.Lane == l.Lane && a.SubjectRevision == revision
-		})
-		who, state := "the "+strings.ReplaceAll(l.Role, "-", " "), "awaiting"
-		if i >= 0 {
-			a := p.approvals[d.ID][i]
-			rows, state = append(rows, a), a.State
-			if a.RequiredActor != nil {
-				who = cmp.Or(p.names[*a.RequiredActor], *a.RequiredActor)
-			}
+		i := slices.IndexFunc(at, func(a Approval) bool { return a.Lane == l.Lane })
+		if i < 0 {
+			required = append(required, Approval{Lane: l.Lane, RequiredRole: &l.Role})
+			continue
 		}
-		switch state {
+		rows, required = append(rows, at[i]), append(required, at[i])
+		at = slices.Delete(at, i, i+1)
+	}
+	for _, a := range at {
+		if addedByHand(a) {
+			rows, required = append(rows, a), append(required, a)
+		}
+	}
+	for _, a := range required {
+		who, lane := "somebody", cmp.Or(a.Lane, "added by hand")
+		switch {
+		case a.RequiredActor != nil:
+			who = cmp.Or(p.names[*a.RequiredActor], *a.RequiredActor)
+		case a.RequiredRole != nil:
+			who = "the " + strings.ReplaceAll(*a.RequiredRole, "-", " ")
+		}
+		switch a.State {
 		case "approved":
 		case "changes_requested":
-			waiting = append(waiting, fmt.Sprintf("Changes were asked for by %s (%s).", who, l.Lane))
+			waiting = append(waiting, fmt.Sprintf("Changes were asked for by %s (%s).", who, lane))
 		case "rejected":
-			waiting = append(waiting, fmt.Sprintf("Turned down by %s (%s). Submit a new version.", who, l.Lane))
+			waiting = append(waiting, fmt.Sprintf("Turned down by %s (%s). Submit a new version.", who, lane))
 		default:
-			waiting = append(waiting, fmt.Sprintf("Waiting for %s to sign off (%s).", who, l.Lane))
+			waiting = append(waiting, fmt.Sprintf("Waiting for %s to sign off (%s).", who, lane))
 		}
 	}
 	return rows, waiting
@@ -795,7 +844,7 @@ func (v *versionRules) mayDecide(a *Approval, actorID string, groups []string, h
 	about, _, _ := strings.Cut(a.SubjectRevision, "+")
 	switch {
 	case v.closed:
-		return errClosedProject
+		return ErrProjectClosed
 	case !humanSession:
 		return fmt.Errorf("%w: a person signs off a version, never an agent or a service", ErrForbidden)
 	case about != v.current:
@@ -808,10 +857,16 @@ func (v *versionRules) mayDecide(a *Approval, actorID string, groups []string, h
 	case a.State != "awaiting":
 		return ErrApprovalResolved
 	}
-	if slices.ContainsFunc(v.approvedAs, func(role string) bool { return QualifiedForRole(&role, groups) }) {
+	if v.atStake(groups) {
 		return nil
 	}
 	return ErrNotPriorApprover
+}
+
+// atStake reports whether the decider signed the current version off in a role
+// they still hold.
+func (v *versionRules) atStake(groups []string) bool {
+	return slices.ContainsFunc(v.approvedAs, func(role string) bool { return QualifiedForRole(&role, groups) })
 }
 
 // reopenSignOffs is what a prior approver's "no, it does not hold" does: the
@@ -875,16 +930,22 @@ func reportedRevision(tx *sql.Tx, d *flowSubject, state, version string) (string
 
 // versionAnEmitterMeant is the version an emitter's unnamed "it is live" is
 // about, or "" when that cannot be known: the version current at that moment,
-// if it was the only one or every sign-off on it is given. An
-// open version never counts, because what went live may be the one before.
+// if it was the only one or had every sign-off by then. An open version never
+// counts, because what went live may be the one before. A report that comes in
+// late is judged by its own moment: what was signed off since says nothing
+// about it.
 func versionAnEmitterMeant(tx *sql.Tx, deliverableID string, at time.Time) (string, error) {
+	submitted := at
+	if at.Nanosecond() == 0 {
+		// A clock that has whole seconds means any moment of this one
+		submitted = at.Add(time.Second - time.Microsecond)
+	}
 	var current sql.NullString
 	var versions int
-	// The second of slack is for emitters whose clock has whole seconds.
 	if err := tx.QueryRow(
 		`SELECT 'v' || max(n), count(*)
-		   FROM deliverable_versions WHERE deliverable_id = $1 AND created_at < $2`,
-		deliverableID, at.Add(time.Second)).Scan(&current, &versions); err != nil {
+		   FROM deliverable_versions WHERE deliverable_id = $1 AND created_at <= $2`,
+		deliverableID, submitted).Scan(&current, &versions); err != nil {
 		return "", fmt.Errorf("versions of %s: %w", deliverableID, err)
 	}
 	if current.String == "" || versions == 1 {
@@ -902,6 +963,16 @@ func versionAnEmitterMeant(tx *sql.Tx, deliverableID string, at time.Time) (stri
 	if p.snap == nil {
 		return "", nil
 	}
+	then := p.approvals[deliverableID][:0]
+	for _, a := range p.approvals[deliverableID] {
+		if a.ResolvedAt == nil || a.ResolvedAt.After(at) {
+			a.State = "awaiting"
+		}
+		if !(addedByHand(a) && a.CreatedAt.After(at)) {
+			then = append(then, a)
+		}
+	}
+	p.approvals[deliverableID] = then
 	_, waiting := p.lanesAt(model.Deliverable{ID: deliverableID},
 		RequirementsForEntity(p.snap.Flow, "deliverable", name), current.String)
 	if len(waiting) > 0 {
@@ -913,8 +984,9 @@ func versionAnEmitterMeant(tx *sql.Tx, deliverableID string, at time.Time) (stri
 // AdhocApprovalRevision is the revision an approval filed by hand binds to
 // (WL-REQ-124), and the refusal of one that would stand in for a sign-off the
 // process requires: an editorial lane on a task, a lane the flow demands of a
-// deliverable, or a version nobody can have seen.
-func AdhocApprovalRevision(tx *sql.Tx, entityKind, entityID, lane, asked string) (string, error) {
+// deliverable, a version nobody can have seen, or a reviewer who does not
+// exist or could never give it.
+func AdhocApprovalRevision(tx *sql.Tx, entityKind, entityID, lane, reviewer, asked string) (string, error) {
 	if entityKind == "task" && strings.HasPrefix(lane, "editorial/") {
 		return "", fmt.Errorf("%w: editorial sign-offs open when an idea passes Gate 2, never by hand", ErrProcess)
 	}
@@ -924,21 +996,27 @@ func AdhocApprovalRevision(tx *sql.Tx, entityKind, entityID, lane, asked string)
 			return "", err
 		}
 		if d != nil {
-			if slices.ContainsFunc(d.lanes, func(l model.ApprovalRequirement) bool { return l.Lane == lane }) {
+			if slices.ContainsFunc(d.lanes, func(l model.ApprovalRequirement) bool { return strings.EqualFold(l.Lane, lane) }) {
 				return "", fmt.Errorf("%w: the project's review flow already asks for the %s sign-off on %s",
 					ErrProcess, lane, d.name)
 			}
 			if asked != "" && asked != d.revision() {
 				return "", fmt.Errorf("%w: %s is not the current version of %s", ErrProcess, asked, d.name)
 			}
-			return d.revision(), nil
+			if reviewer != "" {
+				err = checkReviewer(tx, "actor", reviewer, true)
+			}
+			return d.revision(), err
 		}
 	}
 	revision, err := DefaultSubjectRevision(tx, entityKind, entityID)
 	if err != nil {
 		return "", err
 	}
-	return cmp.Or(asked, revision), nil
+	if reviewer != "" {
+		err = checkReviewer(tx, "actor", reviewer, false)
+	}
+	return cmp.Or(asked, revision), err
 }
 
 // ListDeliverableVersions returns a deliverable's versions, newest first,

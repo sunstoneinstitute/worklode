@@ -266,8 +266,8 @@ func (s *server) requestLeadHandoff(w http.ResponseWriter, r *http.Request) {
 		writeBodyErr(w, err)
 		return
 	}
-	projectID, to, by := r.PathValue("id"), strings.TrimSpace(req.To), actorIDFrom(r)
-	ho, err := s.recordLeadHandoffRequest(r.Context(), projectID, to, by)
+	projectID, to := r.PathValue("id"), strings.TrimSpace(req.To)
+	ho, err := s.recordLeadHandoffRequest(r.Context(), projectID, to, subjectFrom(r))
 	if err != nil {
 		s.observeCrewChange("api", "handoff_request", crewOutcome(err))
 		s.mapStoreErr(w, err)
@@ -277,7 +277,7 @@ func (s *server) requestLeadHandoff(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toLeadHandoff(ho))
 }
 
-func (s *server) recordLeadHandoffRequest(ctx context.Context, projectID, to, by string) (*store.LeadHandoff, error) {
+func (s *server) recordLeadHandoffRequest(ctx context.Context, projectID, to string, sub Subject) (*store.LeadHandoff, error) {
 	if to == "" {
 		return nil, fmt.Errorf("to is required: %w", store.ErrInvalidInput)
 	}
@@ -293,9 +293,12 @@ func (s *server) recordLeadHandoffRequest(ctx context.Context, projectID, to, by
 	}
 	now := s.st.Now()
 	if err := s.recordEvent(ctx, "cli", "crew.lead_handoff_requested", map[string]any{
-		"project": projectID, "from": from, "to": to, "by": by,
+		"project": projectID, "from": from, "to": to, "by": sub.ActorID,
 	}, func(tx *sql.Tx, eventID int64) error {
-		_, err := store.RequestLeadHandoff(tx, now, projectID, to, by, eventID)
+		if err := requireCrewAuthority(tx, projectID, "", false, sub); err != nil {
+			return err
+		}
+		_, err := store.RequestLeadHandoff(tx, now, projectID, to, sub.ActorID, eventID)
 		return err
 	}); err != nil {
 		return nil, err

@@ -12,16 +12,15 @@ import (
 )
 
 // classPrefix namespaces every class Chroma emits. Chroma's own names are one
-// to three letters ("k", "s", "nf"), and the cockpit's stylesheet already uses
-// names that short for its own layout hooks (.t, .s, .tl), so unprefixed
-// output would collide with them. The prefix also makes the sanitiser rule
-// below something an author cannot spoof with an ordinary class name.
+// to three letters ("k", "s", "nf"), which any page's own stylesheet may use.
+// The prefix also makes the sanitiser rule below something an author cannot
+// spoof with an ordinary class name.
 const classPrefix = "hl-"
 
 // highlightExt colours fenced code blocks server-side, into classes rather
-// than inline style attributes: the cockpit's CSP is style-src 'self' (see
-// internal/api/web.go), so a style attribute would be dropped by the browser
-// even if the sanitiser kept it. The colours live in app.tailwind.css.
+// than inline style attributes: the web app's CSP refuses a style attribute
+// (contentSecurityPolicy in internal/api/spa.go), even if the sanitiser kept
+// it.
 //
 // WithAllClasses gives every token type its own class. Without it Chroma emits
 // only the classes the chosen style defines and collapses the rest to a

@@ -744,7 +744,7 @@ func TestOnlyTheCrewChangesThePlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := buildInvestigation(t, st, h, nil, alice)
-	sessionFor(t, h, iss, map[string]any{"preferred_username": "olga", "name": "Olga",
+	browser := sessionFor(t, h, iss, map[string]any{"preferred_username": "olga", "name": "Olga",
 		"groups": []string{"user"}, "githubUsername": "olga"})
 	olga, err := st.CreateToken(t.Context(), "olga", "test token", nil)
 	if err != nil {
@@ -794,6 +794,17 @@ func TestOnlyTheCrewChangesThePlan(t *testing.T) {
 			if rr := send(who, act.method, act.path, act.body); rr.Code/100 != 2 {
 				t.Errorf("one who may: %s %s = %d: %s", act.method, act.path, rr.Code, rr.Body)
 			}
+		}
+	}
+
+	// The same rules hold in the web app, which signs its requests with the
+	// session of whoever is at the browser.
+	for path, body := range map[string]any{
+		"/projects/proj/deliverables":                         model.CreateDeliverableInput{Name: "Olga's map"},
+		"/deliverables/" + v.pieces[pieceDataset] + "/report": model.ReportDeliverableInput{State: "failed"},
+	} {
+		if rr := webReq(t, h, browser, "POST", "/api/v1"+path, body); rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), says) {
+			t.Errorf("olga sends %s from the web app = %d: %s", path, rr.Code, rr.Body)
 		}
 	}
 

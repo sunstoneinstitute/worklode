@@ -142,7 +142,8 @@ export function DeliverablePath({
 }
 
 function NothingYet({ gate, opens }: { gate: PublishGate; opens: string }) {
-  const roles = [...new Set((gate.sign_offs ?? []).map((a) => oneOfRole(a.required_role ?? "")))]
+  const name = useNames()
+  const roles = [...new Set((gate.sign_offs ?? []).map((a) => (a.required_role ? oneOfRole(a.required_role) : a.required_actor ? name(a.required_actor) : "one more person")))]
   return (
     <p className="text-text-primary/75">
       {opens ? `The first version can come in once the project is in ${stageLabel(opens)}.` : roles.length ? null : "Someone on the Crew submits the first version."}{" "}
@@ -373,7 +374,7 @@ function ExplainImpact({ question, onDone }: { question: Approval; onDone: () =>
         error={explain.error}
         onSubmit={() => {
           setChecked(true)
-          if (note.trim()) explain.mutate({ id: question.id ?? 0, note: note.trim() }, { onSuccess: onDone })
+          if (note.trim()) explain.mutate({ id: question.id ?? 0, note: note.trim(), revision: question.subject_revision }, { onSuccess: onDone })
         }}
       >
         <TextArea

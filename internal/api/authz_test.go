@@ -274,14 +274,19 @@ func TestOpenDeploymentOptedIn(t *testing.T) {
 	}
 }
 
-// TestPublicRoutesServeOnAClosedInstance: the login flow and the stylesheet
-// must survive the refusal, or a closed instance cannot be logged into and
-// renders unstyled error pages.
+// TestPublicRoutesServeOnAClosedInstance: the login flow and the app's files
+// are answered on a closed instance, which refuses every page.
 func TestPublicRoutesServeOnAClosedInstance(t *testing.T) {
 	t.Parallel()
 	_, h, _ := newTestServerWithConfig(t, api.Config{})
-	if rr := doReq(t, h, "GET", "/assets/app.css", "", nil); rr.Code != http.StatusOK {
-		t.Fatalf("GET /assets/app.css on a closed instance = %d, want 200", rr.Code)
+	for path, want := range map[string]int{
+		"/projects":               http.StatusServiceUnavailable,
+		"/static/no-such-file.js": http.StatusNotFound,
+		"/.well-known/lode-login": http.StatusNotFound, // no provider to name
+	} {
+		if rr := doReq(t, h, "GET", path, "", nil); rr.Code != want {
+			t.Errorf("GET %s on a closed instance = %d, want %d", path, rr.Code, want)
+		}
 	}
 }
 

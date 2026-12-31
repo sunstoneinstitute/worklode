@@ -14,7 +14,7 @@ func TestFrameKind(t *testing.T) {
 		typ, want, whereIt string
 	}{
 		// --- task family -------------------------------------------------
-		{"task.created", "task", "api/tasks.go, webform.go (task merged by AttributeEventToTask)"},
+		{"task.created", "task", "api/tasks.go (task merged by AttributeEventToTask)"},
 		{"task.created", "task", "api/progress.go mintPlanningTask; doc is an IRI, not an id"},
 		{"task.updated", "task", "api/docwatch.go suppression note"},
 		{"task.done", "task", "api/lifecycle.go finishTask"},
@@ -94,7 +94,7 @@ func TestFrameKind(t *testing.T) {
 		{"project.focus_set", "", "store/projects.go"},
 		{"milestone.created", "", "api/milestones.go: id is the milestone"},
 		{"approval.required", "", "api/approvals.go"},
-		{"approval.decided", "", "api/webform.go"},
+		{"approval.decided", "", "api/approvals.go"},
 		{"approval_flow.applied", "", "api/approvalflows.go"},
 		{"merge.local", "", "api/merges.go: a set, not one task"},
 		{"inbox.imported", "", "retired inbox import"},

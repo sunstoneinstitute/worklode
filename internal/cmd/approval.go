@@ -45,7 +45,9 @@ func newApprovalAddCmd() *cobra.Command {
 			"group and --actor a named person; naming both is an error. A\n" +
 			"document requirement binds to the document's current version\n" +
 			"unless --revision says otherwise. Re-filing the same requirement\n" +
-			"returns the row already there.",
+			"returns the row already there.\n\n" +
+			"On a deliverable that a review flow governs, publishing waits\n" +
+			"for it like for the flow's own sign-offs, on every version.",
 		Args:              cobra.ExactArgs(2),
 		ValidArgsFunction: approvalTargetArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

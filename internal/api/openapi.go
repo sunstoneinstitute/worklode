@@ -53,7 +53,7 @@ var routeDocs = mergeRouteDocs(
 	activityRouteDocs, adminRouteDocs, agentsessionRouteDocs, approvalRouteDocs,
 	approvalflowRouteDocs, assignRouteDocs, blobRouteDocs, blobgcRouteDocs,
 	branchrulesRouteDocs, briefRouteDocs, checklistRouteDocs, cockpitRouteDocs, crewRouteDocs,
-	decisionRouteDocs, deliverableRouteDocs, deliveryRouteDocs, docRouteDocs, docPageRouteDocs, escalateRouteDocs,
+	decisionRouteDocs, deliverableRouteDocs, deliveryRouteDocs, docRouteDocs, docDraftRouteDocs, docPageRouteDocs, escalateRouteDocs,
 	eventRouteDocs, eventstreamRouteDocs, governedbyRouteDocs, graphRouteDocs,
 	hierarchyRouteDocs, instructionRouteDocs, jumpRouteDocs,
 	ladderRouteDocs, lifecycleRouteDocs, mergesRouteDocs, milestoneRouteDocs,
@@ -66,7 +66,7 @@ var routeDocs = mergeRouteDocs(
 	timelineRouteDocs, summaryRouteDocs, projectDocumentRouteDocs, projectActivityRouteDocs,
 	ideaRouteDocs, intakeRouteDocs, signoffRouteDocs, stageRouteDocs,
 	homeRouteDocs, morningbriefRouteDocs, inboxRouteDocs,
-	ideaFindingRouteDocs, inlinerefsRouteDocs, renameRouteDocs, bodylocksRouteDocs,
+	ideaFindingRouteDocs, inlinerefsRouteDocs, renameRouteDocs, bodylocksRouteDocs, bodyblocksRouteDocs,
 )
 
 // openapiRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.

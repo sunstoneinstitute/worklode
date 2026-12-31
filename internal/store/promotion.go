@@ -61,6 +61,9 @@ func partInDossier(c *model.IntakeCandidate, lane, actor string) error {
 			return intakeRefusal(ErrForbidden, "You recorded a gate on this idea, so somebody else has to sign it off.")
 		}
 	}
+	if slices.Contains(c.Adopters, actor) {
+		return intakeRefusal(ErrForbidden, "You adopted this idea before, so somebody else has to sign it off.")
+	}
 	for _, other := range currentSignOffs(c) {
 		if other.Lane != lane && other.State == "approved" && other.ResolvingActor != nil && *other.ResolvingActor == actor {
 			return intakeRefusal(ErrForbidden, "You already gave the other sign-off on this idea. The two have to come from two people.")

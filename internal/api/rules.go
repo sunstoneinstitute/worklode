@@ -32,7 +32,7 @@ func (s *server) getRule(w http.ResponseWriter, r *http.Request) {
 	}
 	var p model.BodyParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	wantBlocks, ok := asBlocks(w, p)
@@ -44,7 +44,7 @@ func (s *server) getRule(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	refs, err := s.st.InlineRefsOf(r.Context(), "rule", strconv.FormatInt(c.ID, 10))
+	refs, err := s.st.InlineRefsOf(r.Context(), actorIDFrom(r), "rule", strconv.FormatInt(c.ID, 10))
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
@@ -276,7 +276,7 @@ func (s *server) getRuleVersion(w http.ResponseWriter, r *http.Request) {
 	}
 	var p model.BodyParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	wantBlocks, ok := asBlocks(w, p)
@@ -354,7 +354,7 @@ func (s *server) getRuleLint(w http.ResponseWriter, r *http.Request) {
 func (s *server) listRules(w http.ResponseWriter, r *http.Request) {
 	var p model.RuleListParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	f := store.RuleFilter{Project: p.Project, Status: p.Status, HideTerminal: p.HideTerminal}

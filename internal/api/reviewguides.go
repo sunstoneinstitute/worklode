@@ -97,7 +97,7 @@ func (s *server) getReviewGuide(w http.ResponseWriter, r *http.Request) {
 	}
 	var p model.ReviewGuideParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	g, err := s.st.GetReviewGuide(r.Context(), id)

@@ -63,12 +63,12 @@ export function useDecideApproval() {
   })
 }
 
-/** Writes the note on an open impact review: what the upstream change means here */
-export function useNoteApproval(id: string) {
+/** Writes the note on an open impact review: what the upstream change means here. `revision` is the change the writer read about. */
+export function useNoteApproval(id: string, revision?: string) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async (note: string) => {
-      const { data, error, response } = await api.POST("/api/v1/approvals/{id}/note", { params: { path: { id } }, body: { note } })
+      const { data, error, response } = await api.POST("/api/v1/approvals/{id}/note", { params: { path: { id } }, body: { note, revision } })
       if (error) throw failure(error, response)
       return data
     },

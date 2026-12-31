@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -62,6 +63,7 @@ var staysOpen = map[string]string{
 
 	// Nothing of the project changes.
 	"POST /api/v1/home/reviewed":            "a person's own reading mark",
+	"POST /api/v1/projects/{id}/preview":    "shows a text that nobody has saved",
 	"POST /mcp":                             "calls the routes below",
 	"POST /auth/oidc/token":                 "sign-in",
 	"POST /auth/cli/token":                  "sign-in",
@@ -220,7 +222,7 @@ func furnish(t *testing.T) *furnished {
 	f.approval = asked.Approvals[0].ID
 	f.tokens["peer"] = humanToken(t, st, "peer", "peer", []string{"user", "peer"})
 	f.send(http.StatusCreated, "POST", "/api/v1/tasks/"+f.open+"/edges", model.EdgeInput{To: &f.other, Type: "blocks"}, nil)
-	if rr := jsonPost(t, h, "/api/v1/projects/proj/progress/rally/add", f.session, fmt.Sprintf(`{"doc":%d}`, f.spec.ID)); rr.Code != http.StatusOK {
+	if rr := f.click("POST", "/api/v1/projects/proj/progress/rally/add", model.ProgressRallyAddInput{Doc: f.spec.ID}); rr.Code != http.StatusOK {
 		t.Fatalf("add to the rally = %d: %s", rr.Code, rr.Body.String())
 	}
 	return f
@@ -290,6 +292,7 @@ func (f *furnished) probes() map[string][]probe {
 		"POST /api/v1/docs/{id}/edges":            {{spec + "/edges", docEdge}},
 		"DELETE /api/v1/docs/{id}/edges":          {{spec + "/edges", docEdge}},
 		"POST /api/v1/docs/{id}/rules":            {{spec + "/rules", model.ArrangeRuleInput{Rule: f.rule}}},
+		"POST /api/v1/docs/{id}/rules/accept":     {{spec + "/rules/accept", model.AcceptDocRulesInput{Rules: []model.AcceptDocRule{{Rule: f.rule, Version: 1}}}}},
 		"DELETE /api/v1/docs/{id}/rules/{rule}":   {{spec + "/rules/" + f.rule, nil}},
 		"PATCH /api/v1/docs/{id}":                 {{spec, model.DocColumnsInput{Title: &text}}},
 		"POST /api/v1/docs/{id}/submit":           {{spec + "/submit", nil}},
@@ -400,16 +403,27 @@ func (f *furnished) json(body any) string {
 	return string(raw)
 }
 
-// click sends an API request the way the web app does, from mia's browser.
+// click sends an API request from mia's browser.
 func (f *furnished) click(method, path string, body any) *httptest.ResponseRecorder {
 	f.t.Helper()
-	req := httptest.NewRequest(method, path, strings.NewReader(f.json(body)))
+	return webReq(f.t, f.h, f.session, method, path, body)
+}
+
+// webReq sends an API request the way the web app does: signed by a browser
+// session, with the headers a write needs (WL-REQ-1770).
+func webReq(t *testing.T, h http.Handler, session, method, path string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(method, path, bytes.NewReader(raw))
 	for k, v := range map[string]string{"Content-Type": "application/json", "X-Requested-With": "lode-web",
-		"Sec-Fetch-Site": "same-origin", "Cookie": "wl_session=" + f.session} {
+		"Sec-Fetch-Site": "same-origin", "Cookie": "wl_session=" + session} {
 		req.Header.Set(k, v)
 	}
 	rr := httptest.NewRecorder()
-	f.h.ServeHTTP(rr, req)
+	h.ServeHTTP(rr, req)
 	return rr
 }
 

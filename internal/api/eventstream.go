@@ -160,7 +160,7 @@ func (s *server) beginEventStream(w http.ResponseWriter, r *http.Request, name, 
 func (s *server) streamEvents(w http.ResponseWriter, r *http.Request) {
 	var p model.EventStreamParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	typ := p.Type

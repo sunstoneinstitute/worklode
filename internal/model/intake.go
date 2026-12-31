@@ -52,11 +52,14 @@ type IntakeCandidate struct {
 	Signers []EditorialSigners `json:"signers"`
 	// Ended is who stopped or closed a killed idea, and why.
 	Ended *IntakeEnd `json:"ended,omitempty"`
+	// Adopters is everybody who ever adopted the idea. None of them may sign it
+	// off; Signers already leaves them out, so the wire does not carry it.
+	Adopters []string `json:"-"`
 }
 
 // EditorialSigners is who can give one editorial sign-off as things stand:
-// their login holds the role, and they neither wrote the idea, nor took it
-// through Selection, nor gave the other sign-off.
+// their login holds the role, and they neither wrote the idea, nor ever
+// adopted it, nor gave the other sign-off.
 type EditorialSigners struct {
 	Lane   string   `json:"lane"`
 	Role   string   `json:"role"` // the login group the sign-off asks for

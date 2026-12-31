@@ -1,11 +1,12 @@
-import { useState } from "react"
+import { useId, useState } from "react"
 import { cn } from "cn"
 import { toast } from "sonner"
 import { type Approval, type Verdict, useDecideApproval } from "@/api/approvals"
 import { Button } from "@/components/ui/button"
 import { TwoStepButton } from "@/components/view/two-step-button"
+import { asSentence } from "@/lib/sentence"
 import { ReasonForm } from "./ReasonForm"
-import { asSentence, subjectName } from "./words"
+import { subjectName } from "./words"
 
 interface Act {
   verdict: Verdict
@@ -39,6 +40,7 @@ export function ApprovalDecision({ approval, atEnd, onDecided }: { approval: App
   const [asking, setAsking] = useState<Act | null>(null)
   // Cancelling the form puts focus back on the button that opened it
   const [cancelled, setCancelled] = useState<Verdict>()
+  const reasonId = useId()
 
   if (!approval.subject_revision) return <p className="text-text-primary/75">No version has been chosen for review yet.</p>
 
@@ -84,6 +86,7 @@ export function ApprovalDecision({ approval, atEnd, onDecided }: { approval: App
               variant={act.ask ? "outline" : "default"}
               confirm={`${act.label === "Approve" ? "Approve" : "Confirm the decision on"} ${what}`}
               disabledReason={refused}
+              reasonId={reasonId}
               onConfirm={() => send(act)}
             >
               {act.label}
@@ -91,7 +94,11 @@ export function ApprovalDecision({ approval, atEnd, onDecided }: { approval: App
           ),
         )}
       </div>
-      {refused ? <p className={note}>{refused}</p> : null}
+      {refused ? (
+        <p id={reasonId} className={note}>
+          {refused}
+        </p>
+      ) : null}
       {approval.decide?.self_review ? (
         <p className={note}>This is your own work. Your decision is recorded as a self-review.</p>
       ) : null}

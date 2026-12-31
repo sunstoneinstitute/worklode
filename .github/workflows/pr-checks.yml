@@ -226,7 +226,10 @@ jobs:
     if: needs.triage.outputs.run == 'true' && needs.triage.outputs.code == 'true'
     uses: ./.github/workflows/_webapp.yml
     with:
-      runs-on: ${{ needs.triage.outputs.trusted == 'true' && '["self-hosted","gha-buildcache"]' || '["ubuntu-26.04"]' }}
+      # The browser test needs Postgres and the Docker daemon, so this job asks
+      # for the same labels and DSN as `test` below.
+      runs-on: ${{ needs.triage.outputs.trusted == 'true' && '["gha-pgvector","gha-buildcache","docker"]' || '["ubuntu-26.04"]' }}
+      postgres-dsn: ${{ needs.triage.outputs.trusted == 'true' && 'postgres://postgres:postgres@localhost:15432/postgres?sslmode=disable' || 'postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable' }}
 
   test:
     needs: triage

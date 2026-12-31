@@ -15,7 +15,7 @@ describe("AgentsAtWork (WL-REQ-336)", () => {
     const row = within(list).getByRole("listitem")
     expect(within(row).getByRole("link", { name: "WL-1" })).toHaveAttribute("href", "/tasks/WL-1")
     expect(row).toHaveTextContent("Draft launch copy")
-    expect(row).toHaveTextContent("Agent One · on behalf of Stig Bakken")
+    expect(row).toHaveTextContent("Claimed by Agent One, on behalf of Stig Bakken")
     expect(row).toHaveTextContent("Claude Code 2.1.112 · started 3h ago · last seen 4m ago")
     expect(within(row).getByText("running")).toBeInTheDocument()
   })
@@ -44,7 +44,7 @@ describe("AgentsAtWork (WL-REQ-336)", () => {
     expect(first).toHaveTextContent("Codex 0.63.2, run by Ada Lovelace · started 50m ago")
     expect(first).toHaveTextContent("home-grown, run by Ada Lovelace")
     expect(first).toHaveTextContent("2 running")
-    expect(second).toHaveTextContent("Agent One · no owner")
+    expect(second).toHaveTextContent("Claimed by Agent One, assigned to nobody")
     expect(second).not.toHaveTextContent("running")
   })
 

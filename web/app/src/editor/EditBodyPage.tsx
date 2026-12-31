@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { type BodyConflict, saveBody } from "@/api/mutations"
 import { type BodySubject, type BodyTarget, HttpError, browser, useBodySubject, useMe, useThreads } from "@/api/queries"
+import { markStale } from "@/api/query-client"
 import type { components } from "@/api/schema"
 import { Button } from "@/components/ui/button"
 import { LoadError, LoadingBlock } from "@/components/ui/load-state"
 import { UnsavedChangesDialog } from "@/components/ui/unsaved-changes-dialog"
+import { Main } from "@/components/view/main"
 import { useDraft } from "@/hooks/use-draft"
 import { useLeaveGuard } from "@/hooks/use-leave-guard"
 import { NotFound } from "@/pages/NotFound"
@@ -42,7 +45,7 @@ export function EditBodyPage({ target, viewHref }: { target: BodyTarget; viewHre
   const subject = useBodySubject(target)
   if (subject.error instanceof HttpError && subject.error.status === 404) return <NotFound />
   return (
-    <main className="flex flex-col gap-6 p-5 pt-8 text-text-primary lg:p-page">
+    <Main className="flex flex-col gap-6 p-5 pt-8 text-text-primary lg:p-page">
       {subject.isPending ? (
         <LoadingBlock label="Loading" className="h-80" />
       ) : subject.isError ? (
@@ -56,7 +59,7 @@ export function EditBodyPage({ target, viewHref }: { target: BodyTarget; viewHre
           reload={async () => (await subject.refetch()).data}
         />
       )}
-    </main>
+    </Main>
   )
 }
 
@@ -72,6 +75,7 @@ function BodyEditPage({
   reload: () => Promise<BodySubject | undefined>
 }) {
   // The browser draft (WL-REQ-1813): unsaved blocks and the hash they were loaded against
+  const queryClient = useQueryClient()
   const actor = useMe().id ?? ""
   const draft = useDraft({ actor, form: `body:${target.kind}`, recordId: loaded.lockId, initial: { blocks: "", sha: "" } })
   const [stored] = useState(() => (draft.restored ? draftBlocks(draft.values.blocks) : null))
@@ -119,6 +123,10 @@ function BodyEditPage({
         setConflict(null)
         setOffer(false)
         draft.clear()
+        // The page it was opened from, and every other that shows this text,
+        // reads it again: Back must not show the text as it was
+        for (const queryKey of [["rules"], ["docs"]]) queryClient.removeQueries({ queryKey, type: "inactive" })
+        void markStale(queryClient)
         return true
       }
       if ("conflict" in result) setConflict(result.conflict)

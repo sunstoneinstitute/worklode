@@ -253,7 +253,7 @@ describe("cells (WL-REQ-1782)", () => {
 
     mockSpec(2).plans![0].tasks![1].merge = { repo: "sunstoneinstitute/worklode", number: 7, queue: true, reason: "checks have not passed" }
     elsewhere({ specs: [2], task: "WL-22" })
-    expect(await within(tip).findByRole("button", { name: "Queue for merge (checks have not passed)" })).toBeDisabled()
+    expect(await within(tip).findByRole("button", { name: "Queue for merge", description: "checks have not passed" })).toHaveAttribute("aria-disabled", "true")
   })
 })
 
@@ -282,7 +282,7 @@ describe("the acts (WL-REQ-1337, WL-REQ-1783)", () => {
     mockSpec(2).plans![0].acts = [{ act: "accept" }]
     await openPage()
     fireEvent.click(chevron("WL-SPEC-4"))
-    expect(screen.getByRole("button", { name: "Accept (WL-PLAN-8 is owned by ada)" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Accept", description: "WL-PLAN-8 is owned by ada." })).toHaveAttribute("aria-disabled", "true")
     expect(screen.getByTitle("WL-PLAN-8 is owned by ada")).toBeInTheDocument()
     await press("Accept", "Accept WL-PLAN-5", document.getElementById("p-WL-SPEC-4-WL-PLAN-5")!)
     expect(posted()).toEqual([{ path: `${base}/accept`, body: { doc: 5 } }])

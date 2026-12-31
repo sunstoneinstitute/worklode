@@ -586,6 +586,25 @@ func TestAdoptingJoinsTheIntakeCrew(t *testing.T) {
 	}
 }
 
+// TestDeletedIdeaFreesItsAdopter: an idea that is gone keeps nobody on the
+// intake Crew.
+func TestDeletedIdeaFreesItsAdopter(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.pitch()
+	it.ok(c.Task.ID, "edda", "POST", "/api/v1/tasks/"+c.Task.ID+"/assign", nil)
+	leave := "/api/v1/projects/" + c.Task.Project + "/participants/edda"
+	if rr := it.do("edda", "DELETE", leave, nil); rr.Code/100 != 4 {
+		t.Fatalf("edda leaves with an idea in hand = %d: %s", rr.Code, rr.Body)
+	}
+	if rr := it.do("ada", "DELETE", "/api/v1/ideas/"+c.Idea.ID, nil); rr.Code != http.StatusNoContent {
+		t.Fatalf("delete the idea = %d: %s", rr.Code, rr.Body)
+	}
+	if rr := it.do("edda", "DELETE", leave, nil); rr.Code/100 != 2 {
+		t.Errorf("edda leaves after the idea is gone = %d: %s", rr.Code, rr.Body)
+	}
+}
+
 // TestStartingSelectionAdopts: a person's own pitch needs no adoption first
 // (WL-REQ-125), so whoever starts Selection has taken it on. An AI's does.
 func TestStartingSelectionAdopts(t *testing.T) {

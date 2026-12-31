@@ -6,6 +6,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -64,6 +65,32 @@ func readEventKey(payload []byte) eventKey {
 		}
 	}
 	return eventKey{}
+}
+
+// AttributeEventToApproval adds to the event of an act on an approval which
+// project it is in, and what is up for approval as people call it. Like
+// MergeEventPayload it is only for the apply callback of that event.
+func AttributeEventToApproval(tx *sql.Tx, eventID, approvalID int64) error {
+	var project, entityKind, reviewKind, entityID, title string
+	if err := tx.QueryRow(
+		`SELECT coalesce(`+approvalProjectID+`, ''), a.entity_kind, a.review_kind, a.entity_id, coalesce(`+approvalEntityTitle+`, '')
+		   FROM approvals a `+approvalEntityJoins+` WHERE a.id = $1`,
+		approvalID).Scan(&project, &entityKind, &reviewKind, &entityID, &title); err != nil {
+		return fmt.Errorf("what approval %d is about: %w", approvalID, err)
+	}
+	return MergeEventPayload(tx, eventID, map[string]any{
+		"project": project, "entity_kind": entityKind, "entity_id": entityID, "review_kind": reviewKind, "title": title,
+	})
+}
+
+// AttributeEventToDeliverable is AttributeEventToApproval for the event of an
+// act on a deliverable.
+func AttributeEventToDeliverable(tx *sql.Tx, eventID int64, id string) error {
+	var project, name string
+	if err := tx.QueryRow(`SELECT project_id, name FROM deliverables WHERE id = $1`, id).Scan(&project, &name); err != nil {
+		return fmt.Errorf("project of deliverable %s: %w", id, err)
+	}
+	return MergeEventPayload(tx, eventID, map[string]any{"project": project, "name": name})
 }
 
 // AttributeEvents returns one attribution per event, in the order given

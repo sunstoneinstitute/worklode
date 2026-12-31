@@ -3,7 +3,8 @@ import { type ApprovalDetail, type ApprovalHistoryEntry, useApproval, useNoteApp
 import { ApprovalDecision } from "@/components/approval/ApprovalDecision"
 import { EntityLink } from "@/components/approval/ApprovalRow"
 import { ReasonForm } from "@/components/approval/ReasonForm"
-import { asSentence, kindName, sourceName, waitsFor } from "@/components/approval/words"
+import { kindName, sourceName, waitsFor } from "@/components/approval/words"
+import { asSentence } from "@/lib/sentence"
 import { AppLink } from "@/components/view/app-link"
 import { Chip, StateChip } from "@/components/view/chip"
 import { Empty, Fact, Page, QueryPage, Section } from "@/components/view/page"
@@ -27,7 +28,7 @@ export function Approval() {
 
 function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
   const impact = detail.review_kind === "impact"
-  const name = detail.title || detail.entity_id || ""
+  const name = detail.title || detail.entity_ref || ""
   return (
     <Page
       title={name}
@@ -42,7 +43,7 @@ function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
       meta={
         <>
           <Fact label="Approval of">
-            {kindName(detail.entity_kind)} <span className="font-mono wrap-anywhere">{detail.entity_id}</span>
+            {kindName(detail.entity_kind)} <span className="font-mono wrap-anywhere">{detail.entity_ref}</span>
           </Fact>
           {detail.project ? (
             <Fact label="Project">
@@ -173,7 +174,7 @@ function Acts({ detail }: { detail: ApprovalDetail }) {
 }
 
 function ImpactNote({ detail }: { detail: ApprovalDetail }) {
-  const note = useNoteApproval(String(detail.id))
+  const note = useNoteApproval(String(detail.id), detail.subject_revision)
   const refused = detail.write_note?.allowed === false ? detail.write_note.reason : undefined
   return (
     <Section title="Impact note" className="items-start">
@@ -229,7 +230,7 @@ function HistoryRow({ entry, current }: { entry: ApprovalHistoryEntry; current: 
 }
 
 function ReferenceName({ reference }: { reference: Reference }) {
-  const id = <span className="font-mono">{reference.id}</span>
+  const id = <span className="font-mono">{reference.ref}</span>
   return (
     <>
       {kindName(reference.kind)} {reference.url ? <AppLink href={reference.url}>{reference.title || id}</AppLink> : reference.title}{" "}

@@ -44,7 +44,7 @@ describe("/approvals/$approvalId", () => {
     expect(screen.getByRole("link", { name: "Read the pull request on GitHub" })).toHaveAttribute("href", "https://github.com/acme/site/pull/7")
     expect(screen.getByRole("link", { name: "Compare with the version decided before" })).toHaveAttribute("href", expect.stringContaining("/compare/aaa111..."))
     const [known, gone] = within(await section("Governed references")).getAllByRole("listitem")
-    expect(known).toHaveTextContent("document Launch plan doc:1 at version 3")
+    expect(known).toHaveTextContent("document Launch plan WL-SPEC-3 at version 3")
     expect(within(known).getByRole("link", { name: "Launch plan" })).toHaveAttribute("href", "/projects/p1/spec/3")
     expect(gone).toHaveTextContent("pull request acme/gone#1 at version abc")
     expect(within(gone).queryByRole("link")).toBeNull()

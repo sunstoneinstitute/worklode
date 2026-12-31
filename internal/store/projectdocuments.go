@@ -8,6 +8,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -76,8 +77,15 @@ func validDocDate(field, s string) error {
 	return nil
 }
 
-// validateProjectDocument checks every field of a full row.
+// validateProjectDocument checks every field of a full row. An idea's source
+// goes by its address when it has no title.
 func validateProjectDocument(d *model.ProjectDocument) error {
+	if d.Idea != "" {
+		d.URL = strings.TrimSpace(d.URL)
+		if d.Name = cmp.Or(d.Name, d.URL); d.Name == "" {
+			return intakeRefusal(ErrInvalidInput, "Give this source a title or an address.")
+		}
+	}
 	if strings.TrimSpace(d.Name) == "" {
 		return fmt.Errorf("name is empty: %w", ErrInvalidInput)
 	}
@@ -170,8 +178,8 @@ func (s *Store) getWritableDocument(ctx context.Context, id, caller string) (*mo
 }
 
 // recordSourceFact makes a write on an idea's source a fact in its dossier:
-// it locks the intake task, refuses an idea that has ended, and attributes the
-// event. It does nothing for a project's row.
+// it locks the intake task, refuses an idea that has ended and a caller who may
+// not touch the dossier now, and attributes the event. It does nothing for a project's row.
 func recordSourceFact(ctx context.Context, tx *sql.Tx, caller, ideaID string, eventID int64) error {
 	if ideaID == "" {
 		return nil
@@ -184,6 +192,9 @@ func recordSourceFact(ctx context.Context, tx *sql.Tx, caller, ideaID string, ev
 		return err
 	}
 	if err := c.requireOpen(); err != nil {
+		return err
+	}
+	if err := c.requireCarrier(tx, caller); err != nil {
 		return err
 	}
 	return AttributeEventToTask(tx, eventID, c.Task.ID)

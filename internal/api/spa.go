@@ -4,6 +4,8 @@ package api
 import (
 	"io/fs"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/webapp"
 )
@@ -27,8 +29,8 @@ func (s *server) spaFS() fs.FS {
 	return webapp.FS()
 }
 
-// registerSPA registers /static/ and every spaRoutes pattern to the SPA
-// shell (WL-REQ-1303). The templ cockpit registers no pattern listed here.
+// registerSPA registers /static/, and every spaRoutes pattern to the SPA's
+// shell (WL-REQ-1303).
 func (s *server) registerSPA(r *router) {
 	r.public("GET /static/", s.spaAssetHandler())
 	for _, route := range spaRoutes {
@@ -79,4 +81,71 @@ func (s *server) serveSPAShell(w http.ResponseWriter, outcome string) {
 	w.WriteHeader(http.StatusOK)
 	w.Write(b)
 	s.observeSPA(outcome)
+}
+
+// blobOrigin is the object-storage origin a /blob/{hash} redirect lands on,
+// for the content security policy: a redirect target must match the source list by origin
+// (paths are ignored on a redirect), so img-src/media-src have to name it.
+// Empty when blob storage is unconfigured — a server with no blob storage
+// serves no blob redirect, so there is nothing to allow.
+func (s *server) blobOrigin() string {
+	if s.cfg.BlobEndpoint == "" {
+		return ""
+	}
+	u, err := url.Parse(s.cfg.BlobEndpoint)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// contentSecurityPolicy is the policy every reply of the web app's surface
+// carries (WL-REQ-1304). The sign-in pages have a stricter one of their own
+// (loginCSP). Each directive is what the app loads:
+//
+//   - script-src and font-src 'self': the hashed files under /static/. The
+//     app has no inline script.
+//   - style-src 'self' plus styleHashes: only the app's shell passes any
+//     (spaStyleHashes). An inline style attribute is refused.
+//   - img-src/media-src: a body embeds /blob/{hash}, which redirects to
+//     presigned object storage (blobOrigin).
+//   - object-src/base-uri/frame-ancestors 'none': nothing here embeds a
+//     plugin, sets a <base>, or is meant to be framed.
+//
+// default-src 'self' covers the rest (connect, worker, manifest, frame).
+func (s *server) contentSecurityPolicy(styleHashes ...string) string {
+	media := selfAnd(s.blobOrigin())
+	styleSrc := "style-src 'self'"
+	for _, h := range styleHashes {
+		styleSrc += " '" + h + "'"
+	}
+	return strings.Join([]string{
+		"default-src 'self'",
+		"img-src " + media,
+		"media-src " + media,
+		"script-src 'self'",
+		styleSrc,
+		"font-src 'self'",
+		"object-src 'none'",
+		"base-uri 'none'",
+		"frame-ancestors 'none'",
+		"form-action 'self'",
+	}, "; ")
+}
+
+// setWebHeaders sets the content type and the Content-Security-Policy of a web
+// reply. A write's JSON reply calls it too, for frame-ancestors 'none'
+// (WL-REQ-1338), and overwrites the content type.
+func (s *server) setWebHeaders(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", s.contentSecurityPolicy())
+}
+
+// selfAnd builds a source list of 'self' plus one optional origin, without
+// the stray space an unconfigured origin would otherwise leave behind.
+func selfAnd(origin string) string {
+	if origin == "" {
+		return "'self'"
+	}
+	return "'self' " + origin
 }
