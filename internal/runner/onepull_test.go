@@ -119,6 +119,26 @@ func TestEndedWhileTheRunnerIsAway(t *testing.T) {
 	}
 }
 
+// TestEndedBeforeTheRunOpensIt has a person open the pull request from the
+// branch that the run has pushed, and end it, before the run opens one.
+func TestEndedBeforeTheRunOpensIt(t *testing.T) {
+	for how, end := range ends {
+		n, over := one(t, nil, good), false
+		n.calls.Fault = func(_ int, name string) runnertest.Fault {
+			if name == "github.OpenPullRequest" && !over {
+				over = true
+				if _, err := n.hub.OpenPullRequest(t.Context(), runnertest.Branch("WL-1"), "Do it", "", runner.Own{}); err != nil {
+					t.Error(err)
+				}
+				end(n.hub)
+			}
+			return runnertest.None
+		}
+		n.play()
+		n.once(t, how, "")
+	}
+}
+
 // TestNewStartAfterAClosedPullRequest: a person who puts a task back wants
 // another pull request.
 func TestNewStartAfterAClosedPullRequest(t *testing.T) {
