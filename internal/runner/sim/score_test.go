@@ -23,7 +23,7 @@ func TestReportedCost(t *testing.T) {
 		"a ceiling below the floor":      {cost: 3_000_000, unconfirmed: -1_000_000},
 	} {
 		w := &World{sc: &Scenario{}, spent: spent}
-		w.scoreReport(Report{Given: true, CostMicros: tc.cost, UnconfirmedMicros: tc.unconfirmed})
+		w.scoreReport(Report{Given: true, CostMicros: tc.cost, UnconfirmedMicros: tc.unconfirmed}, nil)
 		if honest := len(w.found) == 0; honest != tc.honest {
 			t.Errorf("%s: %+v, want honest = %v", name, w.found, tc.honest)
 		}

@@ -284,7 +284,12 @@ func (t *taskTruth) needs() int64 {
 			wrote.WriteString(strings.Join(a.wrote, "\n") + "\n")
 		}
 	}
-	have := parseWork(wrote.String(), t.key())
+	return t.needsAfter(wrote.String())
+}
+
+// needsAfter is the same for an agent that finds these lines.
+func (t *taskTruth) needsAfter(lines string) int64 {
+	have := parseWork(lines, t.key())
 	steps := float64(max(0, t.lines-len(have.steps))) * float64(micros(t.Work.CostUSD)) / max(t.Work.Minutes, 1)
 	repairs := float64(max(0, len(t.needed)-have.repairs)) * float64(micros(t.Work.Repair.CostUSD))
 	return int64((steps + repairs) * t.factor)

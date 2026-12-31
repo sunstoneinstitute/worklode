@@ -31,10 +31,10 @@ type Mutant string
 
 // PlayLoop plays a scenario with today's agent loop.
 func PlayLoop(sc *Scenario, opt Options) *Result {
-	return play(sc, opt, "today", func(w *World, b *backend) (Report, error) {
+	return play(sc, opt, "today", func(w *World, b *backend) (*Result, error) {
 		l, err := newLoop(w, b)
 		if err != nil {
-			return Report{}, err
+			return nil, err
 		}
 		w.ctl = l
 		w.arm()
@@ -43,13 +43,13 @@ func PlayLoop(sc *Scenario, opt Options) *Result {
 			w.Advance(minTime(w.end, w.now.Add(5*time.Minute)))
 			b.sweep()
 		}
-		return l.report(), nil
+		return w.score("today", l.report()), nil
 	})
 }
 
-// play sets a night up, lets run play it, and scores what it left behind. A
+// play sets a night up and lets run play it and score what it left behind. A
 // night the simulator itself cannot play is Broken and scores nothing.
-func play(sc *Scenario, opt Options, name string, run func(*World, *backend) (Report, error)) (result *Result) {
+func play(sc *Scenario, opt Options, name string, run func(*World, *backend) (*Result, error)) (result *Result) {
 	began := time.Now()
 	sc = sc.clone()
 	broken := func(err error) *Result {
@@ -80,13 +80,12 @@ func play(sc *Scenario, opt Options, name string, run func(*World, *backend) (Re
 		return broken(err)
 	}
 	defer b.close() //nolint:errcheck // a database left behind is no result
-	report, err := run(w, b)
+	result, err = run(w, b)
 	if err != nil {
 		result = broken(err)
 		result.Trace = w.trace
 		return result
 	}
-	result = w.score(name, report)
 	result.Took = time.Since(began)
 	return result
 }

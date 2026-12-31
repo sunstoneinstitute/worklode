@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"sync"
 
 	"github.com/sunstoneinstitute/worklode/internal/runner/sim"
@@ -32,6 +33,8 @@ type options struct {
 	random     int
 	hard       bool
 	calm       bool
+	twice      string
+	newMachine bool
 	seed       int64
 	write      string
 	parallel   int
@@ -47,6 +50,8 @@ func main() {
 	flag.IntVar(&o.random, "random", 0, "play this many random scenarios as well")
 	flag.BoolVar(&o.hard, "hard", false, "make the random scenarios hard ones: many tasks, slow checks, faults together")
 	flag.BoolVar(&o.calm, "calm", false, "leave the faults out, to see what the order of the tasks and the limits alone cost")
+	flag.StringVar(&o.twice, "twice", "", "play each night and the one after it on what it left, with the new controller; between them \"nobody\" does anything, or the \"owner\" merges what is ready and names the rest, or \"owner-closes\" what is not ready too")
+	flag.BoolVar(&o.newMachine, "new-machine", false, "with -twice, give the second night a runner that has none of the first one's files")
 	flag.Int64Var(&o.seed, "seed", 1, "the first random scenario's seed")
 	flag.StringVar(&o.write, "write", "", "write the random scenarios to this directory and play nothing")
 	flag.IntVar(&o.parallel, "parallel", max(1, runtime.NumCPU()/2), "how many nights to play at once")
@@ -145,6 +150,12 @@ func run(out io.Writer, o options, paths []string) error {
 			sc.Faults = nil
 		}
 	}
+	if o.twice != "" {
+		if o.totalsOnly {
+			return fmt.Errorf("-totals-only does not go with -twice")
+		}
+		return playTwice(out, o, scenarios)
+	}
 	if o.write != "" {
 		return sim.WriteScenarios(o.write, scenarios)
 	}
@@ -177,5 +188,38 @@ func run(out io.Writer, o options, paths []string) error {
 		fmt.Fprintln(out)
 		sim.PrintLosses(out, totals...)
 	}
+	return nil
+}
+
+// playTwice plays pairs of nights and prints what the second made of what the
+// first left.
+func playTwice(out io.Writer, o options, scenarios []*sim.Scenario) error {
+	day := sim.Day(o.twice)
+	if !slices.Contains(sim.Days, day) {
+		return fmt.Errorf("-twice %q: want one of %v", o.twice, sim.Days)
+	}
+	totals := sim.NewPairTotals()
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, max(o.parallel, 1))
+	for _, sc := range scenarios {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			p := sim.PlayPair(sc, sim.Options{Trace: o.trace, Mutant: sim.Mutant(o.mutant)}, day, o.newMachine)
+			mu.Lock()
+			defer mu.Unlock()
+			totals.Add(p)
+			for _, line := range p.Trace {
+				fmt.Fprintln(out, line)
+			}
+			if o.each || o.trace {
+				p.Print(out)
+			}
+		}()
+	}
+	wg.Wait()
+	totals.Print(out)
 	return nil
 }

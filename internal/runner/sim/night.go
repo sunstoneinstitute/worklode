@@ -37,6 +37,7 @@ type night struct {
 // started again.
 type seat struct {
 	n       *night
+	run     int64
 	name    string
 	machine *machine
 	dir     string // the state directory
@@ -62,28 +63,46 @@ const (
 
 // PlayNight plays a scenario with the new controller.
 func PlayNight(sc *Scenario, opt Options) *Result {
-	return play(sc, opt, "new", func(w *World, b *backend) (Report, error) {
-		n := &night{w: w, b: b, mutant: opt.Mutant, attempts: map[int64]bool{}, branches: map[*taskTruth]string{}, waits: waitLog{}, lostTo: map[int64]string{}}
-		w.ctl = n
-		b.sawCall = n.sawCall
+	return play(sc, opt, "new", func(w *World, b *backend) (*Result, error) {
+		n := newNight(w, b, opt.Mutant)
 		defer n.close()
 		if err := n.start(); err != nil {
-			return Report{}, err
+			return nil, err
 		}
 		if err := n.play(); err != nil {
-			return Report{}, err
+			return nil, err
 		}
-		return n.report()
+		report, err := n.report()
+		if err != nil {
+			return nil, err
+		}
+		return w.score("new", report), nil
 	})
+}
+
+func newNight(w *World, b *backend, mutant Mutant) *night {
+	n := &night{w: w, b: b, mutant: mutant, attempts: map[int64]bool{}, branches: map[*taskTruth]string{}, waits: waitLog{}, lostTo: map[int64]string{}}
+	w.ctl = n
+	b.sawCall = n.sawCall
+	return n
 }
 
 // start is the evening: the owner starts a run and the runner.
 func (n *night) start() error {
+	if err := n.begin(nil); err != nil {
+		return err
+	}
+	n.w.arm()
+	return n.sit("first")
+}
+
+// begin is the owner starting a run, on the tasks named when there are any.
+func (n *night) begin(named []string) error {
 	l := n.w.sc.Limits
 	r, _, err := n.b.person.StartRun(context.Background(), model.StartRunInput{
 		PolicyVersion: run.PolicyVersion,
 		Limits: model.RunLimits{
-			Projects: []string{projectID}, Kinds: n.kinds(), MaxAgents: l.MaxAgents,
+			Projects: []string{projectID}, Kinds: n.kinds(), Tasks: named, MaxAgents: l.MaxAgents,
 			BudgetMicros: micros(l.BudgetUSD), TaskMicros: min(micros(l.PerTaskUSD), micros(l.BudgetUSD)),
 			ExpiresAt: n.w.end, MaxRestarts: 2, MaxRepairs: 3, MayMerge: true,
 		},
@@ -92,8 +111,7 @@ func (n *night) start() error {
 		return fmt.Errorf("start the run: %w", err)
 	}
 	n.run = r.ID
-	n.w.arm()
-	return n.sit("first")
+	return nil
 }
 
 func (n *night) kinds() []string {
@@ -109,7 +127,12 @@ func (n *night) sit(name string) error {
 	if err != nil {
 		return err
 	}
-	s := &seat{n: n, name: name, machine: m, dir: filepath.Join(m.dir, "state")}
+	return n.sitAt(name, m)
+}
+
+// sitAt starts a runner on a machine that is there already.
+func (n *night) sitAt(name string, m *machine) error {
+	s := &seat{n: n, run: n.run, name: name, machine: m, dir: filepath.Join(m.dir, "state")}
 	n.seats = append(n.seats, s)
 	return s.boot()
 }
@@ -133,7 +156,7 @@ func (s *seat) boot() error {
 		return err
 	}
 	cfg := runner.Config{
-		RunID: n.run, StateDir: s.dir, Repository: repoName,
+		RunID: s.run, StateDir: s.dir, Repository: repoName,
 		Server:        n.server(s.proc),
 		GitHub:        githubPort{n.w.hub, s.proc},
 		Repo:          repoPort{git, n.w.hub, s.proc},
