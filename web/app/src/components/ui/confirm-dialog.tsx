@@ -59,6 +59,8 @@ export function ConfirmDialog({
             <button
               type="button"
               onClick={() => {
+                // It stays on screen, and can be clicked, while it fades out
+                if (!open) return
                 onConfirm()
                 onOpenChange(false)
               }}
