@@ -104,7 +104,7 @@ func TestOnNewRevision(t *testing.T) {
 // order they are asked in.
 func TestCheckDecision(t *testing.T) {
 	t.Parallel()
-	role := "science-leads"
+	role, note := "science-leads", model.Markdown("the change does not reach us")
 	mine := store.DecisionFacts{Author: "Dana", Decider: "dana"}
 	with := func(f store.DecisionFacts, set func(*store.DecisionFacts)) store.DecisionFacts {
 		set(&f)
@@ -130,8 +130,10 @@ func TestCheckDecision(t *testing.T) {
 			groups: []string{role}},
 		{name: "impact, never approved it", row: store.Approval{State: "awaiting", SubjectRevision: "1", ReviewKind: "impact"},
 			want: store.ErrNotPriorApprover},
+		{name: "impact, before the note", row: store.Approval{State: "awaiting", SubjectRevision: "1", ReviewKind: "impact"},
+			facts: with(mine, func(f *store.DecisionFacts) { f.PriorApprover = true }), want: store.ErrProcess},
 		{name: "impact, prior approver who is also the author",
-			row:   store.Approval{State: "awaiting", SubjectRevision: "1", ReviewKind: "impact"},
+			row:   store.Approval{State: "awaiting", SubjectRevision: "1", ReviewKind: "impact", Note: &note},
 			facts: with(mine, func(f *store.DecisionFacts) { f.PriorApprover = true })},
 		{name: "own work", row: store.Approval{State: "awaiting", SubjectRevision: "1", EntityKind: "doc"},
 			facts: mine, human: true, want: store.ErrSelfApproval},

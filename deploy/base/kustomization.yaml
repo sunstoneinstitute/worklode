@@ -109,6 +109,8 @@ configMapGenerator:
       - migrations/0144_merge-status.down.sql
       - migrations/NEW-approval-decision-note.up.sql
       - migrations/NEW-approval-decision-note.down.sql
+      - migrations/NEW-editorial-path.up.sql
+      - migrations/NEW-editorial-path.down.sql
       - migrations/NEW-event-type-index.up.sql
       - migrations/NEW-event-type-index.down.sql
       - migrations/NEW-rule-version-authors.up.sql

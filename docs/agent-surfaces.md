@@ -215,10 +215,15 @@ For scripts, a minted `wl_` token still works as
 
 ## Deciding an approval
 
-`lode approval decide <id> --verdict approve|request_changes|reject [--note]`
+`lode approval decide <id> --verdict approve|request_changes|reject [--revision <version>] [--note "…"]`
 calls `POST /api/v1/approvals/{id}/decide`, which makes the same decision as
 the cockpit's Reviews form (WL-REQ-1608). `--note` says why, and the server
-refuses `request_changes` and `reject` without one (WL-REQ-1847). A token whose
+refuses `request_changes` and `reject` without one (WL-REQ-1847). With
+`--revision`, the version the approver read, the decision is refused when
+another one is waiting; `lode approval list` prints it in the REVISION column.
+An impact review cannot
+be decided before its note is written, which only a browser session does.
+The MCP tool `approval_decide` takes the same `revision`. A token whose
 groups were synced more than 24 hours ago cannot decide a row that needs a
 group; the refusal says to run `lode login` or reconnect the MCP connector.
 A task-scoped token cannot decide at all.

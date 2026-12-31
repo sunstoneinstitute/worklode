@@ -77,7 +77,7 @@ var (
 	// immutable revision the actor actually saw"; with no revision there is
 	// nothing to bind, so the row is a visible gap rather than a decidable
 	// item.
-	ErrNoRevision = errors.New("nothing has been designated for review")
+	ErrNoRevision = errors.New("no version has been chosen for review yet")
 	// ErrUnknownBlob means a task reference names a hash with no blobs row.
 	// Only the insert direction of task_blobs_hash_fkey maps to this: the
 	// delete direction is a GC bug, and must stay a 500.
@@ -174,6 +174,15 @@ func requireOneAffected(res sql.Result, what string, notFound error) error {
 	}
 	return nil
 }
+
+// ErrStaleRevision refuses a decision on a version the entity has moved past
+// (WL-REQ-124): the decider saw something other than what is up for sign-off.
+var ErrStaleRevision = errors.New("this version is out of date")
+
+// ErrProcess refuses an act the process does not allow where the entity
+// stands now (WL-REQ-124). Wrap it with what is missing, in words a journalist
+// can act on.
+var ErrProcess = errors.New("not allowed at this step")
 
 // plainError is a refusal whose text is written for the person who reads it:
 // the sentinel decides the HTTP status and stays out of the sentence.

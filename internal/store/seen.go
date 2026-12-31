@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -14,13 +15,14 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-// seen.go keeps an accept, a decision, an answer, a publish (PublishTasks) or a
-// new title on the text its caller was shown (WL-REQ-1925, WL-REQ-124). The
-// caller names the version and the hash of that text, or a title itself. The
-// write's own transaction compares them with what it is about to act on, after
-// it has locked the rows it writes. A hash is needed beside the version because
-// a draft is rewritten in place. A decision on a review names the one it
-// replaces in the same way. A caller who names none is not checked.
+// seen.go keeps an accept, a decision, an answer, a publish (PublishTasks), an
+// impact note (CheckNoteSeen) or a new title on the text its caller was shown
+// (WL-REQ-1925, WL-REQ-124). The caller names the version and the hash of that
+// text, or a title itself. The write's own transaction compares them with what
+// it is about to act on, after it has locked the rows it writes. A hash is
+// needed beside the version because a draft is rewritten in place. A decision on
+// an approval names the one it replaces, or comes after, in the same way. A
+// caller who names none is not checked.
 
 // ChangedError refuses an act because someone changed what its caller was shown.
 // Nothing was written.
@@ -157,10 +159,11 @@ func (rd ruleDraft) checkSeen(in model.AcceptRuleInput) error {
 }
 
 // checkApprovalSeen refuses a decision on a, locked, unless it still asks about
-// the revision in names, and the document it is about still has the text in
-// names. An open approval of a pull request moves to each new commit
+// the revision in names, the document it is about still has the text in names,
+// and an impact review still has the note in names, which is what its decision
+// judges. An open approval of a pull request moves to each new commit
 // (DesignateRevision); one of a document keeps its version while the document's
-// text moves on.
+// text moves on. Whoever writes a note takes the same locks (lockImpactReview).
 func checkApprovalSeen(tx *sql.Tx, a *Approval, in DecideInput) error {
 	if in.Revision != "" && in.Revision != a.SubjectRevision {
 		e := changed("decided", a.EntityID)
@@ -170,6 +173,9 @@ func checkApprovalSeen(tx *sql.Tx, a *Approval, in DecideInput) error {
 			e.Why = "the version under review changed after you read it"
 		}
 		return e
+	}
+	if a.ReviewKind == "impact" && !sameSHA(in.NoteSHA256, string(deref(a.Note))) {
+		return &ChangedError{Act: "decided", What: a.EntityID, Why: "somebody wrote or changed the note on what this change means after you read it"}
 	}
 	if in.TextSHA256 == "" || a.EntityKind != "doc" {
 		return nil
@@ -212,17 +218,18 @@ func CheckTitleSeen(tx *sql.Tx, id string, title *model.Markdown, known []string
 	return e
 }
 
-// ReviewDecisionSHA256 is the hash of the decision that stands on a review of a
-// document, a task or a pull request, "none yet" included. It is "" on an
-// approval whose decisions are not checked: a deliverable's, or an impact
-// review.
-func ReviewDecisionSHA256(a *Approval) string {
-	if a.EntityKind == "deliverable" || a.ReviewKind == "impact" {
+// ReviewDecisionSHA256 is the hash of the decision that stands on an open
+// approval, "none yet" included, and "" on a closed one, which asks for no
+// decision. reopenedBy is the event that last opened it again, 0 for none
+// (approvalReopenedBy): whoever gave it before has not read why it is asked for
+// once more.
+func ReviewDecisionSHA256(a *Approval, reopenedBy int64) string {
+	if !isOpen(a) {
 		return ""
 	}
-	stands, err := json.Marshal([]any{a.State, a.ResolvingActor, a.DecisionNote})
+	stands, err := json.Marshal([]any{a.State, a.ResolvingActor, a.DecisionNote, reopenedBy})
 	if err != nil {
-		return "" // strings always marshal
+		return "" // strings and numbers always marshal
 	}
 	return TextSHA256(string(stands))
 }
@@ -234,43 +241,114 @@ type AlreadyDecidedError struct{ Approval *Approval }
 
 func (e *AlreadyDecidedError) Error() string { return "you already made this decision" }
 
-// checkReviewSeen refuses a decision on a, locked, that would replace an
-// earlier one, or come after it, without its decider having seen that one. The
-// same decision by the same person is an AlreadyDecidedError.
-func checkReviewSeen(tx *sql.Tx, a *Approval, in DecideInput) error {
-	stands := ReviewDecisionSHA256(a)
-	if in.DecisionSHA256 == "" || stands == "" || in.DecisionSHA256 == stands {
+// checkRepeated returns an AlreadyDecidedError when in is the decision that its
+// decider recorded on a, locked, and in names the one before it.
+func checkRepeated(tx *sql.Tx, a *Approval, in DecideInput) error {
+	state, _ := DecisionState(in.Decision)
+	if in.DecisionSHA256 == "" || in.DecisionSHA256 == a.DecisionSHA256 ||
+		deref(a.ResolvingActor) != in.ActorID || state != a.State || strings.TrimSpace(in.Note) != deref(a.DecisionNote) {
 		return nil
 	}
-	own := a.ResolvingActor != nil && *a.ResolvingActor == in.ActorID
-	if state, _ := DecisionState(in.Decision); own && state == a.State && strings.TrimSpace(in.Note) == deref(a.DecisionNote) {
-		return &AlreadyDecidedError{Approval: a}
+	return &AlreadyDecidedError{Approval: a}
+}
+
+// checkReviewSeen refuses a decision on a, locked, that would replace an
+// earlier one, or come after it, without its decider having seen that one.
+func checkReviewSeen(tx *sql.Tx, a *Approval, in DecideInput) error {
+	if in.DecisionSHA256 == "" || in.DecisionSHA256 == a.DecisionSHA256 {
+		return nil
 	}
-	ref := a.EntityID
-	if id, ok := model.DocIDFromEntityID(a.EntityID); ok && a.EntityKind == "doc" {
-		var err error
-		if ref, err = docRefByID(tx, id); err != nil {
-			return err
-		}
+	if a.State == "awaiting" && in.Revision != "" && in.Revision != a.SubjectRevision {
+		return nil // a new version asked again: checkApprovalSeen says so
 	}
-	e := changed("recorded", ref)
-	did := map[string]string{"changes_requested": "asked for changes to", "approved": "approved", "rejected": "rejected"}[a.State]
-	if did == "" {
-		e.Why = "the decision on " + ref + " that you read was taken back"
+	what, name, err := calledInADecision(tx, a)
+	if err != nil {
+		return err
+	}
+	e := changed("recorded", what)
+	if a.State != "awaiting" {
+		act := approvalAct{Actor: deref(a.ResolvingActor), ReviewKind: a.ReviewKind, State: a.State,
+			Why: deref(a.DecisionNote)}
+		e.Why = act.news(tx, in.ActorID, name, "")
 		return e
 	}
-	switch {
-	case own:
-		e.Why = "you already " + did + " " + ref
-	case a.ResolvingActor != nil:
-		e.Why = actorName(tx, *a.ResolvingActor) + " " + did + " " + ref + " after you read it"
-	default:
-		e.Why = "somebody " + did + " " + ref + " after you read it"
+	var reopenedBy int64
+	if err := tx.QueryRow(`SELECT `+approvalReopenedBy("a")+` FROM approvals a WHERE a.id = $1`, a.ID).Scan(&reopenedBy); err != nil {
+		return fmt.Errorf("what opened approval %d again: %w", a.ID, err)
 	}
-	if a.DecisionNote != nil {
-		e.Why += ": " + quoted(*a.DecisionNote)
+	if reopenedBy == 0 {
+		e.Why = "the decision on " + name + " that you read was taken back"
+		return e
 	}
+	act, err := loadApprovalAct(tx, reopenedBy)
+	if err != nil {
+		return err
+	}
+	e.Why = act.news(tx, in.ActorID, name, ", so it is asked for again")
 	return e
+}
+
+// approvalAct is a decision on an approval, as its event tells it.
+type approvalAct struct {
+	Actor      string // "" when nobody is known
+	ReviewKind string
+	State      string // what the decision left on the approval
+	Why        string // in the actor's words, "" for none
+}
+
+func loadApprovalAct(tx *sql.Tx, eventID int64) (*approvalAct, error) {
+	var act approvalAct
+	var decision string
+	if err := tx.QueryRow(
+		`SELECT coalesce(payload ->> 'actor', ''), coalesce(payload ->> 'review_kind', ''),
+		        coalesce(payload ->> 'decision', ''), coalesce(payload ->> 'note', '')
+		   FROM events WHERE id = $1`, eventID).
+		Scan(&act.Actor, &act.ReviewKind, &decision, &act.Why); err != nil {
+		return nil, fmt.Errorf("load the act of event %d: %w", eventID, err)
+	}
+	act.State, _ = DecisionState(decision)
+	return &act, nil
+}
+
+// news is the act on an approval of name as a clause for reader, whose page is
+// from before it, with what came of it and its reason: "Ada asked for changes
+// to WL-PLAN-7 after you read it: “Cite the source.”"
+func (act *approvalAct) news(tx *sql.Tx, reader, name, outcome string) string {
+	who, unseen := cmp.Or(actorName(tx, act.Actor), "somebody"), " after you read it"
+	if act.Actor == reader {
+		who, unseen = "you already", ""
+	}
+	var what string
+	switch {
+	case act.ReviewKind == "impact" && ImpactDecisionEffect(act.State) == ImpactConfirm:
+		what = who + " said" + unseen + " that the approval of " + name + " still holds"
+	case act.ReviewKind == "impact":
+		what = who + " said" + unseen + " that the approval of " + name + " no longer holds"
+	default:
+		did := map[string]string{"changes_requested": "asked for changes to", "approved": "approved", "rejected": "rejected"}[act.State]
+		what = who + " " + did + " " + name + unseen
+	}
+	what += outcome
+	if act.Why != "" {
+		what += ": " + quoted(act.Why)
+	}
+	return what
+}
+
+// calledInADecision is what a refusal calls the subject of an approval: cite is
+// how people cite it, and name is it in a sentence.
+func calledInADecision(tx *sql.Tx, a *Approval) (cite, name string, err error) {
+	if id, ok := model.DocIDFromEntityID(a.EntityID); ok && a.EntityKind == "doc" {
+		ref, err := docRefByID(tx, id)
+		return ref, ref, err
+	}
+	if a.EntityKind == "deliverable" {
+		err = tx.QueryRow(`SELECT name FROM deliverables WHERE id = $1`, a.EntityID).Scan(&name)
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", "", fmt.Errorf("name %s: %w", a.EntityID, err)
+	}
+	return a.EntityID, cmp.Or(name, a.EntityID), nil
 }
 
 // DocTextSHAs is the hash of each document's text as it stands, by document id.

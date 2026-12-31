@@ -264,11 +264,7 @@ func (s *server) docApprovals(r *http.Request, docID int64) []model.AwaitingAppr
 		State: "awaiting", EntityKind: "doc", EntityID: store.DocEntityID(docID),
 	})
 	if err == nil {
-		each := make([]*model.AwaitingApproval, len(rows))
-		for i := range rows {
-			each[i] = &rows[i]
-		}
-		err = s.addCallerFacts(r, each)
+		err = s.addQueueFacts(r, rows)
 	}
 	if err != nil {
 		s.log.Warn("document page without its approvals: queue unreadable", "doc", docID, "err", err)

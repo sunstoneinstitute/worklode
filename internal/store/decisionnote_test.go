@@ -92,13 +92,20 @@ func TestDecisionNoteFollowsTheDecision(t *testing.T) {
 	want("approved", "")
 }
 
-// TestReviewDecisionSHA256: only a review of a document, a task or a pull
-// request says which decision stands on it.
+// TestReviewDecisionSHA256: every decision that can stand on an open approval of
+// any kind has its own hash, and so has each time that it was opened again.
 func TestReviewDecisionSHA256(t *testing.T) {
 	t.Parallel()
-	for _, a := range []Approval{{EntityKind: "deliverable", ReviewKind: "review"}, {EntityKind: "pr", ReviewKind: "impact"}} {
-		if got := ReviewDecisionSHA256(&a); got != "" {
-			t.Errorf("%s %s = %q, want nothing", a.EntityKind, a.ReviewKind, got)
+	for _, a := range []Approval{
+		{EntityKind: "doc", ReviewKind: "review"}, {EntityKind: "deliverable", ReviewKind: "review"},
+		{EntityKind: "deliverable", ReviewKind: "impact"}, {EntityKind: "pr", ReviewKind: "impact"},
+		{EntityKind: "task", ReviewKind: "review", Lane: "editorial/editor"},
+	} {
+		for state, open := range map[string]bool{"awaiting": true, "changes_requested": true, "approved": false, "rejected": false} {
+			a.State = state
+			if got := ReviewDecisionSHA256(&a, 0); open != (got != "") {
+				t.Errorf("%s %s that is %s gives %q", a.EntityKind, a.ReviewKind, state, got)
+			}
 		}
 	}
 	ada, why, other := "ada", "Cite it", "Cite both"
@@ -108,13 +115,14 @@ func TestReviewDecisionSHA256(t *testing.T) {
 		{State: "changes_requested", DecisionNote: &why},
 		{State: "changes_requested", ResolvingActor: &ada, DecisionNote: &why},
 		{State: "changes_requested", ResolvingActor: &ada, DecisionNote: &other},
-		{State: "approved", ResolvingActor: &ada, DecisionNote: &other},
 	} {
 		a.EntityKind, a.ReviewKind = "doc", "review"
-		seen[ReviewDecisionSHA256(&a)] = true
+		for _, reopenedBy := range []int64{0, 7, 8} {
+			seen[ReviewDecisionSHA256(&a, reopenedBy)] = true
+		}
 	}
-	if len(seen) != 5 || seen[""] {
-		t.Errorf("five decisions have the hashes %v", seen)
+	if len(seen) != 12 || seen[""] {
+		t.Errorf("four decisions, each of an approval opened again by none, one or another event, have the hashes %v", seen)
 	}
 }
 

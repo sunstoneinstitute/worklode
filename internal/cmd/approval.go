@@ -43,9 +43,13 @@ func newApprovalAddCmd() *cobra.Command {
 			"entity's id — a task id, a deliverable id, a \"repo#number\" pull\n" +
 			"request, or any document reference for a doc. --role demands a\n" +
 			"group and --actor a named person; naming both is an error. A\n" +
-			"document requirement binds to the document's current version\n" +
-			"unless --revision says otherwise. Re-filing the same requirement\n" +
-			"returns the row already there.",
+			"document requirement binds to the document's current version and a\n" +
+			"pull request's to its head commit, unless --revision says\n" +
+			"otherwise. Re-filing the same requirement returns the row already\n" +
+			"there.\n\n" +
+			"On a pull request it stands beside the review the pull request\n" +
+			"brings along, in the lane \"" + model.ApprovalLaneByHand + "\" unless --lane names one, and a\n" +
+			"push moves both to the new head.",
 		Args:              cobra.ExactArgs(2),
 		ValidArgsFunction: approvalTargetArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -81,7 +85,7 @@ func newApprovalAddCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&role, "role", "", "group that owes the decision")
 	cmd.Flags().StringVar(&actor, "actor", "", "actor that owes the decision")
-	cmd.Flags().StringVar(&lane, "lane", "", "lane the requirement occupies (default: the no-lane row)")
+	cmd.Flags().StringVar(&lane, "lane", "", "lane the requirement occupies (default: none, on a pull request "+model.ApprovalLaneByHand+")")
 	cmd.Flags().StringVar(&revision, "revision", "", "revision the requirement binds to")
 	return cmd
 }
@@ -173,7 +177,7 @@ func newApprovalListCmd() *cobra.Command {
 // newApprovalDecideCmd records a verdict on one approval (WL-REQ-1608). The
 // decider is the token's actor; the server applies every store check.
 func newApprovalDecideCmd() *cobra.Command {
-	var verdict, note string
+	var verdict, note, revision string
 	cmd := &cobra.Command{
 		Use:         "decide <id>",
 		Annotations: remote(),
@@ -181,7 +185,9 @@ func newApprovalDecideCmd() *cobra.Command {
 		Long: "Approve, request changes on, or reject an approval (WL-REQ-1608).\n\n" +
 			"<id> is the approval id `lode approval list` prints. --verdict is\n" +
 			"approve, request_changes or reject; the last two need a --note saying\n" +
-			"why. Deciding a row that needs a group requires a login within the last\n" +
+			"why. --revision is the version you read, as the list's REVISION column\n" +
+			"prints it, and the decision is refused when another one is waiting.\n\n" +
+			"Deciding a row that needs a group requires a login within the last\n" +
 			"24 hours: run `lode login` if refused.",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: awaitingApprovalIDs,
@@ -195,7 +201,7 @@ func newApprovalDecideCmd() *cobra.Command {
 				return err
 			}
 			a, raw, err := c.DecideApproval(cmd.Context(), id,
-				model.DecideApprovalInput{Verdict: verdict, Note: note})
+				model.DecideApprovalInput{Verdict: verdict, Note: note, Revision: revision})
 			if err != nil {
 				return err
 			}
@@ -209,6 +215,7 @@ func newApprovalDecideCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&verdict, "verdict", "", "approve, request_changes or reject")
 	cmd.Flags().StringVar(&note, "note", "", "why, recorded with the decision; required to request changes or reject")
+	cmd.Flags().StringVar(&revision, "revision", "", "the version you read, as the approval names it")
 	_ = cmd.MarkFlagRequired("verdict")
 	_ = cmd.RegisterFlagCompletionFunc("verdict", func(_ *cobra.Command, _ []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 		return staticCompletions([]string{"approve", "request_changes", "reject"}, toComplete)

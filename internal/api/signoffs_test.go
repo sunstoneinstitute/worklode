@@ -113,6 +113,24 @@ func (e *signoffEnv) field(method, path, token string, body any, name string) st
 	return out.Fields[name]
 }
 
+// TestApprovalListFilters covers project, entity and every-state reads.
+func TestApprovalListFilters(t *testing.T) {
+	t.Parallel()
+	e := newSignoffEnv(t)
+	for query, want := range map[string]int{
+		"project=heat": 6, "project=heat&state=approved": 0, "project=heat&state=all": 6, "project=nowhere&state=all": 0,
+		"entity_kind=deliverable&entity_id=" + e.id[methodology]: 2,
+	} {
+		var out model.ApprovalListResponse
+		e.want(http.StatusOK, "GET", "/api/v1/approvals?"+query, e.admin, nil, &out)
+		if len(out.Approvals) != want {
+			t.Errorf("%s: %d approvals, want %d", query, len(out.Approvals), want)
+		}
+	}
+	e.refused(http.StatusUnprocessableEntity, "GET", "/api/v1/approvals?state=everything", e.admin, nil, "all")
+	e.refused(http.StatusUnprocessableEntity, "GET", "/api/v1/approvals?entity_kind=dossier", e.admin, nil, "entity_kind")
+}
+
 // TestTextNobodyCanStore: Postgres has no NUL character, so a text holding one
 // is refused by the name of its field.
 func TestTextNobodyCanStore(t *testing.T) {

@@ -77,8 +77,10 @@ func TestApprovalDecisionFacts(t *testing.T) {
 		{"impact, never approved it", impactID, DecisionFacts{Decider: "StigSB"}},
 		{"approved only the impact review", impactOnlyID, DecisionFacts{Decider: "StigSB"}},
 	} {
-		if got[c.id] != c.want {
-			t.Errorf("%s: facts = %+v, want %+v", c.name, got[c.id], c.want)
+		facts := got[c.id]
+		facts.note = nil // TestImpactNoteOwners has these
+		if facts != c.want {
+			t.Errorf("%s: facts = %+v, want %+v", c.name, facts, c.want)
 		}
 	}
 
@@ -174,6 +176,10 @@ func TestListApprovalsNarrows(t *testing.T) {
 		ProjectID: "other", Title: "elsewhere", Body: "b", Priority: "medium",
 		Kind: "feature", CreatedBy: "stig",
 	})
+	piece, err := createDeliverable(s, DeliverableInput{ProjectID: "other", Name: "Map of the wells", CreatedBy: "stig"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	tx := mustBegin(t, s)
 	if _, _, err := UpsertPR(tx, PullRequest{
 		Repo: "acme/site", Number: 5, Title: "t", State: "open",
@@ -184,6 +190,7 @@ func TestListApprovalsNarrows(t *testing.T) {
 	docID := openApprovalID(t, tx, "doc", DocEntityID(doc.ID), "1", "")
 	prID := openApprovalID(t, tx, "pr", "acme/site#5", "sha1", "")
 	taskID := openApprovalID(t, tx, "task", otherTask.ID, "1", "")
+	pieceID := openApprovalID(t, tx, "deliverable", piece.ID, "v1", "")
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -192,9 +199,10 @@ func TestListApprovalsNarrows(t *testing.T) {
 		p    model.ApprovalListParams
 		want []int64
 	}{
-		{"everything", model.ApprovalListParams{}, []int64{docID, prID, taskID}},
+		{"everything", model.ApprovalListParams{}, []int64{docID, prID, taskID, pieceID}},
 		{"project of a document", model.ApprovalListParams{Project: "horndb"}, []int64{docID}},
-		{"project through a pull request's task", model.ApprovalListParams{Project: "other"}, []int64{prID, taskID}},
+		{"project through a pull request's task", model.ApprovalListParams{Project: "other"}, []int64{prID, taskID, pieceID}},
+		{"project and kind", model.ApprovalListParams{Project: "other", EntityKind: "task"}, []int64{taskID}},
 		{"kind", model.ApprovalListParams{EntityKind: "pr"}, []int64{prID}},
 		{"entity", model.ApprovalListParams{EntityID: DocEntityID(doc.ID)}, []int64{docID}},
 		{"unknown project", model.ApprovalListParams{Project: "nope"}, nil},
