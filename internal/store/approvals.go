@@ -105,9 +105,9 @@ func RequestDocApproval(tx *sql.Tx, now time.Time, docID int64, version int) err
 
 // DefaultSubjectRevision returns the revision an ad-hoc requirement binds to
 // when the caller names none: a document's or deliverable's current version, a
-// task's updated_at (tasks carry no version column, and an approval without a
-// revision can never be decided, WL-REQ-1608), "" for every other kind and for
-// a deliverable nothing was submitted for.
+// pull request's head commit, a task's updated_at (tasks carry no version
+// column, and an approval without a revision can never be decided,
+// WL-REQ-1608), and "" for a deliverable nothing was submitted for.
 //
 // It doubles as the existence check the ad-hoc route needs: ErrNotFound when
 // no row under kind has entityID, ErrInvalidInput for a kind outside
@@ -143,7 +143,9 @@ func DefaultSubjectRevision(tx *sql.Tx, kind, entityID string) (string, error) {
 		query = `SELECT coalesce((SELECT 'v' || max(dv.n) FROM deliverable_versions dv
 		                           WHERE dv.deliverable_id = d.id), '') FROM deliverables d WHERE d.id = $1`
 	case "pr":
-		query = `SELECT '' FROM github_pull_requests WHERE ` + prEntityIDSQL + ` = $1`
+		// A push locks the row before it moves the approvals to the new head,
+		// so a sign-off asked for meanwhile is not left at the old one.
+		query = `SELECT coalesce(head_sha, '') FROM github_pull_requests WHERE ` + prEntityIDSQL + ` = $1 FOR NO KEY UPDATE`
 	default:
 		return "", fmt.Errorf("%w: entity_kind %q is not one of %v",
 			ErrInvalidInput, kind, model.ApprovalEntityKinds)
@@ -500,15 +502,15 @@ func scanApproval(row rowScanner) (*Approval, error) {
 // 'changes_requested', both counting as open — for one lane of one entity;
 // ErrNotFound otherwise. It replaces OpenApprovalForEntity: with WL-REQ-124's
 // lanes, "the" open row of an entity is no longer a single thing. The PR
-// ingest reads lane "". An impact question is no review and never the answer.
-// ORDER BY id DESC is a deterministic tiebreak, not a
-// selector: the key keeps at most one open row per lane in practice.
+// ingest reads lane "", where a sign-off asked for by hand may still stand
+// beside the ingest's own row, so the row that names nobody comes first. An
+// impact question is no review and never the answer.
 func OpenApprovalForLane(tx *sql.Tx, entityKind, entityID, lane string) (*Approval, error) {
 	a, err := scanApproval(tx.QueryRow(
 		`SELECT `+approvalColumns+` FROM approvals
 		 WHERE entity_kind = $1 AND entity_id = $2 AND lane = $3 AND review_kind = 'review'
 		   AND state IN ('awaiting', 'changes_requested')
-		 ORDER BY id DESC LIMIT 1`,
+		 ORDER BY created_by IS NULL DESC, id DESC LIMIT 1`,
 		entityKind, entityID, lane))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -1499,67 +1501,71 @@ func (s *Store) decisionSource(ctx context.Context, a *Approval) (string, error)
 	return source, nil
 }
 
-// designationScope narrows DesignateRevision's queries to the no-lane,
-// 'review'-kind row: the single decision a PR-style entity carries. A
-// document's several reviewer lanes (WL-REQ-170) are RequestDocApproval's
-// concern, not DesignateRevision's — nothing here reruns that fan-out.
-const designationScope = `lane = '' AND review_kind = 'review'`
+// lockReviews locks every review of an entity in id order and returns them,
+// oldest first, so a decision being made on one keeps the revision that was
+// decided. On a pull request, whose row the caller holds, a sign-off asked for
+// by hand that is still in the lane of the pull request's own review, as such
+// rows once were, first moves to ApprovalLaneByHand: two rows of one lane can
+// never both be at a new head, nor be told apart by whoever acts on the lane.
+func lockReviews(tx *sql.Tx, entityKind, entityID string) ([]Approval, error) {
+	what := "reviews of " + entityKind + " " + entityID
+	rows, err := tx.Query(
+		`SELECT `+approvalColumns+` FROM approvals
+		  WHERE entity_kind = $1 AND entity_id = $2 AND review_kind = 'review'
+		  ORDER BY id FOR UPDATE`, entityKind, entityID)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	reviews, err := collectRows(rows, what, byValue(scanApproval))
+	if err != nil || entityKind != "pr" ||
+		!slices.ContainsFunc(reviews, func(a Approval) bool { return a.Lane == "" && a.CreatedBy == nil }) {
+		return reviews, err
+	}
+	for i, a := range reviews {
+		taken := func(b Approval) bool {
+			return b.Lane == model.ApprovalLaneByHand && b.SubjectRevision == a.SubjectRevision
+		}
+		if a.Lane != "" || a.CreatedBy == nil || slices.ContainsFunc(reviews, taken) {
+			continue
+		}
+		if _, err := tx.Exec(`UPDATE approvals SET lane = $1 WHERE id = $2`, model.ApprovalLaneByHand, a.ID); err != nil {
+			return nil, fmt.Errorf("%s: %w", what, err)
+		}
+		reviews[i].Lane = model.ApprovalLaneByHand
+	}
+	return reviews, nil
+}
 
-// DesignateRevision applies OnNewRevision (approval_rules.go) inside the
-// caller's event transaction (WL-REQ-124): rebinds the open review row's
-// subject_revision, or inserts a candidate row copying required_role,
-// required_actor and who filed it from the newest decided review row. A designation that moved
-// something (rebind or candidate) then fans the change out to the entities
-// governed by it — see impactFanOut. Returns the outcome and how many impact
-// rows opened, both for the caller's metric. It locks the open row, so a
-// decision being made on it keeps the revision that was decided.
+// DesignateRevision applies OnNewRevision (approval_rules.go) to every review
+// lane of an entity, inside the caller's event transaction (WL-REQ-124). An
+// open row moves to the new revision. A lane without one gets a candidate row
+// that copies required_role, required_actor and who filed it from the newest
+// decision; a named lane does not, whose requirement its flow or its caller
+// files again. A designation that moved something then fans the change out to
+// the entities governed by it — see impactFanOut. Returns the outcome, that of
+// the entity's own lane "" before any other, and how many impact rows opened,
+// both for the caller's metric.
 func DesignateRevision(tx *sql.Tx, now time.Time,
 	entityKind, entityID, newRevision string) (RevisionOutcome, int, error) {
-	open, err := scanApproval(tx.QueryRow(
-		`SELECT `+approvalColumns+` FROM approvals
-		 WHERE entity_kind = $1 AND entity_id = $2 AND `+designationScope+`
-		   AND state IN ('awaiting', 'changes_requested')
-		 ORDER BY id DESC LIMIT 1 FOR UPDATE`,
-		entityKind, entityID))
-	if errors.Is(err, sql.ErrNoRows) {
-		open = nil
-	} else if err != nil {
-		return 0, 0, fmt.Errorf("open review for %s %s: %w", entityKind, entityID, err)
+	reviews, err := lockReviews(tx, entityKind, entityID)
+	if err != nil {
+		return 0, 0, err
 	}
-
-	var hasDecided, boundAlready bool
-	if err := tx.QueryRow(
-		`SELECT
-		   EXISTS (SELECT 1 FROM approvals WHERE entity_kind = $1 AND entity_id = $2
-		             AND `+designationScope+` AND state IN ('approved', 'rejected') AND `+approvalNotWithdrawn+`),
-		   EXISTS (SELECT 1 FROM approvals WHERE entity_kind = $1 AND entity_id = $2
-		             AND `+designationScope+` AND subject_revision = $3)`,
-		entityKind, entityID, newRevision).Scan(&hasDecided, &boundAlready); err != nil {
-		return 0, 0, fmt.Errorf("revision history for %s %s: %w", entityKind, entityID, err)
+	lanes := map[string][]Approval{}
+	for _, a := range reviews {
+		lanes[a.Lane] = append(lanes[a.Lane], a)
 	}
-
-	outcome := OnNewRevision(open, hasDecided, boundAlready)
-	switch outcome {
-	case RevisionRebind:
-		if _, err := tx.Exec(`UPDATE approvals SET subject_revision = $1 WHERE id = $2`,
-			newRevision, open.ID); err != nil {
-			return 0, 0, fmt.Errorf("rebind %s %s to %s: %w", entityKind, entityID, newRevision, err)
-		}
-	case RevisionCandidate:
-		decided, err := scanApproval(tx.QueryRow(
-			`SELECT `+approvalColumns+` FROM approvals
-			 WHERE entity_kind = $1 AND entity_id = $2 AND `+designationScope+`
-			   AND state IN ('approved', 'rejected') AND `+approvalNotWithdrawn+`
-			 ORDER BY id DESC LIMIT 1`,
-			entityKind, entityID))
+	outcome := RevisionNoop
+	for _, lane := range slices.Sorted(maps.Keys(lanes)) {
+		moved, err := designateLane(tx, now, lanes[lane], newRevision)
 		if err != nil {
-			return 0, 0, fmt.Errorf("newest decided review for %s %s: %w", entityKind, entityID, err)
-		}
-		if _, err := InsertAwaitingApproval(tx, now, entityKind, entityID, newRevision, "",
-			decided.RequiredRole, decided.RequiredActor, decided.CreatedBy); err != nil {
 			return 0, 0, err
 		}
-	default:
+		if outcome == RevisionNoop {
+			outcome = moved
+		}
+	}
+	if outcome == RevisionNoop {
 		return outcome, 0, nil
 	}
 	opened, err := impactFanOut(tx, now, entityKind, entityID, newRevision)
@@ -1567,6 +1573,47 @@ func DesignateRevision(tx *sql.Tx, now time.Time,
 		return 0, 0, err
 	}
 	return outcome, opened, nil
+}
+
+// designateLane is DesignateRevision for the reviews of one lane, oldest
+// first.
+func designateLane(tx *sql.Tx, now time.Time, reviews []Approval, newRevision string) (RevisionOutcome, error) {
+	var open, decided *Approval
+	bound := false
+	for i, a := range reviews {
+		bound = bound || a.SubjectRevision == newRevision
+		switch {
+		case a.State == "awaiting", a.State == "changes_requested":
+			open = &reviews[i]
+		case a.Lane == "" || a.Lane == model.ApprovalLaneByHand:
+			gone, err := isWithdrawn(tx, a.ID)
+			if err != nil {
+				return 0, err
+			}
+			if !gone {
+				decided = &reviews[i]
+			}
+		}
+	}
+	outcome := OnNewRevision(open, decided != nil, bound)
+	var err error
+	switch outcome {
+	case RevisionRebind:
+		err = rebindApproval(tx, open, newRevision)
+	case RevisionCandidate:
+		_, err = InsertAwaitingApproval(tx, now, decided.EntityKind, decided.EntityID, newRevision, decided.Lane,
+			decided.RequiredRole, decided.RequiredActor, decided.CreatedBy)
+	}
+	return outcome, err
+}
+
+// rebindApproval moves an open approval to another revision.
+func rebindApproval(tx *sql.Tx, a *Approval, revision string) error {
+	if _, err := tx.Exec(`UPDATE approvals SET subject_revision = $1 WHERE id = $2`, revision, a.ID); err != nil {
+		return fmt.Errorf("rebind approval %d to %s: %w", a.ID, revision, err)
+	}
+	a.SubjectRevision = revision
+	return nil
 }
 
 // approvedReviewFor returns an entity's newest approved review-kind row, or

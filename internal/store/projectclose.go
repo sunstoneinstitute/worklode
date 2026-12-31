@@ -192,14 +192,20 @@ func (s *Store) changeOpenRow(ctx context.Context, subject eventSubject, query s
 // locks an open one. It passes over every other project, and over an id that
 // names none: the writer says so in its own words.
 func requireChangeable(tx *sql.Tx, projectID string) error {
-	f, err := lifecycleIdentity(context.Background(), tx, projectID)
-	if errors.Is(err, ErrNotFound) || err == nil && !f.HasStages() {
-		return nil
-	}
-	if err != nil {
+	if yes, err := isInvestigation(tx, projectID); err != nil || !yes {
 		return err
 	}
 	return requireOpenProject(tx, projectID)
+}
+
+// isInvestigation reports whether a project follows the editorial path
+// (HasStages); false for an id that names none.
+func isInvestigation(tx *sql.Tx, projectID string) (bool, error) {
+	f, err := lifecycleIdentity(context.Background(), tx, projectID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && f.HasStages(), err
 }
 
 // requireUnfinished refuses, for a closed project, a task that has ended.

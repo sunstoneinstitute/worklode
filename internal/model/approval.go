@@ -13,6 +13,12 @@ import (
 // own spelling, and what DocEntityID's ids agree with.
 var ApprovalEntityKinds = []string{"doc", "deliverable", "task", "pr"}
 
+// ApprovalLaneByHand is the lane of a sign-off somebody asks for on a pull
+// request without naming a lane (WL-REQ-1607). The lane "" is that of the
+// review the GitHub ingest opens with the pull request, and two rows of one
+// lane can never be at the same commit.
+const ApprovalLaneByHand = "by-hand"
+
 // DocEntityID renders the approvals entity_id for a document: "doc:" plus the
 // docs id. Writer and reader share this one spelling, and it stays parseable
 // back to the id, which is what lets the queue query correlate a row to its
@@ -39,8 +45,10 @@ func DocIDFromEntityID(entityID string) (int64, bool) {
 // decision one entity revision is waiting on, or the settled record of one.
 // Lane names the flow requirement the row answers (WL-REQ-118): one revision
 // carries several independent lanes, and the row is unique on lane, so ""
-// is the no-lane row a PR ingest or an ad-hoc request writes. CreatedBy is
-// who put the requirement here, nil for rows that predate the column.
+// is the no-lane row a PR ingest writes, or an ad-hoc request on anything but
+// a pull request (ApprovalLaneByHand). CreatedBy is who put the requirement
+// here, nil for what the ingest or a reviewer list wrote and for rows that
+// predate the column.
 // ReviewKind separates an ordinary review row ("review", the zero value)
 // from a dependent-object impact review ("impact", WL-REQ-118) minted when an
 // upstream decision the dependent relied on gets reopened; its DB column
@@ -212,9 +220,10 @@ type ApprovalListResponse struct {
 // "repo#number" for a PR).
 //
 // Role and Actor are optional and mutually exclusive: a lane demands a group
-// or a person, never both. Lane defaults to "", the no-lane row. Revision
-// defaults to the current version of a document or deliverable, a task's
-// updated_at, and "" otherwise.
+// or a person, never both. Lane defaults to ApprovalLaneByHand on a pull
+// request and to "", the no-lane row, on anything else. Revision defaults to
+// the current version of a document or deliverable, a pull request's head
+// commit, and a task's updated_at.
 type RequireApprovalInput struct {
 	EntityKind string `json:"entity_kind"`
 	EntityID   string `json:"entity_id"`

@@ -42,3 +42,19 @@ CREATE INDEX tasks_project_idx ON tasks (project_id);
 CREATE INDEX tasks_open_idx ON tasks (id)
     WHERE deleted_at IS NULL
       AND state NOT IN ('merged', 'deployed_dev', 'deployed_prod', 'released', 'abandoned', 'completed');
+
+-- A sign-off somebody asked for on a pull request without naming a commit was
+-- stored at none, so nobody could give it. An open one is about the head
+-- commit, in the lane such a sign-off now has beside the pull request's own
+-- review (WL-REQ-124).
+UPDATE approvals a
+   SET subject_revision = pr.head_sha, lane = CASE a.lane WHEN '' THEN 'by-hand' ELSE a.lane END
+  FROM github_pull_requests pr
+ WHERE a.entity_kind = 'pr' AND a.entity_id = pr.repo || '#' || pr.number
+   AND a.review_kind = 'review' AND a.subject_revision = '' AND a.created_by IS NOT NULL
+   AND a.state IN ('awaiting', 'changes_requested') AND pr.head_sha <> ''
+   AND NOT EXISTS (
+       SELECT 1 FROM approvals o
+        WHERE o.id <> a.id AND o.entity_kind = 'pr' AND o.entity_id = a.entity_id AND o.review_kind = 'review'
+          AND o.lane = CASE a.lane WHEN '' THEN 'by-hand' ELSE a.lane END
+          AND o.subject_revision IN ('', pr.head_sha));

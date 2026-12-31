@@ -3,6 +3,7 @@ package hooks_test
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -161,5 +162,115 @@ func TestReviewNeverAnswersAnImpactQuestion(t *testing.T) {
 	}
 	if got := e.rawQueryString(t, `SELECT state FROM approvals WHERE subject_revision = $1`, question); got != "awaiting" {
 		t.Errorf("the question = %q, want awaiting", got)
+	}
+}
+
+// askedByHand files a sign-off of demoRepo#42 the way it was stored before
+// such a row had a lane of its own: beside the pull request's own review.
+func askedByHand(t *testing.T, e *env, revision, role string) {
+	t.Helper()
+	if err := e.st.Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := store.InsertAwaitingApproval(tx, time.Now(), "pr", store.PREntityID(demoRepo, 42), revision, "", &role, nil, text("carol-actor"))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// reviewRows are the review rows of demoRepo#42 as "own|asked commit state",
+// oldest first.
+func reviewRows(t *testing.T, e *env) string {
+	t.Helper()
+	return e.rawQueryString(t, `SELECT string_agg(CASE WHEN created_by IS NULL THEN 'own' ELSE 'asked' END
+		|| ' ' || left(subject_revision, 6) || ' ' || state, ', ' ORDER BY id) FROM approvals`)
+}
+
+// TestPushMovesEveryOpenReview (WL-REQ-124): a push moves the pull request's
+// own review and the sign-off somebody asked for beside it, so a review of the
+// new commit answers both there, and so does a new request on GitHub after
+// changes.
+func TestPushMovesEveryOpenReview(t *testing.T) {
+	t.Parallel()
+	const role = "analysis-reviewers"
+	m := hooks.NewMetrics(prometheus.NewRegistry())
+	e := newEnvWithMetrics(t, m)
+	taskID := e.seedTask(t)
+	e.claimTask(t, taskID)
+	for _, login := range []string{"bob", "carol"} {
+		if err := e.st.UpsertHumanActor(t.Context(), login+"-actor", login, false, login, "", []string{role}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deliverOK(t, e, "pull_request", "opened", "pull_request_opened.json")
+	askedByHand(t, e, "", role)
+	want := func(want string) {
+		t.Helper()
+		if got := reviewRows(t, e); got != want {
+			t.Errorf("reviews = %q, want %q", got, want)
+		}
+	}
+
+	deliverOK(t, e, "pull_request", "pushed", "pull_request_synchronize.json")
+	want("own abc999 awaiting, asked abc999 awaiting")
+	if n := testutil.ToFloat64(m.ApprovalsIngest().WithLabelValues("rebound")); n != 1 {
+		t.Errorf("approvals_ingest{rebound} = %v, want one per push", n)
+	}
+	reviewed(t, e, "changes", "bob", "changes_requested", syncHeadSHA)
+	want("own abc999 changes_requested, asked abc999 changes_requested")
+	deliverOK(t, e, "pull_request", "asked-again", "pull_request_review_requested.json")
+	want("own abc999 awaiting, asked abc999 awaiting")
+	reviewed(t, e, "of-the-new-commit", "bob", "approved", syncHeadSHA)
+	want("own abc999 approved, asked abc999 approved")
+
+	// Both were given, so both are asked again at the next commit.
+	deliverOK(t, e, "pull_request", "pushed-again", "pull_request_synchronize_second.json")
+	if got := e.rawQueryString(t, `SELECT string_agg(coalesce(created_by, 'nobody'), ', ' ORDER BY created_by NULLS FIRST)
+		FROM approvals WHERE state = 'awaiting' AND subject_revision = $1`, syncHeadSHA2); got != "nobody, carol-actor" {
+		t.Errorf("asked at the next commit by %q, want nobody, carol-actor", got)
+	}
+}
+
+// TestReviewOfAnotherCommit (WL-REQ-124): a pull request's own review that an
+// earlier push left behind is approved at the head when that is what was
+// reviewed. In an investigation a review of any other commit approves nothing;
+// everywhere else it goes on answering the review that is open.
+func TestReviewOfAnotherCommit(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, verdict, commit, want, investigation string }{
+		{"the new head", "approved", syncHeadSHA, "own abc999 approved", "own abc999 approved"},
+		{"a commit that is not the head", "approved", syncHeadSHA2, "own abc123 approved", "own abc123 awaiting"},
+		{"changes on another commit", "changes_requested", syncHeadSHA2, "own abc123 changes_requested", "own abc123 changes_requested"},
+		{"no commit named", "approved", "", "own abc123 approved", "own abc123 approved"},
+	} {
+		for _, stages := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, stages %v", c.name, stages), func(t *testing.T) {
+				t.Parallel()
+				e := newEnv(t)
+				taskID := e.seedTask(t)
+				e.claimTask(t, taskID)
+				e.seedReviewer(t, "bob-actor", "bob")
+				deliverOK(t, e, "pull_request", "opened", "pull_request_opened.json")
+				if err := e.st.Tx(t.Context(), func(tx *sql.Tx) error {
+					if stages {
+						if _, err := tx.Exec(`UPDATE projects SET approval_flow_name = 'story', approval_flow_rev = 'r1', approval_flow =
+							'{"flow": {"name": "story", "milestones": [{"title": "Report", "deliverables": [{"name": "Report", "stage": "report"}]}]}}'`); err != nil {
+							return err
+						}
+					}
+					_, err := tx.Exec(`UPDATE github_pull_requests SET head_sha = $1`, syncHeadSHA)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				reviewed(t, e, "review", "bob", c.verdict, c.commit)
+				want := c.want
+				if stages {
+					want = c.investigation
+				}
+				if got := reviewRows(t, e); got != want {
+					t.Errorf("reviews = %q, want %q", got, want)
+				}
+			})
+		}
 	}
 }

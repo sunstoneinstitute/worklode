@@ -116,6 +116,9 @@ func (s *server) requireApproval(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "entity_id is required")
 		return
 	}
+	if req.EntityKind == "pr" && req.Lane == "" {
+		req.Lane = model.ApprovalLaneByHand
+	}
 	if req.Role != "" && req.Actor != "" {
 		writeErr(w, http.StatusUnprocessableEntity,
 			"role and actor are mutually exclusive: a lane demands a group or a person, not both")

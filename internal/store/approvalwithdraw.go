@@ -52,15 +52,14 @@ func CheckWithdrawal(a *Approval, f WithdrawalFacts, actorID string, admin bool)
 }
 
 // refuseWithdrawal is the part of CheckWithdrawal that is true of the row
-// whoever asks. A deliverable's row that names nobody predates the column and
-// was filed by hand; on anything else GitHub or a reviewer list wrote it.
+// whoever asks.
 func refuseWithdrawal(a *Approval, f WithdrawalFacts) error {
 	switch {
 	case a.ReviewKind == "impact":
 		return plainly(ErrProcess, "this asks whether an earlier approval still holds, so somebody has to answer it")
-	case f.ofFlow, !addedByHand(*a):
+	case f.ofFlow, a.CreatedBy != nil && *a.CreatedBy == FlowActorID:
 		return plainly(ErrProcess, "the review flow asks for this sign-off, so nobody can withdraw it")
-	case a.CreatedBy == nil && a.EntityKind != "deliverable":
+	case !addedByHand(*a):
 		return plainly(ErrProcess, "nobody asked for this review by hand, so it cannot be withdrawn")
 	case a.State == "approved", f.newer == "approved":
 		return plainly(ErrProcess, "this sign-off has been given: it stays as the record of that, and holds nothing up")
@@ -87,6 +86,7 @@ func withdrawalFacts(ctx context.Context, q rowsQueryer, actorID string, ids []i
 		        coalesce((SELECT n.state FROM approvals n
 		                   WHERE n.entity_kind = a.entity_kind AND n.entity_id = a.entity_id
 		                     AND n.lane = a.lane AND n.review_kind = a.review_kind AND n.id > a.id
+		                     AND `+addedByHandSQL+`
 		                   ORDER BY n.id DESC LIMIT 1), '')
 		   FROM approvals a `+approvalEntityJoins+`
 		   LEFT JOIN projects p ON p.id = `+approvalProjectID+`
@@ -130,8 +130,9 @@ type WithdrawInput struct {
 
 // WithdrawSignOff withdraws a sign-off somebody added by hand, on every
 // version: its rows are deleted, except that an approval already given stays
-// as the record it is, marked so that no later version asks for it again. The
-// event keeps what was withdrawn, why, and by whom.
+// as the record it is, marked so that no later version asks for it again. A
+// row of its lane that nobody asked for by hand stays as it is. The event
+// keeps what was withdrawn, why, and by whom.
 //
 // Errors: ErrNotFound; those of CheckWithdrawal; a FieldError without a reason.
 func WithdrawSignOff(tx *sql.Tx, in WithdrawInput) (*model.WithdrawnSignOff, error) {
@@ -181,7 +182,7 @@ func WithdrawSignOff(tx *sql.Tx, in WithdrawInput) (*model.WithdrawnSignOff, err
 	if err != nil {
 		return nil, err
 	}
-	var given *Approval // at the withdrawn row's version, on another lane
+	var given *Approval // at the withdrawn row's version, of another sign-off
 	for _, r := range rows {
 		if r.Lane != a.Lane || r.ReviewKind != a.ReviewKind || !addedByHand(r) {
 			if r.State == "approved" && r.SubjectRevision == a.SubjectRevision {

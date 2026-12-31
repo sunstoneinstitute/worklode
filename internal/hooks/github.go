@@ -619,35 +619,38 @@ func (a *applier) openApproval(tx *sql.Tx, now time.Time, repo string, number in
 }
 
 // reopenApproval handles WL-REQ-118's re-request edge: asking for review again
-// puts a changes_requested row back in the awaiting queue, and fills in the
-// reviewer the open delivery could not resolve. Any other state is a no-op.
+// puts a changes_requested row back in the awaiting queue, the PR's own as well
+// as one somebody asked for by hand, and fills in the reviewer the open
+// delivery could not resolve. Any other state is a no-op.
 func (a *applier) reopenApproval(tx *sql.Tx, repo string, number int64, reviewerLogin string) error {
-	ap, err := store.OpenApprovalForLane(tx, "pr", store.PREntityID(repo, number), prLane)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	// Whom somebody asked in Worklode is not for a request on GitHub to change.
-	if ap.RequiredActor == nil && ap.CreatedBy == nil && reviewerLogin != "" {
-		actorID, err := store.ActorIDForGitHubLogin(tx, reviewerLogin)
+	for _, lane := range []string{prLane, model.ApprovalLaneByHand} {
+		ap, err := store.OpenApprovalForLane(tx, "pr", store.PREntityID(repo, number), lane)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
 		if err != nil {
 			return err
 		}
-		if actorID != "" {
-			if err := store.SetRequiredActor(tx, ap.ID, actorID); err != nil {
+		// Whom somebody asked in Worklode is not for a request on GitHub to change.
+		if ap.RequiredActor == nil && ap.CreatedBy == nil && reviewerLogin != "" {
+			actorID, err := store.ActorIDForGitHubLogin(tx, reviewerLogin)
+			if err != nil {
 				return err
 			}
+			if actorID != "" {
+				if err := store.SetRequiredActor(tx, ap.ID, actorID); err != nil {
+					return err
+				}
+			}
 		}
+		if ap.State != "changes_requested" {
+			continue
+		}
+		if err := store.ReopenApproval(tx, ap.ID); err != nil {
+			return err
+		}
+		a.metrics.approvalIngest("reopened")
 	}
-	if ap.State != "changes_requested" {
-		return nil
-	}
-	if err := store.ReopenApproval(tx, ap.ID); err != nil {
-		return err
-	}
-	a.metrics.approvalIngest("reopened")
 	return nil
 }
 
@@ -674,7 +677,7 @@ func (a *applier) resolveApprovalForReview(tx *sql.Tx, review store.PRReview) er
 	if pr.TaskID == nil {
 		return nil
 	}
-	resolved, left, err := store.ResolveByReview(tx, a.st.Now(), prLane, review)
+	resolved, left, err := store.ResolveByReview(tx, a.st.Now(), review)
 	if err != nil {
 		return err
 	}

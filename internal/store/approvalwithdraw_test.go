@@ -106,3 +106,66 @@ func TestWithdrawLastOpenReviewOfAPatch(t *testing.T) {
 		t.Errorf("patched anchors once nobody is left = %v", got)
 	}
 }
+
+// TestWithdrawalLeavesTheReviewsNobodyAskedFor: the review a pull request
+// brings along and the one a document's reviewer list asks for stay as they
+// are, also in the lane of the sign-off that is withdrawn (WL-REQ-1607).
+func TestWithdrawalLeavesTheReviewsNobodyAskedFor(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	doc := mustCreateDoc(t, s, DocInput{
+		Project: "p1", Kind: "spec", Number: 172, Slug: "172-withdrawn", Body: patchSpecBody, CreatedBy: "stig", Status: "draft",
+	})
+	ada := "ada"
+	for _, c := range []struct{ kind, id, lane, own, asked string }{
+		{"pr", "acme/site#7", "", "aaa111", ""},
+		{"pr", "acme/site#7", "", "aaa111", "aaa000"},
+		{"doc", DocEntityID(doc.ID), "ada", "2", "1"},
+	} {
+		for _, state := range []string{"awaiting", "changes_requested", "approved"} {
+			for _, askedFirst := range []bool{true, false} {
+				tx := mustBegin(t, s)
+				now := time.Now().UTC()
+				insert := func(revision string, by *string) {
+					t.Helper()
+					if _, err := InsertAwaitingApproval(tx, now, c.kind, c.id, revision, c.lane, nil, nil, by); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if askedFirst {
+					insert(c.asked, &ada)
+				}
+				insert(c.own, nil)
+				if !askedFirst {
+					insert(c.asked, &ada)
+				}
+				if state != "awaiting" {
+					mustResolve(t, tx, idAt(t, tx, c.kind, c.id, c.own), state, now)
+				}
+				withdraw(t, tx, idAt(t, tx, c.kind, c.id, c.asked), ada)
+				rows, err := ListApprovalsForEntity(tx, c.kind, c.id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(rows) != 1 || rows[0].State != state || rows[0].SubjectRevision != c.own {
+					t.Fatalf("%s, own row %s, asked first %v: rows = %+v", c.id, state, askedFirst, rows)
+				}
+				if gone, err := isWithdrawn(tx, rows[0].ID); err != nil || gone {
+					t.Errorf("%s: the %s own row counts as withdrawn (%v)", c.id, state, err)
+				}
+				if err := tx.Rollback(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+}
+
+func idAt(t *testing.T, tx *sql.Tx, kind, id, revision string) (row int64) {
+	t.Helper()
+	if err := tx.QueryRow(`SELECT id FROM approvals WHERE entity_kind = $1 AND entity_id = $2 AND subject_revision = $3`,
+		kind, id, revision).Scan(&row); err != nil {
+		t.Fatal(err)
+	}
+	return row
+}

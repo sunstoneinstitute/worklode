@@ -389,10 +389,20 @@ func (p *signOffs) gate(d model.Deliverable, revision string) model.PublishGate 
 	return g
 }
 
-// addedByHand reports whether somebody asked for a sign-off that no flow did
-// (WL-REQ-1607). The flow's own rows carry its actor, also when a later flow
-// drops their lane.
-func addedByHand(a Approval) bool { return a.CreatedBy == nil || *a.CreatedBy != FlowActorID }
+// addedByHand reports whether somebody asked for a sign-off by hand
+// (WL-REQ-1607). A flow's own rows carry its actor, also when a later flow
+// drops their lane, and those of the GitHub ingest and of a reviewer list name
+// nobody. A deliverable's row that names nobody predates the column.
+func addedByHand(a Approval) bool {
+	if a.CreatedBy == nil {
+		return a.EntityKind == "deliverable"
+	}
+	return *a.CreatedBy != FlowActorID
+}
+
+// addedByHandSQL is addedByHand in a query, for the approvals row n.
+const addedByHandSQL = `CASE WHEN n.created_by IS NULL THEN n.entity_kind = 'deliverable'
+	ELSE n.created_by <> '` + FlowActorID + `' END`
 
 // lanesAt returns the sign-offs d needs as they stand at one revision, those
 // the flow requires and then those added by hand, and what is still missing,
@@ -1021,6 +1031,12 @@ func AdhocApprovalRevision(tx *sql.Tx, entityKind, entityID, lane, reviewer, ask
 	revision, err := DefaultSubjectRevision(tx, entityKind, entityID)
 	if err != nil {
 		return "", err
+	}
+	if entityKind == "pr" {
+		// So asking again finds a sign-off from before it had its own lane.
+		if _, err := lockReviews(tx, entityKind, entityID); err != nil {
+			return "", err
+		}
 	}
 	if reviewer != "" {
 		err = checkReviewer(tx, "actor", reviewer, false)
