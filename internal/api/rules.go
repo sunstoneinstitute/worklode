@@ -45,7 +45,7 @@ func (s *server) getRule(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	refs, err := s.st.InlineRefsOf(r.Context(), "rule", strconv.FormatInt(c.ID, 10))
+	refs, err := s.st.InlineRefsOf(r.Context(), actorIDFrom(r), "rule", strconv.FormatInt(c.ID, 10))
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
