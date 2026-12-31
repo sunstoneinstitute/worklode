@@ -79,7 +79,9 @@ func deployHub(t *testing.T, runs ...string) *hub {
 		list = append(list, one)
 		h.reply[fmt.Sprintf("GET %s/actions/runs/%d", repoPath, len(runs)-i)] = one
 	}
-	h.reply["GET "+repoPath+"/actions/workflows/9/runs"] = map[string]any{"workflow_runs": list}
+	for _, of := range []string{"9/runs", "deploy.yml/runs?event=push&branch=main&per_page=50"} {
+		h.reply["GET "+repoPath+"/actions/workflows/"+of] = map[string]any{"workflow_runs": list}
+	}
 	return h
 }
 
@@ -110,7 +112,9 @@ func (h *hub) jobs(id int, jobs ...string) {
 }
 
 // TestDeploy follows a deploy that a workflow makes, where the job that builds
-// comes before the one that has the environment.
+// comes before the one that has the environment. With the workflow named, the
+// answers are the same although GitHub refuses to show deployments. Only the end
+// of the whole workflow counts then.
 func TestDeploy(t *testing.T) {
 	const ok, bad, done = " completed success", " completed failure", " completed cancelled"
 	for name, tc := range map[string]struct {
@@ -160,18 +164,29 @@ func TestDeploy(t *testing.T) {
 				own = 0
 			}
 			h.jobs(own+1, tc.jobs...)
-			got, err := h.client("dev").Deploy(t.Context(), headSHA)
-			if err != nil || got.State != tc.want || got.Newer != tc.newer {
-				t.Fatalf("got %+v, %v; want %q and %t", got, err, tc.want, tc.newer)
-			}
-			job := ""
-			if c := got.Run; c != nil {
-				if job = c.Name; c.RunID != int64(own+1) || c.Attempt != 2 || c.JobID != 0 && c.Log != "log of "+c.Name {
-					t.Errorf("its job is %+v", c)
+			for _, workflow := range []string{"", "deploy.yml"} {
+				if workflow != "" {
+					h.reply["GET "+repoPath+"/deployments"], h.code["GET "+repoPath+"/deployments"] = `{"message":"Resource not accessible by integration"}`, 403
+					if _, err := h.client("dev").Deploy(t.Context(), headSHA); !isRefused(err) {
+						t.Errorf("deployments nobody may read: %v", err)
+					}
+					if tc.job == "tell" {
+						tc.want = run.DeployFailed
+					}
 				}
-			}
-			if job != tc.job {
-				t.Errorf("it names the job %q, want %q", job, tc.job)
+				got, err := h.deploysWith("dev", workflow).Deploy(t.Context(), headSHA)
+				if err != nil || got.State != tc.want || got.Newer != tc.newer || got.Workflow != workflow {
+					t.Fatalf("workflow %q: got %+v, %v; want %q and %t", workflow, got, err, tc.want, tc.newer)
+				}
+				job := ""
+				if c := got.Run; c != nil {
+					if job = c.Name; c.RunID != int64(own+1) || c.Attempt != 2 || c.JobID != 0 && c.Log != "log of "+c.Name {
+						t.Errorf("workflow %q: its job is %+v", workflow, c)
+					}
+				}
+				if job != tc.job {
+					t.Errorf("workflow %q: it names the job %q, want %q", workflow, job, tc.job)
+				}
 			}
 		})
 	}
@@ -245,6 +260,22 @@ func TestDeployOfALaterMerge(t *testing.T) {
 	n.play()
 	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || !strings.Contains(a.Note, "a later one carried it") {
 		t.Errorf("%s: %q\n%s", a.State, a.Note, n.story())
+	}
+}
+
+// TestDeployByTheWorkflowsWord: the note says what is known, and no more.
+func TestDeployByTheWorkflowsWord(t *testing.T) {
+	for state, want := range map[run.DeployState]string{
+		run.DeployConfirmed: "the workflow deploy.yml succeeded, and that counts as its deploy to dev",
+		run.DeployPending:   "the workflow deploy.yml that deploys to dev is not confirmed after 30 minutes",
+	} {
+		n := one(t, nil, good)
+		n.cfg.GitHub = &oddDeploy{Hub: n.hub, now: runner.Deploy{State: state, Workflow: "deploy.yml"}}
+		n.start()
+		n.play()
+		if a := n.attempt("WL-1"); !strings.Contains(a.Note, want) || (a.State == model.AttemptLanded) != (state == run.DeployConfirmed) {
+			t.Errorf("%s: %s: %q\n%s", state, a.State, a.Note, n.story())
+		}
 	}
 }
 

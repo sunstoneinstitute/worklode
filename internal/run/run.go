@@ -93,6 +93,9 @@ type Attempt struct {
 	// would put the older commit back.
 	DeployRun   *Check
 	DeployNewer bool
+	// DeployWorkflow is the workflow whose success counts as the deploy, or
+	// empty when GitHub records deployments. The notes say so.
+	DeployWorkflow string
 	// Taken is whether somebody else holds the task now, or its lease ended.
 	Taken bool
 }
