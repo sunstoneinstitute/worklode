@@ -32,7 +32,7 @@ export function MobileMenu({ onNavigate }: { onNavigate?: () => void }) {
       <nav
         aria-label="Menu"
         data-mobile-menu-panel
-        className="flex h-full flex-col items-center gap-8 overflow-y-auto bg-primary px-5 pt-10 pb-10"
+        className="flex h-full flex-col items-center gap-8 overflow-y-auto bg-primary px-5 pt-10 pb-10 [--ring:var(--color-text-light)]"
       >
         {GLOBAL_NAV_ITEMS.map((item, index) => (
           <AppLink

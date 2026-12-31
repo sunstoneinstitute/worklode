@@ -89,7 +89,10 @@ test("the stored source leaves the amendments out and has its own address", asyn
   await userEvent.click(which.getByRole("link", { name: "Stored source" }))
   await waitFor(() => expect(screen.queryByRole("group", { name: /Amended by/ })).not.toBeInTheDocument())
   expect(router.state.location.href).toBe(`${SPEC}?body=source`)
-  expect(which.getByText("Stored source")).toHaveAttribute("aria-current", "true")
+  // The current view stays a link, so the focus stays on it
+  expect(which.getByRole("link", { name: "Stored source" })).toHaveAttribute("aria-current", "true")
+  expect(which.getByRole("link", { name: "Stored source" })).toHaveFocus()
+  expect(which.getByText("With amendments")).not.toHaveAttribute("aria-current")
   expect(await screen.findByText(/Every page draws its icons/)).toBeInTheDocument()
 })
 

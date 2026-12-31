@@ -12,7 +12,7 @@ export function Refusal({ reason, onDismiss }: { reason: string; onDismiss: () =
         aria-label="Dismiss this message"
         title="Dismiss"
         onClick={onDismiss}
-        className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-text-primary/75 outline-none hover:bg-secondary hover:text-text-primary focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-text-primary/75 outline-none hover:bg-secondary hover:text-text-primary focus-visible:ring-3 focus-visible:ring-ring/80"
       >
         <XIcon aria-hidden="true" className="size-3.5" />
       </button>

@@ -22,7 +22,13 @@ const Link = createLink(({ "aria-current": _active, current, ...props }: Compone
  * the app, and so does a ref whose page it owns (`/rules/WL-REQ-12`); anything
  * else is a full page load.
  */
-export function AppLink({ href, className, "aria-current": current, ...props }: { href: string } & Omit<ComponentProps<"a">, "href">) {
+export function AppLink({
+  href,
+  className,
+  "aria-current": current,
+  resetScroll,
+  ...props
+}: { href: string; /** false keeps the page where it is, for a link to another view of it */ resetScroll?: boolean } & Omit<ComponentProps<"a">, "href">) {
   const merged = cn(linkClass, className)
   if (!isAppPath(href)) return <ServerLink href={href} className={merged} aria-current={current} {...props} />
   const url = new URL(href, "http://app")
@@ -33,6 +39,7 @@ export function AppLink({ href, className, "aria-current": current, ...props }: 
       search={defaultParseSearch(url.search) as never}
       hash={url.hash.slice(1) || undefined}
       current={current}
+      resetScroll={resetScroll}
       className={merged}
       {...(props as object)}
     />

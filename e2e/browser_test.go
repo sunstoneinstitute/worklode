@@ -136,8 +136,8 @@ func TestBrowser(t *testing.T) {
 	p.click("[aria-haspopup='menu']", "More project pages")
 	p.see("[role='menuitem']", "Deleted")
 
-	// 8. On a phone no page scrolls sideways, and all text is readable in
-	// either theme.
+	// 8. On a phone no page scrolls sideways, and in either theme all text is
+	// readable and every control and the mark of focus can be seen.
 	p.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 320, "height": 640, "deviceScaleFactor": 1, "mobile": false}, nil)
 	for _, theme := range []string{"light", "dark"} {
 		p.eval(`localStorage.setItem("worklode.theme", "` + theme + `")`)
@@ -150,6 +150,7 @@ func TestBrowser(t *testing.T) {
 			{"/projects/web/progress", "Lamps"},
 			{"/projects/web/spec/1", "Every lamp is green."},
 			{"/projects/web/rule/1", rule},
+			{"/projects/web/deliverables/new", "Declare a deliverable"},
 			{"/ideas/new", "New idea"},
 		} {
 			p.open(base + page.path)
@@ -163,8 +164,8 @@ func TestBrowser(t *testing.T) {
 }
 
 // layoutFaults lists what breaks WL-REQ-1761 on the open page, or is "none":
-// scrolling sideways, and text under 4.5:1 against what is behind it (3:1 when
-// large).
+// scrolling sideways, text under 4.5:1 against what is behind it (3:1 when
+// large), and a control's outline or its mark of focus under 3:1.
 // A canvas turns each CSS colour into RGB.
 const layoutFaults = `(() => {
 	const faults = []
@@ -179,17 +180,59 @@ const layoutFaults = `(() => {
 			.map((v) => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
 		return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
 	}
+	const contrast = (behind, colour) => {
+		const back = paint(behind), fore = paint([...behind, colour])
+		return Math.max(back, fore) / Math.min(back, fore)
+	}
+	const fills = (el) => {
+		const found = []
+		for (let e = el; e; e = e.parentElement) found.unshift(getComputedStyle(e).backgroundColor)
+		return found
+	}
+	const shown = (el) => {
+		const box = el.getBoundingClientRect()
+		return box.width >= 2 && box.height >= 2 && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !el.closest("[disabled], [aria-disabled=true], [aria-hidden=true]")
+	}
 	const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
 	while (texts.nextNode()) {
-		const text = texts.currentNode.data.trim(), el = texts.currentNode.parentElement, box = el.getBoundingClientRect()
-		if (!text || box.width < 2 || box.height < 2 || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue
-		if (el.closest("[disabled], [aria-disabled=true], [aria-hidden=true]")) continue
-		const behind = []
-		for (let e = el; e; e = e.parentElement) behind.unshift(getComputedStyle(e).backgroundColor)
+		const text = texts.currentNode.data.trim(), el = texts.currentNode.parentElement
+		if (!text || !shown(el)) continue
 		const style = getComputedStyle(el), size = parseFloat(style.fontSize)
-		const back = paint(behind), fore = paint([...behind, style.color])
-		const ratio = Math.max(back, fore) / Math.min(back, fore)
+		const ratio = contrast(fills(el), style.color)
 		if (ratio < (size >= 24 || (size >= 18.66 && style.fontWeight >= 700) ? 3 : 4.5)) faults.push(ratio.toFixed(2) + ":1 " + text.slice(0, 40))
+	}
+
+	// An outline is measured against what the control stands on. The browser
+	// draws a checkbox and a radio button, and sees to their outline. The edge
+	// of a card that is a link is decoration.
+	const outline = (el) => {
+		const style = getComputedStyle(el)
+		return parseFloat(style.borderBottomWidth) > 0 && style.borderBottomColor !== style.backgroundColor ? contrast(fills(el.parentElement), style.borderBottomColor) : 1
+	}
+	const marks = (el) => {
+		const style = getComputedStyle(el)
+		return [
+			["outline", style.outlineStyle === "none" ? "none" : style.outlineColor],
+			["border", style.borderBottomColor],
+			...style.boxShadow.split(/,(?![^(]*\))/).map((shadow) => ["shadow", shadow.trim().split(/ (?=-?[\d.]+px)/)[0]]),
+		].filter(([, colour]) => colour !== "none").map(([part, colour]) => part + "|" + colour)
+	}
+	const named = (el) => el.tagName.toLowerCase() + " " + (el.getAttribute("aria-label") || el.textContent.trim() || el.name || el.id).slice(0, 40)
+	for (const el of document.querySelectorAll("a[href], button, input, select, textarea, summary, [tabindex='0'], [contenteditable=true]")) {
+		if (!shown(el)) continue
+		const box = el.closest("[data-slot=input-group], .bn-field") ?? el
+		const field = el.matches("input:not([type=checkbox], [type=radio]), select, textarea, [contenteditable=true]")
+		const drawn = outline(box)
+		if (drawn < 3 && (field || (drawn > 1 && el.matches("button, [data-slot=button]")))) faults.push("outline " + drawn.toFixed(2) + ":1 " + named(el))
+		const rest = [...marks(el), ...marks(box)]
+		el.focus({ focusVisible: true })
+		// A row of tabs hands it on to the open one
+		if (document.activeElement !== el) { document.activeElement.blur(); continue }
+		// The mark fades in
+		for (const fade of document.getAnimations()) if (fade instanceof CSSTransition) fade.finish()
+		const mark = Math.max(1, ...[...marks(el), ...marks(box)].filter((mark) => !rest.includes(mark)).map((mark) => contrast(fills(box.parentElement), mark.split("|")[1])))
+		if (mark < 3) faults.push("focus " + mark.toFixed(2) + ":1 " + named(el))
+		el.blur()
 	}
 	return faults.join("\n") || "none"
 })()`

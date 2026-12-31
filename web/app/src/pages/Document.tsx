@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useParams, useRouterState, useSearch } from "@tanstack/react-router"
+import { cn } from "cn"
 import { type AcceptedDrafts, type DocAddress, type DocPage, type DocShown, useAcceptCandidate, useAcceptDoc, useDocPage, usePublishTasks } from "@/api/docs"
 import { DocApprovals } from "@/components/document/DocApprovals"
 import { DocChanges } from "@/components/document/DocChanges"
@@ -8,9 +9,10 @@ import { AcceptDrafts, DraftsNotice, DraftsOutcome } from "@/components/document
 import { NUMBER, ruleAnchor, useDocAddress, versionsPath } from "@/components/document/use-doc-address"
 import { hashElement } from "@/components/document/use-landing"
 import { useThreads } from "@/api/queries"
-import { AppLink, linkClass } from "@/components/view/app-link"
+import { AppLink } from "@/components/view/app-link"
 import { Chip, StateChip } from "@/components/view/chip"
 import { Disclosure, Empty, Fact, Page, QueryPage, Section } from "@/components/view/page"
+import { choiceClass, switchClass } from "@/components/view/switch"
 import { Time } from "@/components/view/time"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { Button } from "@/components/ui/button"
@@ -323,22 +325,17 @@ function Body({ page }: { page: DocPage }) {
 
 const isSource = (page: DocPage) => !page.text?.folded && !page.text?.fold_failed
 
-/** Which text is on screen, and the way to the others */
+/** Which text is on screen, and the way to the others. The current one is a link too, so the focus stays on it. */
 function BodyMode({ page }: { page: DocPage }) {
   const { view, compare } = page
   const source = isSource(page)
-  const mode = (label: string, on: boolean, search: { body?: "text" | "source"; view?: DocShown }) =>
-    on ? (
-      <span aria-current="true" className="font-medium">
-        {label}
-      </span>
-    ) : (
-      <Link to={page.path as never} search={search as never} resetScroll={false} className={linkClass}>
-        {label}
-      </Link>
-    )
+  const mode = (label: string, on: boolean, search: { body?: "text" | "source"; view?: DocShown }) => (
+    <AppLink href={`${page.path}?${new URLSearchParams(search)}`} aria-current={on || undefined} resetScroll={false} className={choiceClass}>
+      {label}
+    </AppLink>
+  )
   return (
-    <nav aria-label="Which text" className="flex flex-wrap gap-x-4 gap-y-1 text-13">
+    <nav aria-label="Which text" className={cn(switchClass, "text-13")}>
       {page.drafts ? (
         <>
           {mode("Published", view === "published" && !source, { view: "published" })}

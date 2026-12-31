@@ -108,7 +108,7 @@ export const SpecRow = memo(function SpecRow({
             aria-controls={detailId}
             aria-label={`Plans and sections of ${ref}`}
             onClick={() => onToggle(doc)}
-            className="cursor-pointer rounded-sm px-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="cursor-pointer rounded-sm px-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/80"
           >
             <span aria-hidden="true" className={cn("inline-block transition-transform motion-reduce:transition-none", open && "rotate-90")}>
               ›
@@ -272,7 +272,7 @@ function Detail({ projectId, spec, touches, acts, keepFocus }: { projectId: stri
         <p className="text-text-primary/75">No plan covers this spec.</p>
       )}
       {sections && sections.length > 0 ? (
-        <div role="region" aria-label={`Sections of ${ref}, table`} tabIndex={0} className="max-w-full overflow-x-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+        <div role="region" aria-label={`Sections of ${ref}, table`} tabIndex={0} className="max-w-full overflow-x-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/80">
           <table className="w-full min-w-md border-collapse text-left">
             <thead>
               <tr className="text-text-primary/60">

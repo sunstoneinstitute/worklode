@@ -119,7 +119,7 @@ function CrewPanels({ workloads, selectedId }: { workloads: Workload[]; selected
 }
 
 const TOGGLE_CLASSES =
-  "shrink-0 rounded-full border-text-light bg-transparent px-3 text-xs text-text-light hover:bg-text-light hover:text-primary focus-visible:border-text-light focus-visible:ring-text-light/50"
+  "shrink-0 rounded-full border-text-light bg-transparent px-3 text-xs text-text-light hover:bg-text-light hover:text-primary"
 
 function SummaryList({
   title,
@@ -198,7 +198,7 @@ function SummaryCard({ name, summary, crew }: { name: string; summary: Summary; 
     <div
       data-project-summary
       data-view={view === "crew" ? "crew" : undefined}
-      className="group/summary -mx-5 w-[calc(100%+40px)] bg-primary px-5 py-panel text-text-light lg:mx-0 lg:w-full lg:rounded-panel lg:px-panel lg:pb-12.5"
+      className="group/summary -mx-5 w-[calc(100%+40px)] bg-primary px-5 py-panel text-text-light [--ring:var(--color-text-light)] lg:mx-0 lg:w-full lg:rounded-panel lg:px-panel lg:pb-12.5"
     >
       <div data-summary-view="summary" className="flex flex-col gap-2.5 group-data-[view=crew]/summary:hidden">
         <p className="pb-2.5 text-2xl font-extrabold">{name}</p>
