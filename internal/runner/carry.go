@@ -789,8 +789,14 @@ func (r *Runner) merge(ctx context.Context, s *seen, head string) error {
 			return nil
 		}
 	}
+	// What this look says may be old by the time GitHub is asked: a machine can sleep
+	// in between, and somebody asks for a change or stops the run meanwhile.
+	until := r.cfg.Now().Add(r.cfg.StepTimeout)
 	if ok, err := r.mayStart(ctx, s.ID); err != nil || !ok {
 		return err
+	}
+	if end := r.current().Limits.ExpiresAt; !end.IsZero() && end.Before(until) {
+		until = end
 	}
 	if cur := r.current(); !cur.Limits.MayMerge {
 		return errors.New("this run may not merge")
@@ -806,13 +812,17 @@ func (r *Runner) merge(ctx context.Context, s *seen, head string) error {
 	r.forget(s.ID)
 	mctx, over := r.starting(ctx)
 	sctx, cancel := r.step(mctx)
-	err := r.cfg.GitHub.Merge(sctx, s.PR.Number, head, r.current().Limits.ExpiresAt)
+	err := r.cfg.GitHub.Merge(sctx, s.PR.Number, head, until)
 	cancel()
 	over()
 	if refused(err) || errors.Is(err, ErrHeadMoved) { // so nothing merges it
 		err = errors.Join(err, r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Ordered = "" }))
 	}
 	if errors.Is(err, ErrTooLate) {
+		if !r.timeUp() {
+			r.say(s.Task, "it took too long since the last look. Looking again before the merge.")
+			return nil
+		}
 		return err
 	}
 	if errors.Is(err, ErrHeadMoved) {

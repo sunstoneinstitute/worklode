@@ -333,6 +333,36 @@ func TestRejectedRightBeforeTheMerge(t *testing.T) {
 	}
 }
 
+// TestAsleepBeforeTheMerge: a machine that sleeps between its last look and the merge
+// merges nothing on what it knew when it wakes up.
+func TestAsleepBeforeTheMerge(t *testing.T) {
+	for _, queue := range []bool{false, true} {
+		n := gateNight(t, "enforce", nil)
+		n.hub.Queue = queue
+		n.untilReady(1)
+		n.server.Approve(1, runnertest.Checker)
+		asleep := false
+		n.calls.Fault = func(_ int, name string) runnertest.Fault {
+			if name == "github.Merge" && !asleep {
+				asleep = true
+				_ = n.clock.Sleep(t.Context(), 20*time.Minute)
+				n.server.Ask(1, runnertest.Checker, "Rename it.")
+			}
+			return runnertest.None
+		}
+		n.until(func() bool { return n.attempt("WL-1").Repairs > 0 })
+		n.untilReady(1)
+		n.server.Approve(1, runnertest.Checker)
+		n.play2()
+		if a := n.attempt("WL-1"); a.State != model.AttemptLanded || a.Repairs != 1 {
+			t.Errorf("queue %t: it came to\n%s", queue, n.story())
+		}
+		if p := n.calls.Problems(); len(p) > 0 {
+			t.Errorf("queue %t: %v", queue, p)
+		}
+	}
+}
+
 // TestRequestIsPaidForOnce kills the runner at every call after somebody has asked
 // for changes. One agent gets the words, whatever happens, and it is paid for once.
 func TestRequestIsPaidForOnce(t *testing.T) {
