@@ -1780,7 +1780,7 @@ func (s *server) mapStoreErr(w http.ResponseWriter, err error) {
 		}
 		writeJSON(w, status, model.ErrorResponse{Error: fe.Error(), Fields: map[string]string{fe.Field: fe.Msg}})
 	case errors.Is(err, store.ErrNotFound):
-		writeErr(w, http.StatusNotFound, "not found")
+		writeErr(w, http.StatusNotFound, cmp.Or(store.PlainText(err), "not found"))
 	// A refusal about this row, not about the endpoint: the document accept
 	// and transfer gates (WL-REQ-170) admit only the owner, whatever role the
 	// caller holds. The message is the store's, because "someone else owns

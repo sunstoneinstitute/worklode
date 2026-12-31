@@ -817,7 +817,7 @@ func TestAddParticipantRefusesAgents(t *testing.T) {
 		func(tx *sql.Tx, eventID int64) error {
 			return AddParticipant(tx, time.Now(), "horndb", "bot", "member", false, false, "stig", eventID)
 		})
-	if !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "WL-REQ-1605") {
-		t.Fatalf("want ErrInvalidInput citing WL-REQ-1605, got %v", err)
+	if !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "Bot is not a person") {
+		t.Fatalf("want ErrInvalidInput saying that Bot is not a person, got %v", err)
 	}
 }

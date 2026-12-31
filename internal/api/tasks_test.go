@@ -901,15 +901,22 @@ func TestPatchTaskState(t *testing.T) {
 		t.Fatalf("state after rework patch = %v, want in_progress", got)
 	}
 
-	// States with dedicated endpoints are rejected with guidance.
-	for _, state := range []string{"merged", "abandoned", "draft"} {
-		rr = doReq(t, h, "PATCH", "/api/v1/tasks/WL-1", token, map[string]any{"state": state})
-		if rr.Code != http.StatusUnprocessableEntity {
-			t.Fatalf("state=%s status = %d, want 422; body %s", state, rr.Code, rr.Body.String())
+	// Any other move is refused in words a person reads in the task list: what
+	// they can do there, and no route.
+	const byHand = " Editing a task moves it only from draft to ready, and between in progress and in review. Every other state comes with the work itself, as when somebody starts it or its pull request merges: invalid state transition"
+	for state, want := range map[string]string{
+		"merged":      "WL-1 is in progress, so it cannot be moved to merged." + byHand,
+		"draft":       "WL-1 is in progress, so it cannot be moved to draft." + byHand,
+		"ready":       "WL-1 is in progress, so it cannot be moved to ready." + byHand,
+		"in_progress": "WL-1 is in progress already: invalid state transition",
+	} {
+		rr = doReq(t, h, "PATCH", "/api/v1/tasks/WL-1", token, map[string]any{"state": state, "priority": "low"})
+		if got := decodeMap(t, rr)["error"]; rr.Code != http.StatusUnprocessableEntity || got != want {
+			t.Errorf("state=%s = %d %q, want 422 %q", state, rr.Code, got, want)
 		}
-		if msg, _ := decodeMap(t, rr)["error"].(string); !strings.Contains(msg, "claim, release, state, or abandon") {
-			t.Fatalf("state=%s error = %q, want guidance to the dedicated endpoints", state, msg)
-		}
+	}
+	if got := decodeMap(t, doReq(t, h, "GET", "/api/v1/tasks/WL-1", token, nil))["priority"]; got != "medium" {
+		t.Errorf("a refused move wrote the priority %v", got)
 	}
 }
 
