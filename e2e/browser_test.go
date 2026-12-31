@@ -3,8 +3,8 @@
 // browser_test.go drives the built web app in a real browser against the real
 // server (WL-REQ-1303): signing in, reading a spec, changing a rule in it,
 // comparing the change with the accepted text, accepting it, following
-// addresses the web interface once had (WL-RULE-1306), and reading its pages
-// on a narrow screen in both themes (WL-REQ-1761).
+// addresses the web interface once had (WL-RULE-1306), reading its pages on a
+// narrow screen in both themes (WL-REQ-1761), and acting at several widths.
 //
 // It needs the app's build and a Chrome-family browser, and skips without
 // them. `make test-browser` and CI set LODE_E2E_BROWSER, and then it fails.
@@ -189,6 +189,19 @@ func TestBrowser(t *testing.T) {
 				t.Errorf("%s in the %s theme at 320px:\n%s", page.path, theme, found)
 			}
 		}
+	}
+
+	// 9. At any width a button that asks first keeps its question in the
+	// window (WL-REQ-1337): where the Progress row is stacked, and beside it.
+	for _, width := range []int{390, 720, 1040} {
+		p.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 800, "deviceScaleFactor": 1, "mobile": false}, nil)
+		p.open(base + "/projects/web/progress")
+		p.click("button", "Plan")
+		p.see("[role='group']", "Create a planning task for")
+		if box := p.eval(`(({ left, right }) => left >= 0 && right <= innerWidth ? "inside" : left + " to " + right)(document.querySelector("[role='group'][aria-busy]").getBoundingClientRect())`); box != "inside" {
+			t.Errorf("the question of Plan at %dpx is from %s", width, box)
+		}
+		p.click("button", "Cancel")
 	}
 	p.noErrors()
 }

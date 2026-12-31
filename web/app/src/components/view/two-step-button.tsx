@@ -19,8 +19,10 @@ import { Refusal } from "./refusal"
  * the keyboard on focus. `reasonId` names the element that already says the
  * reason on the page; the button then points at that and prints nothing.
  *
- * `overlay` is for a button in a dense row: from `sm` up the question is laid
- * over the button, ending at its right edge, so nothing around it moves.
+ * `overlay` is for a button at the end of a dense row: from `lg` up the question
+ * is laid over the button, ending at its right edge, so nothing around it moves.
+ * Narrower, where such a row is stacked and its buttons can stand at the left,
+ * the question takes the button's place.
  */
 export function TwoStepButton({
   children,
@@ -48,6 +50,8 @@ export function TwoStepButton({
   const trigger = useRef<HTMLButtonElement>(null)
   const refocus = useRef(false)
   const ownReasonId = useId()
+  // The reason laid over the page grows towards the side with room for it
+  const [atLeft, setAtLeft] = useState(false)
 
   useEffect(() => {
     if (step === "idle" && refocus.current) {
@@ -91,7 +95,11 @@ export function TwoStepButton({
   if (disabledReason) {
     return (
       // The hover text is on the span: the button takes no pointer events
-      <span title={disabledReason} className="relative inline-flex max-w-full flex-col items-start gap-1">
+      <span
+        title={disabledReason}
+        className="relative inline-flex max-w-full flex-col items-start gap-1"
+        onFocus={(event) => setAtLeft(event.currentTarget.getBoundingClientRect().left < window.innerWidth / 2)}
+      >
         <Button
           ref={trigger}
           type="button"
@@ -110,7 +118,8 @@ export function TwoStepButton({
             className={cn(
               "hidden max-w-64 text-13 text-text-primary/75 max-sm:block pointer-coarse:block",
               // With a mouse and room it is laid over the page, so focus moves nothing
-              "peer-focus-visible:block sm:pointer-fine:absolute sm:pointer-fine:top-full sm:pointer-fine:right-0 sm:pointer-fine:z-30 sm:pointer-fine:mt-1.5 sm:pointer-fine:w-max sm:pointer-fine:rounded-lg sm:pointer-fine:bg-popover sm:pointer-fine:px-3 sm:pointer-fine:py-2 sm:pointer-fine:text-popover-foreground sm:pointer-fine:shadow-md sm:pointer-fine:ring-1 sm:pointer-fine:ring-border",
+              "peer-focus-visible:block sm:pointer-fine:absolute sm:pointer-fine:top-full sm:pointer-fine:z-30 sm:pointer-fine:mt-1.5 sm:pointer-fine:w-max sm:pointer-fine:rounded-lg sm:pointer-fine:bg-popover sm:pointer-fine:px-3 sm:pointer-fine:py-2 sm:pointer-fine:text-popover-foreground sm:pointer-fine:shadow-md sm:pointer-fine:ring-1 sm:pointer-fine:ring-border",
+              atLeft ? "sm:pointer-fine:left-0" : "sm:pointer-fine:right-0",
             )}
           >
             {asSentence(disabledReason)}
@@ -131,7 +140,7 @@ export function TwoStepButton({
           size={size}
           // Under an overlay it stays, unseen, to hold its place. Its visibility
           // must not be a transition: a button still turning visible takes no focus.
-          className={cn(overlay && "transition-colors", step !== "idle" && "invisible max-sm:hidden")}
+          className={cn(overlay && "transition-colors", step !== "idle" && "invisible max-lg:hidden")}
           onClick={() => {
             refusal.clear()
             setStep("armed")
@@ -148,7 +157,7 @@ export function TwoStepButton({
           aria-busy={step === "sending"}
           className={cn(
             "inline-flex flex-wrap items-center gap-2 rounded-2xl bg-secondary px-3 py-1",
-            overlay && "sm:absolute sm:top-1/2 sm:right-0 sm:z-30 sm:w-max sm:-translate-y-1/2 sm:shadow-md sm:ring-1 sm:ring-border",
+            overlay && "lg:absolute lg:top-1/2 lg:right-0 lg:z-30 lg:w-max lg:-translate-y-1/2 lg:shadow-md lg:ring-1 lg:ring-border",
           )}
         >
           <span>{confirm}?</span>
