@@ -727,6 +727,10 @@ func OpenGateReview(tx *sql.Tx, now time.Time, c *GateChange, eventID int64) err
 // RefreshGateReview brings a review up to its change: at its newest commit when it
 // is behind, threads left open, and with the state its gate says.
 func RefreshGateReview(tx *sql.Tx, reviewID int64) error {
+	// The second write to the review locks its task, for the foreign key.
+	if _, err := lockReviewTask(tx, reviewID); err != nil {
+		return err
+	}
 	if _, err := lockReview(tx, reviewID); err != nil {
 		return err
 	}

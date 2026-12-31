@@ -733,6 +733,36 @@ func TestGateAndRunsWaitForNobody(t *testing.T) {
 	wg.Wait()
 }
 
+// TestVerdictMeetsAPush: a verdict arrives while the loop moves the review to a new
+// commit. Each of them locks the task before the review.
+func TestVerdictMeetsAPush(t *testing.T) {
+	t.Parallel()
+	f := newRunGateFixture(t, "enforce")
+	f.task()
+	a := f.built(f.start(nil), new([]string{}))
+	f.round("approved", headA, theBot())
+	rev := openReviews(t, f.s)[0].ID
+	putPR(t, f.s, a.Task, prHead(runRepo, 7, headB))
+	verdict, err := f.s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = verdict.Rollback() }()
+	if _, err := lockReviewTask(verdict, rev); err != nil {
+		t.Fatal(err)
+	}
+	refreshed := make(chan error, 1)
+	go func() { refreshed <- f.s.Tx(t.Context(), func(tx *sql.Tx) error { return RefreshGateReview(tx, rev) }) }()
+	waitForBlockedBackend(t, f.s)
+	if _, err := lockReview(verdict, rev); err != nil {
+		t.Errorf("the verdict: %v", err)
+	}
+	_ = verdict.Rollback()
+	if err := <-refreshed; err != nil {
+		t.Errorf("the loop: %v", err)
+	}
+}
+
 // TestRunTakesUpWhatWasSentBackInWorklode: a request for changes in Worklode
 // moves the task back to in progress, where nobody holds it. The next run takes it
 // up like one that was sent back on GitHub, and unasked it leaves it alone.
