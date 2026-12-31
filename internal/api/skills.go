@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/embed"
@@ -60,9 +61,16 @@ func (s *server) listSkills(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
+	hidden, err := s.hiddenSkills(r.Context())
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
 	out := make([]model.Skill, 0, len(skills))
 	for _, sk := range skills {
-		out = append(out, toSkillJSON(sk))
+		if !slices.Contains(hidden, sk.ID) {
+			out = append(out, toSkillJSON(sk))
+		}
 	}
 	writeJSON(w, http.StatusOK, model.SkillsListResponse{Skills: out})
 }
@@ -103,6 +111,10 @@ func (s *server) recommendSkills(w http.ResponseWriter, r *http.Request) {
 	var pins []string
 	text := req.Text
 	if req.TaskID != "" {
+		if sub := subjectFrom(r); sub.inRun() && req.TaskID != sub.TaskID {
+			s.refuseInRun(w, r, permSkillRead, "so its agent asks for that task's skills only")
+			return
+		}
 		task, err := s.st.GetTask(r.Context(), req.TaskID)
 		if err != nil {
 			s.mapStoreErr(w, err)
@@ -204,10 +216,14 @@ func (s *server) skillMatches(ctx context.Context, text string, exclude map[stri
 	if len(vec) == 0 {
 		mode = model.SearchLexical
 	}
-	hits, err := s.st.Search(ctx, store.SearchQuery{
-		Text: text, Vector: vec, Kinds: []string{store.SubjectSkill},
-		Limit: limit + len(exclude), Mode: mode,
-	})
+	hidden, err := s.hiddenSkills(ctx)
+	var hits []model.SearchHit
+	if err == nil {
+		hits, err = s.st.Search(ctx, store.SearchQuery{
+			Text: text, Vector: vec, Kinds: []string{store.SubjectSkill},
+			Limit: limit + len(exclude), Mode: mode, WithoutSkills: hidden,
+		})
+	}
 	if err != nil {
 		// Logged: the caller gets a warning, but the cause (usually a query
 		// vector the stored ones cannot be compared against) is only visible

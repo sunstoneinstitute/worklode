@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"time"
 
@@ -28,18 +29,38 @@ func (a *runAttempt) ended() bool { return a.EndedAt != nil }
 // attemptSelect reads attempts, aliased a, the way scanAttempt expects.
 const attemptSelect = `SELECT a.id, a.run_id, a.task_id, t.title, a.state, coalesce(a.park_reason, ''), a.note,
 	a.repo, a.branch, a.worktree, a.head_sha, a.pr_number, a.merge_sha, a.saved_at, a.restarts, a.repairs,
-	a.reruns, a.spent_micros, a.unconfirmed_micros, a.started_at, a.updated_at, a.ended_at,
-	a.lease_id, l.released_at IS NULL, a.budget_micros, a.reserved_micros
-	FROM run_attempts a JOIN tasks t ON t.id = a.task_id JOIN leases l ON l.id = a.lease_id `
+	a.reruns, a.spent_micros, a.unconfirmed_micros, a.unspent_micros, a.started_at, a.updated_at, a.ended_at,
+	a.lease_id, l.released_at IS NULL, a.budget_micros, a.reserved_micros,
+	coalesce(e.branch, ''), coalesce(e.head_sha, ''), coalesce(e.pr_number, 0), coalesce(e.saved_at, '')
+	FROM run_attempts a JOIN tasks t ON t.id = a.task_id JOIN leases l ON l.id = a.lease_id
+	LEFT JOIN LATERAL (` + earlierWork + `) e ON true `
+
+// earlierWork finds what the attempts before attempt a left of its task: the
+// branch and the saved copy of the last one that left anything, and the newest
+// commit and pull request known on that branch. Work before a merge is no
+// longer waiting for anybody. The query reads a.task_id and a.id.
+const earlierWork = `WITH waiting AS (
+		SELECT w.* FROM run_attempts w
+		 WHERE w.task_id = a.task_id AND w.id < a.id AND w.state = 'parked'
+		   AND w.id > (SELECT coalesce(max(m.id), 0) FROM run_attempts m
+		                WHERE m.task_id = a.task_id AND m.id < a.id AND m.merge_sha <> ''))
+	SELECT w.branch, w.saved_at,
+	       (SELECT h.head_sha FROM waiting h WHERE h.branch = w.branch AND h.head_sha <> '' ORDER BY h.id DESC LIMIT 1) AS head_sha,
+	       (SELECT p.pr_number FROM waiting p WHERE p.branch = w.branch AND p.pr_number <> 0 ORDER BY p.id DESC LIMIT 1) AS pr_number
+	  FROM waiting w WHERE w.head_sha <> '' OR w.saved_at <> '' ORDER BY w.id DESC LIMIT 1`
 
 func scanAttempt(row rowScanner) (*runAttempt, error) {
 	var a runAttempt
 	var endedAt sql.NullTime
+	var e model.EarlierWork
 	if err := row.Scan(&a.ID, &a.RunID, &a.Task, &a.TaskTitle, &a.State, &a.ParkReason, &a.Note,
 		&a.Repo, &a.Branch, &a.Worktree, &a.HeadSHA, &a.PRNumber, &a.MergeSHA, &a.SavedAt, &a.Restarts, &a.Repairs,
-		&a.Reruns, &a.SpentMicros, &a.UnconfirmedMicros, &a.StartedAt, &a.UpdatedAt, &endedAt,
-		&a.leaseID, &a.leaseOpen, &a.budget, &a.reserved); err != nil {
+		&a.Reruns, &a.SpentMicros, &a.UnconfirmedMicros, &a.UnspentMicros, &a.StartedAt, &a.UpdatedAt, &endedAt,
+		&a.leaseID, &a.leaseOpen, &a.budget, &a.reserved, &e.Branch, &e.HeadSHA, &e.PRNumber, &e.SavedAt); err != nil {
 		return nil, err
+	}
+	if e.Branch != "" {
+		a.Earlier = &e
 	}
 	a.StartedAt, a.UpdatedAt, a.EndedAt = a.StartedAt.UTC(), a.UpdatedAt.UTC(), utcPtr(endedAt)
 	a.LeaseLost = !a.leaseOpen && !a.ended()
@@ -286,14 +307,10 @@ func (s *Store) openAttempt(ctx context.Context, tx *sql.Tx, now time.Time, run 
 	}
 	// Work an earlier run saved is on that run's branch, also when a later run
 	// added nothing. The title may have changed since, so the name is not
-	// worked out again. Work before a merge is no longer waiting for anybody.
+	// worked out again.
 	branch := BranchFor(task)
-	err = tx.QueryRow(
-		`SELECT a.branch FROM run_attempts a
-		  WHERE a.task_id = $1 AND a.state = 'parked' AND (a.head_sha <> '' OR a.saved_at <> '')
-		    AND NOT EXISTS (SELECT 1 FROM run_attempts later
-		                     WHERE later.task_id = a.task_id AND later.id > a.id AND later.merge_sha <> '')
-		  ORDER BY a.id DESC LIMIT 1`, task.ID).Scan(&branch)
+	err = tx.QueryRow(`SELECT e.branch FROM (SELECT $1::text AS task_id, $2::bigint AS id) a, LATERAL (`+earlierWork+`) e`,
+		task.ID, int64(math.MaxInt64)).Scan(&branch)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("earlier work on task %s: %w", task.ID, err)
 	}
@@ -499,7 +516,7 @@ func (s *Store) startAgent(ctx context.Context, runID, attemptID int64, in model
 		if open >= run.Limits.MaxAgents {
 			return &noAttempt{model.NoAttemptCapacity}
 		}
-		reserve := min(runLeft(run), a.budget-a.SpentMicros-a.reserved)
+		reserve := min(runLeft(run), a.budget-(a.SpentMicros-a.UnspentMicros)-a.reserved)
 		if reserve < minLaunchMicros {
 			return &noAttempt{model.NoAttemptBudget}
 		}
@@ -662,33 +679,49 @@ func chargeAgent(tx *sql.Tx, a *runAttempt, g *runAgent, spent int64) error {
 }
 
 // confirmSpend records what open launches of the run have spent for certain,
-// at most their reservations. A number below an earlier one, and one for any
-// other launch, changes nothing. The run is locked.
+// and the most they can have spent, both at most their reservations. A number
+// below an earlier one, and one for any other launch, changes nothing. The run
+// is locked.
 func confirmSpend(tx *sql.Tx, runID int64, spends []model.AgentSpend) error {
 	for _, c := range spends {
 		if _, err := tx.Exec(
-			`UPDATE run_agents g SET confirmed_micros = least($3, g.reserved_micros),
-			        spent_micros = greatest(g.spent_micros, least($3, g.reserved_micros))
+			`UPDATE run_agents g SET confirmed_micros = greatest(g.confirmed_micros, least($3, g.reserved_micros)),
+			        spent_micros = greatest(g.spent_micros, least($3, g.reserved_micros)),
+			        ceiling_micros = CASE WHEN $4 > 0 THEN least(greatest(g.ceiling_micros, $4), g.reserved_micros)
+			                              ELSE g.ceiling_micros END
 			   FROM run_attempts a
-			  WHERE a.id = g.attempt_id AND a.run_id = $1 AND g.id = $2 AND g.ended_at IS NULL AND g.confirmed_micros < $3`,
-			runID, c.Agent, c.ConfirmedMicros); err != nil {
+			  WHERE a.id = g.attempt_id AND a.run_id = $1 AND g.id = $2 AND g.ended_at IS NULL
+			    AND (g.confirmed_micros < $3 OR coalesce(g.ceiling_micros, 0) < $4)`,
+			runID, c.Agent, c.ConfirmedMicros, c.CeilingMicros); err != nil {
 			return fmt.Errorf("confirm the spend of agent %d: %w", c.Agent, err)
 		}
 	}
 	return nil
 }
 
-// settleUnknown ends a launch whose final cost nobody knows. The budget pays
-// its whole reservation, which it cannot have passed, and what is above its
-// confirmed spend is noted as unconfirmed. g and a are updated.
+// settleUnknown ends a launch whose final cost nobody knows. The run pays its
+// whole reservation, which it cannot have passed, and what is above its
+// confirmed spend is noted as unconfirmed. What is above its ceiling it cannot
+// have spent either, so that part leaves the task's own limit alone. g and a
+// are updated.
 func (s *Store) settleUnknown(tx *sql.Tx, now time.Time, a *runAttempt, g *runAgent, outcome model.AgentOutcome, eventID int64) error {
+	reported := g.SpentMicros
 	if err := chargeAgent(tx, a, g, g.ReservedMicros); err != nil {
 		return err
 	}
-	if err := tx.QueryRow(`SELECT confirmed_micros FROM run_agents WHERE id = $1`, g.ID).Scan(&g.ConfirmedMicros); err != nil {
+	var ceiling sql.NullInt64
+	if err := tx.QueryRow(`SELECT confirmed_micros, ceiling_micros FROM run_agents WHERE id = $1`, g.ID).Scan(&g.ConfirmedMicros, &ceiling); err != nil {
 		return fmt.Errorf("confirmed spend of agent %d: %w", g.ID, err)
 	}
-	return s.endAgent(tx, now, a, g, outcome, eventID)
+	if err := s.endAgent(tx, now, a, g, outcome, eventID); err != nil || !ceiling.Valid {
+		return err
+	}
+	unspent := g.ReservedMicros - max(ceiling.Int64, reported, g.ConfirmedMicros)
+	if _, err := tx.Exec(`UPDATE run_attempts SET unspent_micros = unspent_micros + $2 WHERE id = $1`, a.ID, unspent); err != nil {
+		return fmt.Errorf("unspent money of agent %d: %w", g.ID, err)
+	}
+	a.UnspentMicros += unspent
+	return MergeEventPayload(tx, eventID, map[string]any{"unspent_micros": unspent})
 }
 
 // settleAgent ends a launch whose cost is known. g and a are updated.

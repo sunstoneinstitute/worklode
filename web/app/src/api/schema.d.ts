@@ -10493,6 +10493,8 @@ export interface components {
             /** Format: int64 */
             agent?: number;
             /** Format: int64 */
+            ceiling_micros?: number;
+            /** Format: int64 */
             confirmed_micros?: number;
         };
         ApplyApprovalFlowInput: {
@@ -11308,6 +11310,13 @@ export interface components {
         DriftEdge: {
             from?: string;
             to?: string;
+        };
+        EarlierWork: {
+            branch?: string;
+            head_sha?: string;
+            /** Format: int64 */
+            pr_number?: number;
+            saved_at?: string;
         };
         Edge: {
             from?: string;
@@ -12551,6 +12560,7 @@ export interface components {
         RunAttempt: {
             agents?: components["schemas"]["RunAgent"][];
             branch?: string;
+            earlier?: components["schemas"]["EarlierWork"];
             /** Format: date-time */
             ended_at?: null | string;
             head_sha?: string;
@@ -12578,6 +12588,8 @@ export interface components {
             task_title?: string;
             /** Format: int64 */
             unconfirmed_micros?: number;
+            /** Format: int64 */
+            unspent_micros?: number;
             /** Format: date-time */
             updated_at?: string;
             worktree?: string;

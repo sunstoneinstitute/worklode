@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -460,8 +461,6 @@ func TestMachineGoneForGood(t *testing.T) {
 		t.Errorf("the server knows of %d micros, %d are reserved", g.ConfirmedMicros, g.ReservedMicros)
 	}
 	n.gone()
-	// All that was reserved counts as spent. Leave something for the next one.
-	n.server.Change(func(r *model.Run) { r.Limits.TaskMicros *= 2 })
 	n.boxes.Script = func(spec runner.Spec) runnertest.Script {
 		s := good(spec)
 		s.Last = func(dir string) { runnertest.CommitAll(dir, "What was there") }
@@ -475,8 +474,38 @@ func TestMachineGoneForGood(t *testing.T) {
 	if g := a.Agents[0]; g.SpentMicros != g.ReservedMicros || a.UnconfirmedMicros != g.ReservedMicros-g.ConfirmedMicros || g.ConfirmedMicros == 0 {
 		t.Errorf("nobody knows what the first agent cost, and the record says %+v", g)
 	}
+	// Its last minutes are in no copy, so the place where they may still be is
+	// not forgotten.
+	if place := fmt.Sprintf("the workspace of agent %d ", a.Agents[0].ID); !strings.HasPrefix(a.SavedAt, place) {
+		t.Errorf("the server names %q, want %s", a.SavedAt, place)
+	}
+	// The run paid all of it, and the task what the lost meter let through.
+	if g := a.Agents[0]; a.UnspentMicros == 0 || g.SpentMicros-a.UnspentMicros < g.ConfirmedMicros || a.Agents[1].ReservedMicros != a.UnspentMicros {
+		t.Errorf("the task has %d of %+v left, and its next agent got %d", a.UnspentMicros, g, a.Agents[1].ReservedMicros)
+	}
 	if err := n.clean(); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestMachineGoneAndNoMoneyLeft: the next agent's work has a copy too, and the
+// server names that and the place on the lost machine.
+func TestMachineGoneAndNoMoneyLeft(t *testing.T) {
+	n := one(t, nil, nil)
+	n.minutes(12)
+	first := n.attempt("WL-1").Agents[0].ID
+	n.gone()
+	n.boxes.Script = func(spec runner.Spec) runnertest.Script {
+		s := good(spec)
+		s.Spends = 30_000_000
+		s.First = func(dir string) { runnertest.Write(dir, "second.txt", "second") }
+		return s
+	}
+	n.play()
+	a := n.attempt("WL-1")
+	want := fmt.Sprintf(" and the workspace of agent %d ", first)
+	if a.ParkReason != model.ParkTaskBudget || !strings.HasPrefix(a.SavedAt, "branch worklode/saved/") || strings.Count(a.SavedAt, want) != 1 {
+		t.Errorf("the server names %q, want a branch%s\n%s", a.SavedAt, want, n.story())
 	}
 }
 

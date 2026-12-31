@@ -463,7 +463,7 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	s.meter, err = meter.New(meter.Config{
 		Dir: meterDir, Sockets: filepath.Join(runDir, "sockets"),
 		ProviderURL: o.providerURL, ProviderKey: creds[credProviderKey], Prices: s.prices, Plain: plain,
-		Hosts: allowedHosts(repo, cfg.ServerURL),
+		Hosts: allowedHosts(repo, cfg.ServerURL), AheadMicros: aheadMicros,
 		// The runner that knows the agents is made below, and starts none before.
 		Locks:    lockFiles(repo, func(agent int64) string { return s.runner.Branch(agent) }),
 		Packages: filepath.Join(o.stateDir, "packages"),
@@ -646,6 +646,12 @@ func lockFiles(repo *runner.GitRepo, branch func(agent int64) string) func(int64
 		return locks, err
 	}
 }
+
+// aheadMicros is what an agent may spend before the server knows of it, $2. Of
+// a machine that never comes back, that much more than is known counts against
+// the task. It is room for the calls between two reports, 15 seconds to a
+// minute apart: one can hold about $0.80 while it runs.
+const aheadMicros = 2_000_000
 
 // allowedHosts is what an agent may reach besides the model and its packages:
 // the hosts of these addresses, and what the project's default branch says.
