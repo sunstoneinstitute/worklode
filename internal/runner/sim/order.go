@@ -47,7 +47,7 @@ const (
 
 // orderFaults are the kinds that the contract does not have. The generator
 // leaves them out, so that a seed's night stays what it was.
-var orderFaults = []string{PersonMerges, EdgeAdded, MergesNow, PersonAsks, BaseChanged}
+var orderFaults = []string{PersonMerges, EdgeAdded, MergesNow, PersonAsks, BaseChanged, PersonDrafts, PersonReadies}
 
 func (t *Task) checkOrder(tasks map[string]*Task) error {
 	for _, id := range t.DeployAfter {
@@ -126,7 +126,7 @@ func (w *World) addOrder(t *taskTruth, after string) bool {
 func (h *Hub) personMerges(pr *PullRequest) {
 	h.approve(pr)
 	h.w.logf("a person approves pull request %d", pr.number)
-	h.setDraft(pr, false)
+	h.setDraft(pr, false, aPerson)
 	h.arm(pr)
 }
 

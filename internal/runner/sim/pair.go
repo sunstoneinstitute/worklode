@@ -277,7 +277,9 @@ func (n *night) passDay(day Day, answer func()) error {
 			continue
 		}
 		err := errors.New("its checks have not passed")
-		if pr.green() {
+		if pr.draft {
+			err = errors.New("it is a draft, and the run has not made it ready")
+		} else if pr.green() {
 			w.hub.approve(pr)
 			err = w.hub.enqueue(pr)
 		}

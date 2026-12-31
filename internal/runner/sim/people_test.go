@@ -68,3 +68,45 @@ func TestCheckMoment(t *testing.T) {
 		}
 	}
 }
+
+// TestBeginsWithUnseen: a report names such a merge before anything else.
+func TestBeginsWithUnseen(t *testing.T) {
+	first := "SIM-1: #4 merged just as the run pushed to it, so a person may not have seen that push. Look at what landed."
+	unknown := "SIM-2: #5 has merged, and nobody here knows whether a person has seen the last push of the run. Look at what landed. " +
+		"Nobody here knows whether the work that its last agent finished is in it: if not, look at the machine that ran it."
+	for top, want := range map[string]bool{
+		"":                                      false,
+		first:                                   false,
+		unknown + " no task is ready":           true,
+		first + " " + unknown:                   true,
+		"no task is ready. " + unknown:          false,
+		"SIM-2: #5 merged. " + first:            false,
+		strings.Replace(first, "-1:", "-2:", 1): true,
+	} {
+		if got := beginsWithUnseen(top, "SIM-2"); got != want {
+			t.Errorf("%q: %v", top, got)
+		}
+	}
+}
+
+// TestDraft keeps to what GitHub does with a draft: it refuses to queue or arm
+// one, a draft loses the order to merge it for good, and one in the queue stays.
+func TestDraft(t *testing.T) {
+	h := &Hub{w: &World{now: time.Now(), ctl: nobody{}}}
+	pr := &PullRequest{number: 1, state: "open", draft: true}
+	if h.arm(pr); pr.armed || h.enqueue(pr) == nil {
+		t.Error("a draft was armed or queued")
+	}
+	h.setDraft(pr, false, aPerson)
+	pr.armed = true
+	if h.setDraft(pr, true, theRun); pr.armed || !pr.notYet.IsZero() || h.mergeable(pr) {
+		t.Errorf("a draft of the run: %+v", pr)
+	}
+	if h.setDraft(pr, false, theRun); pr.armed {
+		t.Error("the order came back")
+	}
+	h.queue = []*PullRequest{pr}
+	if h.setDraft(pr, true, aPerson); len(h.queue) != 1 || pr.notYet.IsZero() || !h.mergeable(pr) {
+		t.Errorf("a draft of a person in the queue: %+v", pr)
+	}
+}

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "id": "people-armed-answer-lost",
-  "source": "Four people tell GitHub to merge a change while the run pushes a repair that needs a look. One call after that fails, another one for each. GitHub lets the run take the order back.",
+  "source": "Four people tell GitHub to merge a change while the run pushes a repair that needs a look. One call after that fails, another one for each.",
   "starts_at": "2026-12-01T20:00:00Z",
   "hours": 4,
   "limits": {"budget_usd": 25, "max_agents": 4, "per_task_usd": 4},

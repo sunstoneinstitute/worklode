@@ -197,7 +197,7 @@ func (s *seat) boot() error {
 		},
 		Log: func(line string) { n.w.logf("%s: %s", s.proc.name, line) },
 	}
-	n.w.hub.mute = n.mutant == NoAnswers
+	n.w.hub.mute, n.w.hub.allDrafts = n.mutant == NoAnswers, n.mutant == NoDraft
 	if n.mutant == NoReview {
 		cfg.Review = func(run.Diff) string { return "" }
 	}

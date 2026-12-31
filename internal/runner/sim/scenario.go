@@ -207,6 +207,8 @@ var faultKinds = map[string]faultKind{
 	MergesNow:        {needsTask: true, optional: []string{"during"}},
 	PersonAsks:       {needsTask: true},
 	BaseChanged:      {needsTask: true},
+	PersonDrafts:     {needsTask: true, optional: []string{"during"}},
+	PersonReadies:    {needsTask: true, optional: []string{"during"}},
 	EdgeAdded:        {needsTask: true, required: []string{"after"}},
 }
 
