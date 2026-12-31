@@ -6,6 +6,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -18,9 +19,9 @@ import (
 )
 
 // ProjectProgress calls GET /api/v1/projects/{id}/progress.
-func (c *Client) ProjectProgress(ctx context.Context, id string) (model.ProjectProgress, []byte, error) {
+func (c *Client) ProjectProgress(ctx context.Context, id string, params model.ProjectProgressParams) (model.ProjectProgress, []byte, error) {
 	return doJSON[model.ProjectProgress](ctx, c,
-		http.MethodGet, "/api/v1/projects/"+url.PathEscape(id)+"/progress", nil, "progress")
+		http.MethodGet, withParams("/api/v1/projects/"+url.PathEscape(id)+"/progress", params), nil, "progress")
 }
 
 // SpecProgress calls GET /api/v1/docs/{id}/progress (WL-REQ-1963).
@@ -88,6 +89,7 @@ var progressGroupLabels = map[string]string{
 	"active": "Active", "planning": "Needs planning",
 	"no_record": "No execution record", "built": "Built",
 	progress.NoRequirements: "No requirements",
+	progress.NoUserStory:    "No user story",
 }
 
 var progressGroupHelp = map[string]string{
@@ -97,41 +99,57 @@ var progressGroupHelp = map[string]string{
 	"built":     "nothing to do",
 
 	progress.NoRequirements: "nothing in it to build",
+	progress.NoUserStory:    "requirements no user story asks for",
 }
 
-// ProgressTable prints one spec per line under its WL-REQ-1335 group header: the
-// spec's reference and title, the count of its requirements in each state, and
+// ProgressTable prints one spec, or one user story when p was read by user
+// story, per line under its WL-REQ-1335 group header: its reference and title, the count of its requirements in each state, and
 // the act that moves it next, followed by its open tasks per stall reason
 // (WL-REQ-1962). An empty group is omitted rather than printed
 // as a heading with nothing under it.
 func ProgressTable(w io.Writer, p model.ProjectProgress) {
 	printed := false
 	for _, g := range p.Groups {
-		if len(g.Specs) == 0 {
+		rows := len(g.Specs) + len(g.UserStories)
+		if rows == 0 {
 			continue
 		}
 		if printed {
 			fmt.Fprintln(w)
 		}
 		printed = true
-		fmt.Fprintf(w, "%s · %d  (%s)\n", progressGroupLabels[g.Key], len(g.Specs), progressGroupHelp[g.Key])
+		label := progressGroupLabels[g.Key]
+		if g.Key != progress.NoUserStory {
+			label += fmt.Sprintf(" · %d", rows)
+		}
+		fmt.Fprintf(w, "%s  (%s)\n", label, progressGroupHelp[g.Key])
 		tbl := newTable(
 			column{header: "REF"},
 			titleColumn("TITLE"),
 			column{header: "STATES"},
 			titleColumn("NEXT"),
 		)
-		for _, s := range g.Specs {
-			next := s.Next.Text
-			if len(s.Counts) > 0 {
-				next += " · " + stallCounts(s.Counts)
+		add := func(ref, title string, sections []model.ProgressSection, act model.ProgressAct, counts []model.ProgressSlice) {
+			next := act.Text
+			if len(counts) > 0 {
+				next += " · " + stallCounts(counts)
 			}
-			tbl.add(s.Ref, s.Title, progressStates(s.Sections), next)
+			tbl.add(cmp.Or(ref, "-"), title, progressStates(sections), next)
+		}
+		for _, s := range g.Specs {
+			add(s.Ref, s.Title, s.Sections, s.Next, s.Counts)
+		}
+		for _, us := range g.UserStories {
+			add(us.Ref, us.Title, us.Sections, us.Next, us.Counts)
 		}
 		tbl.flush(w)
 	}
 	if !printed {
-		fmt.Fprintf(w, "no specs in %s\n", p.Project)
+		noun := "specs"
+		if n := len(p.Groups); n > 0 && p.Groups[n-1].Key == progress.NoUserStory {
+			noun = "user stories or requirements"
+		}
+		fmt.Fprintf(w, "no %s in %s\n", noun, p.Project)
 	}
 }
 

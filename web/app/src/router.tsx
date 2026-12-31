@@ -228,6 +228,8 @@ const projectProgressRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "progress",
   component: ProjectProgress,
+  // Specs are the default, and have no search
+  validateSearch: (raw: Record<string, unknown>): { by?: "userstory" } => (raw.by === "userstory" ? { by: "userstory" } : {}),
 })
 
 const projectTasksRoute = createRoute({
