@@ -144,6 +144,7 @@ var activityLines = map[string]activityLine{
 	"approval.awaiting_materialized": {plain: "{it} is waiting for approval"},
 	"approval.required":              {by: "asked for a sign-off of {approval}", plain: "A sign-off of {approval} was asked for"},
 	"approval.impact_noted":          {by: "wrote what a change means for {approval}", plain: "Somebody wrote what a change means for {approval}"},
+	"approval.decided":               {by: "decided {approval}", plain: "{approval} was decided"},
 	"approval.decided:approve":       {by: "approved {approval}"},
 	"approval.decided:request_changes": {by: "asked for changes to {approval}",
 		plain: "Changes to {approval} were asked for"},
