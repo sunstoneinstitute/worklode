@@ -24,7 +24,7 @@ func explainGates(q queryer, projectID string, gates []model.PublishGate) error 
 	}
 	for i := range gates {
 		g := &gates[i]
-		g.Changes, g.FlowRoles, g.Withdrawable = []model.UpstreamChange{}, []string{}, []int64{}
+		g.Changes, g.FlowRoles = []model.UpstreamChange{}, []string{}
 		g.Withdrawn = nonNil(withdrawn[g.Deliverable])
 	}
 	snap, err := ProjectApprovalFlow(q, projectID)
@@ -50,6 +50,46 @@ func explainGates(q queryer, projectID string, gates []model.PublishGate) error 
 		g.NeedsCommit = slices.ContainsFunc(RequirementsForEntity(snap.Flow, "deliverable", g.Name),
 			func(l model.ApprovalRequirement) bool { return l.Revision == revisionIsCommit })
 		g.Changes = append(g.Changes, changes[g.Deliverable+"@"+g.Version]...)
+	}
+	return nil
+}
+
+// AddSignOffActs fills in, on publish gates that belong to one project,
+// whether actorID may ask for one more sign-off by hand, by the rules
+// RequirePlanAuthority applies. Nothing waits for one where no flow governs the
+// deliverable, so nothing is offered there.
+func (s *Store) AddSignOffActs(ctx context.Context, actorID string, admin bool, gates ...*model.PublishGate) error {
+	if len(gates) == 0 {
+		return nil
+	}
+	var projectID string
+	if err := s.db.QueryRowContext(ctx, `SELECT project_id FROM deliverables WHERE id = $1`,
+		gates[0].Deliverable).Scan(&projectID); err != nil {
+		return fmt.Errorf("look up deliverable %s: %w", gates[0].Deliverable, err)
+	}
+	snap, err := ProjectApprovalFlow(s.db, projectID)
+	if err != nil || snap == nil {
+		return err
+	}
+	f, err := lifecycleIdentity(ctx, s.db, projectID)
+	if err != nil {
+		return err
+	}
+	member, err := inCrew(s.db, projectID, actorID)
+	if err != nil {
+		return err
+	}
+	act := model.ApprovalAct{Allowed: true}
+	if !f.ClosedAt.IsZero() {
+		act = model.ApprovalAct{Reason: ErrProjectClosed.Error()}
+	} else if err := checkPlanAuthority(f, member, actorID, admin); err != nil {
+		act = model.ApprovalAct{Reason: err.Error()}
+	}
+	for _, g := range gates {
+		if flowGoverns(snap, g.Name) {
+			own := act
+			g.AddSignOff = &own
+		}
 	}
 	return nil
 }

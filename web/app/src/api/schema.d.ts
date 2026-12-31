@@ -14885,7 +14885,6 @@ export interface components {
             sign_offs?: components["schemas"]["Approval"][] | null;
             stage?: string;
             version?: string;
-            withdrawable?: number[] | null;
             withdrawn?: components["schemas"]["WithdrawnSignOff"][] | null;
         };
         PutPreResearchInput: {

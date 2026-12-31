@@ -117,64 +117,6 @@ func withdrawalFacts(ctx context.Context, q rowsQueryer, actorID string, ids []i
 	return out, rows.Err()
 }
 
-// GateActs fills in, on publish gates that belong to one project, what
-// actorID may do about sign-offs asked for by hand: ask for one more, and
-// withdraw one again. Nothing waits for one where no flow governs the
-// deliverable, so nothing is offered there.
-func (s *Store) GateActs(ctx context.Context, actorID string, admin bool, gates ...*model.PublishGate) error {
-	if len(gates) == 0 {
-		return nil
-	}
-	var projectID string
-	if err := s.db.QueryRowContext(ctx, `SELECT project_id FROM deliverables WHERE id = $1`,
-		gates[0].Deliverable).Scan(&projectID); err != nil {
-		return fmt.Errorf("look up deliverable %s: %w", gates[0].Deliverable, err)
-	}
-	f, err := lifecycleIdentity(ctx, s.db, projectID)
-	if err != nil {
-		return err
-	}
-	snap, err := ProjectApprovalFlow(s.db, projectID)
-	if err != nil {
-		return err
-	}
-	member, err := inCrew(s.db, projectID, actorID)
-	if err != nil {
-		return err
-	}
-	add := model.ApprovalAct{Allowed: true}
-	if !f.ClosedAt.IsZero() {
-		add = model.ApprovalAct{Reason: ErrProjectClosed.Error()}
-	} else if err := checkPlanAuthority(f, member, actorID, admin); err != nil {
-		add = model.ApprovalAct{Reason: err.Error()}
-	}
-
-	var ids []int64
-	for _, g := range gates {
-		if flowGoverns(snap, g.Name) {
-			act := add
-			g.AddSignOff = &act
-		}
-		for _, a := range g.SignOffs {
-			ids = append(ids, a.ID)
-		}
-	}
-	facts, err := s.WithdrawalFacts(ctx, actorID, ids)
-	if err != nil {
-		return err
-	}
-	for _, g := range gates {
-		g.Withdrawable = []int64{}
-		for _, a := range g.SignOffs {
-			// Somebody has to be named as who withdrew it
-			if actorID != "" && Withdrawable(&a, facts[a.ID]) && CheckWithdrawal(&a, facts[a.ID], actorID, admin) == nil {
-				g.Withdrawable = append(g.Withdrawable, a.ID)
-			}
-		}
-	}
-	return nil
-}
-
 // WithdrawInput is one withdrawal: EventID is the approval.withdrawn event it
 // is recorded as.
 type WithdrawInput struct {

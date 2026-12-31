@@ -73,10 +73,8 @@ type PublishGate struct {
 	FlowRoles []string `json:"flow_roles"`
 	// AddSignOff says whether the caller may ask for one more sign-off by
 	// hand; nil where the flow leaves the deliverable alone, so that nothing
-	// waits for one. Withdrawable are the ids of the SignOffs the caller may
-	// withdraw again.
-	AddSignOff   *ApprovalAct `json:"add_sign_off,omitempty"`
-	Withdrawable []int64      `json:"withdrawable"`
+	// waits for one.
+	AddSignOff *ApprovalAct `json:"add_sign_off,omitempty"`
 	// Withdrawn is every sign-off of the deliverable that was asked for by
 	// hand and withdrawn, newest first.
 	Withdrawn []WithdrawnSignOff `json:"withdrawn"`

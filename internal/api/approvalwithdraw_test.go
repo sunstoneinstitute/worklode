@@ -158,28 +158,23 @@ func TestWithdrawRefusals(t *testing.T) {
 	a := e.ask(dataset, "legal", "editors", mel)
 	ned := humanToken(t, e.st, "ned", "nedh", []string{"user"})
 	e.want(http.StatusCreated, "POST", "/api/v1/projects/heat/participants", e.crew, map[string]any{"actor": "ned", "role": "member"}, nil)
-	if g := e.gateAs(dataset, ""); len(g.Withdrawable) != 0 {
-		t.Errorf("the gate offers nobody in particular to withdraw %v", g.Withdrawable)
-	}
 	for _, other := range []string{ned, e.person["editors"]} {
 		refuse(http.StatusForbidden, a, other, "only mel, who asked for this sign-off, the project's lead or deputy, or an administrator")
-		if g := e.gateAs(dataset, other); len(g.Withdrawable) != 0 {
-			t.Errorf("the gate offers somebody else to withdraw %v", g.Withdrawable)
+	}
+	// The list and the approval's own page say what the route would answer.
+	for _, c := range []struct{ who, token, reason string }{
+		{"mel", mel, ""}, {"the lead", e.crew, ""}, {"an administrator", e.admin, ""},
+		{"somebody else", ned, "only mel, who asked"}, {"nobody in particular", "", "sign in"},
+	} {
+		var list model.ApprovalListResponse
+		e.want(http.StatusOK, "GET", "/api/v1/approvals?entity_id="+e.id[dataset], c.token, nil, &list)
+		var page model.ApprovalDetail
+		e.want(http.StatusOK, "GET", fmt.Sprintf("/api/v1/approvals/%d", a.ID), c.token, nil, &page)
+		for from, act := range map[string]*model.ApprovalAct{"list": list.Approvals[0].Withdraw, "page": page.Withdraw} {
+			if act == nil || act.Allowed != (c.reason == "") || !strings.HasPrefix(act.Reason, c.reason) {
+				t.Errorf("the %s tells %s %+v", from, c.who, act)
+			}
 		}
-	}
-	for who, token := range map[string]string{"mel": mel, "the lead": e.crew, "an administrator": e.admin} {
-		if g := e.gateAs(dataset, token); !slices.Equal(g.Withdrawable, []int64{a.ID}) {
-			t.Errorf("the gate offers %s to withdraw %v", who, g.Withdrawable)
-		}
-	}
-	var row model.ApprovalDetail
-	e.want(http.StatusOK, "GET", fmt.Sprintf("/api/v1/approvals/%d", a.ID), ned, nil, &row)
-	if row.Withdraw == nil || row.Withdraw.Allowed || !strings.HasPrefix(row.Withdraw.Reason, "only mel, who asked") {
-		t.Errorf("somebody else's approval page = %+v", row.Withdraw)
-	}
-	e.want(http.StatusOK, "GET", fmt.Sprintf("/api/v1/approvals/%d", a.ID), mel, nil, &row)
-	if row.Withdraw == nil || !row.Withdraw.Allowed {
-		t.Errorf("the asker's approval page = %+v", row.Withdraw)
 	}
 
 	for _, reason := range []string{"", "  \n"} {
@@ -204,8 +199,11 @@ func TestWithdrawRefusals(t *testing.T) {
 	late := e.ask(dataset, "style", "", mel)
 	e.close()
 	refuse(http.StatusConflict, late, e.admin, "closed")
-	if g := e.gateAs(dataset, e.admin); len(g.Withdrawable) != 0 || g.AddSignOff == nil || g.AddSignOff.Allowed || !strings.Contains(g.AddSignOff.Reason, "closed") {
-		t.Errorf("gate of a closed project offers %v and %+v", g.Withdrawable, g.AddSignOff)
+	if row := e.row(dataset, "style", "v1"); row.Withdraw != nil {
+		t.Errorf("a closed project offers to withdraw = %+v", row.Withdraw)
+	}
+	if g := e.gateAs(dataset, e.admin); g.AddSignOff == nil || g.AddSignOff.Allowed || !strings.Contains(g.AddSignOff.Reason, "closed") {
+		t.Errorf("a closed project offers to add = %+v", g.AddSignOff)
 	}
 	if n := len(e.gate(dataset, "").Withdrawn); n != 0 {
 		t.Errorf("%d sign-offs count as withdrawn after refusals only", n)
@@ -237,7 +235,7 @@ func TestWithdrawTakenOverByTheFlow(t *testing.T) {
 	var g model.PublishGate
 	gate := "/api/v1/deliverables/" + d.ID + "/publish-gate"
 	decodeInto(t, doReq(t, h, "GET", gate, token, nil), &g)
-	if g.AddSignOff != nil || len(g.FlowRoles) != 0 || len(g.Withdrawable) != 0 {
+	if g.AddSignOff != nil || len(g.FlowRoles) != 0 {
 		t.Errorf("gate without a flow = %+v", g)
 	}
 
