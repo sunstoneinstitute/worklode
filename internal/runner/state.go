@@ -151,8 +151,12 @@ type attemptState struct {
 	// Shown is what the pull request showed before a push that nobody has
 	// looked behind yet (Runner.lookBehind). It is written before the push.
 	Shown string `json:"shown,omitempty"`
+	// Behind is whether an agent had finished on another machine whose push of
+	// that work the server never heard of, when this runner took over.
+	Behind bool `json:"behind,omitempty"`
 	// Disarmed says that a person's order to merge it was taken back. Unseen
-	// says that it merged with a push that a person may not have seen.
+	// says that it merged with a push that a person may not have seen, or
+	// without work that this runner cannot find.
 	Disarmed string `json:"disarmed,omitempty"`
 	Unseen   string `json:"unseen,omitempty"`
 	// Dropped is set when Place is needed no more, and the server may not have
@@ -463,6 +467,17 @@ func (d *stateDir) updateAttempt(a *model.RunAttempt, fn func(*attemptState)) er
 	return d.update(func(s *state) { fn(s.forAttempt(a)) })
 }
 
+// remember writes an attempt down that has no record here yet.
+func (d *stateDir) remember(a *model.RunAttempt) error {
+	d.mu.Lock()
+	known := d.state.Attempts[a.ID] != nil
+	d.mu.Unlock()
+	if known {
+		return nil
+	}
+	return d.updateAttempt(a, func(*attemptState) {})
+}
+
 func (d *stateDir) updateLaunch(agent int64, fn func(*launch)) error {
 	return d.update(func(s *state) {
 		if l := s.Launches[agent]; l != nil {
@@ -481,6 +496,9 @@ func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 			st.Heads = []string{a.HeadSHA}
 			st.Save = &save{Saved: Saved{SHA: a.HeadSHA, Changed: true}}
 			st.Shown = shownUnknown
+			if n := len(a.Agents); n > 0 && a.State == model.AttemptWorking {
+				st.Behind = a.Agents[n-1].Outcome == model.AgentDone
+			}
 		}
 		st.Before = lostWorkspace.FindAllString(a.SavedAt, -1)
 		if a.State == model.AttemptMerging {

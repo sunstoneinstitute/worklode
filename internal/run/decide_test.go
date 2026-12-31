@@ -182,6 +182,13 @@ func elsewhere(_ *Facts, a *Attempt) { a.PR.OtherBase = "release/2" }
 
 func kept(_ *Facts, a *Attempt) { a.Change.Kept = "branch worklode/saved/WL-1-x" }
 
+// away is work on another machine, of which this one has no record.
+func away(_ *Facts, a *Attempt) {
+	a.Change.Kept = "the machine that ran it: this one has no record of its work"
+}
+func copied(_ *Facts, a *Attempt)   { a.SavedAt = "branch worklode/saved/WL-1-y" }
+func onGitHub(_ *Facts, a *Attempt) { a.PRNumber, a.HeadSHA = 7, "aaa" }
+
 func conflicting(_ *Facts, a *Attempt) { a.PR.Conflicting = true }
 
 // rebased remembers that rebases of WL-1 were asked for, from the first to the
@@ -884,6 +891,11 @@ func TestParkNotes(t *testing.T) {
 		{[]edit{pushed, queued, expired(70)}, "it may still merge"},
 		{[]edit{pushed, down(ServiceGitHub), stopped}, "what became of its pull request is not known"},
 		{[]edit{ran("build", "done", 1), kept}, "its work is not published. Look at branch worklode/saved/WL-1-x"},
+		{[]edit{ran("repair", "done", 1), away, onGitHub}, "its work is not published. Look at the machine that ran it: this one has no record of its work. Pull request #7 may have only the work from before that agent"},
+		{[]edit{ran("repair", "done", 1), away, copied, onGitHub}, "no record of its work. Pull request #7 and branch worklode/saved/WL-1-y may have only the work from before that agent"},
+		{[]edit{ran("repair", "done", 1), kept, onGitHub}, "Look at branch worklode/saved/WL-1-x. Pull request #7 may have only the work from before that agent"},
+		{[]edit{ran("repair", "done", 1), copied}, "it is not known where its work is. Branch worklode/saved/WL-1-y may have only the work from before that agent"},
+		{[]edit{ran("repair", "done", 1), set(func(a *Attempt) { a.HeadSHA = "aaa" })}, "it is not known where its work is. Branch WL-1-x may have only the work from before that agent"},
 		{[]edit{pushed, takenOut}, "somebody took pull request #7 out of the merge queue"},
 		{[]edit{broke(1_200_000, 0), set(func(a *Attempt) { a.SpentMicros = 2_800_000 })}, "the $1.20 left"},
 	} {

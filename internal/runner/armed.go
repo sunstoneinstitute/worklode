@@ -335,6 +335,12 @@ func (r *Runner) lookOnce(ctx context.Context, s *seen) error {
 		return r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Shown = "" })
 	}
 	said, why := yes.say(number), ""
+	if yes.Merged && st.Behind && at == st.Heads[len(st.Heads)-1] {
+		// It showed that before the agent began, so whoever merged it saw it.
+		note := sentence(fmt.Sprintf("#%d has merged without the work that its last agent finished.", number),
+			"If that is nowhere else, it is on the machine that ran it: this one has no record of it.")
+		return r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Shown, st.Unseen = "", note })
+	}
 	if yes.Merged {
 		said = fmt.Sprintf("#%d has merged", number)
 	}

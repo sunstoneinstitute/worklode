@@ -934,8 +934,8 @@ func (n *randomNight) judge() {
 			case n.on(a, file) == m.text, inCopy, onDisk, onBranch:
 			case n.moved && !heard[m.agent]:
 				// The run went on on another machine, and never heard of it.
-			case m.on.gone && at.State != model.AttemptLanded:
-				// It was lost with its machine.
+			case m.on.gone && (at.State != model.AttemptLanded || strings.Contains(says, "the machine that ran it")):
+				// It was lost with its machine. What landed has to say so.
 			default:
 				n.breaks(nothingLost, "nothing says where %s of %s is, which an agent finished: %s %s, %q, kept at %q; on the branch %t",
 					file, a.ref, at.State, at.ParkReason, at.Note, at.SavedAt, branch[file] == m.text)

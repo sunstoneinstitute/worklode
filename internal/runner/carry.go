@@ -240,6 +240,11 @@ func (r *Runner) carry(ctx context.Context, s *seen, act run.Action) (err error)
 
 // patch changes the attempt on the server, and in s once the server has it.
 func (r *Runner) patch(ctx context.Context, s *seen, in model.UpdateAttemptInput) error {
+	// What the server says of another runner's attempt is all there is to go
+	// on, so it is written down before this changes it.
+	if err := r.st.remember(&s.RunAttempt); err != nil {
+		return err
+	}
 	in.Epoch = r.epochNow()
 	if _, err := r.cfg.Server.UpdateAttempt(ctx, r.cfg.RunID, s.ID, in); err != nil {
 		err = r.attemptError(ctx, s.ID, "tell the server about "+s.Task, err)

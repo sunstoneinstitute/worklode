@@ -129,7 +129,7 @@ type Change struct {
 	SHA      string // newest finished commit saved; empty when there is none
 	Unsaved  bool   // the sandbox may hold work newer than the last save
 	Lost     string // why the last agent's newest work was given up, so that SHA is only part of it; empty otherwise
-	Kept     string // where work is kept that is not in SHA, in plain words, as far as anybody knows; empty when there is none
+	Kept     string // where the last agent's work is that is not in SHA, in plain words; empty when there is none, or nobody knows
 	Pushed   bool   // SHA is what the runner last pushed
 	Review   string // why the change needs a person's review (WL-REQ-1325); empty when it does not
 	Conflict bool   // SHA does not rebase onto main without help; false again for a new SHA
