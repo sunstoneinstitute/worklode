@@ -692,6 +692,14 @@ func TestCloseWithAnOpenQuestion(t *testing.T) {
 	if len(left) != 1 || left[0].ID != q.ID || left[0].Note == nil || left[0].WaitingOn != "nobody" {
 		t.Fatalf("the question after the close = %+v", left)
 	}
+	listed := func(query string) bool {
+		var list model.ApprovalListResponse
+		e.want(http.StatusOK, "GET", "/api/v1/approvals"+query, e.crew, nil, &list)
+		return slices.ContainsFunc(list.Approvals, func(a model.AwaitingApproval) bool { return a.ID == q.ID })
+	}
+	if listed("") || !listed("?project=heat") || !listed("?state=all") {
+		t.Error("the queue of all projects asks for an answer nobody can give, or the project's own list lost the question")
+	}
 	g := e.gate(story, "")
 	if len(g.Impact) != 1 || g.Impact[0].ID != q.ID || !strings.Contains(strings.Join(g.Reasons, " "),
 		"Nobody had said whether the sign-offs of v1 still hold when the project closed.") {
