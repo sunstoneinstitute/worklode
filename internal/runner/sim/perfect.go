@@ -27,7 +27,10 @@ import (
 //     cost, and the agents at once. So a task that cannot be done for
 //     per_task_usd cannot land.
 //   - A change that a person has to review lands on no night (needsReview), nor
-//     does what waits for one that cannot land.
+//     does what waits for one that cannot land. A person who merges it during
+//     the night is taken to come as early as can be.
+//   - What deploys after another task lands with it or later, and may be made
+//     before (order.go).
 //
 // The money, the time each task needs and what blocks it are exact. Whether so
 // many agents fit side by side is not: the ceiling asks only that no stretch of
@@ -93,7 +96,10 @@ const maxSteps = 300_000
 // possibleTask is a task that a night may finish, with its true needs.
 type possibleTask struct {
 	id        string
-	blockedBy []int // places in ceiling.jobs, all of them earlier
+	blockedBy []int   // places in ceiling.jobs, all of them earlier
+	after     []int   // the same, for those it lands after
+	notBefore float64 // the first minute it may land
+	order     []string
 	cost      int64
 	work      float64 // minutes of an agent until the change is ready
 	repairs   int
@@ -151,7 +157,8 @@ func newCeiling(sc *Scenario, read reading) *ceiling {
 		var next *possibleTask
 		for _, id := range sortedKeys(all) {
 			p := all[id]
-			ready := !slices.ContainsFunc(blockers[id], func(b string) bool { _, ok := place[b]; return !ok })
+			missing := func(b string) bool { _, ok := place[b]; return !ok }
+			ready := !slices.ContainsFunc(blockers[id], missing) && !slices.ContainsFunc(p.order, missing)
 			if ready && (next == nil || p.cost < next.cost) {
 				next = p
 			}
@@ -162,6 +169,9 @@ func newCeiling(sc *Scenario, read reading) *ceiling {
 		for _, b := range blockers[next.id] {
 			next.blockedBy = append(next.blockedBy, place[b])
 		}
+		for _, b := range next.order {
+			next.after = append(next.after, place[b])
+		}
 		place[next.id] = len(c.jobs)
 		c.jobs = append(c.jobs, next)
 		delete(all, next.id)
@@ -171,7 +181,11 @@ func newCeiling(sc *Scenario, read reading) *ceiling {
 // needsOf is the least a task needs, or nil when it can never land.
 func needsOf(sc *Scenario, t *Task, read reading) *possibleTask {
 	if !slices.Contains(kindsForAgents(), t.Kind) || t.HumanOnly || t.NeedsDecomposition ||
-		t.Assignee != "" || t.Plan == "draft" || needsReview(t.Touches) != "" && !read.unreviewed {
+		t.Assignee != "" || t.Plan == "draft" || t.Elsewhere != nil {
+		return nil
+	}
+	approved := slices.ContainsFunc(sc.Faults, func(f Fault) bool { return f.Kind == PersonMerges && f.Task == t.ID })
+	if needsReview(t.Touches) != "" && !approved && !read.unreviewed {
 		return nil
 	}
 	p := &possibleTask{id: t.ID, work: float64(linesOf(t.Work)), repairs: t.Work.Defects, repair: math.Ceil(math.Max(t.Work.Repair.Minutes, 1))}
@@ -225,6 +239,7 @@ func needsOf(sc *Scenario, t *Task, read reading) *possibleTask {
 		}
 	}
 
+	after := slices.Clone(t.DeployAfter)
 	factors := []struct{ at, by float64 }{}
 	for i := range sc.Faults {
 		f := &sc.Faults[i]
@@ -239,6 +254,15 @@ func needsOf(sc *Scenario, t *Task, read reading) *possibleTask {
 			if sure && open && at < green()+ci {
 				return nil
 			}
+		case EdgeAdded:
+			// Said by the clock, it comes in time when no agent can be done
+			// by then.
+			if f.When.Minute != nil {
+				at, sure = *f.When.Minute, true
+			}
+			if sure && at+stopGrace.Minutes() < green()+ci {
+				after = append(after, *f.Params.After)
+			}
 		case CostFactor:
 			switch by := *f.Params.Factor; {
 			case by < 1:
@@ -250,6 +274,10 @@ func needsOf(sc *Scenario, t *Task, read reading) *possibleTask {
 				factors = append(factors, struct{ at, by float64 }{at, by})
 			}
 		}
+	}
+	var ok bool
+	if p.order, p.notBefore, ok = t.inOrder(sc, after); !ok {
+		return nil
 	}
 	// cost of work that is done from one minute to another after the start. A
 	// minute is paid when it begins.
@@ -307,7 +335,8 @@ func (c *ceiling) search(taken []int, next int) {
 		return
 	}
 	p := c.jobs[next]
-	blocked := slices.ContainsFunc(p.blockedBy, func(b int) bool { return !slices.Contains(taken, b) })
+	missing := func(b int) bool { return !slices.Contains(taken, b) }
+	blocked := slices.ContainsFunc(p.blockedBy, missing) || slices.ContainsFunc(p.after, missing)
 	if with := append(slices.Clone(taken), next); !blocked && p.cost <= left && c.fits(with) {
 		c.search(with, next+1)
 	}
@@ -321,7 +350,8 @@ func (c *ceiling) more(taken []int, next int, left int64) int {
 	wanted := 0
 	for i := next; i < len(c.jobs); i++ {
 		p := c.jobs[i]
-		if slices.ContainsFunc(p.blockedBy, func(b int) bool { return b < next && !slices.Contains(taken, b) }) {
+		missing := func(b int) bool { return b < next && !slices.Contains(taken, b) }
+		if slices.ContainsFunc(p.blockedBy, missing) || slices.ContainsFunc(p.after, missing) {
 			continue
 		}
 		costs = append(costs, p.cost)
@@ -345,10 +375,21 @@ func cheapest(costs []int64, money int64) int {
 func (c *ceiling) fits(taken []int) bool {
 	earliest, latest := map[int]float64{}, map[int]float64{} // when an agent starts on it
 	by := map[int]float64{}                                  // the last minute it may land
+	elsewhere := map[int]float64{}                           // when what it waits for in other repositories is there
+	lands := map[int]float64{}                               // the first minute it can land
 	for _, i := range taken {
+		p := c.jobs[i]
 		by[i] = c.merged
-		for _, b := range c.jobs[i].blockedBy {
-			earliest[i] = max(earliest[i], c.landed(b, earliest[b]))
+		for _, b := range p.blockedBy {
+			earliest[i] = max(earliest[i], lands[b])
+		}
+		elsewhere[i] = p.notBefore
+		lands[i] = max(c.landed(i, earliest[i]), p.notBefore)
+		for _, b := range p.after {
+			elsewhere[i], lands[i] = max(elsewhere[i], elsewhere[b]), max(lands[i], lands[b])
+		}
+		if elsewhere[i] > min(c.queued+c.ci, c.merged) || len(p.after) > 0 && lands[i] > c.merged {
+			return false
 		}
 	}
 	for _, i := range slices.Backward(taken) {
@@ -357,6 +398,9 @@ func (c *ceiling) fits(taken []int) bool {
 		}
 		for _, b := range c.jobs[i].blockedBy {
 			by[b] = min(by[b], latest[i])
+		}
+		for _, b := range c.jobs[i].after {
+			by[b] = min(by[b], by[i])
 		}
 	}
 	var spans []span

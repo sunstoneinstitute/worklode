@@ -23,6 +23,10 @@ import (
 // repeats nothing of it before they are done.
 var ErrRunBusy = errorString("the workflow run is not over yet")
 
+// errHeld means another task has to be merged or deployed before this one may
+// merge (WL-REQ-1901). That is no failure, and the next pass looks again.
+var errHeld = errorString("another task has to be deployed first")
+
 // errTaken means somebody else has the task now. The next pass parks it.
 var errTaken = errorString("somebody else has taken the task")
 
@@ -205,6 +209,15 @@ func (r *Runner) cannotHandle(ctx context.Context, s *seen, err error) {
 // the run does not hold the attempt's task any more.
 func (r *Runner) leaseLost(attempt int64) bool {
 	return slices.ContainsFunc(r.current().Attempts, func(a model.RunAttempt) bool { return a.ID == attempt && a.LeaseLost })
+}
+
+// held reports whether the server said, the last time it was asked, that the
+// attempt's merge has to wait for another task. A server that says nothing
+// about it has not let the merge go.
+func (r *Runner) held(attempt int64) bool {
+	return slices.ContainsFunc(r.current().Attempts, func(a model.RunAttempt) bool {
+		return a.ID == attempt && (a.MergeOrder == nil || len(a.MergeOrder.WaitsFor) > 0)
+	})
 }
 
 // attemptError is serverError for a call about one attempt: the server refuses

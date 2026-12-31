@@ -27,8 +27,14 @@ type Hub struct {
 	// Deploys says what comes of the deploy of a merged commit, by how often it
 	// was tried. It works by default.
 	Deploys func(sha string, try int) run.DeployState
+	// NoDeploys is why GitHub shows nobody how a deploy does. Optional.
+	NoDeploys error
 	// How long things take.
 	CheckTime, QueueTime, DeployTime time.Duration
+
+	// Readers may write comments and nothing else. Everybody else may write to
+	// the repository.
+	Readers []string
 
 	mu     sync.Mutex
 	prs    []*pull
@@ -52,6 +58,14 @@ type pull struct {
 	queuedHead          string
 	mergedAt            time.Time
 	redeploys           []time.Time
+	says                []word
+	stranger            bool // somebody else opened it
+}
+
+// word is what somebody wrote on a pull request.
+type word struct {
+	run.Comment
+	asks bool // for changes
 }
 
 type head struct {
@@ -96,6 +110,77 @@ func (h *Hub) Edit(number int64, fn func(*run.PullRequest)) {
 	defer h.mu.Unlock()
 	h.play()
 	fn(&h.prs[number-1].PullRequest)
+}
+
+// Say is somebody writing on a pull request. With asks set it requests changes.
+func (h *Hub) Say(number int64, by, text string, asks bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	p := h.prs[number-1]
+	p.says = append(p.says, word{run.Comment{By: by, At: h.Clock.Now(), Text: text}, asks})
+	if asks {
+		p.ReviewOpen = true
+	}
+}
+
+// Body is the text of a pull request.
+func (h *Hub) Body(number int64) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.prs[number-1].body
+}
+
+// Disown makes a pull request one that somebody else opened.
+func (h *Hub) Disown(number int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.prs[number-1].stranger = true
+}
+
+// MergeAs is a person merging a pull request.
+func (h *Hub) MergeAs(number int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.land(h.prs[number-1], h.Clock.Now())
+}
+
+// Standing is for runner.Reviews.
+func (h *Hub) Standing(_ context.Context, number int64) (out runner.Standing, err error) {
+	err = h.do("github.Standing", func() error {
+		p, err := h.byNumber(number)
+		if err != nil {
+			return err
+		}
+		out = runner.Standing{Open: p.Open, HeadSHA: p.HeadSHA, Branch: p.branch, Author: "bot", Own: !p.stranger, Body: p.body}
+		for _, w := range p.says {
+			if w.asks && !slices.Contains(h.Readers, w.By) {
+				out.By, out.At = w.By, w.At
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+// Comments is for runner.Reviews.
+func (h *Hub) Comments(_ context.Context, number int64, since time.Time) (kept []run.Comment, others int, err error) {
+	err = h.do("github.Comments", func() error {
+		p, err := h.byNumber(number)
+		if err != nil {
+			return err
+		}
+		for _, w := range p.says {
+			switch {
+			case !w.At.After(since):
+			case slices.Contains(h.Readers, w.By):
+				others++
+			default:
+				kept = append(kept, w.Comment)
+			}
+		}
+		return nil
+	})
+	return kept, others, err
 }
 
 // play moves every pull request on to now.
@@ -265,6 +350,9 @@ func (h *Hub) Merge(_ context.Context, number int64, sha string, until time.Time
 		case h.check(p).Conclusion != "success":
 			h.problem("asked to merge #%d while its check says %q", number, h.check(p).Conclusion)
 			return &runner.RefusedError{What: "merge", Err: errors.New("the checks have not passed")}
+		case p.DeployOrder == "pending":
+			h.problem("asked to merge #%d while its deploy order is pending", number)
+			return &runner.RefusedError{What: "merge", Err: errors.New("a required status is pending")}
 		}
 		if h.Queue {
 			p.Queued, p.Dequeued, p.queuedAt, p.queuedHead = true, false, h.Clock.Now(), sha
@@ -292,6 +380,9 @@ func (h *Hub) Unqueue(_ context.Context, number int64) error {
 // Deploy is for runner.GitHub.
 func (h *Hub) Deploy(_ context.Context, sha string) (out runner.Deploy, err error) {
 	err = h.do("github.Deploy", func() error {
+		if h.NoDeploys != nil {
+			return &runner.RefusedError{What: "read the deployments", Err: h.NoDeploys}
+		}
 		out.State = run.DeployPending
 		later := false
 		for _, p := range h.prs { // each merged after the one before it

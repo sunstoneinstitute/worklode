@@ -149,7 +149,8 @@ func (g *generator) minute(s *Scenario) When {
 
 func (g *generator) fault(s *Scenario) Fault {
 	kinds := slices.DeleteFunc(sortedKeys(faultKinds), func(k string) bool {
-		return k == StopNight // a night that is stopped shows little, so Random adds a few itself
+		// A night that is stopped shows little, so Random adds a few itself.
+		return k == StopNight || slices.Contains(orderFaults, k)
 	})
 	f := Fault{Kind: pick(g, kinds)}
 	task := pick(g, s.Tasks).ID
@@ -195,6 +196,24 @@ var randomLogs = map[string]string{
 	"flake": "wake_test.go:88: timed out after 5s waiting for the wake\n--- FAIL: TestWakes (5.01s)\nFAIL\n",
 	"infra": "dial tcp 192.0.2.7:443: i/o timeout\nError: could not pull the image\n",
 	"real":  "part1_test.go:51: got 3, want 2\n--- FAIL: TestRanks (0.01s)\nFAIL\n",
+}
+
+// Touching has each task of a random night change the files of a real change,
+// drawn apart from the night itself. A change is a list of paths.
+func Touching(sc *Scenario, changes [][]string, seed int64) *Scenario {
+	g := &generator{rand.New(rand.NewPCG(uint64(seed), 0xf11e5))}
+	s := sc.clone()
+	s.ID += "-real"
+	for i := range s.Tasks {
+		s.Tasks[i].Touches = slices.Clone(pick(g, changes))
+	}
+	for i := range s.Others {
+		s.Others[i].Touches = []string{pick(g, pick(g, changes))}
+	}
+	if err := s.check(); err != nil {
+		panic(fmt.Sprintf("simulator: the generator made a bad scenario: %v", err))
+	}
+	return s
 }
 
 // WriteScenarios writes each scenario to a file of its own.

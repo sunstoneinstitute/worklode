@@ -15,6 +15,12 @@ import (
 // next asks the server for another task and starts its agent. It reports
 // whether there may be more.
 func (r *Runner) next(ctx context.Context) bool {
+	back, err := r.sentBack(ctx)
+	if err != nil {
+		r.sayErr("next", err)
+		r.cfg.Metrics.action(run.ActNext, err)
+		return false
+	}
 	if err := r.st.update(func(s *state) {
 		if s.Next == "" {
 			s.Next = newID()
@@ -23,14 +29,19 @@ func (r *Runner) next(ctx context.Context) bool {
 		r.sayErr("state", err)
 		return false
 	}
-	a, agent, token, err := r.askNext(ctx)
+	a, agent, token, err := r.askNext(ctx, back)
 	if err != nil {
 		r.sayErr("next", err)
+		r.cfg.Metrics.action(run.ActNext, err)
 		return false
 	}
 	r.quiet("next")
 	if a == nil {
 		return false
+	}
+	r.cfg.Metrics.action(run.ActNext, nil)
+	if agent == nil {
+		return true // the next pass sees how its pull request does
 	}
 	s := &seen{Attempt: run.Attempt{RunAttempt: *a}}
 	s.Sandbox.Agent = agent
@@ -39,13 +50,22 @@ func (r *Runner) next(ctx context.Context) bool {
 }
 
 // askNext sends the request for a task that the state directory holds, and
-// stores the answer. It returns no attempt when the server hands none out.
-func (r *Runner) askNext(ctx context.Context) (*model.RunAttempt, *model.RunAgent, string, error) {
+// stores the answer. It returns no attempt when the server hands none out, and
+// no agent for a change that an earlier run finished.
+func (r *Runner) askNext(ctx context.Context, back []model.SentBack) (*model.RunAttempt, *model.RunAgent, string, error) {
 	var id string
 	r.st.read(func(s *state) { id = s.Next })
-	got, err := r.cfg.Server.NextAttempt(ctx, r.cfg.RunID, model.NextAttemptInput{Epoch: r.epochNow(), RequestID: id})
+	got, err := r.cfg.Server.NextAttempt(ctx, r.cfg.RunID, model.NextAttemptInput{Epoch: r.epochNow(), RequestID: id, SentBack: back})
 	if err != nil {
 		return nil, nil, "", r.serverError(ctx, "ask for a task", err)
+	}
+	if a := got.Attempt; a != nil && got.Agent == nil && finished(a) {
+		if err := r.st.update(func(s *state) { s.Next = ""; s.forAttempt(a) }); err != nil {
+			return nil, nil, "", err
+		}
+		r.set(func() { r.lastNext = "" })
+		r.say(a.Task, fmt.Sprintf("took pull request #%d of an earlier run up again. It was finished, and its merge had to wait.", a.PRNumber))
+		return a, nil, "", nil
 	}
 	if got.Attempt == nil || got.Agent == nil {
 		now := r.cfg.Now()
@@ -61,8 +81,18 @@ func (r *Runner) askNext(ctx context.Context) (*model.RunAttempt, *model.RunAgen
 		return nil, nil, "", err
 	}
 	r.set(func() { r.lastNext = "" })
-	r.say(got.Attempt.Task, fmt.Sprintf("took it. An agent may spend up to %s on it.", usd(got.Agent.ReservedMicros)))
+	took := "took it"
+	if goesOn(got.Attempt) {
+		took = fmt.Sprintf("took it up again, with pull request #%d", got.Attempt.PRNumber)
+	}
+	r.say(got.Attempt.Task, fmt.Sprintf("%s. An agent may spend up to %s on it.", took, usd(got.Agent.ReservedMicros)))
 	return got.Attempt, got.Agent, got.TaskToken, nil
+}
+
+// finished reports whether the attempt still is the change that an earlier run
+// had finished. No agent has touched it since.
+func finished(a *model.RunAttempt) bool {
+	return a.Earlier != nil && a.Earlier.Finished && len(a.Agents) == 0
 }
 
 // launch pays for another agent on an attempt and starts it.
@@ -145,7 +175,9 @@ func (r *Runner) resolve(ctx context.Context) {
 		}
 	})
 	if next {
-		_, _, _, err := r.askNext(ctx)
+		// The server may have answered already, so this does not wait for GitHub.
+		back, _ := r.sentBack(ctx)
+		_, _, _, err := r.askNext(ctx, back)
 		if refused(err) && r.failed("next", refusals, 0) {
 			err = errors.Join(err, r.st.update(func(s *state) { s.Next = "" }))
 		}
@@ -263,7 +295,14 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 		}
 	}
 
-	prompt, err := r.cfg.Prompt(l.Purpose, s.RunAttempt, l.Check)
+	var want *run.Requests
+	if l.Purpose == model.AgentBuild || l.Purpose == model.AgentResume {
+		if ok, err := r.readRequests(ctx, s, l.First); err != nil || !ok {
+			return refused(err), err
+		}
+		want = r.st.attempt(&s.RunAttempt).Requests
+	}
+	prompt, err := r.cfg.Prompt(l.Purpose, s.RunAttempt, l.Check, want)
 	if err != nil {
 		return true, fmt.Errorf("write its prompt: %w", err)
 	}
@@ -323,6 +362,7 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 	}
 	r.room(s)
 	r.say(s.Task, fmt.Sprintf("started an agent (%s).", l.Purpose))
+	r.cfg.Metrics.agentStarted(l.Purpose)
 	return false, r.st.updateLaunch(agent.ID, func(l *launch) { l.Started = true })
 }
 

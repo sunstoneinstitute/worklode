@@ -169,7 +169,7 @@ func TestChecks(t *testing.T) {
 		rules, runs, statuses, suites, run string
 		age                                time.Duration // of the pull request's last change; 0 is long ago
 		done                               bool
-		want                               string
+		want, order                        string
 	}{
 		"required, and the one that only sums up failed": {
 			rules: requires("checks"), runs: jobs(job(1, "checks", "failure", 5), job(2, "unit", "failure", 5), job(3, "lint", "success", 5),
@@ -238,6 +238,34 @@ func TestChecks(t *testing.T) {
 		},
 		"none required, a workflow is about to start": {suites: `{"check_suites":[{"status":"queued","latest_check_runs_count":0,"app":{"slug":"github-actions"}}]}`},
 		"none required, and there is none":            {done: true}, // which the rules do not take for a pass
+		"none required, and another task goes first": {
+			runs: jobs(job(1, "test", "success", 5)), statuses: `[{"state":"pending","context":"worklode/deploy-order"},{"state":"success","context":"worklode/deploy-order"}]`,
+			done: true, want: "test#1=success", order: "pending",
+		},
+		"none required, and only the deploy order is known": {
+			statuses: `[{"state":"success","context":"worklode/deploy-order"}]`, done: true, order: "success",
+		},
+		"required, and another task goes first": {
+			rules: requires("test", "worklode/deploy-order"), runs: jobs(job(1, "test", "success", 5)),
+			statuses: `[{"state":"pending","context":"worklode/deploy-order"}]`, done: true, want: "test#1=success", order: "pending",
+		},
+		"required, and nothing goes first": {
+			rules: requires("worklode/deploy-order", "test"), runs: jobs(job(1, "test", "success", 5)),
+			statuses: `[{"state":"success","context":"worklode/deploy-order"},{"state":"pending","context":"worklode/deploy-order"}]`,
+			done:     true, want: "test#1=success", order: "success",
+		},
+		"required, and the server has not said yet": {
+			rules: requires("test", "worklode/deploy-order"), runs: jobs(job(1, "test", "success", 5)),
+			done: true, want: "test#1=success", order: "pending",
+		},
+		"only the deploy order is required": {
+			rules: requires("worklode/deploy-order"), runs: jobs(job(1, "test", "failure", 5)),
+			statuses: `[{"state":"success","context":"worklode/deploy-order"}]`, done: true, want: "test#1=failure", order: "success",
+		},
+		"only the deploy order is required, and a check may still come": {
+			rules: requires("worklode/deploy-order"), runs: jobs(job(1, "test", "success", 5)), age: 59 * time.Second,
+			statuses: `[{"state":"success","context":"worklode/deploy-order"}]`, want: "test#1=success", order: "success",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHub(t)
@@ -266,8 +294,8 @@ func TestChecks(t *testing.T) {
 				}
 				got = append(got, s)
 			}
-			if strings.Join(got, " ") != tc.want || pr.ChecksDone != tc.done {
-				t.Errorf("got %q, done %v; want %q, done %v", strings.Join(got, " "), pr.ChecksDone, tc.want, tc.done)
+			if strings.Join(got, " ") != tc.want || pr.ChecksDone != tc.done || pr.DeployOrder != tc.order {
+				t.Errorf("got %q, done %v, order %q; want %q, done %v, order %q", strings.Join(got, " "), pr.ChecksDone, pr.DeployOrder, tc.want, tc.done, tc.order)
 			}
 		})
 	}

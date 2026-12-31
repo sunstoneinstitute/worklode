@@ -36,6 +36,9 @@ type Input struct {
 	DefaultBranch string
 	// Check is the check that failed. Only a repair has one.
 	Check *run.Check
+	// Requests are what people wrote on the pull request that the task goes on
+	// with. Only a build or a resume has any.
+	Requests *run.Requests
 }
 
 // For returns the prompt for one launch, for runner.Spec.
@@ -52,6 +55,7 @@ func For(in Input) (string, error) {
 		Input
 		Purpose    string
 		Fence, Log string
+		Asked      string // what people wrote, ready to read
 	}{Input: in, Purpose: string(in.Purpose)}
 	if in.Purpose == model.AgentRepair {
 		if in.Check == nil {
@@ -60,11 +64,32 @@ func For(in Input) (string, error) {
 		view.Log = tail(in.Check.Log)
 		view.Fence = fence(view.Log)
 	}
+	if r := in.Requests; r != nil && len(r.Comments) > 0 && (in.Purpose == model.AgentBuild || in.Purpose == model.AgentResume) {
+		view.Asked = quote(r)
+		view.Fence = fence(view.Asked)
+	}
 	var b strings.Builder
 	if err := agent.Execute(&b, view); err != nil {
 		return "", err
 	}
 	return b.String(), nil
+}
+
+// quote returns what people wrote, each under a line that says who and when.
+// Every line of theirs is marked, so that none passes for such a line.
+func quote(r *run.Requests) string {
+	var out []string
+	if r.Left > 0 {
+		out = append(out, fmt.Sprintf("(%d older comments are left out.)", r.Left))
+	}
+	for _, c := range r.Comments {
+		head := c.By + " wrote on " + c.At.UTC().Format("2006-01-02 15:04 UTC")
+		if c.Where != "" {
+			head += " about " + c.Where
+		}
+		out = append(out, head+":\n> "+strings.ReplaceAll(c.Text, "\n", "\n> "))
+	}
+	return strings.Join(out, "\n\n")
 }
 
 // ansi matches terminal colour and cursor codes, which logs are full of.

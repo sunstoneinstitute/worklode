@@ -595,6 +595,7 @@ func (g *GitRepo) Begin(ctx context.Context, branch string) error {
 		return err
 	}
 	// Somebody may have been told of the copy the last attempt left on GitHub.
+	// It goes once the task has landed; see DropLanded.
 	if err := g.refs(ctx, "delete "+copiedRef(branch), "delete "+copyingRef(branch)); err != nil {
 		return err
 	}
@@ -636,8 +637,41 @@ func (g *GitRepo) Begin(ctx context.Context, branch string) error {
 	return g.refs(ctx, slices.Sorted(maps.Keys(tx))...)
 }
 
+// TakeUp makes sha the work on branch. See TakerUp.
+func (g *GitRepo) TakeUp(ctx context.Context, branch, sha string) error {
+	if err := g.Begin(ctx, branch); err != nil {
+		return err
+	}
+	heads, err := g.remote(ctx, branch)
+	if err != nil {
+		return err
+	}
+	if heads[branch] != sha {
+		return ErrHeadMoved
+	}
+	have, err := g.resolve(ctx, workRef(branch))
+	if err != nil {
+		return err
+	}
+	var tx []string
+	if have != "" && have != sha {
+		tx = append(tx, "update "+keptRefs(branch)+short(have)+" "+have)
+	}
+	incoming := "refs/worklode/incoming/0/" + esc(branch)
+	if _, err := g.remoteGit(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", g.cfg.URL, "+refs/heads/"+branch+":"+incoming); err != nil {
+		return err
+	}
+	if got, err := g.resolve(ctx, incoming); err != nil {
+		return err
+	} else if got != sha {
+		return ErrHeadMoved
+	}
+	return g.refs(ctx, append(tx, "update "+workRef(branch)+" "+sha, "update "+pushedRef(branch)+" "+sha, "delete "+incoming)...)
+}
+
 // reject remembers every copy GitHub has of a branch's work, so that no agent
-// goes on from them. They stay there: a report may name them.
+// goes on from them. They stay there: a report may name them, and what a person
+// threw away never lands, so DropLanded keeps them too.
 func (g *GitRepo) reject(ctx context.Context, branch string, heads map[string]string) error {
 	fetch := []string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", g.cfg.URL}
 	n := len(fetch)

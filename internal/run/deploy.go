@@ -156,7 +156,12 @@ func (p *pass) held(a Attempt) string {
 	for _, f := range d.failed {
 		names = append(names, f.Task)
 	}
-	those := "the " + notOnDev + strings.Join(names, " and of ") + " failed"
+	those := "the " + notOnDev + strings.Join(names, " and of ")
+	if len(d.parked) == 0 && !slices.ContainsFunc(d.failed, func(f Attempt) bool { return f.Deploy == DeployFailed }) {
+		those += unconfirmed
+	} else {
+		those += " failed"
+	}
 	switch {
 	case d.trying:
 		return those + ", and nothing merges while it is tried again"
@@ -176,7 +181,12 @@ func (p *pass) held(a Attempt) string {
 	return ""
 }
 
-const notOnDev = "deploy to dev of "
+// held names the tasks between notOnDev and " failed" or unconfirmed, and
+// waitsFor reads them there.
+const (
+	notOnDev    = "deploy to dev of "
+	unconfirmed = " is not confirmed"
+)
 
 // manyFiles is how many files a change may have before it counts as one that
 // concerns everything. GitHub does not even list all files of a very big one.
@@ -187,8 +197,12 @@ const manyFiles = 300
 // count, since they are not deployed.
 //
 // It does not ask which package uses which. Both changes passed their checks
-// together with the default branch, so that is no sign of trouble by itself.
+// together with the default branch, so that is no sign of trouble by itself. A
+// deployDependsOn edge is certain, and that there is none proves nothing.
 func (p *pass) dependsOn(a, merged Attempt) string {
+	if a.MergeOrder != nil && slices.Contains(a.MergeOrder.After, merged.Task) {
+		return "has to be deployed after it"
+	}
 	k := [2]int64{a.ID, merged.ID}
 	why, ok := p.depends[k]
 	if !ok {
@@ -319,13 +333,17 @@ func (p *pass) merged(a Attempt) []Action {
 	return nil
 }
 
-// onlyBroken is whether nothing is under way but merged changes whose deploy is
-// broken. They do not keep a run alive that has nothing else to do.
-func (p *pass) onlyBroken() bool {
+// onlyHeld is whether nothing is under way but merged changes whose deploy is
+// broken, and changes that wait for a task this run does not help along. They
+// do not keep a run alive that has nothing else to do.
+func (p *pass) onlyHeld() bool {
 	if p.late || !p.Run.Limits.MayMerge {
-		return false // merged gives them up
+		return false // merged gives them up, and green parks them
 	}
 	return !slices.ContainsFunc(p.open, func(a Attempt) bool {
+		if p.inOrder[a.ID] {
+			return !p.waitsInVain(a)
+		}
 		health, _ := p.deployOf(a)
 		return a.State != model.AttemptMerged || health != deployBroken || p.deploys[a.Repo].trying
 	})
@@ -340,6 +358,8 @@ func (p *pass) giveUpDeploy(a Attempt) []Action {
 	}
 	note := "it merged, and " + what + " failed"
 	switch c := a.DeployRun; {
+	case a.Deploy == DeployHidden:
+		note = because("it merged, and GitHub does not show whether it reached dev", a.DeployHiddenWhy)
 	case a.Deploy != DeployFailed:
 		note = fmt.Sprintf("it merged, and %s is not confirmed after %d minutes", what, int(deployLimit.Minutes()))
 	case c != nil && c.Attempt > 1:
@@ -369,5 +389,6 @@ func (p *pass) giveUpDeploy(a Attempt) []Action {
 func waitsFor(note, task string) bool {
 	_, names, ok := strings.Cut(note, notOnDev)
 	names, _, _ = strings.Cut(names, " failed")
+	names, _, _ = strings.Cut(names, unconfirmed)
 	return ok && slices.Contains(strings.Split(names, " and of "), task)
 }

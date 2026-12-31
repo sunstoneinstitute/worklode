@@ -63,6 +63,8 @@ type controller interface {
 	branch(t *taskTruth) string
 	// expireLease ends the task's lease, and reports whether there was one.
 	expireLease(t *taskTruth) bool
+	// order tells the server that a task deploys after another one.
+	order(t, after *taskTruth) error
 	// personClaims tries to claim the task for a person.
 	personClaims(t *taskTruth) bool
 	// webhook delivers a GitHub event to the server.
@@ -97,11 +99,15 @@ type taskTruth struct {
 	heldBy string
 	// closed is set once a person closed its pull request. The task is out of
 	// the night from then on.
-	closed  bool
-	lateBy  time.Duration // how late its agents' cost reports arrive
-	merges  []*PullRequest
-	pushes  int // commits a person pushed to its branch
-	started bool
+	closed bool
+	// deployedElsewhere is whether work in another repository is on dev, and
+	// orderedAt when somebody said during the night what the task deploys after.
+	deployedElsewhere bool
+	orderedAt         map[string]time.Time
+	lateBy            time.Duration // how late its agents' cost reports arrive
+	merges            []*PullRequest
+	pushes            int // commits a person pushed to its branch
+	started           bool
 }
 
 // defect is one real reason the change's checks fail.
@@ -138,7 +144,7 @@ func newWorld(sc *Scenario, root string) (*World, error) {
 	}
 	w.end = w.start.Add(time.Duration(sc.Hours * float64(time.Hour)))
 	for i := range sc.Tasks {
-		t := &taskTruth{Task: &sc.Tasks[i], world: w, factor: 1, events: map[string]int{}}
+		t := &taskTruth{Task: &sc.Tasks[i], world: w, factor: 1, events: map[string]int{}, orderedAt: map[string]time.Time{}}
 		t.lines = linesOf(t.Work)
 		for n := range t.Work.Defects {
 			t.needed = append(t.needed, ownDefect(t.ID, t.Touches, n+1, sc.CI.Jobs))
@@ -345,6 +351,8 @@ func (w *World) startAgent(a *Agent) {
 // forbidden says why no agent may start on t now, or "".
 func (w *World) forbidden(t *taskTruth) string {
 	switch {
+	case t.Elsewhere != nil:
+		return "is in another repository"
 	case t.HumanOnly:
 		return "is for people only"
 	case t.NeedsDecomposition:

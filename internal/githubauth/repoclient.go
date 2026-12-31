@@ -150,6 +150,11 @@ func (c *RepoClient) Releases(ctx context.Context) ([]ReleaseFacts, error) {
 	return rels, nil
 }
 
+// DeployOrderStatus is the context of the commit status that Worklode posts on a
+// pull request: pending while a deployDependsOn edge holds its merge
+// (WL-REQ-1901). A ruleset may require it.
+const DeployOrderStatus = "worklode/deploy-order"
+
 // CommitStatus is one commit status, as the statuses API takes it.
 type CommitStatus struct {
 	State       string `json:"state"` // success | pending | failure | error

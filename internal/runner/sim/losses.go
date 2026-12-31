@@ -49,6 +49,12 @@ func (w *World) lossOf(t *taskTruth) (why, behind string) {
 			}
 		}
 	}
+	for _, id := range t.waitsFor() {
+		if b := w.tasks[id]; t.events["claimed"] > 0 && b.Elsewhere == nil {
+			why, _ = w.lossOf(b)
+			return why, b.ID
+		}
+	}
 	return w.ctl.lost(t), ""
 }
 
@@ -242,6 +248,11 @@ func (n *night) whyParked(r *model.Run, a *model.RunAttempt) string {
 		return "its lease was ended by force"
 	case model.ParkClosed:
 		return "a person closed its pull request"
+	case model.ParkWaits:
+		if len(t.waitsFor()) > 0 {
+			return "ready, and held: what it deploys after was not in place"
+		}
+		return "ready, and held for something that was in place"
 	case model.ParkOutage:
 		switch {
 		case strings.Contains(a.Note, "runner has not been seen"):

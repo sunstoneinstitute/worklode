@@ -33,7 +33,8 @@ type Deploy struct {
 // deploy is what GitHub last said about an attempt's deploy.
 type deploy struct {
 	Deploy
-	at time.Time
+	at  time.Time
+	why string // what GitHub says when it does not show it
 	// What the merge changed, and when it was. It is asked for once a deploy
 	// fails, since other changes may then have to wait for this one.
 	landed   bool
@@ -51,13 +52,18 @@ func (r *Runner) deployFacts(ctx context.Context, s *seen) {
 	var d *deploy
 	r.set(func() { d = r.deploys[s.ID] })
 	if (d == nil || now.Sub(d.at) >= r.cfg.PollEvery) && !r.skipGitHub() {
-		if got, err := r.askDeploy(ctx, sha); err == nil {
+		got, err := r.askDeploy(ctx, sha)
+		switch {
+		case err == nil:
 			next := &deploy{}
 			if d != nil {
 				*next = *d
 			}
-			next.Deploy, next.at = got, now
+			next.Deploy, next.at, next.why = got, now, ""
 			d = next
+			r.set(func() { r.deploys[s.ID] = d })
+		case refused(err) && (d == nil || d.State != run.DeployFailed):
+			d = &deploy{Deploy: Deploy{State: run.DeployHidden}, at: now, why: err.Error()}
 			r.set(func() { r.deploys[s.ID] = d })
 		}
 	}
@@ -65,7 +71,7 @@ func (r *Runner) deployFacts(ctx context.Context, s *seen) {
 		return
 	}
 	if d.State != run.DeployNone {
-		s.Deploy = d.State
+		s.Deploy, s.DeployHiddenWhy = d.State, d.why
 	}
 	s.DeployRun, s.DeployNewer, s.DeployWorkflow = d.Run, d.Newer, d.Workflow
 	if s.Deploy == run.DeployConfirmed || s.Deploy != run.DeployFailed && d.Run == nil {
