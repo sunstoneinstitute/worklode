@@ -306,3 +306,50 @@ func TestAcceptDocRulesLocksProjectsFirst(t *testing.T) {
 		t.Errorf("accept once it is open = %v", err)
 	}
 }
+
+// TestAcceptSharedRuleLeavesAClosedProject: the accepted spec of a closed
+// project keeps the text it had when somebody accepts a new version of a rule
+// it shares with a live one, and its reviewers are not asked for an approval
+// that nobody can give any more. A review task would wait for it for good.
+func TestAcceptSharedRuleLeavesAClosedProject(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	if err := s.CreateProject(t.Context(), "p0", "Shared", "P0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddRule(t.Context(), model.AddRuleInput{Project: "p0", Heading: "Shared", Body: "It must hold."}, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	specs := []int64{specArranging(t, s, "closed", "P0-REQ-1"), specArranging(t, s, "live", "P0-REQ-1"), specArranging(t, s, "live-too", "P0-REQ-1")}
+	for _, id := range specs {
+		if _, _, err := acceptDoc(t, s, id, "stig"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assignDocReviewers(t, s, specs[0], []string{"ada"})
+	for _, q := range []string{`UPDATE docs SET project_id = 'p0' WHERE slug <> 'closed'`,
+		`UPDATE projects SET closed_at = now(), closed_by = 'stig' WHERE id = 'p1'`} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := docVersions(t, s, specs[0])[0]
+	if err := editRule(t, s, "P0", 1, model.EditRuleInput{Heading: "Shared", Body: "It must never hold."}, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AcceptRule(t.Context(), "P0", 1, model.AcceptRuleInput{Substantive: true}, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	if got := docVersions(t, s, specs[0])[0]; got != before || strings.Contains(docBody(t, s, specs[0]), "never") {
+		t.Errorf("the closed project's spec moved from version %d to %d: %s", before, got, docBody(t, s, specs[0]))
+	}
+	for _, id := range specs[1:] {
+		if !strings.Contains(docBody(t, s, id), "It must never hold.") {
+			t.Errorf("the live spec %d did not follow the rule: %s", id, docBody(t, s, id))
+		}
+	}
+	var asked int
+	if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM approvals WHERE state = 'awaiting') + (SELECT count(*) FROM tasks WHERE kind = 'review')`).Scan(&asked); err != nil || asked != 0 {
+		t.Errorf("approvals and review tasks waiting = %d, %v, want none", asked, err)
+	}
+}
