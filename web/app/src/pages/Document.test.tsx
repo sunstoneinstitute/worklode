@@ -441,12 +441,23 @@ test("a refusal does not say the page has the newest version when it could not b
   expect(alert).not.toHaveTextContent(NEWEST)
 })
 
-test("a plan's draft tasks are published only as the page counts them", async () => {
+test("a plan's draft tasks are published only as the page lists them", async () => {
   await renderApp(PLAN)
+  const listed = () => within(screen.getByRole("list", { name: "Draft tasks" })).getAllByRole("listitem").map((li) => li.textContent)
   await screen.findByRole("button", { name: "Publish 2 draft tasks" })
-  Object.assign(docPages[1].publish!, { tasks: 3, task_ids: ["WL-8", "WL-9", "WL-10"] })
+  expect(listed()).toEqual(["WL-8 Order the cake", "WL-9 Write the speech"])
+  expect(screen.getByRole("link", { name: "WL-8" })).toHaveAttribute("href", "/tasks/WL-8")
+  const CHANGED = `Nothing was published, because the draft tasks of WL-PLAN-7 changed after you read them. ${NEWEST}`
+
+  docPages[1].publish!.tasks![0].title = "Bake the cake"
   await confirm("Publish 2 draft tasks", "Publish 2 draft tasks of WL-PLAN-7")
-  expect(await screen.findByRole("alert")).toHaveTextContent(`Nothing was published, because the draft tasks of WL-PLAN-7 changed after you read them. ${NEWEST}`)
+  expect(await screen.findByRole("alert")).toHaveTextContent(CHANGED)
+  expect(listed()).toEqual(["WL-8 Bake the cake", "WL-9 Write the speech"])
+
+  docPages[1].publish!.tasks!.push({ id: "WL-10", title: "Book the hall", state: "draft" })
+  await confirm("Publish 2 draft tasks", "Publish 2 draft tasks of WL-PLAN-7")
+  await waitFor(() => expect(listed()).toHaveLength(3))
+  expect(screen.getByRole("alert")).toHaveTextContent(CHANGED)
   await confirm("Publish 3 draft tasks", "Publish 3 draft tasks of WL-PLAN-7")
   await waitFor(() => expect(screen.queryByRole("button", { name: /Publish/ })).not.toBeInTheDocument())
 })
