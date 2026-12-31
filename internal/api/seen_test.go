@@ -910,6 +910,9 @@ func TestDecisionOnAnApprovalThatIsGone(t *testing.T) {
 		if err := st.UpsertHumanActor(t.Context(), "bob", "Bob Lie", false, "bobh", "", []string{"user", "report-buddies"}); err != nil {
 			t.Fatal(err)
 		}
+		if err := st.UpsertHumanActor(t.Context(), "cora", "Cora Dahl", false, "corah", "", []string{"user"}); err != nil {
+			t.Fatal(err)
+		}
 		bob, jo := e.person["report-buddies"], e.person["journalists"]
 		decide := func(who string, a model.Approval, verdict, note string) *httptest.ResponseRecorder {
 			return doReq(t, h, "POST", decidePath(a.ID), who, decision(verdict, note, a))
@@ -941,6 +944,14 @@ func TestDecisionOnAnApprovalThatIsGone(t *testing.T) {
 		wantStale(t, "a question about the version before", decide(jo, q.Approval, "approve", ""), e.id[report],
 			"nothing was recorded, because there is a new version of Scientific report, so nobody has to answer this question any more")
 
+		// A sign-off that was asked for by hand, and withdrawn.
+		e.want(http.StatusCreated, "POST", "/api/v1/approvals", e.crew,
+			model.RequireApprovalInput{EntityKind: "deliverable", EntityID: e.id[report], Lane: "legal", Role: "editors"}, nil)
+		legal := e.row(report, "legal", "v2")
+		e.want(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/withdraw", legal.ID), e.crew, model.WithdrawApprovalInput{Reason: "The lawyer read it."}, nil)
+		wantStale(t, "a sign-off that was withdrawn", decide(e.person["editors"], legal.Approval, "approve", ""), e.id[report],
+			"nothing was recorded, because Cora Dahl withdrew this sign-off of Scientific report after you read it: “The lawyer read it.”")
+
 		// One that never was leaves no trace to read.
 		var got model.ErrorResponse
 		rr := doReq(t, h, "POST", decidePath(987654), jo, model.DecideApprovalInput{Verdict: "approve", Revision: "v1"})
@@ -950,7 +961,7 @@ func TestDecisionOnAnApprovalThatIsGone(t *testing.T) {
 		}
 		metrics := doReq(t, admin, "GET", "/metrics", "", nil).Body.String()
 		for _, want := range []string{
-			`worklode_approval_decisions_total{decision="approve",outcome="conflict"} 3`,
+			`worklode_approval_decisions_total{decision="approve",outcome="conflict"} 4`,
 			`worklode_approval_decisions_total{decision="approve",outcome="not_found"} 1`,
 		} {
 			if !strings.Contains(metrics, want+"\n") {

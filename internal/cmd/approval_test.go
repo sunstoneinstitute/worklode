@@ -109,3 +109,72 @@ func TestApprovalAddRequirement(t *testing.T) {
 		t.Error("approval add --role --actor: want an error, got nil")
 	}
 }
+
+// TestApprovalWithdraw covers `lode approval withdraw` (WL-REQ-1607), and that
+// adding one to a deliverable names the roles the project's flow uses, also in
+// completion.
+func TestApprovalWithdraw(t *testing.T) {
+	_, c := lifecycleTestServer(t)
+	setupProject(t, c)
+	d, _, err := c.CreateDeliverable(t.Context(), "proj", model.CreateDeliverableInput{Name: "Story + social"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.ApplyApprovalFlow(t.Context(), "proj", "story", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	add := func(args ...string) string {
+		t.Helper()
+		out, err := runLode(t, append([]string{"approval", "add", "deliverable", d.ID}, args...)...)
+		if err != nil {
+			t.Fatalf("approval add %v: %v\noutput: %s", args, err, out)
+		}
+		return out
+	}
+	for _, c := range []struct {
+		args  []string
+		roles bool // the flow's roles are named
+		slip  bool // and the one given is none of them
+	}{
+		{[]string{"--lane", "legal", "--role", "editrs"}, true, true},
+		{[]string{"--lane", "style", "--role", "editors"}, true, false},
+		{[]string{"--lane", "open"}, true, false},
+		{[]string{"--lane", "alice", "--actor", "alice"}, false, false},
+	} {
+		out := add(c.args...)
+		if strings.Contains(out, "review flow uses: ") != c.roles || strings.Contains(out, `no role "editrs"`) != c.slip ||
+			c.roles && !strings.Contains(out, "editors, ") {
+			t.Errorf("approval add %v = %q", c.args, out)
+		}
+	}
+	out, err := runLode(t, "__complete", "approval", "add", "deliverable", d.ID, "--role", "ed")
+	if err != nil || !strings.HasPrefix(out, "editors\n") {
+		t.Errorf("complete --role = %q, %v", out, err)
+	}
+
+	rows, _, err := c.ListApprovals(t.Context(), model.ApprovalListParams{EntityKind: "deliverable", EntityID: d.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var own []string
+	for _, a := range rows.Approvals {
+		if *a.CreatedBy == "alice" {
+			own = append(own, strconv.FormatInt(a.ID, 10))
+		}
+	}
+	out, err = runLode(t, "__complete", "approval", "withdraw", "")
+	if err != nil || strings.Count(out, "Story + social") != len(own) || len(own) != 4 {
+		t.Errorf("complete withdraw = %q, %v, want %v", out, err, own)
+	}
+	if _, err := runLode(t, "approval", "withdraw", own[0]); err == nil || !strings.Contains(err.Error(), "reason") {
+		t.Errorf("without --reason: %v", err)
+	}
+	out, err = runLode(t, "approval", "withdraw", own[0], "--reason", "a slip")
+	if err != nil || !strings.Contains(out, "withdrew approval "+own[0]+" on deliverable "+d.ID) {
+		t.Errorf("approval withdraw = %q, %v", out, err)
+	}
+	if _, err := runLode(t, "approval", "withdraw", own[0], "--reason", "a slip"); err == nil {
+		t.Error("withdrawing it twice succeeded")
+	}
+}

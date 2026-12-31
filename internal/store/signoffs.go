@@ -385,6 +385,10 @@ func addedByHand(a Approval) bool {
 	return *a.CreatedBy != FlowActorID
 }
 
+// addedByHandSQL is addedByHand in a query, for the approvals row n.
+const addedByHandSQL = `CASE WHEN n.created_by IS NULL THEN n.entity_kind = 'deliverable'
+	ELSE n.created_by <> '` + FlowActorID + `' END`
+
 // lanesAt returns the sign-offs d needs as they stand at one revision, those
 // the flow requires and then those added by hand, and what is still missing,
 // in words.
@@ -408,7 +412,10 @@ func (p *signOffs) lanesAt(d model.Deliverable, lanes []model.ApprovalRequiremen
 		}
 	}
 	for _, a := range required {
-		who, lane := "somebody", cmp.Or(a.Lane, "added by hand")
+		who, lane := "somebody", a.Lane
+		if lane == "" || model.LaneByHand(lane) {
+			lane = "added by hand"
+		}
 		switch {
 		case a.RequiredActor != nil:
 			who = cmp.Or(p.names[*a.RequiredActor], *a.RequiredActor)
@@ -652,7 +659,7 @@ func builtOnVersions(tx *sql.Tx, d *flowSubject) ([]model.VersionRef, error) {
 
 // openSignOffs gives every lane of d one open sign-off on its current
 // version. The lanes are those the flow requires and any somebody added by
-// hand. d's own open questions about upstream changes are withdrawn: they
+// hand and did not withdraw. d's own open questions about upstream changes are withdrawn: they
 // asked about approvals of a version that is no longer current.
 func openSignOffs(tx *sql.Tx, now time.Time, eventID int64, d *flowSubject) error {
 	rows, err := ListApprovalsForEntity(tx, "deliverable", d.id) // newest first
@@ -714,6 +721,14 @@ func openSignOffs(tx *sql.Tx, now time.Time, eventID int64, d *flowSubject) erro
 		delete(newest, l.Lane)
 	}
 	for lane, a := range newest {
+		if !isOpen(a) {
+			if gone, err := isWithdrawn(tx, a.ID); err != nil || gone {
+				if err != nil {
+					return err
+				}
+				continue
+			}
+		}
 		if err := open(lane, a.RequiredRole, a.RequiredActor, a.CreatedBy); err != nil {
 			return err
 		}
@@ -743,9 +758,7 @@ func withdrawApproval(tx *sql.Tx, eventID int64, a *Approval, why string) error 
 	if _, err := tx.Exec(`DELETE FROM approvals WHERE id = $1`, a.ID); err != nil {
 		return fmt.Errorf("withdraw approval %d: %w", a.ID, err)
 	}
-	return LogChange(tx, a.EntityKind, a.EntityID, eventID, map[string]any{
-		"field": "approval", "op": "withdraw", "old": a.SubjectRevision, "new": why, "approval": a.ID, "lane": a.Lane,
-	})
+	return logWithdrawal(tx, eventID, a, why)
 }
 
 // askDependents opens the impact question on every deliverable built
@@ -959,12 +972,12 @@ func versionAnEmitterMeant(tx *sql.Tx, deliverableID string, at time.Time) (stri
 	return current.String, nil
 }
 
-// AdhocApprovalRevision is the revision an approval filed by hand binds to
+// adhocApprovalRevision is the revision an approval filed by hand binds to
 // (WL-REQ-124), and the refusal of one that would stand in for a sign-off the
 // process requires: an editorial lane on a task, a lane the flow demands of a
 // deliverable, a version nobody can have seen, or a reviewer who does not
-// exist or could never give it.
-func AdhocApprovalRevision(tx *sql.Tx, entityKind, entityID, lane, reviewer, asked string) (string, error) {
+// exist or could never give it. What the approval is about stays locked.
+func adhocApprovalRevision(tx *sql.Tx, entityKind, entityID, lane, reviewer, asked string) (string, error) {
 	if entityKind == "task" && strings.HasPrefix(lane, "editorial/") {
 		return "", fmt.Errorf("%w: editorial sign-offs open when an idea passes Gate 2, never by hand", ErrProcess)
 	}
@@ -986,6 +999,9 @@ func AdhocApprovalRevision(tx *sql.Tx, entityKind, entityID, lane, reviewer, ask
 			}
 			return d.revision(), err
 		}
+	}
+	if err := lockSubject(tx, entityKind, entityID); err != nil {
+		return "", err
 	}
 	revision, err := DefaultSubjectRevision(tx, entityKind, entityID)
 	if err != nil {

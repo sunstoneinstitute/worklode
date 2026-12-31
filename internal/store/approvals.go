@@ -161,7 +161,7 @@ func DefaultSubjectRevision(tx *sql.Tx, kind, entityID string) (string, error) {
 	return revision, nil
 }
 
-// ApprovalByKey loads the row migration 0064's unique key names — entity
+// ApprovalByKey loads the review row migration 0064's unique key names — entity
 // kind, entity id, subject revision and lane — so a caller that has just run
 // InsertAwaitingApproval can return the row whether or not its own insert
 // won. ErrNotFound when absent.
@@ -169,7 +169,7 @@ func ApprovalByKey(tx *sql.Tx, entityKind, entityID, subjectRevision, lane strin
 	a, err := scanApproval(tx.QueryRow(
 		`SELECT `+approvalColumns+` FROM approvals
 		 WHERE entity_kind = $1 AND entity_id = $2
-		   AND subject_revision = $3 AND lane = $4`,
+		   AND subject_revision = $3 AND lane = $4 AND review_kind = 'review'`,
 		entityKind, entityID, subjectRevision, lane))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -564,7 +564,7 @@ func resolveApproval(tx *sql.Tx, id int64, state string,
 	resolvingActor, note, selfReviewer *string, at time.Time) error {
 	_, err := tx.Exec(
 		`UPDATE approvals SET state = $1, resolving_actor = $2, resolved_at = $3,
-		   decision_note = $4, exception_authorized_by = $5
+		   decision_note = $4, exception_authorized_by = $5, answered_revision = NULL
 		 WHERE id = $6`,
 		state, resolvingActor, at.UTC(), note, selfReviewer, id)
 	if err != nil {
@@ -1556,8 +1556,9 @@ func (s *Store) decisionSource(ctx context.Context, a *Approval) (string, error)
 // oldest first, so a decision being made on one keeps the revision that was
 // decided. On a pull request, whose row the caller holds, a sign-off asked for
 // by hand that is still in the lane of the pull request's own review, as such
-// rows once were, first moves to ApprovalLaneByHand: two rows of one lane can
-// never both be at a new head, nor be told apart by whoever acts on the lane.
+// rows once were, first moves to one of ApprovalLaneByHand's: two rows of one
+// lane can never both be at a new head, nor be told apart by whoever acts on
+// the lane.
 func lockReviews(tx *sql.Tx, entityKind, entityID string) ([]Approval, error) {
 	what := "reviews of " + entityKind + " " + entityID
 	rows, err := tx.Query(
@@ -1573,16 +1574,17 @@ func lockReviews(tx *sql.Tx, entityKind, entityID string) ([]Approval, error) {
 		return reviews, err
 	}
 	for i, a := range reviews {
-		taken := func(b Approval) bool {
-			return b.Lane == model.ApprovalLaneByHand && b.SubjectRevision == a.SubjectRevision
-		}
-		if a.Lane != "" || a.CreatedBy == nil || slices.ContainsFunc(reviews, taken) {
+		if a.Lane != "" || a.CreatedBy == nil {
 			continue
 		}
-		if _, err := tx.Exec(`UPDATE approvals SET lane = $1 WHERE id = $2`, model.ApprovalLaneByHand, a.ID); err != nil {
+		lane := byHandLane(reviews, entityKind, a.RequiredRole, a.RequiredActor)
+		if slices.ContainsFunc(reviews, func(b Approval) bool { return b.Lane == lane && b.SubjectRevision == a.SubjectRevision }) {
+			continue
+		}
+		if _, err := tx.Exec(`UPDATE approvals SET lane = $1 WHERE id = $2`, lane, a.ID); err != nil {
 			return nil, fmt.Errorf("%s: %w", what, err)
 		}
-		reviews[i].Lane = model.ApprovalLaneByHand
+		reviews[i].Lane = lane
 	}
 	return reviews, nil
 }
@@ -1633,10 +1635,17 @@ func designateLane(tx *sql.Tx, now time.Time, reviews []Approval, newRevision st
 	bound := false
 	for i, a := range reviews {
 		bound = bound || a.SubjectRevision == newRevision
+		if a.State != "awaiting" {
+			if gone, err := isWithdrawn(tx, a.ID); err != nil {
+				return 0, err
+			} else if gone {
+				continue
+			}
+		}
 		switch {
-		case a.State == "awaiting", a.State == "changes_requested":
+		case isOpen(&a):
 			open = &reviews[i]
-		case a.Lane == "" || a.Lane == model.ApprovalLaneByHand:
+		case a.Lane == "" || model.LaneByHand(a.Lane):
 			decided = &reviews[i]
 		}
 	}
@@ -1652,9 +1661,13 @@ func designateLane(tx *sql.Tx, now time.Time, reviews []Approval, newRevision st
 	return outcome, err
 }
 
-// rebindApproval moves an open approval to another revision.
+// rebindApproval moves an open approval to another revision. Changes that were
+// asked for stay asked for, and answered_revision keeps where.
 func rebindApproval(tx *sql.Tx, a *Approval, revision string) error {
-	if _, err := tx.Exec(`UPDATE approvals SET subject_revision = $1 WHERE id = $2`, revision, a.ID); err != nil {
+	if _, err := tx.Exec(
+		`UPDATE approvals SET subject_revision = $1,
+		   answered_revision = CASE state WHEN 'changes_requested' THEN coalesce(answered_revision, subject_revision) END
+		 WHERE id = $2`, revision, a.ID); err != nil {
 		return fmt.Errorf("rebind approval %d to %s: %w", a.ID, revision, err)
 	}
 	a.SubjectRevision = revision
