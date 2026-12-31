@@ -17,6 +17,8 @@ import (
 type Server struct {
 	*Calls
 	Clock *Clock
+	// Earlier is what the runs before left of each task.
+	Earlier *model.EarlierWork
 
 	mu       sync.Mutex
 	run      model.Run
@@ -231,7 +233,7 @@ func (s *Server) NextAttempt(_ context.Context, id int64, in model.NextAttemptIn
 		s.lastID++
 		s.run.Attempts = append(s.run.Attempts, model.RunAttempt{
 			ID: s.lastID, RunID: id, Task: t.Ref, TaskTitle: model.Markdown(t.Title), State: model.AttemptWorking,
-			Repo: t.Repo, Branch: Branch(t.Ref), StartedAt: now, UpdatedAt: now,
+			Repo: t.Repo, Branch: Branch(t.Ref), StartedAt: now, UpdatedAt: now, Earlier: s.Earlier,
 		})
 		a := &s.run.Attempts[len(s.run.Attempts)-1]
 		g := s.open(a, model.AgentBuild, in.RequestID, min(s.left(), s.run.Limits.TaskMicros))

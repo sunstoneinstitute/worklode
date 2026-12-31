@@ -374,6 +374,48 @@ func TestHaltSavesAndKills(t *testing.T) {
 	}
 }
 
+// TestKillIsRepeatedWithoutTheServer has the first kill go wrong while the
+// server is away for so long that another runner may take over.
+func TestKillIsRepeatedWithoutTheServer(t *testing.T) {
+	n := one(t, nil, nil)
+	n.minutes(3)
+	kills := 0
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		switch {
+		case name == "launcher.Kill":
+			if kills++; kills <= 2 {
+				return runnertest.Fail
+			}
+		case strings.HasPrefix(name, "server."):
+			return runnertest.Fail
+		}
+		return runnertest.None
+	}
+	n.minutes(29)
+	if n.alive() || kills != 3 {
+		t.Errorf("after %d kills an agent runs: %t\n%s", kills, n.alive(), n.story())
+	}
+	if got := strings.Count(n.story(), "Killing the agents"); got != 1 {
+		t.Errorf("it said so %d times", got)
+	}
+	n.away("server", false)
+	n.r.Close()
+}
+
+// TestStopSaysHowItStands stops a run whose pull request has just become green.
+// The note must not repeat what GitHub said before that.
+func TestStopSaysHowItStands(t *testing.T) {
+	n := one(t, nil, good)
+	n.cfg.PollEvery = time.Hour
+	n.until(func() bool { return n.attempt("WL-1").PRNumber != 0 })
+	n.minutes(10)
+	n.server.Stop()
+	n.play2()
+	if a := n.attempt("WL-1"); a.ParkReason != model.ParkStopped || !strings.Contains(a.Note, "only needs merging") {
+		t.Errorf("parked %s: %q\n%s", a.ParkReason, a.Note, n.story())
+	}
+}
+
 // TestLeaveAgents is a restart of the runner's service: the agents go on, and
 // the next runner picks them up as if nothing had happened.
 func TestLeaveAgents(t *testing.T) {
@@ -447,6 +489,9 @@ func TestWorkflowChangeGoesToAPerson(t *testing.T) {
 			}
 			if tc.reason == model.ParkReview && !strings.Contains(a.Note, "git fetch") {
 				t.Errorf("the note does not say what to do: %q", a.Note)
+			}
+			if strings.Count(a.Note+" ", ". ") > 3 || len(a.Note) > 300 {
+				t.Errorf("a person reads this note in the morning, and it is long: %q", a.Note)
 			}
 			if err := n.clean(); err != nil {
 				t.Error(err)

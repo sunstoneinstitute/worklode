@@ -229,7 +229,7 @@ func (p *pass) failed(a Attempt, pr *PullRequest, bad []Check, ended time.Time) 
 		return p.repair(a, j)
 	}
 	if p.late {
-		return park(a, model.ParkStopped, fmt.Sprintf("the run ended, and its check %s failed: %s", js[0].Name, js[0].Reason))
+		return park(a, model.ParkStopped, sentences(p.fails(js[0]), "the run ended before it was repeated"))
 	}
 
 	// Repeat what is due. One repeat covers every failed job of a workflow run.
@@ -284,10 +284,31 @@ func repairs(a Attempt) int {
 
 func (p *pass) repair(a Attempt, j judged) []Action {
 	if n := repairs(a); n >= p.Run.Limits.MaxRepairs {
-		return park(a, model.ParkChecks, fmt.Sprintf("its check %s still fails after %d repairs: %s", j.Name, n, j.Reason))
+		return park(a, model.ParkChecks, because(fmt.Sprintf("its check %s still fails after %d repairs", j.Name, n), p.why(j)))
+	}
+	if p.late {
+		return park(a, model.ParkStopped, sentences(p.fails(j), "the run ended before it was repaired"))
 	}
 	c := j.Check
 	return p.relaunch(a, model.AgentRepair, j.Name+": "+j.Reason, &c)
+}
+
+// fails says which check fails, and how, for a person who has read nothing yet.
+func (p *pass) fails(j judged) string {
+	where := " fails"
+	if j.FromQueue {
+		where = " fails in the merge queue"
+	}
+	return because("its check "+j.Name+where, p.why(j))
+}
+
+// why is the failure itself where that says enough, and the verdict on it where
+// it is not the change's fault.
+func (p *pass) why(j judged) string {
+	if r := p.read(j.Check); j.Signature != "" && r.infra == "" && (j.Kind == VerdictReal || j.Kind == VerdictUndecided) {
+		return r.what
+	}
+	return j.Reason
 }
 
 // due is whether a failure that is not the change's fault may be repeated now,
@@ -305,9 +326,9 @@ func (p *pass) due(a Attempt, j judged) (now bool, giveUp string) {
 	switch j.Kind {
 	case VerdictInfrastructure:
 		if j.Attempt > len(infraWaits) && p.illAlone(a, j) {
-			return false, "its checks cannot run: " + j.Reason
+			return false, because("its checks cannot run", j.Reason)
 		}
-		return works || p.since(hubNeeds, failedAt) >= infraWaits[min(max(j.Attempt, 1), len(infraWaits))-1], ""
+		return works || p.since(nil, failedAt) >= infraWaits[min(max(j.Attempt, 1), len(infraWaits))-1], ""
 	case VerdictShared:
 		if works {
 			return true, ""
@@ -315,14 +336,14 @@ func (p *pass) due(a Attempt, j judged) (now bool, giveUp string) {
 		if p.prober(j.Signature) != a.ID || p.probing(a, j.Signature, o) {
 			return false, ""
 		}
-		return p.since(hubNeeds, o.LastRetry, failedAt) >= probeEvery, ""
+		return p.since(nil, o.LastRetry, failedAt) >= probeEvery, ""
 	}
 	asked := o.Asked
 	if asked.IsZero() {
 		asked = o.Since
 	}
 	if p.outdated(a, j.Check) && p.since(hubNeeds, asked) >= repeatLimit {
-		return false, "a repeat of its check was asked for and never ran: " + j.Reason
+		return false, because("a repeat of its check was asked for and never ran", j.Reason)
 	}
 	return true, ""
 }
@@ -457,9 +478,9 @@ func (p *pass) thrownOut(a Attempt, pr *PullRequest, doneAt time.Time) []Action 
 		case len(js) == 0:
 			return park(a, model.ParkChecks, note)
 		case i >= 0:
-			return park(a, model.ParkChecks, note+": "+js[i].Reason)
+			return park(a, model.ParkChecks, because(note, p.why(js[i])))
 		case js[0].Kind == VerdictInfrastructure && p.illAlone(a, js[0]):
-			return park(a, model.ParkOutage, note+": "+js[0].Reason)
+			return park(a, model.ParkOutage, because(note, js[0].Reason))
 		}
 	}
 	if i := slices.IndexFunc(js, func(j judged) bool { return j.Kind == VerdictReal }); i >= 0 {
@@ -471,7 +492,7 @@ func (p *pass) thrownOut(a Attempt, pr *PullRequest, doneAt time.Time) []Action 
 	if p.late {
 		note := "the run ended, and the merge queue threw it out"
 		if len(js) > 0 {
-			note += ": " + js[0].Reason
+			note = because(note, p.why(js[0]))
 		}
 		return park(a, model.ParkStopped, note)
 	}
@@ -479,13 +500,13 @@ func (p *pass) thrownOut(a Attempt, pr *PullRequest, doneAt time.Time) []Action 
 		if pr.Behind {
 			return p.rebase(a, "the merge queue threw it out, and main has moved", "")
 		}
-		if p.since(hubNeeds, a.UpdatedAt) < infraWaits[1] {
+		if p.since(nil, a.UpdatedAt) < infraWaits[1] {
 			return nil
 		}
 		return p.merge(a, pr, "")
 	}
 	j := slices.MaxFunc(js, func(a, b judged) int { return cmp.Compare(p.pause(a, times), p.pause(b, times)) })
-	if p.since(hubNeeds, j.FinishedAt, a.UpdatedAt) < p.pause(j, times) {
+	if p.since(nil, j.FinishedAt, a.UpdatedAt) < p.pause(j, times) {
 		return nil
 	}
 	return p.merge(a, pr, j.Signature)

@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -30,6 +31,8 @@ type seen struct {
 	unknown string
 	// foreign is set when the task is in a repository this runner cannot work.
 	foreign bool
+	// settled is set once this pass has settled its last launch.
+	settled bool
 }
 
 func isOpen(a model.RunAttempt) bool {
@@ -263,7 +266,11 @@ func (r *Runner) pullRequestFacts(ctx context.Context, s *seen) {
 	if s.Sandbox.Agent != nil {
 		every = max(every, agentPollEvery)
 	}
-	if (p == nil || now.Sub(p.at) >= every) && !r.skipGitHub() {
+	old := p == nil || now.Sub(p.at) >= every
+	if end := r.current().EndedAt; end != nil && !old {
+		old = p.at.Before(*end) // the note it is parked with must say how it stands
+	}
+	if old && !r.skipGitHub() {
 		sctx, cancel := r.step(ctx)
 		pr, err := r.cfg.GitHub.PullRequest(sctx, s.Branch)
 		cancel()
@@ -347,37 +354,6 @@ func (r *Runner) reconcile(ctx context.Context, s *seen, pr *run.PullRequest) {
 	}
 }
 
-func (r *Runner) deployFacts(ctx context.Context, s *seen) {
-	s.Deploy = run.DeployPending
-	sha := s.MergeSHA
-	if sha == "" {
-		sha = s.PR.MergeSHA
-	}
-	if sha == "" {
-		return
-	}
-	now := r.cfg.Now()
-	var d *deploy
-	r.set(func() { d = r.deploys[s.ID] })
-	if (d == nil || now.Sub(d.at) >= r.cfg.PollEvery) && !r.skipGitHub() {
-		if st, err := r.askDeploy(ctx, sha); err == nil {
-			d = &deploy{state: st, at: now}
-			r.set(func() { r.deploys[s.ID] = d })
-		}
-	}
-	if d != nil && d.state != run.DeployNone {
-		s.Deploy = d.state
-	}
-}
-
-func (r *Runner) askDeploy(ctx context.Context, sha string) (run.DeployState, error) {
-	sctx, cancel := r.step(ctx)
-	defer cancel()
-	st, err := r.cfg.GitHub.Deploy(sctx, sha)
-	r.askedGitHub(ctx, "read the deploy of "+short(sha), err)
-	return st, err
-}
-
 // askedGitHub takes in how a question to GitHub went, and says so once when it
 // failed: under one name for all while GitHub is away.
 func (r *Runner) askedGitHub(ctx context.Context, what string, err error) {
@@ -393,6 +369,30 @@ func (r *Runner) askedGitHub(ctx context.Context, what string, err error) {
 	}
 }
 
+// unpublished says where an agent's finished work is that is no commit on the
+// branch here, so that nobody takes the task for one without a change.
+func (r *Runner) unpublished(s *seen, st attemptState) string {
+	if s.box != nil || len(s.Agents) == 0 {
+		return ""
+	}
+	last := s.Agents[len(s.Agents)-1]
+	if last.EndedAt == nil || last.Outcome != model.AgentDone || st.Lost != nil {
+		return ""
+	}
+	switch {
+	case st.Save == nil || st.Save.Agent != last.ID:
+		// What is saved here, if anything, is an earlier agent's.
+		pr := ""
+		if s.PRNumber != 0 {
+			pr = fmt.Sprintf("pull request #%d", s.PRNumber)
+		}
+		return cmp.Or(s.SavedAt, pr, "the machine that ran it: this one has no record of its work")
+	case !st.Save.Changed && (st.Save.Snapshot != "" || st.Save.Other > 0):
+		return cmp.Or(st.places(), "what it did not commit to its branch")
+	}
+	return ""
+}
+
 // changeFacts says what the runner has saved of the attempt's work. With look
 // set it reads the change too, and asks whether a person must look at it.
 func (r *Runner) changeFacts(ctx context.Context, s *seen, look bool) {
@@ -404,6 +404,9 @@ func (r *Runner) changeFacts(ctx context.Context, s *seen, look bool) {
 		}
 	}
 	s.Change.Lost = st.Lost.say()
+	if s.Change.Kept = r.unpublished(s, st); s.Change.Kept != "" {
+		return
+	}
 	if st.Save == nil || !st.Save.Changed {
 		return
 	}
@@ -454,7 +457,7 @@ func (r *Runner) lookAt(ctx context.Context, s *seen, st attemptState) error {
 		// with it.
 		why = sentence(why, "No record is left of what the agent said about this change.")
 	case len(st.Result.Doubts) > 0:
-		why = sentence(why, "The agent says: "+strings.Join(st.Result.Doubts, " "))
+		why = sentence(why, st.doubt())
 	}
 	s.Change.Review = why
 	return r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Review, st.ReviewedSHA = why, sha })
@@ -485,13 +488,13 @@ func (r *Runner) mainFacts(ctx context.Context, w *view, f *run.Facts) {
 		}
 		var d *deploy
 		r.set(func() { d = r.deploys[a.ID] })
-		if d == nil || (d.state != run.DeployConfirmed && due(d.at)) {
-			if st, err := r.askDeploy(ctx, a.MergeSHA); err == nil {
-				d = &deploy{state: st, at: now}
+		if d == nil || (d.State != run.DeployConfirmed && due(d.at)) {
+			if got, err := r.askDeploy(ctx, a.MergeSHA); err == nil {
+				d = &deploy{Deploy: got, at: now}
 				r.set(func() { r.deploys[a.ID] = d })
 			}
 		}
-		if d != nil && d.state == run.DeployConfirmed {
+		if d != nil && d.State == run.DeployConfirmed {
 			fixed[a.Repo] = true
 		} else {
 			broken[a.Repo] = true

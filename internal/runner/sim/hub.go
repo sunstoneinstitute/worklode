@@ -68,6 +68,7 @@ type PullRequest struct {
 	checks   *suite // on head
 	inQueue  *suite // the queue's latest run for it, on the queue's commit
 	updated  time.Time
+	byPerson bool // a person merges it, who has looked at it
 }
 
 // suite is one run of the repository's checks on one commit.
@@ -683,7 +684,7 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 		if t.closed {
 			h.w.breach(ForbiddenStart, t.ID, "it merges after a person closed its pull request")
 		}
-		if why := needsReview(t.Touches); why != "" {
+		if why := needsReview(t.Touches); why != "" && !pr.byPerson {
 			h.w.breach(Unreviewed, t.ID, "it merges, and no person has looked at it: %s", why)
 		}
 		if at := h.w.stoppedAt; at != nil && h.w.now.Sub(*at) > stopGrace {

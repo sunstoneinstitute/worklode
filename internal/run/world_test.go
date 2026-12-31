@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"math/rand/v2"
+	"path"
 	"reflect"
 	"slices"
 	"strings"
@@ -32,13 +33,13 @@ type world struct {
 	quiet    bool // no faults at all
 	// closes is whether the server closes the run itself when its time is up.
 	closes   bool
-	seen     map[string]int // what happened after the time was up
+	seen     map[string]int // what happened after the time was up, and with deploys
 	counts   bool           // it counts every resume as a restart
 	alike    int            // the queue fails tasks this far apart the same way
 	agents   int64
 	main     int       // commits on the default branch
 	broken   bool      // the default branch fails everybody's checks
-	fixed    bool      // a failed deploy was repaired
+	repaired int       // the newest commit of main that was on dev when a person had put it in order
 	noNet    bool      // the checks cannot reach the network
 	noCI     time.Time // until then no check and no merge queue moves for anybody
 	dark     bool      // GitHub goes away once and never comes back
@@ -54,16 +55,17 @@ type world struct {
 // job is one task: what its agents will do, and how far it is.
 type job struct {
 	Attempt
-	files   Diff
-	review  string // ReviewReason of files
-	minutes int
-	says    model.AgentOutcome
-	empty   bool // the agent changes nothing
-	defects int  // real failures before its checks pass
-	odd     bool // they do not name a file the change touches
-	flaky   bool // the next check run fails for nothing
-	reject  int  // how often the queue throws it out
-	bad     bool // its deploy fails
+	files    Diff
+	review   string // ReviewReason of files
+	minutes  int
+	says     model.AgentOutcome
+	empty    bool // the agent changes nothing
+	defects  int  // real failures before its checks pass
+	odd      bool // they do not name a file the change touches
+	flaky    bool // the next check run fails for nothing
+	reject   int  // how often the queue throws it out
+	badTries int  // how often its deploy to dev fails before it passes
+	poison   bool // no later deploy passes either
 
 	first int64 // what the first call of an agent may cost
 	heavy bool  // its work is too big to be saved
@@ -81,7 +83,9 @@ type job struct {
 	commits   int
 	checksAt  time.Time // when the running checks finish
 	queuedAt  time.Time
-	deployAt  time.Time
+	deployAt  time.Time // when the try of its deploy that runs ends
+	tries     int       // tries of its deploy that ended
+	landedAs  int       // which commit of the default branch it is
 	merges    int
 	crashes   int
 	lastOwner string // whose commit is the head
@@ -123,8 +127,15 @@ func newWorld(t *testing.T, seed uint64, quiet bool) *world {
 			j.flaky = true
 		case 7:
 			j.reject = 1 + w.rng.IntN(6)
-		case 8:
-			j.bad = !quiet
+		case 8, 9:
+			// Some pass when they are repeated, and some never do.
+			j.badTries = 1 + w.rng.IntN(len(deployWaits))
+			if !quiet && w.rng.IntN(2) == 0 {
+				j.badTries, j.poison = 99, w.rng.IntN(2) == 0
+			}
+		}
+		if id > 1 && w.rng.IntN(4) == 0 { // it touches the folder of another one
+			j.files.Files = append(j.files.Files, file(fmt.Sprintf("internal/part%d/b.go", 1+w.rng.IntN(int(id)-1)), "+x"))
 		}
 		if !quiet {
 			j.first = int64(w.rng.IntN(3)) * 700_000
@@ -192,7 +203,10 @@ func (w *world) turn(d time.Duration) {
 		w.say("GitHub's runners stand still until %s", w.noCI.Format("15:04"))
 	}
 	if !w.now.Before(w.calm) {
-		w.broken, w.noNet, w.fixed = false, false, true
+		w.broken, w.noNet = false, false
+		if !w.quiet {
+			w.repaired = w.main
+		}
 		if w.run.State == model.RunPaused && w.rng.IntN(100) == 0 {
 			w.run.State = model.RunActive
 		}
@@ -352,9 +366,73 @@ func (w *world) github(j *job) {
 		w.say("%s: the queue throws it out", j.Task)
 	}
 	if pr.Merged && !j.deployAt.IsZero() && !w.now.Before(j.deployAt) {
-		j.Deploy, j.deployAt = DeployConfirmed, time.Time{}
-		if j.bad {
-			j.Deploy, w.fixed = DeployFailed, false
+		j.tries++
+		j.Deploy, j.DeployRun, j.deployAt = DeployConfirmed, nil, time.Time{}
+		if j.tries <= j.badTries || slices.ContainsFunc(w.attempts, func(o *job) bool { return o.poison && o.merges > 0 && o.landedAs < j.landedAs }) {
+			j.Deploy = DeployFailed
+			j.DeployRun = &Check{Name: "deploy", RunID: 1000 + j.ID, Attempt: j.tries, Conclusion: "failure", FinishedAt: w.now, Log: deployLog}
+		}
+		w.say("%s: its deploy is %s at try %d", j.Task, j.Deploy, j.tries)
+	}
+}
+
+// deploy is what GitHub says of a merged change: how its own deploy ended,
+// unless a later one carried it.
+func (w *world) deploy(j *job) (state DeployState, newer bool) {
+	state = j.Deploy
+	for _, o := range w.attempts {
+		if o.landedAs > j.landedAs {
+			newer = true
+			if o.Deploy == DeployConfirmed {
+				state = DeployConfirmed
+			}
+		}
+	}
+	if j.landedAs <= w.repaired {
+		return DeployConfirmed, true
+	}
+	return state, newer
+}
+
+// mayMerge fails the night when a change merges that a failed deploy holds.
+func (w *world) mayMerge(j *job) {
+	var failed *job
+	for _, o := range w.attempts {
+		if o == j || o.landedAs == 0 && !o.queued() {
+			continue
+		}
+		state, newer := DeployPending, false
+		if o.landedAs > 0 {
+			state, newer = w.deploy(o)
+		}
+		slow := o.landedAs > 0 && w.now.Sub(o.UpdatedAt) >= 30*time.Minute
+		if state != DeployFailed {
+			continue
+		}
+		switch {
+		case o.State == model.AttemptParked, newer:
+			w.failf("%s: a merge, and no deploy since that of %s passed", j.Task, o.Task)
+		case o.tries <= len(deployWaits) && !slow:
+			w.failf("%s: a merge while the deploy of %s is tried again", j.Task, o.Task)
+		case failed != nil:
+			w.failf("%s: a merge after the deploys of %s and %s failed", j.Task, failed.Task, o.Task)
+		}
+		failed = o
+	}
+	if failed == nil {
+		return
+	}
+	w.seen["merged past a failed deploy"]++
+	for _, f := range j.files.Files {
+		for _, g := range failed.files.Files {
+			if path.Dir(f.Path) == path.Dir(g.Path) {
+				w.failf("%s: a merge past the deploy of %s, and both change %s", j.Task, failed.Task, path.Dir(f.Path))
+			}
+		}
+	}
+	for _, o := range w.attempts {
+		if state, _ := w.deploy(o); o != j && o.open() && (o.queued() || o.landedAs > 0 && state == DeployPending && w.now.Sub(o.UpdatedAt) < 30*time.Minute) {
+			w.failf("%s: a merge past the deploy of %s while %s is on its way", j.Task, failed.Task, o.Task)
 		}
 	}
 }
@@ -363,7 +441,7 @@ func (w *world) land(j *job, by string) {
 	w.main++
 	j.merges++
 	j.PR.Open, j.PR.Queued, j.PR.Merged, j.PR.MergeSHA, j.PR.UpdatedAt = false, false, true, fmt.Sprint("m", w.main), w.now
-	j.Deploy, j.deployAt = DeployPending, w.now.Add(3*time.Minute)
+	j.Deploy, j.deployAt, j.landedAs, j.PR.MergedAt = DeployPending, w.now.Add(3*time.Minute), w.main, w.now
 	if w.late() {
 		w.seen["landed"]++
 	}
@@ -417,7 +495,7 @@ func (w *world) finishChecks(j *job) {
 // facts is what the runner sees.
 func (w *world) facts() Facts {
 	f := Facts{Now: w.now, Run: w.run, Down: map[Service]bool{}, BackAt: w.backAt, Outages: w.outages,
-		MainChecks: map[string][]Check{}, DeployFixed: map[string]bool{"acme/shop": w.fixed}, LastNext: w.lastNext, LastNextAt: w.nextAt}
+		MainChecks: map[string][]Check{}, DeployFixed: map[string]bool{"acme/shop": true}, LastNext: w.lastNext, LastNextAt: w.nextAt}
 	for s, d := range w.down {
 		f.Down[s] = d
 	}
@@ -427,11 +505,18 @@ func (w *world) facts() Facts {
 	f.Run.Attempts = nil
 	for _, j := range w.attempts {
 		f.Run.Attempts = append(f.Run.Attempts, j.RunAttempt)
+		if j.ParkReason == model.ParkDeploy {
+			state, _ := w.deploy(j)
+			f.DeployFixed[j.Repo] = f.DeployFixed[j.Repo] && state == DeployConfirmed
+		}
 		if !j.open() && w.rng.IntN(4) > 0 {
 			continue // sometimes the runner hands over a final one
 		}
 		a := j.Attempt
 		a.Agents = slices.Clone(j.Agents)
+		if j.landedAs > 0 {
+			a.Deploy, a.DeployNewer = w.deploy(j)
+		}
 		if g := a.launch2(); g != nil {
 			a.Sandbox.Agent = g
 			a.Sandbox.ProgressAt = j.at
@@ -514,7 +599,7 @@ func (w *world) do(f Facts, act Action) bool {
 	if !j.open() {
 		w.failf("%s: %s after it was %s", j.Task, short(act), j.State)
 	}
-	if w.down[ServiceGitHub] && slices.Contains([]ActionKind{ActPublish, ActRebase, ActRerun, ActMerge, ActUnqueue}, act.Kind) {
+	if w.down[ServiceGitHub] && slices.Contains([]ActionKind{ActPublish, ActRebase, ActRerun, ActRedeploy, ActMerge, ActUnqueue}, act.Kind) {
 		w.failf("%s: %s while GitHub is down", j.Task, short(act))
 	}
 	if !w.quiet && w.chance(25) {
@@ -627,7 +712,24 @@ func (w *world) do(f Facts, act Action) bool {
 			j.UpdatedAt = w.now
 			w.startChecks(j)
 		}
+	case ActRedeploy:
+		c := act.Check
+		state, newer := w.deploy(j)
+		waits := append(slices.Clone(deployWaits), brokenEvery)
+		switch {
+		case state != DeployFailed || newer:
+			w.failf("%s: a repeat of a deploy that is %s, overtaken %v", j.Task, state, newer)
+		case c == nil || c.RunID != j.DeployRun.RunID || c.RunBusy:
+			w.failf("%s: a repeat of the wrong run, or of one that goes on", j.Task)
+		case !l.MayMerge || w.run.State != model.RunActive:
+			w.failf("%s: a deploy of a run that may not or is %s", j.Task, w.run.State)
+		case w.now.Sub(c.FinishedAt) < waits[min(j.tries, len(waits))-1]:
+			w.failf("%s: try %d of its deploy after %s", j.Task, j.tries+1, w.now.Sub(c.FinishedAt))
+		}
+		w.seen["deployed again"]++
+		j.Deploy, j.DeployRun, j.deployAt = DeployPending, nil, w.now.Add(3*time.Minute)
 	case ActMerge:
+		w.mayMerge(j)
 		pr := j.PR
 		ok := pr.ChecksDone && len(pr.Checks) > 0
 		for _, c := range pr.Checks {
@@ -638,8 +740,6 @@ func (w *world) do(f Facts, act Action) bool {
 			w.failf("%s: a merge that is not allowed", j.Task)
 		case !ok, act.HeadSHA != pr.HeadSHA, act.HeadSHA != j.Change.SHA, j.lastOwner == "person":
 			w.failf("%s: a merge of %s while the head is %s and green is %v", j.Task, act.HeadSHA, pr.HeadSHA, ok)
-		case !w.fixed && slices.ContainsFunc(w.attempts, func(o *job) bool { return o.Deploy == DeployFailed && o.State == model.AttemptParked }):
-			w.failf("%s: a merge after a failed deploy", j.Task)
 		case !pr.Open || pr.Queued:
 			w.failf("%s: a merge of what is queued or closed", j.Task)
 		case w.quiet || !w.chance(20): // GitHub may also do nothing
@@ -658,6 +758,12 @@ func (w *world) do(f Facts, act Action) bool {
 			j.State, j.UpdatedAt = act.State, w.now
 		}
 		if act.State == model.AttemptLanded {
+			if state, _ := w.deploy(j); state != DeployConfirmed {
+				w.failf("%s: it landed, and its deploy is %s", j.Task, state)
+			}
+			if strings.Contains(act.Note, "a later one carried it") {
+				w.seen["carried"]++
+			}
 			j.EndedAt = ptr(w.now)
 		}
 	case ActPark:
@@ -676,15 +782,22 @@ func (w *world) do(f Facts, act Action) bool {
 			w.failf("%s: given up for a conflict nobody tried to solve", j.Task)
 		case act.Park == model.ParkOutage && !j.Change.Pushed && j.Change.SHA != "" && j.pushes == 0:
 			w.failf("%s: given up for a commit nobody tried to push", j.Task)
-		case act.Note == "":
-			w.failf("%s: parked without a word", j.Task)
-		case act.Park == model.ParkStopped && !w.down[ServiceGitHub] && j.ready() != strings.Contains(act.Note, "ready to merge"):
+		case act.Note == "" || act.Park != model.ParkBlocked && len(lead(act.Note)) >= noteLead:
+			w.failf("%s: parked without a short word: %q", j.Task, act.Note)
+		case act.Park == model.ParkDeploy && w.run.State == model.RunActive && l.MayMerge && !late && slices.ContainsFunc(w.attempts, func(o *job) bool { return o.open() && o.landedAs == 0 }):
+			w.failf("%s: its deploy is given up while others work", j.Task)
+		case act.Park == model.ParkStopped && !w.down[ServiceGitHub] && j.ready() != strings.Contains(act.Note, onlyMerge):
 			w.failf("%s: parked with a wrong word, ready is %v", j.Task, j.ready())
+		}
+		if last := lastAgent(j.Attempt); act.Park == model.ParkStopped && j.review != "" && !w.down[ServiceGitHub] && j.PR == nil && j.Change.SHA != "" && last.Outcome == model.AgentDone {
+			w.failf("%s: a finished change that only a person can let through goes to the next run", j.Task)
+		} else if act.Park == model.ParkReview && !j.ready() {
+			w.seen["parked for a review unpublished or unchecked"]++
 		}
 		if j.ready() && late {
 			w.seen["parked ready"]++
 		}
-		j.State, j.ParkReason, j.EndedAt, j.UpdatedAt = model.AttemptParked, act.Park, ptr(w.now), w.now
+		j.State, j.ParkReason, j.Note, j.EndedAt, j.UpdatedAt = model.AttemptParked, act.Park, act.Note, ptr(w.now), w.now
 	}
 	return true
 }
@@ -763,7 +876,6 @@ func (w *world) settled() bool {
 
 // night runs until the run has ended and nothing is open.
 func (w *world) night() {
-	w.fixed = true
 	defer func() {
 		for _, j := range w.attempts {
 			if n := len(j.Agents); n > 20 {
@@ -843,13 +955,13 @@ func TestRandomNights(t *testing.T) {
 			ends[string(j.State)+" "+string(j.ParkReason)]++
 		}
 		for k, v := range w.seen {
-			ends["late: "+k] += v
+			ends["seen: "+k] += v
 		}
 	}
 	t.Log(ends)
-	for _, what := range []string{"landed", "stopped", "parked ready"} {
-		if n >= 100 && ends["late: "+what] == 0 {
-			t.Errorf("no night had a change or run %s after its time was up, so they do not test it", what)
+	for _, what := range []string{"landed", "stopped", "parked ready", "deployed again", "carried"} {
+		if n >= 100 && ends["seen: "+what] == 0 {
+			t.Errorf("no night had %q, so they do not test it", what)
 		}
 	}
 	for _, why := range []model.ParkReason{model.ParkReview, model.ParkMergeOff, model.ParkChecks, model.ParkConflict, model.ParkCrashed,
@@ -885,6 +997,56 @@ func TestQuietNights(t *testing.T) {
 			if j.ParkReason != want || want == "" && j.State != model.AttemptLanded {
 				w.failf("%s ends as %s %s, want %q", j.Task, j.State, j.ParkReason, want)
 			}
+		}
+	}
+}
+
+// In a night in which nothing but deploys to dev goes wrong, only what depends
+// on a broken one is left. Everything may be left when dev itself is broken, or
+// when two deploys failed one after the other.
+func TestDeployNights(t *testing.T) {
+	seen := map[string]int{}
+	for seed := range *nights {
+		w := newWorld(t, *firstNight+seed, true)
+		w.run.Limits.ExpiresAt = w.now.Add(12 * time.Hour)
+		broken := false
+		for _, j := range w.tasks {
+			j.says, j.empty, j.defects, j.flaky, j.reject, j.badTries = model.AgentDone, false, 0, false, 0, 0
+			j.files.Files = slices.DeleteFunc(j.files.Files, func(f DiffFile) bool { return strings.HasPrefix(f.Path, "deploy/") })
+			j.review = ReviewReason(j.files)
+			switch w.rng.IntN(6) {
+			case 0:
+				j.badTries = 1 + w.rng.IntN(len(deployWaits))
+			case 1:
+				j.badTries, j.poison = 99, w.rng.IntN(4) == 0
+				broken = broken || j.poison
+			}
+		}
+		w.night()
+		undeployed := 0
+		for _, j := range w.attempts {
+			if j.ParkReason == model.ParkDeploy {
+				undeployed++
+			}
+		}
+		for _, j := range w.attempts {
+			seen[string(j.State)+" "+string(j.ParkReason)]++
+			switch {
+			case undeployed > 1 && strings.Contains(j.Note, "until a deploy is confirmed"):
+			case strings.Contains(j.Note, "GitHub could not be reached"): // at the end, whatever held it before
+			case j.State == model.AttemptLanded, broken, j.ParkReason == model.ParkDeploy:
+			case j.ParkReason != model.ParkStopped, !strings.Contains(j.Note, "depend on it"):
+				w.failf("%s ends as %s %s: %s", j.Task, j.State, j.ParkReason, j.Note)
+			}
+		}
+		for k, v := range w.seen {
+			seen[k] += v
+		}
+	}
+	t.Log(seen)
+	for _, what := range []string{"deployed again", "carried", "merged past a failed deploy", "parked deploy"} {
+		if seen[what] == 0 {
+			t.Errorf("no night had %q, so they do not test it", what)
 		}
 	}
 }
