@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -132,6 +133,9 @@ type attemptState struct {
 	// Dropped is set when Place is needed no more, and the server may not have
 	// been told yet.
 	Dropped bool `json:"dropped,omitempty"`
+	// Before names the workspaces of the agents that another runner lost. What
+	// they did last is in no copy.
+	Before []string `json:"before,omitempty"`
 	// NoRoom is set while an agent on it waits for room on the disk.
 	NoRoom bool `json:"no_room,omitempty"`
 	// Lost is set while the newest work of the last agent is only in one of
@@ -176,14 +180,22 @@ type save struct {
 // key names what a save holds.
 func (s *save) key() string { return fmt.Sprintf("%s+%s+%d", s.SHA, s.Snapshot, s.Other) }
 
-// places names everything of the attempt that is kept off its pull request.
+// places names everything of the attempt that is kept off its pull request, or
+// nothing while this runner kept nothing: what the server names then stays.
 func (st *attemptState) places() string {
 	all := st.Held
 	if st.Place != "" {
 		all = append([]string{st.Place}, all...)
 	}
+	if len(all) > 0 || st.Dropped {
+		all = append(slices.Clone(all), st.Before...)
+	}
 	return strings.Join(all, " and ")
 }
+
+// lostWorkspace finds what workspaceOf wrote, with the machine's name, in the
+// places that the server names.
+var lostWorkspace = regexp.MustCompile(`the workspace of agent \d+ \(.*?\) on [^\s,]+`)
 
 // result is what the attempt's agents said, for the pull request.
 type result struct {
@@ -395,6 +407,7 @@ func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 			st.Heads = []string{a.HeadSHA}
 			st.Save = &save{Saved: Saved{SHA: a.HeadSHA, Changed: true}}
 		}
+		st.Before = lostWorkspace.FindAllString(a.SavedAt, -1)
 		if a.State == model.AttemptMerging {
 			st.QueuedHead = a.HeadSHA
 		}
