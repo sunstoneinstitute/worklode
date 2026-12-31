@@ -109,12 +109,12 @@ export function useUpdateInList<T extends WithId>(
   })
 }
 
-/** Deletes a record: it leaves every cached list at once */
-export function useRemoveFromList<T extends WithId>(resource: ListResource, remove: (id: string) => Promise<unknown>) {
+/** Deletes a record: it leaves every cached list at once. `inPlace` is for a button that says itself why it failed, so the corner does not say it too. */
+export function useRemoveFromList<T extends WithId>(resource: ListResource, remove: (id: string) => Promise<unknown>, { inPlace = false } = {}) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationKey: resource.rootKey,
-    meta: { act: `delete the ${resource.noun}` },
+    meta: inPlace ? undefined : { act: `delete the ${resource.noun}` },
     mutationFn: remove,
     onMutate: async (id): Promise<Snapshot> => {
       await queryClient.cancelQueries({ queryKey: resource.rootKey })

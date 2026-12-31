@@ -2,13 +2,16 @@ import { HttpResponse, delay, http } from "msw"
 import type { components } from "@/api/schema"
 import { sha256Hex } from "@/editor/bytes"
 import { type ReviewThread, type CrewMember, type LeadHandoff, type LitmusTest, type MockLock, type ProjectDocument, type Task, db, idea, projectDetail, sharedIdea, visibleIdea } from "./db"
-import { refuseChanged } from "./as-read"
+import { refuseChanged, refuseTaken } from "./as-read"
 import type { Ok } from "./typed"
 
 // Visible loading states in development; instant in tests
 const LATENCY_MS = import.meta.env.MODE === "test" ? 0 : 150
 
 export const handlers = [
+  // Each page's mocks decide on their own approvals; this one is for those that are gone
+  http.post("/api/v1/approvals/:id/decide", ({ params }) => refuseTaken(String(params.id))),
+
   http.get("/api/v1/whoami", async () => {
     await delay(LATENCY_MS)
     const me: Ok<"/api/v1/whoami", "get"> = db.me
@@ -507,7 +510,7 @@ export const handlers = [
     if ("error" in shared) return HttpResponse.json({ error: shared.error }, { status: shared.status })
     const input = (await request.json()) as components["schemas"]["CreateLitmusTestInput"]
     const tests = (db.litmusTests[id] ??= [])
-    const test: LitmusTest = { summary: "", recommendations: [], ...input, id: String(tests.length + 1) }
+    const test: LitmusTest = { summary: "", recommendations: [], ...input, id: String(tests.length + 1), round: 1 }
     tests.unshift(test)
     return HttpResponse.json(test, { status: 201 })
   }),
@@ -516,7 +519,7 @@ export const handlers = [
     await delay(LATENCY_MS)
     const shared = sharedIdea(String(params.id))
     if ("error" in shared) return HttpResponse.json({ error: shared.error }, { status: shared.status })
-    const body: Ok<"/api/v1/ideas/{id}/pre-research", "get"> = { findings: db.preResearch[String(params.id)] ?? [] }
+    const body: Ok<"/api/v1/ideas/{id}/pre-research", "get"> = db.preResearch[String(params.id)] ?? { findings: [] }
     return HttpResponse.json(body)
   }),
 
@@ -525,8 +528,8 @@ export const handlers = [
     const shared = sharedIdea(String(params.id))
     if ("error" in shared) return HttpResponse.json({ error: shared.error }, { status: shared.status })
     const input = (await request.json()) as components["schemas"]["PutPreResearchInput"]
-    db.preResearch[String(params.id)] = input.findings ?? []
-    const body: Ok<"/api/v1/ideas/{id}/pre-research", "put"> = { findings: input.findings ?? [] }
+    const body: Ok<"/api/v1/ideas/{id}/pre-research", "put"> = { date: new Date().toISOString().slice(0, 10), round: 1, findings: input.findings ?? [] }
+    db.preResearch[String(params.id)] = body
     return HttpResponse.json(body)
   }),
 
@@ -553,6 +556,7 @@ export const handlers = [
       url: "",
       participants: [],
       ...input,
+      name: input.name || input.url || "",
       category: "sources",
       id: `doc_${String(db.documents.length + 1).padStart(12, "0")}`,
       idea: id,

@@ -117,6 +117,8 @@ function ideaColumns(me: string, users: DataTableUser[], onEdit: (id: string) =>
           icon: <TrashIcon size={20} />,
           variant: "destructive",
           confirm: (idea) => `Delete ${idea.title}?`,
+          // Whoever adopted a shared idea can delete it too, from its dossier
+          when: (idea) => idea.author === me,
           onSelect: (_idea, { removeRow }) => removeRow(),
         },
       ],

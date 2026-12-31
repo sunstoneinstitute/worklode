@@ -149,6 +149,7 @@ SPA shell (WL-REQ-1303). What the paths do not say:
 
 - `/projects/$projectId` is the Overview, and `/projects/$projectId/progress`
   the Progress page (WL-REQ-1339).
+- `/ideas/$ideaId/intake` shows an idea's dossier.
 - `/docs` holds every project's documents and `/deliveries` every project's
   deliverables (`GET /api/v1/deliverables`; no bar destination, `/projects`
   links it).
@@ -306,7 +307,7 @@ again or closes it:
   `KeepRefusals` (`src/components/view/kept-refusal.tsx`) around it, and the
   focus moves there. Without one it goes to the corner of the window
   (`src/lib/corner.tsx`). Put `KeepRefusals` around acts that somebody else's act
-  can take off the page.
+  can take off the page: `NextStep` has one.
 - A write from a list, or any other without a place for its error, says it in the
   corner: a mutation does so when its `meta.act` names what it does ("create the
   task"). Give a mutation one or the other, so that no failure is said twice.
@@ -466,19 +467,36 @@ and the task list's Evidence column all read one request,
 the idea mutations, WL-REQ-1806). An idea is private to its author until
 `POST /api/v1/ideas/{id}/share` mints its design task in the
 `LODE_INTAKE_PROJECT` project (WL-REQ-1799). The old `/work` routes are deleted, not
-redirected. The Intake page (`src/pages/IdeaIntake.tsx`) reads an idea's
-litmus tests, pre-research and sources (`useLitmusTests`, `usePreResearch`,
-`useIdeaSources`; WL-REQ-1800, WL-REQ-1807). The litmus-test and pre-research
-skills write those findings through the API; the page never does. Every page of
-the design is ported
+redirected. Every page of the design is ported
 except its Home: `/` shows what the server's Home holds (WL-REQ-346), not the
 design's meetings band. Page code from the
 `worklode-design` prototype is written against `schema.d.ts`. That repo's
 `docs/API.md` describes its mock API; the server's contract is
 `GET /api/v1/openapi.json`.
 
+### An idea's dossier
+
+`/ideas/$ideaId/intake` (`src/pages/IdeaIntake.tsx`) shows one idea's dossier
+(WL-REQ-1609). Its parts are in `src/components/investigation/`.
+
+Its rules:
+
+- The parts of a dossier are read per version (`version` in their
+  query keys), so none of them can be older than the version being decided on.
+- An act's hook is `useAct` (`src/api/intake.ts`): it refreshes the queries on
+  success and on refusal. Forms are `ActForm`, which keeps what was typed.
+  Its `onSubmit` returns the act's promise, so the form sends one act at a time
+  and shows its refusal.
+- A link somebody typed in is a `WebLink`, which opens a new tab, so nothing
+  typed on the page is lost.
+- Versions, stages, roles and events get their words in
+  `src/lib/investigation.ts`. The exact id stays beside them.
+
 MSW answers `/api/v1/*` with dummy data in `pnpm dev`
-(`src/mocks/browser.ts`) and in tests (`src/mocks/node.ts`).
+(`src/mocks/browser.ts`) and in tests (`src/mocks/node.ts`). `pnpm dev` shows
+"Mock: viewing as", which signs in as another example person, and the mocks keep
+the server's rules and its refusals (`src/mocks/candidates.ts`). In a test,
+`actAs` does the same.
 `src/mocks/handlers.ts` and `src/mocks/db.ts` type every mock body with
 `Ok<path, method>` from `src/mocks/typed.ts`, so a mock shaped unlike the
 Go type fails `pnpm typecheck` (WL-REQ-1309). `VITE_API_MOCKS=off` turns
@@ -555,9 +573,9 @@ for `select`) and renders `<DataTable columns={...} data={...} />`. See
   the page own sort, filters and search, which is how they reach the URL.
 - **Phones.** `stackOnPhones` shows each row as a block under the `md`
   breakpoint, every value behind its column's name, and the header as a
-  strip of sort and filter buttons, so nothing scrolls sideways. Ideas and
-  tasks use it. Without it the table scrolls in its own box beside a pinned
-  first column.
+  strip of sort and filter buttons, so nothing scrolls sideways. Ideas,
+  tasks and an idea's sources use it. Without it the table scrolls in its
+  own box beside a pinned first column.
 - **Column settings.** The toolbar's "Configure columns" button shows column
   pills (`column-settings.tsx`): drag to reorder (`@dnd-kit`, pointer,
   touch and keyboard), click the eye to hide. The actions column always
