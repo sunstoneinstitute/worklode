@@ -418,20 +418,18 @@ func allTheSame(number int64, by string) string {
 // goes on, says so instead of that it is a draft.
 func (r *Runner) theirsMerged(ctx context.Context) {
 	for _, a := range r.current().Attempts {
-		st := r.st.attempt(&a)
-		by, was := st.DraftBy, theirDraft(a.PRNumber, st.DraftBy)
+		s, by := new(seen), r.st.attempt(&a).DraftBy
+		s.RunAttempt = a
+		was := theirDraft(a.PRNumber, by)
 		if a.State != model.AttemptParked || by == "" || !strings.Contains(a.Note, was) || r.isForeign(a.Repo) {
 			continue
 		}
 		if got, err := r.standing(ctx, a.PRNumber); err != nil || got == nil || !got.Merged {
 			continue // the log says what went wrong
 		}
-		s, now, err := new(seen), allTheSame(a.PRNumber, by), error(nil)
-		if s.RunAttempt = a; !strings.Contains(st.Unseen, now) {
-			err = r.first(s, now)
-		}
+		err := r.mergedDraft(s)
 		if err == nil {
-			note := sentence(now, strings.TrimLeft(strings.Replace(a.Note, was, "", 1), ". "))
+			note := sentence(allTheSame(a.PRNumber, by), strings.TrimLeft(strings.Replace(a.Note, was, "", 1), ". "))
 			err = r.patch(ctx, s, model.UpdateAttemptInput{Note: &note})
 		}
 		r.sayErr(s.Task+" merged", err)
