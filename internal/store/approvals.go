@@ -500,12 +500,13 @@ func scanApproval(row rowScanner) (*Approval, error) {
 // 'changes_requested', both counting as open — for one lane of one entity;
 // ErrNotFound otherwise. It replaces OpenApprovalForEntity: with WL-REQ-124's
 // lanes, "the" open row of an entity is no longer a single thing. The PR
-// ingest reads lane "". ORDER BY id DESC is a deterministic tiebreak, not a
+// ingest reads lane "". An impact question is no review and never the answer.
+// ORDER BY id DESC is a deterministic tiebreak, not a
 // selector: the key keeps at most one open row per lane in practice.
 func OpenApprovalForLane(tx *sql.Tx, entityKind, entityID, lane string) (*Approval, error) {
 	a, err := scanApproval(tx.QueryRow(
 		`SELECT `+approvalColumns+` FROM approvals
-		 WHERE entity_kind = $1 AND entity_id = $2 AND lane = $3
+		 WHERE entity_kind = $1 AND entity_id = $2 AND lane = $3 AND review_kind = 'review'
 		   AND state IN ('awaiting', 'changes_requested')
 		 ORDER BY id DESC LIMIT 1`,
 		entityKind, entityID, lane))
