@@ -190,7 +190,7 @@ func textPtr(s string) *string {
 // leaves out one whose PR has since closed (WL-663): tasks carry no review
 // requirement by default (WL-REQ-124), so a closed, unreviewed PR is not an
 // outstanding requirement, just an ingest artifact nobody can act on any more.
-// state=all keeps it.
+// state=all keeps it, for the release check that needs every review.
 //
 // No dedicated metric, on resolveDocRef's reasoning: every outcome this route
 // has is already a status code on http_requests_total's {route, code}.

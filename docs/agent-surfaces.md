@@ -233,6 +233,12 @@ publishing until the sign-off is given, on this version and every later one.
 Only the project's Crew and an administrator may add one there. An unknown
 `--actor` is a 422.
 
+`scripts/require-approval.sh <kind> <id> <revision> <role>` reads
+`GET /api/v1/approvals?state=all` for the production release. It passes when
+every approval of that revision is given and one of them asked for that role,
+from somebody other than the person who filed it. An approval that does not say
+who gave it does not count.
+
 ## Reviewing a document or a change
 
 `lode review` drives a document or task-change review over `/api/v1/reviews` (WL-REQ-1775):
