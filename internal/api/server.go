@@ -874,7 +874,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	// the caller's own token (WL-RULE-1823).
 	s.mcpMetrics = mcp.NewMetrics(reg)
 	mcpHandler := mcp.New(mcp.Config{
-		API: r.mux, PublicURL: s.cfg.PublicURL, SessionSecret: s.cfg.SessionSecret, Now: s.st.Now,
+		API: storablePath(r.mux), PublicURL: s.cfg.PublicURL, SessionSecret: s.cfg.SessionSecret, Now: s.st.Now,
 		Metrics: s.mcpMetrics, Lode: s.cfg.MCPLode,
 	})
 	r.bearerAPI("POST /mcp", mcpHandler.ServeHTTP)
@@ -1580,7 +1580,7 @@ func NewServer(st *store.Store, cfg Config) (http.Handler, http.Handler, error) 
 		}
 	}
 
-	return s.observe(mux), admin, nil
+	return s.observe(storablePath(mux)), admin, nil
 }
 
 // runSkillSync serializes full syncs via skillSyncMu. A trigger that arrives
@@ -1712,18 +1712,23 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) error {
 	if err := dec.Decode(v); err != nil {
 		return fmt.Errorf("invalid JSON body: %w", err)
 	}
-	return nil
+	return storableText(v, "json")
 }
 
-// writeBodyErr writes the response for a readJSON error: 413 for an
-// over-limit body, 400 for anything else.
+// writeBodyErr writes the response for a readJSON or readQuery error: 413 for
+// an over-limit body, 422 for a field that cannot be stored, 400 for anything
+// else.
 func writeBodyErr(w http.ResponseWriter, err error) {
 	var mbe *http.MaxBytesError
-	if errors.As(err, &mbe) {
+	var fe *store.FieldError
+	switch {
+	case errors.As(err, &mbe):
 		writeErr(w, http.StatusRequestEntityTooLarge, "request body too large")
-		return
+	case errors.As(err, &fe):
+		writeJSON(w, http.StatusUnprocessableEntity, model.ErrorResponse{Error: fe.Error(), Fields: map[string]string{fe.Field: fe.Msg}})
+	default:
+		writeErr(w, http.StatusBadRequest, err.Error())
 	}
-	writeErr(w, http.StatusBadRequest, err.Error())
 }
 
 // queryDecoder reads a model params struct's query tags. One instance:
@@ -1737,7 +1742,7 @@ var queryDecoder = func() *form.Decoder {
 
 // readQuery decodes r's query string into v, a pointer to one of
 // internal/model's params structs. A value that does not parse as the
-// field's type is an error naming the parameter; the caller answers 400.
+// field's type is an error naming the parameter; write it with writeBodyErr.
 // Unknown parameters are ignored, as they were before.
 func readQuery(r *http.Request, v any) error {
 	err := queryDecoder.Decode(v, r.URL.Query())
@@ -1754,7 +1759,10 @@ func readQuery(r *http.Request, v any) error {
 		}
 		return errors.New(strings.Join(parts, "; "))
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return storableText(v, "query")
 }
 
 // mapStoreErr writes the HTTP response for a store error: ErrNotFound → 404,

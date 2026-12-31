@@ -863,7 +863,7 @@ func (s *server) progressEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	var p model.ProgressEventsParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 

@@ -30,7 +30,7 @@ func (s *server) getReviewDiff(w http.ResponseWriter, r *http.Request) {
 func (s *server) getReviewBlob(w http.ResponseWriter, r *http.Request) {
 	var p model.ReviewBlobParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	if p.Path == "" {
