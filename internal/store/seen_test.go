@@ -211,6 +211,32 @@ func specOnAcceptedRule(t *testing.T, s *Store) int64 {
 	return id
 }
 
+// wantTextInForce asks that accepted spec id reads as its reader saw it, with
+// the newer drafts of its rules, and keeps no draft (WL-REQ-1298).
+func wantTextInForce(t *testing.T, s *Store, id int64, seen model.AcceptDocInput) {
+	t.Helper()
+	d, err := s.GetDoc(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameSHA(seen.SHA256, string(d.Body)) {
+		t.Errorf("accepted document %d does not read as it did to who accepted it:\n%s", id, d.Body)
+	}
+	if drafts, _ := docDrafts(t, s, id); len(drafts) != 0 {
+		t.Errorf("accepted document %d still has the drafts %+v", id, drafts)
+	}
+	var stale int
+	if err := s.db.QueryRow(
+		`SELECT count(*) FROM doc_sections ds JOIN doc_rules dr ON dr.doc_id = ds.doc_id AND dr.position = ds.position
+		   JOIN docs d ON d.id = ds.doc_id
+		  WHERE d.id = $1 AND dr.rule_version > 1 AND ds.last_revised_in < d.version`, id).Scan(&stale); err != nil {
+		t.Fatal(err)
+	}
+	if stale != 0 {
+		t.Errorf("%d sections of document %d got a new text and keep their old revision", stale, id)
+	}
+}
+
 // TestAcceptDraftSpecWithNewerDraft: accepting a spec accepts every draft rule
 // it arranges, also one newer than the version it shows (WL-REQ-1296), so its
 // reader answers for that draft as well.
@@ -234,9 +260,11 @@ func TestAcceptDraftSpecWithNewerDraft(t *testing.T) {
 	if got := ruleAt(t, s, 1); got != "draft v2" {
 		t.Errorf("after the refusals rule 1 is %s, want draft v2", got)
 	}
-	if err := acceptDocAsRead(t, s, id, docAsRead(t, s, id)); err != nil {
+	seen := docAsRead(t, s, id)
+	if err := acceptDocAsRead(t, s, id, seen); err != nil {
 		t.Fatal(err)
 	}
+	wantTextInForce(t, s, id, seen)
 	if got := docStatus(t, s, id) + ", " + ruleAt(t, s, 1); got != "accepted, accepted v2" {
 		t.Errorf("the spec and rule 1 are %s; want both accepted, the rule at v2", got)
 	}
@@ -351,6 +379,7 @@ func TestLandRevisionAsRead(t *testing.T) {
 	if err := land(old); err != nil {
 		t.Fatalf("land the revision as read: %v", err)
 	}
+	wantTextInForce(t, s, a, old)
 	for n, want := range map[int64]string{1: "accepted v3", 2: "accepted v2", 3: "accepted v2", 4: "accepted v2"} {
 		if got := ruleAt(t, s, n); got != want {
 			t.Errorf("rule %d is %s, want %s", n, got, want)

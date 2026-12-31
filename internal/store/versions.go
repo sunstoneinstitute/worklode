@@ -105,30 +105,32 @@ func carryDocMarks(tx *sql.Tx, docID int64, version int) error {
 // (WL-REQ-1298). An accepted spec is bumped first, so its prior version
 // keeps the rule versions it showed, and the sections whose rule moved are
 // stamped revised in the new version; a draft spec follows without a bump.
-// except is the spec whose own accept lands the rules, 0 for none. It
-// returns the accepted specs it bumped, with their new versions. change is
-// bumpDocVersion's.
-func moveSpecsToAcceptedRules(tx *sql.Tx, ruleIDs []int64, except int64, change string) (map[int64]int, error) {
+// landing is the spec whose own accept lands the rules, 0 for none: it shows
+// them in the version that lands, so it moves without a bump of its own. It
+// returns the other accepted specs it bumped, with their new versions. change
+// is bumpDocVersion's.
+func moveSpecsToAcceptedRules(tx *sql.Tx, ruleIDs []int64, landing int64, change string) (map[int64]int, error) {
 	rows, err := tx.Query(
-		`SELECT DISTINCT dr.doc_id, d.status FROM doc_rules dr
+		`SELECT DISTINCT dr.doc_id, d.status, d.version FROM doc_rules dr
 		   JOIN rules r ON r.id = dr.rule_id
 		   JOIN docs d ON d.id = dr.doc_id
 		  WHERE dr.rule_id = ANY($1) AND r.status = 'accepted' AND dr.rule_version < r.version
-		    AND dr.doc_id <> $2 AND d.kind <> 'plan' AND d.deleted_at IS NULL
+		    AND d.kind <> 'plan' AND d.deleted_at IS NULL
 		    AND d.status IN ('draft', 'accepted')
-		  ORDER BY dr.doc_id`, ruleIDs, except)
+		  ORDER BY dr.doc_id`, ruleIDs)
 	if err != nil {
 		return nil, fmt.Errorf("specs arranging rules %v: %w", ruleIDs, err)
 	}
 	type spec struct {
 		id       int64
 		accepted bool
+		version  int
 	}
 	var specs []spec
 	for rows.Next() {
 		var sp spec
 		var status string
-		if err := rows.Scan(&sp.id, &status); err != nil {
+		if err := rows.Scan(&sp.id, &status, &sp.version); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan spec arranging rules %v: %w", ruleIDs, err)
 		}
@@ -142,7 +144,9 @@ func moveSpecsToAcceptedRules(tx *sql.Tx, ruleIDs []int64, except int64, change 
 	bumped := map[int64]int{}
 	for _, sp := range specs {
 		version := 0
-		if sp.accepted {
+		if sp.id == landing {
+			version = sp.version
+		} else if sp.accepted {
 			if version, err = bumpDocVersion(tx, sp.id, change); err != nil {
 				return nil, err
 			}

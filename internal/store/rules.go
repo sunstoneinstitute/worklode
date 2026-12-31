@@ -528,10 +528,10 @@ const docAndNamedRulesSQL = `SELECT unnest($2::bigint[])
 // (WL-REQ-165); the d.kind <> 'plan' guard keeps accepting a plan from
 // ever flipping a rule.
 //
-// Every other spec arranging a rule this accepts moves to the accepted
-// version, an accepted one through a version bump (WL-REQ-1298). It
-// returns the rules it accepted and the specs it bumped, with their new
-// versions.
+// The document, and every other spec arranging a rule this accepts, moves to
+// the accepted version, another accepted one through a version bump
+// (WL-REQ-1298). It returns the rules it accepted and the specs it bumped, with
+// their new versions.
 func acceptDocRules(tx *sql.Tx, docID int64) ([]int64, map[int64]int, error) {
 	rows, err := tx.Query(
 		`UPDATE rules SET status = 'accepted', updated_at = now()
