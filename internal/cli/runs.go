@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
@@ -262,10 +263,10 @@ func RunRender(w io.Writer, r model.Run) {
 	for _, a := range r.Attempts {
 		var about []string
 		if a.Note != "" {
-			about = append(about, a.Note)
+			about = append(about, printable(a.Note))
 		}
 		if a.SavedAt != "" {
-			about = append(about, "Its work is in "+a.SavedAt+".")
+			about = append(about, "Its work is in "+printable(a.SavedAt)+".")
 		}
 		if len(about) > 0 {
 			fmt.Fprintf(w, "\n%s: %s\n", a.Task, strings.Join(about, " "))
@@ -383,9 +384,16 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 	if len(needs) > 0 {
 		fmt.Fprint(w, "\nNeeds you\n")
 		used += 2 + 2*len(needs)
+		cut := false
 		for _, i := range needs {
+			advice := parkedAdvice(i)
+			cut = cut || strings.Contains(advice, moreToRead)
 			fmt.Fprintf(w, "  %s  %s\n", i.Task, fitTitle(w, i))
-			fmt.Fprintf(w, "      %s\n", wrapAt(w, parkedAdvice(i), 6))
+			fmt.Fprintf(w, "      %s\n", wrapAt(w, advice, 6))
+		}
+		if cut {
+			used++
+			fmt.Fprintf(w, "  %s The whole note is in: lode run show %d\n", moreToRead, r.ID)
 		}
 	}
 	if len(rep.Landed) > 0 {
@@ -455,63 +463,174 @@ func fitTitle(w io.Writer, i model.RunReportItem) string {
 	return string(title) + tail
 }
 
-// parkedAdvice says in plain sentences why the run left a task, in the run's
-// own words too when it has any, and what the person does about it.
+// moreToRead stands in a task's lines where its note was cut.
+const moreToRead = "[…]"
+
+// parkedAdvice says in at most three short sentences what happened to a task
+// the run left, what the person does about it, and where its work is. The run's
+// own words come in as far as there is room. It names a pull request only when
+// there is one, and has nobody merge one while newer work is beside it.
 func parkedAdvice(i model.RunReportItem) string {
-	work := "its saved work"
-	if i.SavedAt != "" {
-		work = i.SavedAt
-	}
-	pr := work // there is no pull request
+	saved, pr := printable(i.SavedAt), ""
 	if i.PRNumber > 0 {
 		pr = fmt.Sprintf("#%d", i.PRNumber)
 	}
-	again := "name it in the next run (--task " + i.Task + ")"
-	var why, do string
+	where := ""
+	switch {
+	case saved != "" && pr != "":
+		where = "Newer work is in " + saved + "."
+	case saved != "":
+		where = "Its work is in " + saved + "."
+	}
+	// either picks by whether there is a pull request: no run takes a task that
+	// has an open one.
+	either := func(with, without string) string {
+		if pr != "" {
+			return with
+		}
+		return without
+	}
+	next := "the next run (--task " + i.Task + ")"
+	goOn := either("Finish "+pr+" yourself, or close it and name the task in "+next+".", "Name the task in "+next+".")
+	partly := saved != "" && pr != ""
+	const notYet = " yet: it may not be the whole change."
+	publish := "No change of it is there: name the task in " + next + "."
+	switch {
+	case partly:
+		publish = "Do not merge " + pr + notYet
+	case pr != "":
+		publish = "Read " + pr + " and merge it."
+	case saved != "":
+		publish = "Read it, then push it and open its pull request yourself."
+	}
+
+	// lead is what happened in the report's words. The note's first sentence
+	// goes on from it, stands in for it, or is dropped because it says the same.
+	const (
+		goesOn = iota
+		standsIn
+		dropped
+	)
+	lead, note, do := "", standsIn, goOn
 	switch i.Reason {
 	case model.ParkDeploy:
-		why, do = "It merged, but the deploy to dev failed.", "Look at the deploy before anything else."
+		lead, do = "It merged, and the deploy to dev failed", either("Look at the deploy of "+pr+" before anything else.", "Look at the deploy to dev before anything else.")
 	case model.ParkReview:
-		why, do = "The change is done and needs your review.", "Read "+pr+" and merge it."
-		switch {
-		case i.PRNumber == 0:
-			do = "It is in " + work + "."
-		case i.SavedAt != "":
-			do = "Read " + pr + ", and what is in " + work + ", before you merge."
-		}
+		lead, note, do = "It needs your review", goesOn, publish
 	case model.ParkMergeOff:
-		why, do = "The change is done, and this run was not allowed to merge.", "Merge "+pr+"."
+		lead, do = "It is done, and this run may not merge", publish
 	case model.ParkBlocked:
-		why, do = "Its agent could not go on.", "Answer in the task, then "+again+"."
+		lead, note = "Its agent could not go on", goesOn
+		do = "Write the answer into the task, then " + either("finish "+pr+" yourself or close it and name the task", "name it") + " in " + next
+		if where != "" { // one sentence, to leave room for what the agent asks
+			do += "; " + strings.ToLower(where[:1]) + strings.TrimSuffix(where[1:], ".")
+		}
+		do, where = do+".", ""
 	case model.ParkChecks:
-		why, do = "Checks still fail after the last repair.", "Mend "+pr+", or close it."
+		lead, do = "Its checks still fail after the last repair", either("Mend "+pr+", or close it.", goOn)
 	case model.ParkConflict:
-		why, do = "It conflicts with main.", "Rebase "+pr+" and settle the conflict."
+		lead, do = "It conflicts with main", either("Rebase "+pr+" and settle the conflict.", goOn)
 	case model.ParkClosed:
-		why, do = "Somebody closed its pull request.", "Say in the task what should be different, or abandon it."
+		lead, note = "Somebody closed "+either(pr, "it")+" on GitHub", dropped
+		do = "Write into the task what should be different and name it in " + next + ", or abandon it."
 	case model.ParkTaken:
-		why, do = "Somebody took it over from the run.", "What the agent did is in "+work+"."
+		lead, do = "Somebody took it over from the run", "Leave it to them"+either(": what the run did is on "+pr, "")+"."
 	case model.ParkUnsaved:
-		why, do = "Its agent's newest work could not be saved.", "Look at "+work+" and at the kept copy, then "+again+"."
+		lead, note = "Its agent's newest work could not be saved", dropped
+		do = either("Do not merge "+pr+" before the missing work is on it.", "Look for what is missing, then name it in "+next+".")
 	case model.ParkCrashed:
-		why, do = "Its agent died or hung too often.", "Look at "+work+", then "+again+"."
+		lead = "Its agent died or hung too often"
 	case model.ParkNoChange:
-		why, do = "Its agent changed nothing.", "Complete the task if it is done already, or say what is missing."
+		lead, do = "Its agent changed nothing", "Complete the task if "+either(pr+" is all it needs", "it is done already")+", or write into it what is missing."
 	case model.ParkTaskBudget:
-		why, do = "It used all the money one task may cost.", "Split it, or give it more and "+again+"."
+		lead, note = "It used all the money one task may cost", dropped
+		do = either("Finish "+pr+" yourself, or close it and name the task", "Split the task, or name it") +
+			" with a higher --task-budget in " + next + "."
 	case model.ParkOutage:
-		why, do = "A service or the checks stayed broken.", "Look at "+pr+" when they work again."
+		lead, do = "A service or the checks stayed broken", either("Run the checks of "+pr+" again, then read it and merge it.", "The next run goes on with it.")
+		if partly {
+			do = "Run its checks again, but do not merge " + pr + notYet
+		}
 	case model.ParkBudget, model.ParkStopped:
-		why, do = "The run ended before it was finished.", "Look at "+pr+"."
+		lead = "The run ended before it was finished"
+		if i.Reason == model.ParkBudget {
+			lead, note = "The run's money ran out before it was finished", dropped
+		}
+		do = either("Read "+pr+" and merge it if its checks passed, or close it and the next run goes on.", "The next run goes on with it.")
+		if partly {
+			do = publish
+		}
 	default:
-		why = "The run left it to you (" + string(i.Reason) + ")."
+		lead, note, do = "The run left it to you ("+string(i.Reason)+")", goesOn, either("Look at "+pr+".", goOn)
 	}
-	note := strings.Join(strings.Fields(i.Note), " ")
-	if note != "" && !strings.ContainsAny(note[len(note)-1:], ".!?") {
-		note += "."
+
+	said, more := noteSentences(i.Note)
+	first := lead + "."
+	switch {
+	case len(said) == 0:
+	case note == dropped:
+		// Why work could not be saved is worth reading, wherever it is.
+		more = more || len(said) > 1 || i.Reason == model.ParkUnsaved
+		said = nil
+	case note == goesOn:
+		first, said = lead+": "+said[0], said[1:]
+	default:
+		first, said = said[0], said[1:]
+		if c := first[0]; c >= 'a' && c <= 'z' {
+			first = strings.ToUpper(first[:1]) + first[1:]
+		}
 	}
-	if note != "" && note[0] >= 'a' && note[0] <= 'z' {
-		note = strings.ToUpper(note[:1]) + note[1:]
+	room := 1 // for a second sentence of the note
+	if where != "" {
+		room = 0
 	}
-	return strings.Join(strings.Fields(why+" "+note+" "+do), " ")
+	if len(said) > room {
+		said, more = said[:room], true
+	}
+	parts := append([]string{first}, said...)
+	if more {
+		parts = append(parts, moreToRead)
+	}
+	return strings.Join(strings.Fields(strings.Join(append(parts, do, where), " ")), " ")
+}
+
+// sentenceRunes is how much the report prints of one sentence of a note.
+const sentenceRunes = 160
+
+// noteSentences splits a note into sentences, and says whether it had to cut
+// one that has no end.
+func noteSentences(note string) (out []string, cut bool) {
+	words := strings.Fields(printable(note))
+	for from, n := 0, 0; n < len(words); n++ {
+		last := n == len(words)-1
+		ends := strings.ContainsAny(words[n][len(words[n])-1:], ".!?")
+		if !ends && !last {
+			continue
+		}
+		s := strings.Join(words[from:n+1], " ")
+		from = n + 1
+		if !ends {
+			s += "."
+		}
+		if r := []rune(s); len(r) > sentenceRunes {
+			s, cut = string(r[:sentenceRunes]), true
+			if at := strings.LastIndexByte(s, ' '); at > 0 {
+				s = s[:at]
+			}
+			s += "…"
+		}
+		out = append(out, s)
+	}
+	return out, cut
+}
+
+// printable drops what a terminal would obey instead of show: an agent wrote
+// parts of what a run says.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' || unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, s)
 }
