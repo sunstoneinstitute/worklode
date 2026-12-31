@@ -1055,6 +1055,99 @@ func TestSpendWithoutTheRunner(t *testing.T) {
 	})
 }
 
+// TestLostAgentLeavesTheTaskItsMoney: the run pays a lost agent's whole
+// reservation. The task pays only what the agent can have spent: the ceiling
+// that its runner's meter held it under when it last reported.
+func TestLostAgentLeavesTheTaskItsMoney(t *testing.T) {
+	t.Parallel()
+	beat := func(f *runFixture, r *model.Run, agent, confirmed, ceiling int64) {
+		f.Helper()
+		if _, err := f.s.RunnerBeat(f.Context(), r.ID, model.RunnerInput{Runner: "r1", Epoch: 1, Agents: []model.AgentSpend{
+			{Agent: agent, ConfirmedMicros: confirmed, CeilingMicros: ceiling}}}); err != nil {
+			f.Fatal(err)
+		}
+	}
+	lost := func(f *runFixture, r *model.Run, agent int64) {
+		f.Helper()
+		if _, err := f.s.ReportAgent(f.Context(), r.ID, agent, model.ReportAgentInput{Epoch: 1, SpentUnknown: true, Outcome: model.AgentCrashed}); err != nil {
+			f.Fatal(err)
+		}
+	}
+	resume := func(f *runFixture, r *model.Run, attempt int64) *model.StartAgentResponse {
+		f.Helper()
+		out, err := f.s.StartAgent(f.Context(), r.ID, attempt, model.StartAgentInput{Epoch: 1, RequestID: f.req(), Purpose: model.AgentResume})
+		if err != nil {
+			f.Fatal(err)
+		}
+		return out
+	}
+	const cent = usd / 100
+	for name, tc := range map[string]struct {
+		beats [][2]int64 // confirmed, ceiling
+		total int64      // reported for the open agent after them
+		held  int64      // what the task pays
+	}{
+		"soon after the start":     {beats: [][2]int64{{24 * cent, 224 * cent}}, held: 224 * cent},
+		"the highest one counts":   {beats: [][2]int64{{usd, 5 * usd}, {2 * usd, 4 * usd}, {2 * usd, 0}}, held: 5 * usd},
+		"never above the most":     {beats: [][2]int64{{usd, 12 * usd}}, held: 10 * usd},
+		"no word of a ceiling":     {beats: [][2]int64{{24 * cent, 0}}, held: 10 * usd},
+		"no word at all":           {held: 10 * usd},
+		"more reported after them": {beats: [][2]int64{{usd, 3 * usd}}, total: 4 * usd, held: 4 * usd},
+		"a ceiling below the cost": {beats: [][2]int64{{3 * usd, usd}}, held: 3 * usd},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRunFixture(t)
+			f.task()
+			r := f.start(func(l *model.RunLimits) { l.BudgetMicros = 19 * usd })
+			n := f.mustNext(r)
+			for _, b := range tc.beats {
+				beat(f, r, n.Agent.ID, b[0], b[1])
+			}
+			if tc.total > 0 {
+				f.settle(r, n.Agent.ID, tc.total, "")
+			}
+			lost(f, r, n.Agent.ID)
+			got := f.run(r.ID)
+			a := got.Attempts[0]
+			if got.SpentMicros != 10*usd || a.SpentMicros != 10*usd || a.UnspentMicros != 10*usd-tc.held {
+				t.Fatalf("run = %+v, want it to pay $10, and the task %d", got, tc.held)
+			}
+			out := resume(f, r, n.Attempt.ID)
+			left := min(10*usd-tc.held, 9*usd)
+			if left < usd {
+				if out.Reason != model.NoAttemptBudget {
+					t.Errorf("resume = %+v, want no money", out)
+				}
+				return
+			}
+			if out.Agent == nil || out.Agent.ReservedMicros != left {
+				t.Fatalf("resume = %+v, want %d reserved", out, left)
+			}
+			// Lost again without a word: now the task has nothing left.
+			lost(f, r, out.Agent.ID)
+			if out := resume(f, r, n.Attempt.ID); out.Reason != model.NoAttemptBudget {
+				t.Errorf("third launch = %+v, want no money", out)
+			}
+			if got := f.run(r.ID); got.SpentMicros != 10*usd+left || got.SpentMicros > got.Limits.BudgetMicros {
+				t.Errorf("run = %+v", got)
+			}
+		})
+	}
+	t.Run("a known cost leaves nothing open", func(t *testing.T) {
+		t.Parallel()
+		f := newRunFixture(t)
+		f.task()
+		r := f.start(nil)
+		n := f.mustNext(r)
+		beat(f, r, n.Agent.ID, usd, 3*usd)
+		f.settle(r, n.Agent.ID, 2*usd, model.AgentCrashed)
+		if a := f.run(r.ID).Attempts[0]; a.SpentMicros != 2*usd || a.UnspentMicros != 0 {
+			t.Errorf("attempt = %+v", a)
+		}
+	})
+}
+
 // TestNextRunGoesOnWithSavedWork: the branch of saved work outlives the
 // title it was named after.
 func TestNextRunGoesOnWithSavedWork(t *testing.T) {

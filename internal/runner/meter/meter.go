@@ -88,6 +88,10 @@ type Config struct {
 	// Proxy is the runner's own way out. Optional: http.ProxyFromEnvironment
 	// when nil.
 	Proxy func(*http.Request) (*url.URL, error)
+	// AheadMicros is what a launch may spend before the server knows of it
+	// (see runner.Meter.Allow). It is at least the price of a call, whatever it
+	// says. Optional: a launch may spend its reservation when it is 0.
+	AheadMicros int64
 	// Log is optional.
 	Log *slog.Logger
 	// Metrics is optional.
@@ -120,6 +124,7 @@ type Meter struct {
 	packages       *packages
 	journal        *journal
 	paused         atomic.Bool
+	ahead          pico // maxPico without Config.AheadMicros
 	tcp            *listener
 
 	mu       sync.Mutex
@@ -160,6 +165,9 @@ func New(cfg Config) (*Meter, error) {
 	}
 	if m.log == nil {
 		m.log = slog.New(slog.DiscardHandler)
+	}
+	if m.ahead = maxPico; cfg.AheadMicros > 0 {
+		m.ahead = pico(min(cfg.AheadMicros, int64(maxPico)/picoPerMicro) * picoPerMicro)
 	}
 	if m.cfg.Proxy == nil {
 		m.cfg.Proxy = http.ProxyFromEnvironment
@@ -295,6 +303,8 @@ func (m *Meter) replay(entries []entry) error {
 			a.settled, a.guessed = a.settled.plus(c.bound), a.guessed.plus(c.bound)
 			delete(a.calls, id)
 		}
+		// What the server knew is not in the journal. It was no less than this.
+		a.allowed = max(a.settled, m.ahead)
 	}
 	return nil
 }
@@ -391,6 +401,13 @@ func (m *Meter) Usage(agentID int64) runner.Usage {
 		return runner.Usage{Stopped: ErrUnknown.Error()}
 	}
 	return a.usage()
+}
+
+// Allow implements runner.Meter.
+func (m *Meter) Allow(agentID int64, ceilingMicros int64) {
+	if a := m.account(agentID); a != nil {
+		a.allow(pico(min(max(ceilingMicros, 0), int64(maxPico)/picoPerMicro) * picoPerMicro))
+	}
 }
 
 // Close implements runner.Meter. It can be called again, and returns the same.

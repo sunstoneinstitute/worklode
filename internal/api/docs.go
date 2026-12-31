@@ -296,6 +296,16 @@ func (s *server) resolveDocRef(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "ref is required")
 		return
 	}
+	if subjectFrom(r).inRun() {
+		d, err := s.resolveAnyDocRef(r.Context(), ref)
+		if err != nil {
+			s.mapDocRefErr(w, err)
+			return
+		}
+		d.Body = ""
+		writeJSON(w, http.StatusOK, d)
+		return
+	}
 	d, err := s.st.ResolveDocRef(r.Context(), ref)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {

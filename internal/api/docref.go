@@ -45,6 +45,9 @@ func (s *server) docRefRedirect(w http.ResponseWriter, r *http.Request) {
 // grammar ref is ErrInvalidInput. A miss is an ErrNotFound naming the ref and
 // the accepted forms; answer it with mapDocRefErr to keep that message.
 func (s *server) resolveAnyDocRef(ctx context.Context, ref string) (model.Doc, error) {
+	if sub := subjectOf(ctx); sub.inRun() {
+		return s.resolveDocInRun(ctx, sub, ref)
+	}
 	d, err := s.st.ResolveDocRef(ctx, ref)
 	if err == nil {
 		return *d, nil
@@ -59,7 +62,11 @@ func (s *server) resolveAnyDocRef(ctx context.Context, ref string) (model.Doc, e
 	if amb := (*designdoc.AmbiguousRefError)(nil); errors.As(gerr, &amb) {
 		return model.Doc{}, fmt.Errorf("%s: %w", gerr.Error(), store.ErrInvalidInput)
 	}
-	return model.Doc{}, fmt.Errorf("no document found for %q (an id, slug, number, path, or <KEY>-<TYPE>-<n> shorthand): %w", ref, store.ErrNotFound)
+	return model.Doc{}, docRefMiss(ref)
+}
+
+func docRefMiss(ref string) error {
+	return fmt.Errorf("no document found for %q (an id, slug, number, path, or <KEY>-<TYPE>-<n> shorthand): %w", ref, store.ErrNotFound)
 }
 
 // mapDocRefErr answers an error from resolveAnyDocRef: a miss keeps its

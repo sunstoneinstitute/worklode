@@ -33,6 +33,8 @@ type machine struct {
 	boxes    map[int64]*box // by agent id, until Remove
 	provider *httptest.Server
 	meter    *meter.Meter // nil while no runner runs here
+	// allowed is what each agent's calls may come to, as the meter has it.
+	allowed  map[int64]int64
 	seenCall map[int64]time.Time
 	mutant   Mutant
 }
@@ -57,6 +59,8 @@ const (
 	// agentPatience is how long an agent waits for a model that does not
 	// answer before its process ends (docker/worker/worker.sh).
 	agentPatience = 30 * time.Minute
+	// ahead is what an agent may spend before the server knows of it.
+	ahead = 2_000_000
 )
 
 func newMachine(w *World, dir string, mutant Mutant) (*machine, error) {
@@ -101,7 +105,7 @@ func (m *machine) plug() error {
 	price := meter.Price{Model: microModel, Speed: rates.Standard, Rates: rates.Rates{Output: 1_000_000}}
 	mt, err := meter.New(meter.Config{
 		Dir: filepath.Join(m.dir, "meter"), Sockets: filepath.Join(m.dir, "s"),
-		ProviderURL: m.provider.URL, ProviderKey: providerKey, Prices: meter.PriceList{price},
+		ProviderURL: m.provider.URL, ProviderKey: providerKey, Prices: meter.PriceList{price}, AheadMicros: ahead,
 		Proxy: func(*http.Request) (*url.URL, error) {
 			if m.w.down("model") {
 				return nil, errNetwork
@@ -112,7 +116,7 @@ func (m *machine) plug() error {
 	if err != nil {
 		return err
 	}
-	m.meter = mt
+	m.meter, m.allowed = mt, map[int64]int64{}
 	return nil
 }
 
@@ -150,8 +154,14 @@ func (m *machine) call(b *box, amount int64) verdict {
 	if m.meter == nil {
 		return away
 	}
+	// The meter makes a call wait until the server knows of it, and the world's
+	// clock stands still meanwhile. So such a call comes again a minute later.
+	id, most := b.spec.Agent.ID, int64(float64(amount)*worstCase)+1
+	if would := m.meter.Usage(id).SpentMicros + most; would > m.allowed[id] && would <= b.spec.Agent.ReservedMicros {
+		return away
+	}
 	body := fmt.Sprintf(`{"model":%q,"max_tokens":%d,"inference_geo":"global","messages":[{"role":"user","content":"%d"}]}`,
-		microModel, int64(float64(amount)*worstCase)+1, amount)
+		microModel, most, amount)
 	req, err := http.NewRequest(http.MethodPost, "http://meter/v1/messages", bytes.NewReader([]byte(body)))
 	if err != nil {
 		panic(fmt.Sprintf("simulator: %v", err))
@@ -191,7 +201,11 @@ var _ runner.Meter = meterPort{}
 
 func (p meterPort) Open(agent, reserved int64) (string, error) {
 	p.proc.check()
-	return p.m.meter.Open(agent, reserved)
+	key, err := p.m.meter.Open(agent, reserved)
+	if p.m.allowed[agent] == 0 {
+		p.m.allowed[agent] = max(ahead, p.m.meter.Usage(agent).SpentMicros)
+	}
+	return key, err
 }
 
 func (p meterPort) Usage(agent int64) runner.Usage {
@@ -204,6 +218,12 @@ func (p meterPort) Close(agent int64) (runner.Usage, error) {
 	p.proc.acted = true
 	u, err := p.m.meter.Close(agent)
 	return p.onWorldTime(agent, u), err
+}
+
+func (p meterPort) Allow(agent, ceiling int64) {
+	p.proc.check()
+	p.m.meter.Allow(agent, ceiling)
+	p.m.allowed[agent] = max(p.m.allowed[agent], ceiling)
 }
 
 func (p meterPort) onWorldTime(agent int64, u runner.Usage) runner.Usage {

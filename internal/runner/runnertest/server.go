@@ -22,6 +22,7 @@ type Server struct {
 	run      model.Run
 	ready    []Task
 	requests map[string]int64 // request id: agent
+	ceilings map[int64]int64  // agent: the most it can have spent
 	lastID   int64
 	tokens   int
 }
@@ -47,7 +48,7 @@ func NewServer(calls *Calls, clock *Clock, limits model.RunLimits, ready ...Task
 		limits.ExpiresAt = clock.Now().Add(8 * time.Hour)
 	}
 	return &Server{
-		Calls: calls, Clock: clock, ready: ready, requests: map[string]int64{}, lastID: 100,
+		Calls: calls, Clock: clock, ready: ready, requests: map[string]int64{}, ceilings: map[int64]int64{}, lastID: 100,
 		run: model.Run{ID: 1, State: model.RunActive, Limits: limits, AuthorizedBy: "ann", CreatedAt: clock.Now()},
 	}
 }
@@ -164,6 +165,7 @@ func (s *Server) RunnerBeat(_ context.Context, id int64, in model.RunnerInput) (
 			if _, g := s.agent(c.Agent); g != nil && g.EndedAt == nil {
 				g.ConfirmedMicros = max(g.ConfirmedMicros, min(c.ConfirmedMicros, g.ReservedMicros))
 				g.SpentMicros = max(g.SpentMicros, g.ConfirmedMicros)
+				s.ceilings[g.ID] = max(s.ceilings[g.ID], min(c.CeilingMicros, g.ReservedMicros))
 			}
 		}
 		return s.run, s.known(id)
@@ -299,7 +301,7 @@ func (s *Server) StartAgent(_ context.Context, _, attemptID int64, in model.Star
 		if why := s.noStart(); why != "" {
 			return model.StartAgentResponse{Reason: why}, nil
 		}
-		used := a.SpentMicros
+		used := a.SpentMicros - a.UnspentMicros
 		switch {
 		case a.EndedAt != nil, a.State == model.AttemptMerged, a.LeaseLost, openAgent(a) != nil,
 			in.Purpose == model.AgentResume && a.Restarts >= s.run.Limits.MaxRestarts,
@@ -351,6 +353,9 @@ func (s *Server) ReportAgent(_ context.Context, _, agentID int64, in model.Repor
 			now := s.Clock.Now()
 			g.Outcome, g.EndedAt = in.Outcome, &now
 			if in.SpentUnknown {
+				if ceiling := s.ceilings[g.ID]; ceiling > 0 {
+					a.UnspentMicros += g.ReservedMicros - max(ceiling, g.SpentMicros)
+				}
 				g.ConfirmedMicros, g.SpentMicros = g.SpentMicros, g.ReservedMicros
 			} else {
 				g.ConfirmedMicros = g.SpentMicros

@@ -27,10 +27,15 @@ type Meter struct {
 
 type account struct {
 	reserved, spent int64
+	allowed         int64 // what the server knows that it may spend
+	waits           int64 // what a call that waits for the server would bring it to
 	last            time.Time
 	short, closed   bool
 	stopped         string
 }
+
+// ahead is what an agent may spend before the server knows of it.
+const ahead = 2_000_000
 
 var _ runner.Meter = (*Meter)(nil)
 
@@ -75,7 +80,7 @@ func (m *Meter) Open(agent, reserved int64) (key string, err error) {
 		defer m.mu.Unlock()
 		a := m.accounts[agent]
 		if a == nil {
-			a = &account{reserved: reserved}
+			a = &account{reserved: reserved, allowed: ahead}
 			m.accounts[agent] = a
 		}
 		if a.closed {
@@ -96,7 +101,17 @@ func (m *Meter) Usage(agent int64) runner.Usage {
 	if a == nil {
 		return runner.Usage{Stopped: "no such agent"}
 	}
-	return runner.Usage{SpentMicros: a.spent, ConfirmedMicros: a.spent, LastCallAt: a.last, OutOfMoney: a.short, Down: m.down, Stopped: a.stopped}
+	return runner.Usage{SpentMicros: a.spent, ConfirmedMicros: a.spent, CeilingMicros: min(max(a.spent+ahead, a.waits), a.reserved),
+		LastCallAt: a.last, OutOfMoney: a.short, Down: m.down, Stopped: a.stopped}
+}
+
+// Allow is for runner.Meter.
+func (m *Meter) Allow(agent, ceiling int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if a := m.accounts[agent]; a != nil {
+		a.allowed = max(a.allowed, ceiling)
+	}
 }
 
 // Close is for runner.Meter.
@@ -139,6 +154,9 @@ func (m *Meter) spend(agent, total int64, at time.Time) bool {
 		return true
 	case total > a.reserved:
 		a.short = true
+		return false
+	case total > a.allowed:
+		a.waits = total
 		return false
 	}
 	a.spent, a.last = total, at
