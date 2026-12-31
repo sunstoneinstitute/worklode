@@ -878,6 +878,10 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 	if (to == model.AttemptMerged || to == model.AttemptLanded) && s.PR != nil && s.PR.MergeSHA != "" && s.PR.MergeSHA != s.MergeSHA {
 		in.MergeSHA = &s.PR.MergeSHA
 	}
+	if to == model.AttemptMerged {
+		note = sentence(r.st.attempt(&s.RunAttempt).mergedNote(s.PRNumber, s.HeadSHA), note)
+		in.Note = &note
+	}
 	if to == model.AttemptLanded {
 		// Files the agent left uncommitted are not in what merged.
 		if in.SavedAt, err = r.keepRest(ctx, s); err != nil {
@@ -893,8 +897,7 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 			note = sentence("Work that did not land is in "+strings.Join(left, " and ")+".", note)
 		}
 		note = sentence(note, stuckNote(copies.Stuck))
-		if note != "" {
-			in.Note = &note
+		if in.Note = &note; note != "" {
 			r.say(s.Task, note)
 		}
 	}

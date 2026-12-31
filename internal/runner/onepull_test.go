@@ -252,8 +252,37 @@ func TestMergedWithoutTheRepairOfALostMachine(t *testing.T) {
 		n.gone()
 		n.play()
 		a := n.attempt("WL-1")
-		if a.State != model.AttemptLanded || !strings.Contains(a.Note, "is in it: if not, look at the machine that ran it") || !n.told() {
+		says := "is in it: if not, look at the machine that ran it"
+		if tells {
+			says = "the rest is on the machine that ran it"
+		}
+		if a.State != model.AttemptLanded || !strings.Contains(a.Note, says) || !n.told() {
 			t.Errorf("the server knows of the merge: %t: %s, %q, and the run ends with %q\n%s", tells, a.State, a.Note, n.server.Record().EndNote, n.story())
+		}
+	}
+}
+
+// TestLostDuringTheDeploy loses the machine after a merge that the run asked for
+// itself. There is nothing in it that a person would have to look at.
+func TestLostDuringTheDeploy(t *testing.T) {
+	for _, queue := range []bool{false, true} {
+		n, over := repaired(t, "more.txt", queue, nil), false
+		n.calls.Fault = func(int, string) runnertest.Fault {
+			if as := n.server.Record().Attempts; !over && len(as) > 0 && as[0].State == model.AttemptMerged {
+				over = true
+				return runnertest.Kill
+			}
+			return runnertest.None
+		}
+		n.start()
+		for killed := false; !killed; {
+			_, killed, _ = n.pass()
+			_ = n.clock.Sleep(t.Context(), n.cfg.Interval)
+		}
+		n.gone()
+		n.play()
+		if a := n.attempt("WL-1"); a.State != model.AttemptLanded || a.Note != "" || strings.Contains(n.server.Record().EndNote, "WL-1") {
+			t.Errorf("a queue: %t: %s, %q, and the run ends with %q\n%s", queue, a.State, a.Note, n.server.Record().EndNote, n.story())
 		}
 	}
 }

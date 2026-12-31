@@ -218,6 +218,20 @@ func (st attemptState) doubt() string {
 	return "The agent says: " + string(say)
 }
 
+// mergedNote is what a person must know of a pull request that merged with the
+// commit head. The server keeps it until the change has landed: this machine may be
+// lost before that.
+func (st attemptState) mergedNote(number int64, head string) string {
+	out := st.Unseen
+	if out == "" && st.Shown != "" {
+		out = fmt.Sprintf("#%d has merged, and nobody knows whether a person has seen the last push of the run. Look at what landed.", number)
+	}
+	if s := st.Save; s != nil && s.Agent != 0 && (s.Changed && s.SHA != head || s.Snapshot != "" || s.Other > 0) {
+		out = sentence(out, fmt.Sprintf("#%d has merged, and not all that the last agent did is in it: the rest is on the machine that ran it, %s.", number, hostname()))
+	}
+	return out
+}
+
 // leftNote says what is not in the change, for the note a person reads. merged
 // is whether the change is on the default branch now.
 func (st attemptState) leftNote(merged bool) string {
@@ -497,8 +511,15 @@ func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 			st.Heads = []string{a.HeadSHA}
 			st.Save = &save{Saved: Saved{SHA: a.HeadSHA, Changed: true}}
 			st.Shown = shownUnknown
-			if n := len(a.Agents); n > 0 && (a.State == model.AttemptWorking || a.State == model.AttemptMerged) {
+			if n := len(a.Agents); n > 0 && a.State == model.AttemptWorking {
 				st.Behind = a.Agents[n-1].Outcome == model.AgentDone
+			}
+			if a.State == model.AttemptMerged {
+				// That runner has looked, and this is its mergedNote.
+				st.Shown, st.Unseen = "", a.Note
+				if a.Note != "" {
+					s.First = append(s.First, a.Task+": "+a.Note)
+				}
 			}
 		}
 		st.Before = lostWorkspace.FindAllString(a.SavedAt, -1)
