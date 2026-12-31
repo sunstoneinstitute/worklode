@@ -393,7 +393,7 @@ func AddParticipant(tx *sql.Tx, now time.Time, projectID, actorID, role string, 
 			role, strings.Join(ParticipantRoles(), ", "), ErrInvalidInput)
 	}
 	if isLead && isDeputy {
-		return fmt.Errorf("a Crew member cannot be both lead and deputy: %w", ErrInvalidInput)
+		return plainly(ErrInvalidInput, "one person cannot be both the lead and the deputy")
 	}
 	// isLead/isDeputy only guards this one row against itself; an actor can
 	// hold several role rows, so a lead adding a second role as deputy (or
@@ -413,7 +413,7 @@ func AddParticipant(tx *sql.Tx, now time.Time, projectID, actorID, role string, 
 			return fmt.Errorf("check lead/deputy conflict for %s on project %s: %w", actorID, projectID, err)
 		}
 		if conflict {
-			return fmt.Errorf("actor %s cannot hold both lead and deputy on project %s: %w", actorID, projectID, ErrInvalidInput)
+			return plainly(ErrInvalidInput, "%s cannot be both the lead and the deputy", actorName(tx, actorID))
 		}
 	}
 
@@ -432,13 +432,13 @@ func AddParticipant(tx *sql.Tx, now time.Time, projectID, actorID, role string, 
 	if err := requireActor(tx, actorID); err != nil {
 		return err
 	}
-	var kind string
-	if err := tx.QueryRow(`SELECT kind FROM actors WHERE id = $1`, actorID).Scan(&kind); err != nil {
+	var kind, name string
+	if err := tx.QueryRow(`SELECT kind, coalesce(nullif(display_name, ''), id) FROM actors WHERE id = $1`,
+		actorID).Scan(&kind, &name); err != nil {
 		return fmt.Errorf("read kind of actor %s: %w", actorID, err)
 	}
 	if kind != "human" {
-		return fmt.Errorf("actor %s is a %s: agents execute delegated work and cannot join the Crew (WL-REQ-1605): %w",
-			actorID, kind, ErrInvalidInput)
+		return plainly(ErrInvalidInput, "%s is not a person: agents execute delegated work and cannot join the Crew", name)
 	}
 	var by sql.NullString
 	if addedBy != "" {
@@ -454,17 +454,16 @@ func AddParticipant(tx *sql.Tx, now time.Time, projectID, actorID, role string, 
 		projectID, actorID, role, isLead, isDeputy, now.UTC(), by,
 	); err != nil {
 		if isUniqueViolationOn(err, "project_participants_pkey") {
-			return fmt.Errorf("actor %s already holds role %q on project %s: %w",
-				actorID, role, projectID, ErrInvalidInput)
+			return plainly(ErrInvalidInput, "%s already holds the role %s on this project", name, strings.ReplaceAll(role, "-", " "))
 		}
 		if isUniqueViolationOn(err, "project_participants_one_lead") {
-			return fmt.Errorf("project %s already has a lead: %w", projectID, ErrInvalidInput)
+			return plainly(ErrInvalidInput, "this project already has a lead; the lead moves with a handoff")
 		}
 		if isUniqueViolationOn(err, "project_participants_one_deputy") {
-			return fmt.Errorf("project %s already has a deputy: %w", projectID, ErrInvalidInput)
+			return plainly(ErrInvalidInput, "this project already has a deputy")
 		}
 		if isUniqueViolationOn(err, "project_participants_one_flag_per_actor") {
-			return fmt.Errorf("actor %s cannot hold both lead and deputy on project %s: %w", actorID, projectID, ErrInvalidInput)
+			return plainly(ErrInvalidInput, "%s cannot be both the lead and the deputy", name)
 		}
 		return fmt.Errorf("add participant %s to project %s: %w", actorID, projectID, err)
 	}
@@ -473,6 +472,14 @@ func AddParticipant(tx *sql.Tx, now time.Time, projectID, actorID, role string, 
 		"field": "crew", "op": "add",
 		"actor": actorID, "role": role, "lead": isLead, "deputy": isDeputy, "by": addedBy,
 	})
+}
+
+// NotOnCrew refuses to act on a Crew member the project does not have, which is
+// what a second person hears who removes somebody.
+func (s *Store) NotOnCrew(actorID string) error { return notOnCrew(s.db, actorID) }
+
+func notOnCrew(q queryer, actorID string) error {
+	return plainly(ErrNotFound, "%s is not on this project's Crew; somebody may have removed them already", actorName(q, actorID))
 }
 
 // RemoveParticipant removes actorID from projectID's Crew — every role row
@@ -536,10 +543,10 @@ func RemoveParticipant(tx *sql.Tx, now time.Time, projectID, actorID, removedBy 
 	rows.Close()
 
 	if len(roles) == 0 {
-		return fmt.Errorf("actor %s is not on project %s's crew: %w", actorID, projectID, ErrNotFound)
+		return notOnCrew(tx, actorID)
 	}
 	if isLead {
-		return fmt.Errorf("project lead cannot be removed; hand the lead off first (lode project crew transfer): %w", ErrInvalidInput)
+		return plainly(ErrInvalidInput, "%s leads this project; hand the lead off first, then remove them", actorName(tx, actorID))
 	}
 
 	// The same query the responsibility listing reads (WL-REQ-343), run on
@@ -553,8 +560,8 @@ func RemoveParticipant(tx *sql.Tx, now time.Time, projectID, actorID, removedBy 
 		for i, w := range open {
 			items[i] = fmt.Sprintf("%s (%s, %s)", w.ID, w.Kind, w.State)
 		}
-		return fmt.Errorf("actor %s still owns open work on project %s: %s: %w",
-			actorID, projectID, strings.Join(items, ", "), ErrInvalidInput)
+		return plainly(ErrInvalidInput, "%s still owns open work on this project; give it to somebody else or finish it first: %s",
+			actorName(tx, actorID), strings.Join(items, ", "))
 	}
 
 	if _, err := tx.ExecContext(ctx,

@@ -198,8 +198,12 @@ type EditTaskInput struct {
 	// IfBodySHA256 and LockSession are the body editor's save checks
 	// (WL-REQ-1868): the body_sha256 it loaded and its lock session. Empty
 	// skips each check.
-	IfBodySHA256       string  `json:"if_body_sha256,omitempty"`
-	LockSession        string  `json:"lock_session,omitempty"`
+	IfBodySHA256 string `json:"if_body_sha256,omitempty"`
+	LockSession  string `json:"lock_session,omitempty"`
+	// IfTitle, sent beside Title, is the title its writer read. The save is
+	// refused with a 409 when the stored one is another by now (WL-REQ-1925).
+	// Nil skips the check.
+	IfTitle            *string `json:"if_title,omitempty"`
 	Priority           *string `json:"priority"`
 	Concern            *string `json:"concern"`
 	NeedsDecomposition *bool   `json:"needs_decomposition"`

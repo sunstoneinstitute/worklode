@@ -8,6 +8,7 @@ import { UnsavedChangesDialog } from "@/components/ui/unsaved-changes-dialog"
 import { Why } from "@/components/view/why"
 import { ConflictPane } from "@/editor/ConflictPane"
 import { useBodyLock } from "@/editor/use-body-lock"
+import { useAsRead } from "@/hooks/use-as-read"
 import { useDraft } from "@/hooks/use-draft"
 import { useLeaveGuard } from "@/hooks/use-leave-guard"
 import { tellFailure } from "@/lib/corner"
@@ -37,6 +38,7 @@ export function SchemaForm({
   config,
   record,
   lockKind,
+  asRead = {},
   title,
   intro,
   heading = (text) => <h1 className="text-2xl md:text-3xl">{text}</h1>,
@@ -49,6 +51,8 @@ export function SchemaForm({
   config: FormConfig
   record?: FormValues
   lockKind?: LockKind
+  /** Fields whose save names the value its writer read, so that it replaces no newer one, each with the request field for that: { title: "if_title" } */
+  asRead?: Record<string, string>
   /** In place of the config's title */
   title?: string
   /** Shown under the heading */
@@ -71,13 +75,15 @@ export function SchemaForm({
   const recordId = record ? String(record.id) : undefined
   const locked = (record?.field_access ?? {}) as Record<string, string>
   const [initial, setInitial] = useState(() => startingValues(config, record))
+  const [base] = useState(record?.updated_at as string | undefined)
+  const [read, takeNewest] = useAsRead(record, false)
   const allLocked = record !== undefined && visibleFields(layout, initial).every((field) => field in locked)
   const draft = useDraft({
     actor,
     form: config.id,
     recordId,
     initial,
-    base: record?.updated_at as string | undefined,
+    base,
     locked,
     disabled: allLocked,
   })
@@ -118,7 +124,8 @@ export function SchemaForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per loss
   }, [lost])
 
-  const body = submittedValues(layout, schema, values, initial, locked)
+  const seen = Object.fromEntries(Object.keys(asRead).map((field) => [field, read?.[field] ?? initial[field]]))
+  const body = submittedValues(layout, schema, values, { ...initial, ...seen }, locked)
   // A lock this page does not hold keeps the text out of the save
   const heldBack = bodyItem !== undefined && !held && JSON.stringify(values[bodyItem.field]) !== JSON.stringify(initial[bodyItem.field])
   if (bodyItem && !held) delete body[bodyItem.field]
@@ -153,8 +160,11 @@ export function SchemaForm({
     inFlight.current = true
     setSaving(true)
     try {
-      const checks = held && bodyField && bodyField in body ? { if_body_sha256: against, lock_session: lock.session } : {}
-      const result = await submitForm(mode!.submit.method, fill(mode!.submit.url), { ...body, ...checks })
+      const checks: FormValues = held && bodyField && bodyField in body ? { if_body_sha256: against, lock_session: lock.session } : {}
+      for (const [field, name] of Object.entries(asRead)) if (field in body) checks[name] = seen[field]
+      // An edit that changed nothing has nothing to write
+      const unchanged = record !== undefined && Object.keys(body).length === 0
+      const result = unchanged ? { ok: true as const } : await submitForm(mode!.submit.method, fill(mode!.submit.url), { ...body, ...checks })
       if (!result.ok) {
         if ("conflict" in result) setConflict(result.conflict)
         else if (held) lock.lose({ reason: "held", by: "", lock: result.lock })
@@ -177,7 +187,11 @@ export function SchemaForm({
         return "stay"
       }
       const failed = error as Error
-      if (isUnanswered(failed)) {
+      if (failed instanceof HttpError && failed.changed) {
+        await queryClient.invalidateQueries()
+        takeNewest()
+        failed.message = `${asSentence(failed.message)} What you typed is still here. Saving it again replaces theirs.`
+      } else if (isUnanswered(failed)) {
         void markStale(queryClient)
         // The page shows what was typed, so it cannot show what the server has
         failed.message = `${asSentence(failed.message)} ${record ? "What you typed is still here. Saving it again does no harm." : `What you typed is still here. Look for ${noun} before you send it again, or it may be there twice.`}`

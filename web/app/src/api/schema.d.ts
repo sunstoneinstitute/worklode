@@ -9046,7 +9046,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["BodyConflict"] | components["schemas"]["BodyLock"];
+                        "application/json": components["schemas"]["BodyConflict"] | components["schemas"]["BodyLock"] | components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Unprocessable Entity */
@@ -12820,6 +12820,7 @@ export interface components {
             due?: null | string;
             human_only?: null | boolean;
             if_body_sha256?: string;
+            if_title?: null | string;
             kind?: null | string;
             lock_session?: string;
             milestone?: null | string;
