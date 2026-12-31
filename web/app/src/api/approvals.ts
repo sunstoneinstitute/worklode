@@ -56,7 +56,7 @@ const waiting = new Map<string, () => void>()
  * Sends a write about one approval. When its answer is lost, the approval itself
  * tells whether it was recorded. If it was, the write is done like any other. If
  * that cannot be told now, it throws a `LostAnswer`, and looks again whenever the
- * page has read approvals, until the reader sends it again. The server can refuse
+ * page has read anything, until the reader sends it again. The server can refuse
  * it then because the first one was recorded, so the approval has the last word.
  */
 async function sendSurely<T>(queryClient: QueryClient, act: "decide" | "note", id: string, send: () => Promise<T>, isRecorded: (now: Approval) => boolean) {
@@ -83,11 +83,11 @@ function seenLater(queryClient: QueryClient, key: string, id: string, isRecorded
       resolve()
     }
     const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
-      if (event.type !== "updated" || event.action.type !== "success" || event.query.queryKey[0] !== "approvals") return
-      const read = event.query.state.data as Approval | Approval[]
+      if (event.type !== "updated" || event.action.type !== "success") return
+      const read = event.query.queryKey[0] === "approvals" ? (event.query.state.data as Approval | Approval[]) : []
       const now = [read].flat().find((approval) => String(approval.id) === id)
       if (now || looking) return check(now)
-      // A list of what is open does not show what was decided
+      // A list of what is open does not show what was decided, and neither does the page of a document
       looking = true
       void look(id).then((found) => {
         looking = false
