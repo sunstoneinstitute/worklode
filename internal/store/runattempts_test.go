@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -1179,6 +1180,63 @@ func TestNextRunGoesOnWithSavedWork(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestEarlierWork: an attempt says what the ones before it on its task left,
+// so that a runner on a new machine can tell work that a person threw away.
+func TestEarlierWork(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	task := f.task()
+	var r *model.Run
+	var a *model.RunAttempt
+	next := func(want *model.EarlierWork) {
+		t.Helper()
+		r = f.start(nil)
+		req := f.req()
+		for _, when := range []string{"first answer", "repeated request"} {
+			n, err := f.s.NextAttempt(t.Context(), r.ID, model.NextAttemptInput{Epoch: 1, RequestID: req})
+			if err != nil || n.Attempt == nil {
+				t.Fatalf("NextAttempt = %+v, %v", n, err)
+			}
+			if !reflect.DeepEqual(n.Attempt.Earlier, want) {
+				t.Errorf("%s: earlier = %+v, want %+v", when, n.Attempt.Earlier, want)
+			}
+			a = n.Attempt
+		}
+		if got := f.run(r.ID).Attempts[0]; !reflect.DeepEqual(got.Earlier, want) || got.HeadSHA != "" || got.PRNumber != 0 || got.SavedAt != "" {
+			t.Errorf("the run's own list says %+v, want earlier %+v and nothing of its own", got, want)
+		}
+	}
+	end := func(in model.UpdateAttemptInput) {
+		t.Helper()
+		f.settle(r, f.run(r.ID).Attempts[0].Agents[0].ID, usd, model.AgentKilled)
+		if in.State == nil {
+			in.State, in.ParkReason = new(model.AttemptParked), new(model.ParkStopped)
+		}
+		f.update(r, a.ID, in)
+		if _, err := f.s.EndRun(t.Context(), r.ID, "stig", model.EndRunInput{}); err != nil {
+			t.Fatal(err)
+		}
+		f.exec(`UPDATE tasks SET state = 'ready' WHERE id = $1`, task.ID)
+	}
+
+	next(nil)
+	branch := a.Branch
+	end(model.UpdateAttemptInput{HeadSHA: new("abc"), PRNumber: new(int64(5)), SavedAt: new("branch saved")})
+	next(&model.EarlierWork{Branch: branch, HeadSHA: "abc", PRNumber: 5, SavedAt: "branch saved"})
+	end(model.UpdateAttemptInput{}) // it left nothing
+	next(&model.EarlierWork{Branch: branch, HeadSHA: "abc", PRNumber: 5, SavedAt: "branch saved"})
+	end(model.UpdateAttemptInput{SavedAt: new("branch saved-2")}) // it pushed nothing
+	next(&model.EarlierWork{Branch: branch, HeadSHA: "abc", PRNumber: 5, SavedAt: "branch saved-2"})
+	end(model.UpdateAttemptInput{HeadSHA: new("def")}) // all of it is on the branch
+	next(&model.EarlierWork{Branch: branch, HeadSHA: "def", PRNumber: 5})
+	fifth := r.ID
+	end(model.UpdateAttemptInput{State: new(model.AttemptLanded), HeadSHA: new("fed"), MergeSHA: new("main1")})
+	if got := f.run(fifth).Attempts[0].Earlier; got == nil || got.HeadSHA != "def" {
+		t.Errorf("after its own merge: earlier = %+v", got)
+	}
+	next(nil) // what merged waits for nobody
 }
 
 // TestSavedWorkOutlivesAnEmptyAttempt: a run that achieves nothing does not

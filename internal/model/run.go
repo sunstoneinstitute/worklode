@@ -143,11 +143,14 @@ type RunAttempt struct {
 	PRNumber int64  `json:"pr_number,omitempty"`
 	MergeSHA string `json:"merge_sha,omitempty"`
 	// SavedAt names where unmerged work is kept, for the report.
-	SavedAt     string `json:"saved_at,omitempty"`
-	Restarts    int    `json:"restarts"`
-	Repairs     int    `json:"repairs"`
-	Reruns      int    `json:"reruns"` // check runs repeated for flaky or infrastructure failures
-	SpentMicros int64  `json:"spent_micros"`
+	SavedAt string `json:"saved_at,omitempty"`
+	// Earlier is what the attempts before this one left of the task, or nil.
+	// This attempt's own HeadSHA, PRNumber and SavedAt say nothing about them.
+	Earlier     *EarlierWork `json:"earlier,omitempty"`
+	Restarts    int          `json:"restarts"`
+	Repairs     int          `json:"repairs"`
+	Reruns      int          `json:"reruns"` // check runs repeated for flaky or infrastructure failures
+	SpentMicros int64        `json:"spent_micros"`
 	// UnconfirmedMicros is this attempt's part of Run.UnconfirmedMicros.
 	UnconfirmedMicros int64 `json:"unconfirmed_micros,omitempty"`
 	// UnspentMicros is the part of UnconfirmedMicros that no agent can have
@@ -159,6 +162,21 @@ type RunAttempt struct {
 	EndedAt       *time.Time `json:"ended_at,omitempty"`
 
 	Agents []RunAgent `json:"agents,omitempty"`
+}
+
+// EarlierWork is what the attempts of other runs left of a task since work on it
+// last merged. A runner that holds none of it can tell by HeadSHA whether a
+// person threw it away: the commit was on GitHub, and the branch is gone.
+type EarlierWork struct {
+	// Branch is the new attempt's too.
+	Branch string `json:"branch"`
+	// HeadSHA and PRNumber are the newest known on the branch. An attempt that
+	// only saved a copy pushed no commit, so they can be older than SavedAt.
+	HeadSHA  string `json:"head_sha,omitempty"`
+	PRNumber int64  `json:"pr_number,omitempty"`
+	// SavedAt is that of the last attempt that left anything. It is empty when
+	// all of that attempt's work was on the branch.
+	SavedAt string `json:"saved_at,omitempty"`
 }
 
 // AgentPurpose is what one agent launch is for.
