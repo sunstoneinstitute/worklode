@@ -1,7 +1,8 @@
 import { HttpResponse, http } from "msw"
 import type { components } from "@/api/schema"
-import { refuseChanged, shaOf } from "../as-read"
-import { db } from "../db"
+import { decidedSince, isOpen, isRepeated, refuseChanged, withDecision } from "../as-read"
+import { investigationApproval } from "../investigation"
+import { me } from "../people"
 import type { Ok } from "../typed"
 
 type Detail = Ok<"/api/v1/approvals/{id}", "get">
@@ -87,51 +88,43 @@ function find(id: unknown) {
   return approvals.rows.find((a) => String(a.id) === id)
 }
 
-const isOpen = (a: Detail) => a.state === "awaiting" || a.state === "changes_requested"
 const refuse = (error: string, status: number) => HttpResponse.json({ error }, { status })
-
-/** The hash of the decision that stands on a review, which the next decision sends back; nothing for the kinds the server does not check */
-const stands = (a: Detail) => (a.entity_kind === "deliverable" || a.review_kind === "impact" ? undefined : shaOf([a.state, a.resolving_actor_name, a.decision_note]))
-const DID: Record<string, string> = { changes_requested: "asked for changes to", approved: "approved", rejected: "rejected" }
-const sent = (a: Detail): Detail => ({ ...a, decision_sha256: isOpen(a) ? stands(a) : undefined })
 
 export const handlers = [
   http.get("/api/v1/approvals", ({ request }) => {
     const query = new URL(request.url).searchParams
     const state = query.get("state") || "awaiting"
     const project = query.get("project")
-    const body: Ok<"/api/v1/approvals", "get"> = { approvals: approvals.rows.filter((a) => a.state === state && (!project || a.project === project)).map(sent) }
+    const body: Ok<"/api/v1/approvals", "get"> = { approvals: approvals.rows.filter((a) => a.state === state && (!project || a.project === project)).map(withDecision) }
     return HttpResponse.json(body)
   }),
 
   http.get("/api/v1/approvals/:id", ({ params }) => {
     const found = find(params.id)
+    if (!found && investigationApproval(String(params.id))) return
     if (!found) return refuse("not found", 404)
-    const body: Detail = { ...sent(found), history: approvals.rows.filter((a) => a.entity_id === found.entity_id).reverse() }
+    const body: Detail = { ...withDecision(found), history: approvals.rows.filter((a) => a.entity_id === found.entity_id).reverse() }
     return HttpResponse.json(body)
   }),
 
   http.post("/api/v1/approvals/:id/decide", async ({ params, request }) => {
-    const { verdict, note, revision, text_sha256, decision_sha256 } = (await request.clone().json()) as components["schemas"]["DecideApprovalInput"]
+    const input = (await request.clone().json()) as components["schemas"]["DecideApprovalInput"]
+    const { verdict, note, revision, text_sha256 } = input
     const found = find(params.id)
-    if (!found) return undefined // a document page's mock may hold it
-    const state = verdict === "approve" ? "approved" : verdict === "reject" ? "rejected" : "changes_requested"
-    if (decision_sha256 !== stands(found)) {
-      const own = found.resolving_actor === db.me.id
-      // Sent again after the answer got lost: it is done
-      if (own && found.state === state && (found.decision_note ?? "") === (note ?? "").trim()) return HttpResponse.json<Ok<"/api/v1/approvals/{id}/decide", "post">>(found)
-      const said = found.decision_note ? `: “${found.decision_note}”` : ""
-      return refuseChanged("recorded", found.entity_ref!, `${own ? "you already" : found.resolving_actor_name} ${DID[found.state!]} ${found.entity_ref}${own ? "" : " after you read it"}${said}`)
-    }
+    if (!found) return // the sign-offs of intake.ts and stage.ts, and a document's
+    const name = found.entity_kind === "deliverable" ? found.title! : found.entity_ref!
+    if (isRepeated(found, input)) return HttpResponse.json<Ok<"/api/v1/approvals/{id}/decide", "post">>(found)
+    const since = decidedSince(found, input, name)
+    if (since) return refuseChanged("recorded", found.entity_ref!, since)
     if (!isOpen(found)) return refuse("this approval has already been decided", 409)
     if (!revision) return refuse("say which version you are deciding on", 422)
     if (revision !== found.subject_revision) return refuseChanged("decided", found.entity_ref!, found.entity_kind === "pr" ? `${found.entity_ref} got new commits after you read it` : "the version under review changed after you read it")
     if (text_sha256 !== found.text_sha256) return refuseChanged("decided", found.entity_ref!)
     if (verdict !== "approve" && !note?.trim()) return refuse("say why in a note: the author needs it to know what to do next", 422)
-    found.state = state
+    found.state = verdict === "approve" ? "approved" : verdict === "reject" ? "rejected" : "changes_requested"
     found.waiting_on = undefined
     found.decision_note = note
-    found.resolving_actor = db.me.id
+    found.resolving_actor = me()
     found.resolving_actor_name = "Mona Reviewer"
     found.resolved_at = "2026-10-20T10:00:00Z"
     found.decision_source = "web"
@@ -140,9 +133,9 @@ export const handlers = [
   }),
 
   http.post("/api/v1/approvals/:id/note", async ({ params, request }) => {
-    const { note } = (await request.json()) as components["schemas"]["ApprovalNoteInput"]
     const found = find(params.id)
-    if (!found) return refuse("not found", 404)
+    if (!found) return
+    const { note } = (await request.json()) as components["schemas"]["ApprovalNoteInput"]
     if (!note?.trim()) return refuse("an impact note needs text", 422)
     found.note = note
     const body: Ok<"/api/v1/approvals/{id}/note", "post"> = found

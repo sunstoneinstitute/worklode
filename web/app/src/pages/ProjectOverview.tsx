@@ -7,18 +7,22 @@ import { ProjectDirection } from "@/components/ProjectDirection"
 import { ProjectSummary } from "@/components/ProjectSummary"
 import { TaskList } from "@/components/TaskList"
 import { WaitingDocuments } from "@/components/WaitingDocuments"
+import { ProjectPath, ProjectStages } from "@/components/investigation/ProjectPath"
 import { Main } from "@/components/view/main"
 import { usePageTitle } from "@/hooks/use-page-title"
+import { isInvestigation } from "@/lib/signoffs"
 
 /**
  * A project's Overview (WL-REQ-1804, WL-REQ-336). The main column starts
- * with the documents waiting for the reader's decision (WL-REQ-1998), then says
- * where the project is heading, and what is late and in hand; the side column
- * holds the decisions and exceptions. The stage panel goes after the documents.
+ * with the documents waiting for the reader's decision (WL-REQ-1998), then an
+ * investigation's path to publication, then says where the project is heading,
+ * and what is late and in hand; the side column holds the decisions and
+ * exceptions.
  */
 export function ProjectOverview() {
   const { projectId } = useParams({ from: "/projects/$projectId/" })
-  const { name } = useProject(projectId).data ?? {}
+  const project = useProject(projectId).data
+  const { name } = project ?? {}
   const waiting = useProjectCockpit(projectId).data?.waiting_documents
   usePageTitle(name)
 
@@ -29,6 +33,14 @@ export function ProjectOverview() {
         {waiting?.length ? (
           <div className="max-lg:pt-5">
             <WaitingDocuments documents={waiting} inProject />
+          </div>
+        ) : null}
+        {isInvestigation(project) ? (
+          <div className="flex min-w-0 flex-col gap-8 text-text-primary">
+            <div className="min-w-0 text-sm">
+              <ProjectStages projectId={projectId} />
+            </div>
+            <ProjectPath projectId={projectId} />
           </div>
         ) : null}
         <ProjectDirection projectId={projectId} />

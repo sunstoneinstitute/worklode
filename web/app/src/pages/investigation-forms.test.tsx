@@ -2,14 +2,16 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import type { QueryClient } from "@tanstack/react-query"
 import userEvent, { type UserEvent } from "@testing-library/user-event"
 import { HttpResponse, http } from "msw"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { server } from "@/mocks/node"
+import { seedExampleProject } from "@/mocks/pages/stage"
 import { actAs } from "@/mocks/people"
 import { renderApp } from "@/test/render"
 
-// What holds for every form between an idea and its project: it sends
+// What holds for every form between an idea and a closed project: it sends
 // once, and what is typed in it stays while the page reads itself again.
 
+beforeEach(() => seedExampleProject())
 afterEach(() => {
   server.events.removeAllListeners()
   localStorage.clear()
@@ -32,6 +34,7 @@ const forms: Form[] = [
   { path: "/ideas/idea_000000000002/intake", form: "Gate 2", choose: "No, stop here", type: { "Why (optional)": "Nobody asks this." }, send: "Stop this idea for good" },
   { path: "/ideas/idea_000000000005/intake", as: "marit", form: "Editor decision", type: { Note: "Rent matters." }, send: "Approve this version" },
   { path: "/ideas/idea_000000000005/intake", as: "marit", form: "Editor decision", type: { Note: "Too wide." }, send: "Send it back" },
+  { path: "/projects/pfas", as: "ingerid", form: "Go back to an earlier stage", type: { "Why does the project go back?": "The data changed." }, send: "Go back to Research" },
   { path: "/projects/p1/milestones", form: "Publication", type: { "Add a deliverable it depends on": "WL-DEL-1" }, send: "Add" },
 ]
 

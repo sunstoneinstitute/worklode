@@ -18,6 +18,10 @@ export const SUNSTONE_WAY = [
 
 export type WayStage = (typeof SUNSTONE_WAY)[number]["value"]
 
+export function stageLabel(stage: string) {
+  return SUNSTONE_WAY.find((s) => s.value === stage)?.label ?? humanize(stage)
+}
+
 /** Sign-off roles are Keycloak groups; `one` completes "waiting for …" */
 const SIGN_OFF_ROLES: Record<string, { label: string; one: string }> = {
   editors: { label: "Editor", one: "an Editor" },
