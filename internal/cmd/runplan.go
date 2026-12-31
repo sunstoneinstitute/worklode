@@ -24,8 +24,14 @@ type planOptions struct {
 	program string   // Claude Code; empty is the one in PATH
 	unknown bool     // go on when nobody says whether extra usage is off
 	self    []string // only tests change it: what serves an agent's tools
-	managed string   // only tests change it: this machine's settings for Claude Code
 }
+
+// managedSettings is where the runner looks for settings of this machine's
+// administrator, which stop it. Empty is where Claude Code finds them. Only
+// tests set another place, so that they do not depend on the machine: those of
+// this package here, and those of e2e when they link the program. It is no flag
+// and no variable of the environment, because nobody may switch the check off.
+var managedSettings string
 
 // capFlag is the flag that says what a night may cost, by the way of paying.
 func capFlag(onPlan bool) string {
@@ -80,7 +86,7 @@ func (o serveOptions) signedIn(ctx context.Context, creds map[string]string) err
 	if err != nil {
 		return err
 	}
-	return plan.SignedIn(ctx, plan.Config{Program: program, Login: l, Managed: o.plan.managed, Dir: filepath.Join(o.stateDir, "login")})
+	return plan.SignedIn(ctx, plan.Config{Program: program, Login: l, Managed: managedSettings, Dir: filepath.Join(o.stateDir, "login")})
 }
 
 // newPlanHost puts Claude Code on this machine between the runner and the
@@ -104,7 +110,7 @@ func newPlanHost(o serveOptions, runDir string, creds map[string]string, boxes r
 	}
 	return plan.New(plan.Config{
 		Dir: filepath.Join(runDir, "claude"), Logs: filepath.Join(runDir, "live"), Live: filepath.Join(o.stateDir, "live.log"),
-		Program: program, Login: l, Managed: o.plan.managed, Model: o.model, Effort: o.effort, OutputTokens: o.outputTokens, Serve: serve,
+		Program: program, Login: l, Managed: managedSettings, Model: o.model, Effort: o.effort, OutputTokens: o.outputTokens, Serve: serve,
 		AllowUnknown: o.plan.unknown, Box: box, Proxy: proxy, Prices: prices, Log: say, Metrics: o.metrics.plan, Blank: secrets.Blank,
 		Hide: func(email string) {
 			if !strings.EqualFold(email, author) { // the operator has made that one public

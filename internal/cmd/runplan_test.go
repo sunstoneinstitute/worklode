@@ -112,11 +112,13 @@ func TestRunServeWithManagedSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, filepath.Join(creds, "claude-token"), madeUpLogin)
-	managed := t.TempDir()
-	put(t, filepath.Join(managed, "managed-settings.json"), "{}")
-	n.plan = planOptions{on: true, program: claude.Program(), managed: managed, self: []string{"/no/such/tools"}}
+	usual := managedSettings
+	t.Cleanup(func() { managedSettings = usual })
+	managedSettings = t.TempDir()
+	put(t, filepath.Join(managedSettings, "managed-settings.json"), "{}")
+	n.plan = planOptions{on: true, program: claude.Program(), self: []string{"/no/such/tools"}}
 	err = <-start("m").done
-	if err == nil || !strings.Contains(err.Error(), filepath.Join(managed, "managed-settings.json")) {
+	if err == nil || !strings.Contains(err.Error(), filepath.Join(managedSettings, "managed-settings.json")) {
 		t.Errorf("it ended with %v", err)
 	}
 }

@@ -65,7 +65,8 @@ type Config struct {
 	Program string
 	Login   Login
 	// Managed is where this machine's administrator keeps settings for the
-	// program. Empty is where the program looks; only tests set another.
+	// program, which stop a night. Empty is where the program looks. Only tests
+	// set another.
 	Managed string
 	Model   string
 	Effort  string // empty is the model's own

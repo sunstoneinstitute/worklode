@@ -70,6 +70,15 @@ result {"outcome": "done", "title": "Say hello", "body": "It greets the world."}
 	n.pays = pays
 	n.must(os.Remove(key))
 
+	// Nor does one on a machine whose administrator has settings for Claude Code.
+	managed := filepath.Join(n.bin, "managed")
+	n.must(os.Mkdir(managed, 0o755))
+	n.must(os.WriteFile(filepath.Join(managed, "managed-settings.json"), []byte("{}"), 0o600))
+	if err := n.serve(run.ID).Wait(); err == nil || !strings.Contains(n.out.String(), "This machine has settings of its own for Claude Code") {
+		t.Errorf("a runner under somebody else's settings: %v", err)
+	}
+	n.must(os.RemoveAll(managed))
+
 	first := n.serve(run.ID)
 	n.saw("docs/forged.txt", filepath.Join(n.state, "live.log"))
 	time.Sleep(time.Second)
