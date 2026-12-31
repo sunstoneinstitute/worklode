@@ -63,7 +63,7 @@ describe("the sign-offs added by hand, on the Deliverables page", () => {
     await user.click(row.getByRole("button", { name: "Withdraw it" }))
     await waitFor(() => expect(screen.queryByRole("list", { name: TITLE })).toBeNull())
     expect(project.deliverables[0].approvals).toEqual([])
-    expect(await screen.findByText("Withdrew a sign-off of Dataset / data product, version v1")).toBeInTheDocument()
+    expect(await screen.findByText("Withdrew the sign-off “legal” of Dataset / data product")).toBeInTheDocument()
   })
 
   it("can be left as they are after the first step", async () => {

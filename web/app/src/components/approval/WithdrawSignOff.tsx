@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button"
 import { Section } from "@/components/view/page"
 import { asSentence } from "@/lib/sentence"
 import { ReasonForm } from "./ReasonForm"
-import { subjectName } from "./words"
 
 /**
  * Takes back a sign-off that somebody asked for by hand (WL-REQ-1607), in two
@@ -15,7 +14,7 @@ import { subjectName } from "./words"
  */
 export function WithdrawSignOff({ approval, onWithdrawn }: { approval: Approval; onWithdrawn?: () => unknown }) {
   const withdraw = useWithdrawApproval(() => {
-    toast.success(`Withdrew a sign-off of ${subjectName(approval)}`)
+    toast.success(`Withdrew the sign-off ${approval.lane ? `“${approval.lane}” ` : ""}of ${approval.title || approval.entity_ref}`)
     return onWithdrawn?.()
   })
   const [step, setStep] = useState<"idle" | "asking" | "cancelled">("idle")
