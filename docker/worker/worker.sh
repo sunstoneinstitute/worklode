@@ -142,6 +142,14 @@ cd "$worktree"
 
 # --- the agent --------------------------------------------------------------
 
+export WORKLODE_RESULT=$scratch/result.json
+unfinished() { # says what is missing before the agent's word can be taken
+  python3 "$here/result.py" "$WORKLODE_RESULT" "$scratch/checked.json" || return 0
+  if grep -q '"outcome": "done"' "$scratch/checked.json" && [ -n "$(git status --porcelain)" ]; then
+    echo "You reported done, but the worktree has uncommitted changes. Commit what belongs to the change and delete the rest."
+  fi
+}
+
 # The sandbox is the permission boundary, so nothing asks: nobody is there to
 # answer. MCP servers have nothing they could reach, and the meter refuses the
 # web tools.
@@ -151,21 +159,36 @@ agent() { # agent <prompt> [more flags]
     --strict-mcp-config --no-chrome --disallowedTools WebFetch,WebSearch \
     "${@:2}" <<<"$1"
 }
+finish="Then make sure the file named by \$WORKLODE_RESULT holds your result, as you were told."
 
-export WORKLODE_RESULT=$scratch/result.json
-unfinished() { # says what is missing before the agent's word can be taken
-  python3 "$here/result.py" "$WORKLODE_RESULT" "$scratch/checked.json" || return 0
-  if grep -q '"outcome": "done"' "$scratch/checked.json" && [ -n "$(git status --porcelain)" ]; then
-    echo "You reported done, but the worktree has uncommitted changes. Commit what belongs to the change and delete the rest."
+if [ -n "${WORKLODE_TOOLS:-}" ]; then
+  # The agent's program runs outside, with a login that must not get in here. It
+  # works through tools.py, which the runner starts for every call with the
+  # surroundings that are kept here. The file `finish` is the question whether
+  # the agent has done all it must, and `problem` the answer: empty is yes.
+  export WORKLODE_WORKTREE=$worktree
+  (umask 077 && env -0 >"$scratch/tools.new")
+  mv "$scratch/tools.new" "$scratch/tools.env"
+  while :; do
+    until [ -e "$scratch/finish" ]; do sleep 0.3; done
+    rm -f "$scratch/finish"
+    problem=$(unfinished)
+    if [ -n "$problem" ]; then
+      echo "worker: the agent has to finish: $problem"
+      problem="$problem $finish"
+    fi
+    printf %s "$problem" >"$scratch/problem.new"
+    mv "$scratch/problem.new" "$scratch/problem"
+    [ -n "$problem" ] || break
+  done
+else
+  agent "$prompt"
+  problem=$(unfinished)
+  if [ -n "$problem" ]; then
+    echo "worker: asking the agent to finish: $problem"
+    agent "$problem $finish" --continue
+    python3 "$here/result.py" "$WORKLODE_RESULT" "$scratch/checked.json" || die "the agent left no usable result"
   fi
-}
-
-agent "$prompt"
-problem=$(unfinished)
-if [ -n "$problem" ]; then
-  echo "worker: asking the agent to finish: $problem"
-  agent "$problem Then make sure the file named by \$WORKLODE_RESULT holds your result, as you were told." --continue
-  python3 "$here/result.py" "$WORKLODE_RESULT" "$scratch/checked.json" || die "the agent left no usable result"
 fi
 
 cp "$scratch/checked.json" "$result.tmp"

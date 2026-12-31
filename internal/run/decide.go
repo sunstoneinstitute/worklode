@@ -47,8 +47,10 @@ const (
 	rebasePause = 10 * time.Minute
 	// lagLimit is how long GitHub may go on showing an older head after a push.
 	lagLimit = 2 * time.Minute
-	// noChecks is how long a pull request may show no check at all.
-	noChecks = 10 * time.Minute
+	// noChecks is how long a pull request may show no check at all, and lateChecks
+	// how long a draft may show a required one that nothing has begun.
+	noChecks   = 10 * time.Minute
+	lateChecks = 30 * time.Minute
 
 	// letGoLimit is how long the merge queue may keep a change after the run is
 	// over.
@@ -128,6 +130,8 @@ var infraWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 //	  in the merge queue                 wait
 //	  conflicts with main, time is up    park "stopped"
 //	  conflicts with main                rebase; then an agent; then park "conflict"
+//	  no check has begun on the draft    wait 10 minutes, or 30 when one is
+//	                                     required, then park "review"
 //	  checks still run                   wait
 //	  a check failed, time is up         park "stopped", or "checks" when the repairs are used up
 //	  a check failed                     by Classify: repeat, hold, repair, or park "checks" or "outage";
@@ -141,6 +145,7 @@ var infraWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 //	  green, held by a failed deploy or
 //	    by the deploy order              wait
 //	  green, thrown out of the queue     queue again, rebase or repair
+//	  green, and still a draft           make it ready
 //	  green                              merge
 //
 // Whatever of this keeps a change from its merge also takes it out of the merge
@@ -169,6 +174,11 @@ var infraWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 // deployorder.go has the details. What still waits when the run ends comes back
 // to a later run without an agent. It merges there like any other, unless a
 // person has asked for a change in the meantime.
+//
+// When it is known that the model does not come back in the time the run has
+// left, as with a limit of a plan, nobody waits for it: agents are stopped,
+// what still needs one is parked "stopped", and finished changes go on to their
+// merge. The run ends once nothing is open.
 //
 // A run ends in one of two ways. When a person stops it, it is over at once.
 // When its time is up, whether or not the server has closed it already,
@@ -220,7 +230,7 @@ func (p *pass) guarded(a Attempt, decide func(Attempt) []Action) (g []Action) {
 // rank orders the attempts' actions in a pass: first what stops something,
 // then what frees money, then what finishes work, then what starts it.
 func rank(g []Action) int {
-	order := []ActionKind{ActUnqueue, ActKill, ActSettle, ActPark, ActMerge, ActPublish, ActRebase, ActRerun, ActRedeploy, ActLaunch}
+	order := []ActionKind{ActUnqueue, ActKill, ActSettle, ActPark, ActMerge, ActReady, ActPublish, ActRebase, ActRerun, ActRedeploy, ActLaunch}
 	best := len(order)
 	for _, a := range g {
 		if i := slices.Index(order, a.Kind); i >= 0 {
@@ -594,7 +604,7 @@ func (p *pass) unwanted(a Attempt, pr *PullRequest) string {
 	case a.Taken:
 		return "somebody else holds the task"
 	case p.Down[ServiceGitHub] || pr == nil:
-		return ""
+		return p.ModelGone
 	case pr.Merged:
 		return "its pull request was merged"
 	case pr.OtherBase != "":
@@ -604,7 +614,7 @@ func (p *pass) unwanted(a Attempt, pr *PullRequest) string {
 	case p.foreignHead(a, pr):
 		return "somebody else pushed to its branch"
 	}
-	return ""
+	return p.ModelGone
 }
 
 // foreignHead is whether somebody else pushed. An older head than ours may be
@@ -769,7 +779,7 @@ func (p *pass) agentEnded(a Attempt, last *model.RunAgent) []Action {
 	if lost > maxLost {
 		return park(a, model.ParkOutage, fmt.Sprintf("its agent was lost %d times", lost))
 	}
-	if last.EndedAt != nil && p.Now.Sub(*last.EndedAt) < relaunchLostWait && !p.late {
+	if last.EndedAt != nil && p.Now.Sub(*last.EndedAt) < relaunchLostWait && !p.late && p.ModelGone == "" {
 		return nil
 	}
 	return p.relaunch(a, model.AgentResume, "its agent was lost", interrupted)
@@ -827,6 +837,9 @@ func (p *pass) start(launches [][]Action) (now [][]Action, waiting int) {
 		l := g[len(g)-1]
 		a := p.open[slices.IndexFunc(p.open, func(a Attempt) bool { return a.ID == l.AttemptID })]
 		switch {
+		case p.ModelGone != "":
+			now = append(now, park(a, model.ParkStopped, sentences(p.ModelGone, "it still needs an agent: "+l.Note)))
+			continue
 		case p.Down[ServiceModel]:
 			waiting++
 			continue
@@ -906,9 +919,16 @@ func (p *pass) finished(a Attempt, pr *PullRequest, last model.RunAgent) []Actio
 		}
 	}
 	switch {
-	case head == 0 && pr.ChecksDone:
-		if p.since(hubNeeds, a.UpdatedAt) >= noChecks {
-			return park(a, model.ParkReview, "no check ran on it, so a person must look at it")
+	case head == 0 && pr.ChecksDone, pr.Draft && !slices.ContainsFunc(pr.Checks, began):
+		wait, why := noChecks, "no check ran on it, so a person must look at it"
+		if !pr.ChecksDone {
+			wait = lateChecks
+		}
+		if pr.Draft {
+			why = "no check ran on it. The checks of this repository may leave drafts out: make it ready to start them"
+		}
+		if p.since(hubNeeds, a.UpdatedAt) >= wait {
+			return park(a, model.ParkReview, why)
 		}
 		return withState(a, model.AttemptWaiting)
 	case !pr.ChecksDone || running || head == 0:
@@ -917,6 +937,20 @@ func (p *pass) finished(a Attempt, pr *PullRequest, last model.RunAgent) []Actio
 		return p.failed(a, pr, bad, ended)
 	}
 	return p.green(a, pr, doneAt)
+}
+
+// began is whether anything of a check has run on the pull request's own head.
+// GitHub shows a required one before that, and a job that leaves drafts out
+// counts as skipped.
+func began(c Check) bool {
+	return !c.FromQueue && c.Conclusion != "skipped" && (c.Conclusion != "" || c.RunID != 0 || c.JobID != 0 || c.Attempt != 0)
+}
+
+// Passed is whether the required checks of a pull request have all run on its
+// head and passed.
+func Passed(pr *PullRequest) bool {
+	return pr.ChecksDone && slices.ContainsFunc(pr.Checks, began) &&
+		!slices.ContainsFunc(pr.Checks, func(c Check) bool { return !c.FromQueue && !passed(c) })
 }
 
 // leftAt are the places beside Change.Kept that hold work of an attempt of
@@ -1032,6 +1066,10 @@ func (p *pass) green(a Attempt, pr *PullRequest, doneAt time.Time) []Action {
 	switch {
 	case a.State != model.AttemptMerging && old != "":
 		return p.update(a, old)
+	case pr.Draft:
+		return []Action{one(a, ActReady, "")}
+	case slices.ContainsFunc(pr.Checks, func(c Check) bool { return c.Conclusion == "skipped" }) && p.Now.Sub(pr.UpdatedAt) < retryMerge:
+		return nil // it may have left the draft out, and begin now
 	case a.State != model.AttemptMerging:
 		return p.merge(a, pr, "")
 	}
@@ -1101,6 +1139,12 @@ func (p *pass) next(waiting int) []Action {
 	if p.expired || p.LastNext == model.NoAttemptExpired {
 		if idle {
 			return end(model.RunEndExpired, "its time is up")
+		}
+		return nil
+	}
+	if p.ModelGone != "" {
+		if idle {
+			return end(model.RunEndBudget, "No agent can work again before the run's time is up")
 		}
 		return nil
 	}

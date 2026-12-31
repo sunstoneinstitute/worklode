@@ -177,6 +177,7 @@ type Runner struct {
 	readyAt    time.Time       // when it was asked last
 	hidden     map[int64]error // the attempts whose pull request GitHub refuses to show
 	notYet     bool            // while Admit lets the runner take no task
+	modelGone  string          // see run.Facts.ModelGone
 	noRoom     bool            // whether the last sandbox to start found no room on the disk
 	fullAt     time.Time       // and when that was
 }
@@ -213,12 +214,13 @@ type health struct {
 	since time.Time // of the first failure in a row
 	last  time.Time
 	back  time.Time // when it last came back after being down
+	held  bool      // it is known to be away, whatever single calls say
 }
 
 func (h *health) note(now time.Time, ok bool) {
 	h.last = now
 	if ok {
-		if h.down(now) {
+		if !h.held && h.down(now) {
 			h.back = now
 		}
 		h.fails = 0
@@ -231,7 +233,15 @@ func (h *health) note(now time.Time, ok bool) {
 }
 
 func (h *health) down(now time.Time) bool {
-	return h.fails >= 3 && now.Sub(h.since) >= time.Minute
+	return h.held || h.fails >= 3 && now.Sub(h.since) >= time.Minute
+}
+
+// hold says that the service is away, or that it is back.
+func (h *health) hold(now time.Time, away bool) {
+	if h.held && !away {
+		h.back, h.fails = now, 0
+	}
+	h.held = away
 }
 
 // New takes the state directory and returns a runner for the run. It fails
@@ -390,9 +400,12 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	switch err := r.beat(ctx); {
 	case errors.Is(err, ErrFenced):
 		return false, r.leave(ctx)
-	case errors.Is(err, ErrOpenServer):
+	case errors.Is(err, ErrOpenServer), errors.Is(err, ErrMayNotDrive) && !r.drove():
 		return false, err
 	case refused(err):
+		if err := CheckPayment(r.current(), r.onPlan()); err != nil {
+			return false, err
+		}
 		if cur := r.current(); cur.State == model.RunEnded && len(openAttempts(cur)) == 0 {
 			through = true
 			return r.lastWords(ctx), nil
@@ -446,6 +459,9 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	default:
 		r.quiet("admit")
 	}
+	if cur, err = r.askPlan(ctx, cur); err != nil {
+		return false, r.leave(ctx)
+	}
 
 	w := newView(cur, asked, boxes)
 	r.sweep(ctx, w)
@@ -490,6 +506,19 @@ func CheckPolicy(r model.Run, version string) error {
 		r.ID, r.PolicyVersion, version, r.ID)
 }
 
+// CheckPayment says why a runner may not drive a run: it would not pay the
+// agents as the person said who started it. That holds for one that has ended
+// too: only a runner of the same kind can tell what its last agents used.
+func CheckPayment(r model.Run, onPlan bool) error {
+	switch {
+	case r.Limits.OnPlan == onPlan:
+		return nil
+	case onPlan:
+		return fmt.Errorf("run %d was started to be billed per token, and this runner draws on a subscription: it waits for lode run serve without --on-plan", r.ID)
+	}
+	return fmt.Errorf("run %d was started to draw on the Claude plan of %s, and this runner is billed per token: it waits for lode run serve --on-plan", r.ID, r.AuthorizedBy)
+}
+
 // finished reports whether the run has ended and nothing of it is left here.
 func (r *Runner) finished(w *view) bool {
 	return w.run.State == model.RunEnded && len(w.attempts) == 0 && len(w.left) == 0 && !r.anyBusy()
@@ -512,7 +541,7 @@ func (r *Runner) drained(w *view) bool {
 // process has not done so yet.
 func (r *Runner) beat(ctx context.Context) error {
 	epoch, spends := r.epochNow(), r.spends()
-	got, err := r.beatWith(ctx, model.RunnerInput{Runner: r.st.name, Epoch: epoch, Agents: spends})
+	got, err := r.beatWith(ctx, model.RunnerInput{Runner: r.st.name, Epoch: epoch, OnPlan: r.onPlan(), Agents: spends})
 	if err != nil {
 		return err
 	}
@@ -535,6 +564,13 @@ func (r *Runner) beat(ctx context.Context) error {
 		r.say("", fmt.Sprintf("This runner (%s) drives run %d now.", r.st.name, r.cfg.RunID))
 	}
 	return nil
+}
+
+// drove reports whether this machine has driven the run before, so that it may
+// have agents of it to look after.
+func (r *Runner) drove() (yes bool) {
+	r.st.read(func(s *state) { yes = s.Epoch != 0 })
+	return yes
 }
 
 // spends is what the agents have spent for certain, and the most they can have

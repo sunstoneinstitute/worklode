@@ -71,6 +71,7 @@ func TestNoSecretIsPushed(t *testing.T) {
 		"a private key":         {want: "a private key", work: file(key + "\n" + pemLine + "\n" + pemLine + "\n-----END")},
 		"a key on one line":     {want: "a private key", work: file(`"` + key + `\n` + pemLine + `\n"`)},
 		"this machine's own":    {want: "a credential of this machine", work: file("password: " + machines)},
+		"a person's address":    {want: `"b.txt" holds the address of the account`, work: file("by ann@made-up.example\n")},
 		"the default branch's":  {work: file("again " + another)},
 		"only like a token":     {work: file("wl_ wl_123 ghs_short sk-ant-x wlmeter- " + key + "\n...\n")},
 		"a digest, and a crawl": {work: file("sha1:" + strings.Repeat("0a1b2", 8) + " crawl_" + strings.Repeat("xyz", 14))},
@@ -79,10 +80,12 @@ func TestNoSecretIsPushed(t *testing.T) {
 			t.Parallel()
 			o := newOrigin(t)
 			o.push("main", map[string]string{"code/a_test.go": "package a // " + another + "\n"})
-			r, err := runner.NewRepo(runner.RepoConfig{Dir: o.bareDir(t), URL: o.url, AuthorName: "Agent", AuthorEmail: "agent@example.com", Secrets: runner.NewSecrets("short", machines, "")})
+			secrets := runner.NewSecrets("short", machines, "")
+			r, err := runner.NewRepo(runner.RepoConfig{Dir: o.bareDir(t), URL: o.url, AuthorName: "Agent", AuthorEmail: "agent@example.com", Secrets: secrets})
 			if err != nil {
 				t.Fatal(err)
 			}
+			secrets.Hide("ann@made-up.example", "the address of the account")
 			ws, base := o.workspace(r)
 			tc.work(t, ws)
 			save(t, r, export(t, ws, base))
@@ -119,31 +122,101 @@ func TestNoSecretIsPushed(t *testing.T) {
 	}
 }
 
+// TestWhatGitHubHasIsNoNews has the owner of the hidden address commit to a
+// task's branch. The run's own work on top of that may go, also when the
+// owner's commit was made anew on a newer default branch. The same address
+// anywhere else may not.
+func TestWhatGitHubHasIsNoNews(t *testing.T) {
+	o := newOrigin(t)
+	secrets := runner.NewSecrets()
+	r, err := runner.NewRepo(runner.RepoConfig{Dir: o.bareDir(t), URL: o.url, AuthorName: "Agent", AuthorEmail: "agent@example.com", Secrets: secrets})
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := func(name, text, msg string) {
+		t.Helper()
+		if err := r.Begin(t.Context(), task); err != nil {
+			t.Fatal(err)
+		}
+		ws, base := o.workspace(r)
+		write(t, ws, name, text)
+		commit(t, ws, msg)
+		save(t, r, export(t, ws, base))
+	}
+	goes := func(when string) {
+		t.Helper()
+		if _, err := r.PushSaved(t.Context(), task); err != nil {
+			t.Errorf("PushSaved %s: %v", when, err)
+		}
+		if err := r.Pack(t.Context(), task, filepath.Join(t.TempDir(), "kept")); err != nil {
+			t.Errorf("Pack %s: %v", when, err)
+		}
+		if _, err := r.Push(t.Context(), task); err != nil {
+			t.Errorf("Push %s: %v", when, err)
+		}
+	}
+	work("b.txt", "b\n", "Add b")
+	goes("before anybody else")
+	o.push(task, map[string]string{"owner.txt": "mine\n"}) // by somebody@example.com
+	secrets.Hide("somebody@example.com", "the address of the account")
+	work("c.txt", "c\n", "Add c")
+	goes("on top of the owner's commit")
+	o.push("main", map[string]string{"d.txt": "d\n"})
+	if _, err := r.Rebase(t.Context(), task); err != nil {
+		t.Fatal(err)
+	}
+	goes("after a rebase")
+
+	before := sh(t, o.url, "rev-parse", task)
+	for name, c := range map[string]struct{ text, msg, want string }{
+		"in a file":          {"by somebody@example.com\n", "Add e", `the file "e.txt" holds the address`},
+		"in a message":       {"e\n", "Add e\n\nReviewed by somebody@example.com", "the text of a commit holds the address"},
+		"a key in a message": {"e\n", "Add e\n\n-----BEGIN RSA PRIVATE KEY-----\n" + strings.Repeat("MIIEow", 9) + "\n" + strings.Repeat("IBAAKC", 9), "the text of a commit holds a private key"},
+	} {
+		if err := r.TakeUp(t.Context(), task, before); err != nil {
+			t.Fatal(err)
+		}
+		work("e.txt", c.text, c.msg)
+		if _, err := r.Push(t.Context(), task); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // TestNobodyIsToldToPushASecret has a change that no machine may push for two
 // reasons, or for one while the other is only in what was not committed.
 func TestNobodyIsToldToPushASecret(t *testing.T) {
 	const flow = ".github/workflows/ci.yml"
-	for name, last := range map[string]func(dir string){
-		"both in the change": func(dir string) {
+	token := "the file b.txt holds a Worklode token, so no machine may push it. Revoke that if it is real, "
+	address := "the file b.txt holds the e-mail address of an account, so no machine may push it. To push it yourself, " // which nobody revokes
+	for name, c := range map[string]struct {
+		last func(dir string)
+		note string
+	}{
+		"both in the change": {func(dir string) {
 			runnertest.Write(dir, flow, "on: push")
 			runnertest.Write(dir, "b.txt", aToken)
 			runnertest.CommitAll(dir, "Change CI")
-		},
-		"one not committed": func(dir string) {
+		}, token},
+		"one not committed": {func(dir string) {
 			runnertest.Write(dir, flow, "on: push")
 			runnertest.CommitAll(dir, "Change CI")
 			runnertest.Write(dir, "b.txt", aToken)
-		},
+		}, token},
+		"an address": {func(dir string) {
+			runnertest.Write(dir, "b.txt", "by "+runnertest.HiddenAddress)
+			runnertest.CommitAll(dir, "Say who")
+		}, address},
 	} {
 		t.Run(name, func(t *testing.T) {
 			n := one(t, nil, func(spec runner.Spec) runnertest.Script {
 				s := good(spec)
-				s.Last = last
+				s.Last = c.last
 				return s
 			})
 			n.play()
 			a := n.attempt("WL-1")
-			if a.ParkReason != model.ParkReview || !strings.HasPrefix(a.Note, "the file b.txt holds a Worklode token, so no machine may push it. Revoke that") || strings.Contains(a.Note, "is good") {
+			if a.ParkReason != model.ParkReview || !strings.HasPrefix(a.Note, c.note+"git fetch ") || strings.Contains(a.Note, "is good") {
 				t.Errorf("it came to\n%s\nnote: %s", n.story(), a.Note)
 			}
 			if len(n.remote.Pushes()) != 0 || len(n.files("kept")) != 2 {
@@ -153,7 +226,8 @@ func TestNobodyIsToldToPushASecret(t *testing.T) {
 			cli.RunReportRender(report, model.RunReport{Run: n.server.Record(), NeedsYou: []model.RunReportItem{
 				{Task: a.Task, State: a.State, Repo: a.Repo, Branch: a.Branch, Reason: a.ParkReason, Note: a.Note, SavedAt: a.SavedAt},
 			}})
-			if strings.Contains(report.String(), "git push") || !strings.Contains(report.String(), "holds a Worklode token") {
+			said := strings.Join(strings.Fields(report.String()), " ")
+			if strings.Contains(said, "git push") || !strings.Contains(said, strings.ReplaceAll(c.note, "To push it yourself, ", "Take it out of every commit before you push.")) {
 				t.Errorf("the report:\n%s", report)
 			}
 		})
@@ -179,6 +253,26 @@ func TestSecretInWhatGitHubDidNotTake(t *testing.T) {
 	a := n.attempt("WL-1")
 	if len(n.files("kept")) != 2 || !strings.Contains(a.Note, "the file b.txt holds a Worklode token, so no machine may push it. Revoke that if it is real") || !strings.Contains(a.Note, "No.") {
 		t.Errorf("it came to\n%s\nnote: %s", n.story(), a.Note)
+	}
+}
+
+// TestAddressInWhatGitHubDidNotTake is the same with what nobody can revoke.
+func TestAddressInWhatGitHubDidNotTake(t *testing.T) {
+	n := one(t, nil, func(spec runner.Spec) runnertest.Script {
+		s := good(spec)
+		s.Last = func(dir string) { runnertest.Write(dir, "b.txt", runnertest.HiddenAddress) }
+		s.Result = &runner.Result{Outcome: model.AgentBlocked, Note: "No."}
+		return s
+	})
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		if name == "repo.PushSaved" {
+			return runnertest.Fail
+		}
+		return runnertest.None
+	}
+	n.play()
+	if a := n.attempt("WL-1"); !strings.Contains(a.Note, "holds the e-mail address of an account, so no machine may push it. Take it out of every commit before you push.") {
+		t.Errorf("note: %s", a.Note)
 	}
 }
 

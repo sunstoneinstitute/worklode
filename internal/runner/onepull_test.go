@@ -60,8 +60,11 @@ func TestEndedWhileTheRunPublishes(t *testing.T) {
 					}
 					n.play()
 					more := "more.txt"
-					if how == "closed" && call == "github.OpenPullRequest" {
-						more = "" // it was closed with that in it
+					if call == "github.OpenPullRequest" {
+						more = "" // it was ended with that in it
+						if _, l := n.hub.Look(); how == "merged" && (len(l) != 1 || n.remote.At(l[0].HeadSHA)["more.txt"] == "") {
+							t.Errorf("it merged without the repair: %+v", l)
+						}
 					}
 					if n.once(t, how, more); t.Failed() {
 						t.Fatalf("%s right before %s, queue %t, its branch is deleted: %t", how, call, queue, deletes)
@@ -187,7 +190,7 @@ func TestMergedAtAnOlderCommit(t *testing.T) {
 // TestMergedAtAnOlderCommitAndALostMachine is that, and the machine that knew of
 // the later work is lost with it.
 func TestMergedAtAnOlderCommitAndALostMachine(t *testing.T) {
-	for _, call := range []string{"repo.Push", "github.OpenPullRequest", "server.UpdateAttempt"} {
+	for _, call := range []string{"repo.Push", "github.Yes", "server.UpdateAttempt"} {
 		n := repaired(t, "more.txt", false, nil)
 		branch, pushes, over := runnertest.Branch("WL-1"), 0, false
 		n.calls.Fault = func(_ int, name string) runnertest.Fault {
@@ -204,7 +207,10 @@ func TestMergedAtAnOlderCommitAndALostMachine(t *testing.T) {
 		}
 		n.start()
 		for killed := false; !killed; {
-			_, killed, _ = n.pass()
+			var done bool
+			if done, killed, _ = n.pass(); done {
+				t.Fatalf("it never came to %s\n%s", call, n.story())
+			}
 			_ = n.clock.Sleep(t.Context(), n.cfg.Interval)
 		}
 		n.gone()
@@ -256,7 +262,7 @@ func TestMergedWithoutTheRepairOfALostMachine(t *testing.T) {
 		if tells {
 			says = "the rest is on the machine that ran it"
 		}
-		if a.State != model.AttemptLanded || !strings.Contains(a.Note, says) || !n.told() {
+		if a.State != model.AttemptLanded || !strings.Contains(a.Note, says) || !strings.HasPrefix(n.server.Record().EndNote, "WL-1: #1 has merged, and ") {
 			t.Errorf("the server knows of the merge: %t: %s, %q, and the run ends with %q\n%s", tells, a.State, a.Note, n.server.Record().EndNote, n.story())
 		}
 	}

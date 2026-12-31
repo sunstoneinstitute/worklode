@@ -22,11 +22,8 @@ type githubPort struct {
 }
 
 var (
-	_ runner.GitHub     = githubPort{}
-	_ runner.Reviews    = githubPort{}
-	_ runner.Yeses      = githubPort{}
-	_ runner.Unseen     = repoPort{}
-	_ runner.PutterBack = repoPort{}
+	_ runner.GitHub  = githubPort{}
+	_ runner.Reviews = githubPort{}
 )
 
 // ask starts a call: nil when it goes through.
@@ -68,7 +65,7 @@ func (g githubPort) PullRequest(_ context.Context, branch string, number int64) 
 func (h *Hub) show(pr *PullRequest) *run.PullRequest {
 	queued := slices.Contains(h.queue, pr)
 	out := &run.PullRequest{
-		Number: pr.number, HeadSHA: pr.head, Open: pr.state == "open", Merged: pr.state == "merged", MergeSHA: pr.mergeSHA, Queue: true, OtherBase: pr.base,
+		Number: pr.number, HeadSHA: pr.head, Open: pr.state == "open", Draft: pr.draft, Merged: pr.state == "merged", MergeSHA: pr.mergeSHA, Queue: true, OtherBase: pr.base,
 		Queued: queued, Dequeued: !queued && pr.dequeued != "", Dequeues: pr.dequeues, UpdatedAt: pr.updated,
 		ReviewOpen: pr.held() && !h.mute,
 	}
@@ -115,47 +112,35 @@ func (g githubPort) Yes(_ context.Context, branch string, number int64) (out run
 	}
 	g.proc.check()
 	g.h.spring(pr.task, duringAsk)
-	out = runner.Yes{Number: pr.number, HeadSHA: pr.head, OpenedAt: pr.opened, Open: pr.state == "open", Merged: pr.state == "merged"}
+	out = runner.Yes{Number: pr.number, HeadSHA: pr.head, OpenedAt: pr.opened, Open: pr.state == "open", Merged: pr.state == "merged", Draft: pr.draft}
 	if !out.Open {
 		return out, nil
 	}
 	if out.Queued = slices.Contains(g.h.queue, pr); pr.armed && pr.byPerson {
 		out.Armed = "a person"
 	}
-	if out.Queued || out.Armed != "" {
-		out.Since = pr.ordered
-	}
-	if pr.approved != "" {
+	if pr.approved == pr.head {
 		out.Approved = "a person"
 	}
 	for by, s := range pr.lastWords() {
-		if mayWrite[by] && s.state == saidApproved {
+		if mayWrite[by] && s.state == saidApproved && !s.at.Before(pr.pushedAt) {
 			out.Approved = by
 		}
 	}
 	return out, nil
 }
 
-// Pushed is when a commit arrived.
-func (g githubPort) Pushed(_ context.Context, branch, sha string) (time.Time, error) {
-	if err := g.ask(); err != nil {
-		return time.Time{}, err
-	}
-	return g.h.arrived[[2]string{branch, sha}], nil
-}
-
-// Disarm is refused: nobody knows that GitHub lets an App do it. A practice
-// night can say that it does.
-func (g githubPort) Disarm(_ context.Context, number int64) error {
+// SetDraft makes a pull request a draft, or ready.
+func (g githubPort) SetDraft(_ context.Context, number int64, draft bool) error {
 	if err := g.ask(); err != nil {
 		return err
 	}
-	if pr := g.h.byNumber(number); pr != nil && pr.disarms {
-		pr.armed, pr.byPerson = false, false
-		g.h.w.logf("the run takes back the order to merge pull request %d", number)
-		return g.told(nil)
+	pr := g.h.byNumber(number)
+	if pr == nil || pr.state != "open" {
+		return fmt.Errorf("pull request %d is not open", number)
 	}
-	return no("take back the order to merge it", "Resource not accessible by integration")
+	g.h.setDraft(pr, draft)
+	return g.told(nil)
 }
 
 func (g githubPort) OpenPullRequest(_ context.Context, branch, title, body string, own runner.Own) (*run.PullRequest, error) {
@@ -171,7 +156,7 @@ func (g githubPort) OpenPullRequest(_ context.Context, branch, title, body strin
 	if pr := g.h.find(branch, own.Number); pr != nil && pr.state != "open" && own.Is(pr.number, pr.head, pr.opened) {
 		return g.h.show(pr), nil
 	}
-	pr, err := g.h.openPR(branch, title, body)
+	pr, err := g.h.openPR(branch, title, body, true)
 	if err != nil {
 		return nil, no("open a pull request", "%w", err)
 	}
@@ -332,14 +317,6 @@ func (p repoPort) Push(ctx context.Context, branch string) (string, error) {
 	return out, err
 }
 
-// PutBack passes on that the run takes back its own last push.
-func (p repoPort) PutBack(ctx context.Context, branch, sha string) error {
-	_, err := p.push(ctx, branch, func(ctx context.Context, branch string) (string, error) {
-		return sha, p.Repo.(runner.PutterBack).PutBack(ctx, branch, sha)
-	})
-	return err
-}
-
 func (p repoPort) PushSaved(ctx context.Context, branch string) (string, error) {
 	return p.push(ctx, branch, p.Repo.PushSaved)
 }
@@ -368,10 +345,10 @@ func (p repoPort) TakeUp(ctx context.Context, branch, sha string) error {
 	return nil
 }
 
-// Since passes on the question of what is new in a change.
-func (p repoPort) Since(ctx context.Context, branch, shown, at string) (was, now, fresh run.Diff, err error) {
+// Same passes on the question whether a change is still the same.
+func (p repoPort) Same(ctx context.Context, branch, was, now string) (bool, error) {
 	p.proc.check()
-	return p.Repo.(runner.Unseen).Since(ctx, branch, shown, at)
+	return p.Repo.Same(ctx, branch, was, now)
 }
 
 // SavedCopies passes on the question.

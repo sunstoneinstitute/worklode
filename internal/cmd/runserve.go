@@ -34,6 +34,7 @@ import (
 	rules "github.com/sunstoneinstitute/worklode/internal/run"
 	"github.com/sunstoneinstitute/worklode/internal/runner"
 	"github.com/sunstoneinstitute/worklode/internal/runner/meter"
+	"github.com/sunstoneinstitute/worklode/internal/runner/plan"
 	"github.com/sunstoneinstitute/worklode/internal/runner/prompt"
 	"github.com/sunstoneinstitute/worklode/internal/runner/sandbox"
 )
@@ -46,6 +47,7 @@ const (
 	credGitHubToken  = "LODE_RUNNER_GITHUB_TOKEN"
 	credGitHubAppKey = "LODE_RUNNER_GITHUB_APP_KEY"
 	credProviderKey  = "LODE_RUNNER_PROVIDER_KEY"
+	credClaudeToken  = "LODE_RUNNER_CLAUDE_TOKEN"
 	credDirectory    = "CREDENTIALS_DIRECTORY"
 )
 
@@ -54,6 +56,7 @@ var credentialFiles = map[string]string{
 	credGitHubToken:  "github-token",
 	credGitHubAppKey: "github-app-key",
 	credProviderKey:  "provider-key",
+	credClaudeToken:  "claude-token",
 }
 
 type serveOptions struct {
@@ -75,7 +78,8 @@ type serveOptions struct {
 	credentials  string
 	parallel     int
 	interval     time.Duration
-	maxBudget    int64    // in millionths of a USD; 0 is no limit
+	plan         planOptions
+	maxBudget    int64    // for this way of paying, in millionths of a USD; 0 is no limit
 	starters     []string // who may start a run here; empty is everybody
 	stop         stopOptions
 	metricsAt    string // where the metrics are served; empty is nowhere
@@ -98,7 +102,7 @@ type stopOptions struct {
 
 func newRunServeCmd() *cobra.Command {
 	o := serveOptions{askEvery: time.Minute}
-	var maxBudget string
+	var maxBudget, maxPlanBudget string
 	cmd := &cobra.Command{
 		Use:         "serve [run]",
 		Annotations: local(),
@@ -137,19 +141,82 @@ one of three places: a variable, a file that the same variable with _FILE after
 it names, or a file in $CREDENTIALS_DIRECTORY, where systemd's LoadCredential
 puts it.
 
-  LODE_TOKEN                  lode-token       this machine's Worklode token; a login works too
+  LODE_TOKEN                  lode-token       the Worklode token of this machine's own account
   LODE_RUNNER_PROVIDER_KEY    provider-key     the model provider's key
+  LODE_RUNNER_CLAUDE_TOKEN    claude-token     with --on-plan, in place of that key: what claude setup-token printed
   LODE_RUNNER_GITHUB_APP_KEY  github-app-key   the private key of the GitHub App named by --github-app
   LODE_RUNNER_GITHUB_TOKEN    github-token     an App's own token (ghs_...) instead of its key
+
+A person's login works too in place of the machine's own account, but only for
+the runs that this person started.
 
 It takes them out of its environment, so no program that it starts has them.
 Files are safer: every program of the same user can read the environment that a
 process was started with.
 
+With --on-plan the agents draw on a person's own Claude subscription, and nobody
+pays per token. Claude Code then runs on this machine, signed in as that person,
+and talks to Anthropic itself. It has no tools but those that work in the task's
+sandbox, and no sandbox sees the login. The person makes a token for it with
+claude setup-token, or signs in to a directory of the runner's own with
+CLAUDE_CONFIG_DIR=<directory> claude auth login and names that with --claude-dir.
+The token is the better way. With a directory Claude Code tells the agents the
+e-mail address of the account. The runner then takes that address out of its
+logs and reports, and does not push a commit that holds it, unless --author
+names it. That goes for a commit too which the owner made with that address on a
+task's branch. The conversation of an agent stays in the directory until its
+sandbox is removed.
+
+Before each start of an agent the runner asks Claude Code which login it uses,
+and takes no other than this one. An API key or a second login that Claude Code
+finds on this machine stops the run. So do settings for Claude Code that an
+administrator made (/etc/claude-code), and a login directory that does not
+belong to a personal subscription (Pro, Max or Ultra). Of a token Claude Code
+does not say what kind of subscription it belongs to.
+
+Such a runner needs exactly one --allow-starter: the owner of the login. It
+drives only the runs that this person started with lode run start --on-plan, and
+they take only tasks which that person filed, named, or was assigned before the
+run started. Nothing can check that the login belongs to that person: that is
+your word.
+
+Extra usage must be switched off for that account, at claude.ai under Settings,
+Usage. The runner asks with one small request before the first task. When the
+answer does not say clearly that it is off, the run ends there, and its report
+says so first. It also ends at the first sign that answers are billed beyond the
+plan, or could be. When an agent's answer does not say that it is off, all agents
+stop until a new small request says that. This then holds for 70 minutes, and the
+report has a sentence about it.
+
+Some accounts get no word about extra usage at all. If you have seen on claude.ai
+that it is off, --allow-unknown-extra-usage lets the runner go on without that
+word. If you are wrong, the agents cost real money, up to --max-plan-budget in a
+night. When the answer is that it is on, no flag helps.
+
+Budgets still count on a plan, at list price, though nobody pays it. The runner
+adds up what Claude Code says it used, so an agent may go over its limit by one
+answer. That costs no money. --max-plan-budget takes the place of --max-budget,
+so that one machine can have a value for each. Each counts only the runs that are
+paid its way. The person who starts a run says which way that is, and a runner of
+the other kind leaves it alone. An answer that is cut off counts by its length,
+and rather too much. The small requests of the runner count for no task.
+
+When a limit of the plan is reached, the agents keep their work and wait. They go
+on when the limit resets, if that is before the run's time is up. Otherwise the
+run ends, and its report names the time of the reset.
+
+What every agent does can be read in live.log in the state directory, for
+example with tail -F, and for one agent in runs/<run>/live. Nothing depends on
+anybody reading along.
+
+A service manager that stops such a runner must signal the runner alone, which
+ends Claude Code itself: KillMode=mixed in systemd. By default systemd signals
+every process of the unit, and the agents would be cut off at once.
+
 The GitHub App needs these permissions on the repository:
 
   Contents (read and write)         fetch it, and push the agents' branches
-  Pull requests (read and write)    open, update and merge theirs
+  Pull requests (read and write)    open and update theirs, make them ready or a draft, and merge them
   Actions (read and write)          read failed logs, repeat failed jobs and deploys
   Checks (read)                     see what passed
   Commit statuses (read)            the same, for older kinds of checks
@@ -166,8 +233,9 @@ says which permission is missing and starts nothing. It never needs Workflows:
 a change to .github/workflows is left to a person.
 
 Not confirmed: whether these are enough for a merge queue. The runner puts pull
-requests in the queue and takes them out. When GitHub refuses that, the change
-is left to a person, and its note has GitHub's answer.
+requests in the queue and takes them out. When GitHub refuses that, or does not
+make a pull request ready or a draft, the change is left to a person, and its
+note has GitHub's answer.
 
 An agent reaches the model and the Worklode server through the runner, and
 nothing else. Its packages come from the runner too: those that the lock files
@@ -197,13 +265,20 @@ A repository that names no required checks gets the careful reading: a change
 merges once every check of its newest commit has passed and none has started
 for a minute. When no check appears within ten minutes, it is left to a person.
 
-A person may tell GitHub to merge a pull request while the run pushes to it. If
-that push needs a person's look, it does not merge on that order: the run takes
-the order back. Where GitHub does not let it, it puts the branch back to what the
-person saw, with a forced push, and keeps its own work in a copy. An order that
-came after the push is for the push, and stands. When GitHub does not say which
-came first, or the run cannot keep a copy, the branch stays as it is, and the
-report begins with that.
+A pull request of a run is a draft for as long as the run may still push to it,
+because GitHub merges no draft. The run makes it ready once its checks have
+passed. One that a person gets as a draft is not finished, and its note says why.
+So the checks have to run on drafts too. When none does, the change is left to a
+person after ten minutes, or after half an hour when the repository requires one.
+A repository that cannot have drafts gets no run.
+
+A person who makes such a draft ready, or tells GitHub to merge it, does not stop
+the run: before its next push it takes the pull request out of the merge queue,
+takes the order back and makes it a draft again. The note says whose order that
+was, for which commit, and whether the change is still the same. A pull request
+that the run cannot make a draft gets no push. The work is then kept in a copy.
+If somebody orders the merge in the seconds of a push, and GitHub merges before
+the run can take that back, the report begins with that.
 
 Without a merge queue, nothing tests a change together with what landed after
 its checks. The runner then rebases it and waits for its checks again, unless
@@ -227,23 +302,35 @@ An interrupt starts nothing new and leaves once the running agents are done. A
 second one saves their work and kills them. SIGTERM is the first and then, in
 time for --stop-timeout, the second. With --leave-agents it leaves the agents
 running instead, for a restart: they wait for the next runner whenever they
-need the model.`,
+need the model. On a plan Claude Code ends with the runner in any case, and the
+next runner goes on with the same conversation.`,
 		Example: `  lode run serve 12 --github-repo acme/shop --github-app 123456 --model <model> \
     --image <worker image> --author "Acme agents <agents@acme.example>"
   lode run serve --github-repo acme/shop --github-app 123456 --model <model> \
     --image <worker image> --author "Acme agents <agents@acme.example>" \
-    --max-budget 50 --allow-starter alice --allow-starter bob`,
+    --max-budget 50 --allow-starter alice --allow-starter bob
+  lode run serve --github-repo acme/shop --github-app 123456 --model <model> \
+    --image <worker image> --author "Acme agents <agents@acme.example>" \
+    --on-plan --max-plan-budget 400 --allow-starter alice`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var err error
-			if maxBudget != "" {
-				if o.maxBudget, err = parseUSD("max-budget", maxBudget); err != nil {
+			caps := map[bool]int64{}
+			for name, text := range map[string]string{"max-budget": maxBudget, "max-plan-budget": maxPlanBudget} {
+				if text == "" {
+					continue
+				}
+				if caps[name == "max-plan-budget"], err = parseUSD(name, text); err != nil {
 					return err
 				}
 			}
+			o.maxBudget = caps[o.plan.on]
+			if err := o.checkPlan(); err != nil {
+				return err
+			}
 			if len(args) == 0 {
 				if o.maxBudget == 0 {
-					return errors.New("without a number it drives runs that others start: say with --max-budget what those of one night may cost together, in USD")
+					return fmt.Errorf("without a number it drives runs that others start: say with %s what those of one night may cost together, in USD", capFlag(o.plan.on))
 				}
 				return runServe(cmd, o)
 			}
@@ -267,7 +354,12 @@ need the model.`,
 	f.IntVar(&o.outputTokens, "max-output-tokens", 32_000, "the longest answer an agent may ask the model for; each call holds back the money for it")
 	f.StringVar(&o.author, "author", "", `who the agents' commits are by, as "Name <address>" (required)`)
 	f.StringVar(&maxBudget, "max-budget", "", "the most that the runs of one night may cost together, in USD, e.g. 40 (required without a number; with one, the most that run may cost)")
-	f.StringArrayVar(&o.starters, "allow-starter", nil, "drive only runs that this person started, by the name lode run show prints; may be repeated")
+	f.StringArrayVar(&o.starters, "allow-starter", nil, "drive only runs that this person started, by the name lode run show prints; may be repeated, except with --on-plan")
+	f.BoolVar(&o.plan.on, "on-plan", false, "let the agents draw on a person's own Claude subscription in place of a key; needs that person's login")
+	f.StringVar(&maxPlanBudget, "max-plan-budget", "", "with --on-plan, in place of --max-budget: the same at list price, which nobody pays")
+	f.StringVar(&o.plan.dir, "claude-dir", "", "with --on-plan, in place of a token: the CLAUDE_CONFIG_DIR in which the owner signed in to Claude Code; the agents then learn the account's e-mail address")
+	f.BoolVar(&o.plan.unknown, "allow-unknown-extra-usage", false, "with --on-plan: work also when Claude does not say whether extra usage is switched off; if it is on, this costs real money")
+	f.StringVar(&o.plan.program, "claude", "", "with --on-plan: the program Claude Code on this machine (default: claude in PATH)")
 	f.StringVar(&o.providerURL, "provider-url", "https://api.anthropic.com", "the model provider's address")
 	f.StringVar(&o.credentials, "credentials-dir", "", "directory with the credential files (default $CREDENTIALS_DIRECTORY)")
 	f.IntVar(&o.parallel, "parallel", 4, "how many tasks it works on at the same time, so that a slow one holds nobody up")
@@ -284,6 +376,7 @@ need the model.`,
 		_ = cmd.MarkFlagRequired(name) // only fails for a flag that does not exist
 	}
 	cmd.MarkFlagsMutuallyExclusive("environment", "deploy-workflow")
+	cmd.MarkFlagsMutuallyExclusive("on-plan", "provider-url")
 	for _, name := range []string{"github-url", "git-url"} {
 		_ = f.MarkHidden(name)
 	}
@@ -313,6 +406,16 @@ func runServe(cmd *cobra.Command, o serveOptions) error {
 	creds, c, cfg, err := connect(cmd, o, os.Getenv)
 	if err != nil {
 		return err
+	}
+	if o.stateDir, err = stateDir(o.stateDir); err != nil {
+		return err
+	}
+	if err := o.signedIn(ctx, creds); err != nil {
+		// A run with agents still gets a runner: it ends the run and saves their
+		// work.
+		if left, _ := runner.Unfinished(o.stateDir, o.githubRepo); !slices.Contains(left, o.runID) {
+			return err
+		}
 	}
 	s, err := newServed(ctx, o, creds, c, cfg, say)
 	if err != nil {
@@ -417,7 +520,7 @@ func readCredentials(dir string, getenv func(string) string) (map[string]string,
 // dropCredentials takes everything that may hold a credential out of the
 // environment that git, docker and a sandbox inherit.
 func dropCredentials() {
-	names := []string{credDirectory, "GITHUB_TOKEN", "GH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"}
+	names := []string{credDirectory, "GITHUB_TOKEN", "GH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}
 	for name := range credentialFiles {
 		names = append(names, name, name+"_FILE")
 	}
@@ -430,8 +533,8 @@ func dropCredentials() {
 func (o serveOptions) admit(r model.Run) error {
 	switch {
 	case o.maxBudget > 0 && r.Limits.BudgetMicros > o.maxBudget:
-		return fmt.Errorf("its budget is %s, and this runner takes up to %s (--max-budget)",
-			cli.USD(r.Limits.BudgetMicros), cli.USD(o.maxBudget))
+		return fmt.Errorf("its budget is %s, and this runner takes up to %s (%s)",
+			cli.USD(r.Limits.BudgetMicros), cli.USD(o.maxBudget), capFlag(o.plan.on))
 	case len(o.starters) > 0 && !slices.Contains(o.starters, r.AuthorizedBy):
 		return fmt.Errorf("%s started it, and this runner only takes runs of %s (--allow-starter)", r.AuthorizedBy, strings.Join(o.starters, ", "))
 	}
@@ -482,6 +585,7 @@ func githubCredential(o serveOptions, creds map[string]string) (githubAccess, er
 type served struct {
 	runner *runner.Runner
 	meter  *meter.Meter
+	host   *plan.Host // nil with a key
 	prices *priceBook
 	say    func(string)
 }
@@ -495,7 +599,11 @@ func (o serveOptions) check(creds map[string]string) (author *mail.Address, gith
 	if strings.Contains(o.deployFlow, "/") {
 		return nil, github, errors.New("--deploy-workflow is only the file's name, like deploy.yml")
 	}
-	if creds[credProviderKey] == "" {
+	if o.plan.on {
+		if _, _, err = o.login(creds); err != nil {
+			return nil, github, err
+		}
+	} else if creds[credProviderKey] == "" {
 		return nil, github, fmt.Errorf("the runner needs the model provider's key (%s)", credProviderKey)
 	}
 	if github, err = githubCredential(o, creds); err != nil {
@@ -538,7 +646,7 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	if err != nil {
 		return nil, err
 	}
-	s.meter, err = meter.New(meter.Config{
+	mc := meter.Config{
 		Dir: meterDir, Sockets: filepath.Join(runDir, "sockets"),
 		ProviderURL: o.providerURL, ProviderKey: creds[credProviderKey], Prices: s.prices, Plain: plain,
 		Hosts: allowedHosts(repo, cfg.ServerURL), AheadMicros: aheadMicros,
@@ -547,8 +655,11 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 		Packages: filepath.Join(o.stateDir, "packages"),
 		Metrics:  o.metrics.meter,
 		Log:      slog.New(slog.NewTextHandler(sayWriter(say), &slog.HandlerOptions{Level: slog.LevelWarn, ReplaceAttr: noTime})),
-	})
-	if err != nil {
+	}
+	if o.plan.on {
+		mc.ProviderURL, mc.ProviderKey, mc.NoModel = "", "", true
+	}
+	if s.meter, err = meter.New(mc); err != nil {
 		return nil, err
 	}
 	admit := func(r model.Run) error {
@@ -562,9 +673,17 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 		s.close()
 		return nil, err
 	}
+	spends := runner.Meter(s.meter)
+	if o.plan.on {
+		if s.host, err = newPlanHost(o, runDir, creds, launcher, s.meter, s.prices, secrets, author.Address, say); err != nil {
+			s.close()
+			return nil, err
+		}
+		launcher, spends = s.host, s.host
+	}
 	s.runner, err = runner.New(runner.Config{
 		RunID: o.runID, StateDir: o.stateDir, Repository: o.githubRepo,
-		Server: &closedServer{Client: c, url: cfg.ServerURL}, GitHub: gh, Repo: repo, Launcher: launcher, Meter: s.meter,
+		Server: &closedServer{Client: c, url: cfg.ServerURL}, GitHub: gh, Repo: repo, Launcher: launcher, Meter: spends,
 		Decide: rules.Decide, Remember: rules.Remember, Review: rules.ReviewReason, PRText: prText, Secrets: secrets,
 		PolicyVersion: rules.PolicyVersion, Admit: admit,
 		Prompt: func(p model.AgentPurpose, a model.RunAttempt, check *rules.Check, want *rules.Requests) (string, error) {
@@ -607,6 +726,9 @@ func (s *served) close() {
 	if s.runner != nil {
 		s.runner.Close()
 	}
+	if s.host != nil {
+		s.host.Shutdown() // its programs go on where they were, in the next one
+	}
 	if err := s.meter.Shutdown(); err != nil {
 		s.say("Trouble: close the meter: " + err.Error())
 	}
@@ -638,9 +760,15 @@ func stateDir(flag string) (string, error) {
 }
 
 // agentEnv is everything a sandbox gets. Its key for the model works at the
-// meter only.
+// meter only. On a plan the model is not asked from there at all.
 func agentEnv(o serveOptions, server string, author *mail.Address) func(taskToken, meterKey string) map[string]string {
 	return func(taskToken, meterKey string) map[string]string {
+		if o.plan.on {
+			return map[string]string{
+				"LODE_SERVER": server, "LODE_TOKEN": taskToken,
+				"GIT_AUTHOR_NAME": author.Name, "GIT_AUTHOR_EMAIL": author.Address,
+			}
+		}
 		env := map[string]string{
 			"LODE_SERVER": server, "LODE_TOKEN": taskToken,
 			"ANTHROPIC_AUTH_TOKEN": meterKey, "ANTHROPIC_MODEL": o.model,
@@ -670,7 +798,12 @@ func (c *closedServer) RunnerBeat(ctx context.Context, runID int64, in model.Run
 		}
 		c.closed = true
 	}
-	return c.Client.RunnerBeat(ctx, runID, in)
+	run, err := c.Client.RunnerBeat(ctx, runID, in)
+	var no *cli.ClientError
+	if in.Epoch == 0 && errors.As(err, &no) && no.Status == http.StatusForbidden {
+		err = fmt.Errorf("%w: %w", runner.ErrMayNotDrive, err)
+	}
+	return run, err
 }
 
 // wantsToken returns runner.ErrOpenServer when the server lets anybody read.

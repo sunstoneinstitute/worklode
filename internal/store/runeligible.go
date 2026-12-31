@@ -33,7 +33,9 @@ const leftWaiting = leftPullRequest + ` AND la.park_reason = 'waits'`
 //
 // $1 is the run's projects, $2 its kinds, $3 the tasks the person named, $4 the
 // run, 0 in a preview, $5 the tasks whose pull request a person sent back, and
-// $6 whether the run may merge. The row mo has the task's merge order.
+// $6 whether the run may merge. $8 is the person whose subscription the run draws
+// on, and empty for one that is paid per token. The row mo has the task's merge
+// order.
 //
 // A task in review is a run's only when the last thing that happened to it is
 // that a run left its open pull request to a person, and the person has
@@ -56,6 +58,13 @@ const leftWaiting = leftPullRequest + ` AND la.park_reason = 'waits'`
 //     work. A run's own leases do not count, since the runner saves the work.
 //     A person lifts it by naming the task for a run, this one or one started
 //     since, or by claiming and releasing it.
+//
+// A subscription is for the work of the person it belongs to. A run on one takes
+// only tasks that this person filed, was assigned before it started, or named.
+// Anybody may assign a task to anybody, so one that is assigned later waits for
+// the next run, whose preview shows it. It is the last rule but one, so that the
+// preview counts what the run would else take. Paid per token, a run leaves
+// every assigned task to the person who has it.
 var runRefusal = `CASE
 	WHEN t.deleted_at IS NOT NULL THEN 'deleted'
 	WHEN EXISTS (SELECT 1 FROM run_attempts ra WHERE ra.task_id = t.id AND ra.run_id = $4) THEN 'tried'
@@ -78,7 +87,7 @@ var runRefusal = `CASE
 	WHEN t.secrets <> '[]' THEN 'secrets'
 	WHEN EXISTS (SELECT 1 FROM task_edges c JOIN tasks ct ON ct.id = c.from_task AND ct.deleted_at IS NULL
 	              WHERE c.to_task = t.id AND c.type = 'childOf') THEN 'children'
-	WHEN coalesce(t.assignee, '') <> '' THEN 'assigned'
+	WHEN coalesce(t.assignee, '') NOT IN ('', $8) THEN 'assigned'
 	WHEN EXISTS (SELECT 1 FROM leases l WHERE l.task_id = t.id AND l.released_at IS NULL) THEN 'leased'
 	WHEN EXISTS (SELECT 1 FROM decisions d WHERE d.task_id = t.id AND d.answer IS NULL) THEN 'decision'
 	WHEN EXISTS (SELECT 1 FROM task_edges e WHERE e.from_task = t.id AND ` + blockedCondition + `)
@@ -104,6 +113,10 @@ var runRefusal = `CASE
 	                AND NOT EXISTS (SELECT 1 FROM run_tasks rt JOIN runs nr ON nr.id = rt.run_id
 	                      WHERE rt.task_id = t.id AND nr.created_at >= l.released_at)
 	              ) THEN 'unsaved'
+	WHEN $8 <> '' AND t.id <> ALL ($3::text[]) AND coalesce(t.created_by, '') <> $8
+	     AND (coalesce(t.assignee, '') <> $8 OR EXISTS (SELECT 1 FROM state_log sl JOIN runs r ON r.id = $4
+	              WHERE sl.entity_kind = 'task' AND sl.entity_id = t.id AND sl.change->>'field' = 'assignee'
+	                AND sl.change->>'new' = $8 AND sl.change->>'old' <> $8 AND sl.at > r.created_at)) THEN 'not-yours'
 	WHEN (SELECT count(*) FROM project_repos r WHERE r.project_id = t.project_id) <> 1 THEN 'repository'
 END`
 
@@ -133,6 +146,7 @@ var runRefusals = map[string]string{
 	"pull-request":        "it has an open pull request",
 	"parked":              "an earlier run left it to a person; name it to try again",
 	"unsaved":             "somebody lost its lease without releasing it and may have unsaved work; ask them, then name it",
+	"not-yours":           "a run on your Claude plan takes only what you filed, what was assigned to you before it started, and what you name",
 	"repository":          "its project does not have exactly one repository",
 }
 
@@ -160,11 +174,17 @@ func (c runCandidate) why() string {
 var runTaskColumns = strings.Replace(taskColumnsT, " t.body,", " NULL::text,", 1)
 
 // runTakes is what decides which tasks a run may take: its id, 0 in a preview,
-// its limits, and the tasks a person has sent back.
+// who starts it, its limits, and the tasks a person has sent back.
 type runTakes struct {
 	run      int64
+	starter  string
 	limits   model.RunLimits
 	sentBack []string
+}
+
+// takesOf is what decides which tasks this run may take.
+func takesOf(r *model.Run, sentBack ...string) runTakes {
+	return runTakes{run: r.ID, starter: r.AuthorizedBy, limits: r.Limits, sentBack: sentBack}
 }
 
 // runCandidates reads the tasks a run may consider, each with its refusal:
@@ -172,6 +192,10 @@ type runTakes struct {
 // run's projects that is ready, was sent back or was left finished. A non-empty
 // only narrows it to one task.
 func runCandidates(ctx context.Context, q rowsQueryer, r runTakes, only string) ([]runCandidate, error) {
+	owner := ""
+	if r.limits.OnPlan {
+		owner = r.starter
+	}
 	rows, err := q.QueryContext(ctx,
 		`SELECT `+runTaskColumns+`, coalesce(`+runRefusal+`, ''), mo.waits_for
 		   FROM tasks t
@@ -182,7 +206,7 @@ func runCandidates(ctx context.Context, q rowsQueryer, r runTakes, only string) 
 		             ELSE t.state = 'ready' OR t.id = ANY ($5::text[]) OR t.state = 'in_review' AND EXISTS (`+leftWaiting+`) END
 		    AND ($7 = '' OR t.id = $7)
 		  ORDER BY t.created_at, t.id`,
-		r.limits.Projects, r.limits.Kinds, nonNil(r.limits.Tasks), r.run, nonNil(r.sentBack), r.limits.MayMerge, only)
+		r.limits.Projects, r.limits.Kinds, nonNil(r.limits.Tasks), r.run, nonNil(r.sentBack), r.limits.MayMerge, only, owner)
 	if err != nil {
 		return nil, fmt.Errorf("run candidates: %w", err)
 	}
@@ -311,7 +335,7 @@ func runPullRequests(ctx context.Context, q rowsQueryer, run *model.Run) ([]mode
 	if len(run.Limits.Tasks) == 0 {
 		// Which of them the run could take is what runRefusal says of them if
 		// every one was sent back.
-		all := runTakes{run: run.ID, limits: run.Limits}
+		all := takesOf(run)
 		for _, p := range left {
 			all.sentBack = append(all.sentBack, p.Task)
 		}
@@ -403,17 +427,21 @@ func sentBack(open []model.RunPullRequest, seen []model.SentBack) map[string]mod
 	return out
 }
 
-// PreviewRun says what a run with these limits would start with, and why each
-// other ready or named task was left out (WL-REQ-1346). It writes nothing.
-func (s *Store) PreviewRun(ctx context.Context, l model.RunLimits) (*model.RunPreview, error) {
+// PreviewRun says what a run with these limits would start with if actorID
+// started it, and why each other ready or named task was left out
+// (WL-REQ-1346). It writes nothing.
+func (s *Store) PreviewRun(ctx context.Context, actorID string, l model.RunLimits) (*model.RunPreview, error) {
 	l, err := s.runScope(ctx, l)
 	if err != nil {
 		return nil, err
 	}
+	if l.OnPlan && actorID == "" {
+		return nil, &FieldError{"on_plan", "sign in first: a run on a Claude plan takes only its starter's tasks"}
+	}
 	// Nobody says here whether the run may merge. A preview that names a task too
 	// many is better than one that leaves out what the run then does.
 	l.MayMerge = true
-	cands, err := runCandidates(ctx, s.db, runTakes{limits: l}, "")
+	cands, err := runCandidates(ctx, s.db, runTakes{starter: actorID, limits: l}, "")
 	if err != nil {
 		return nil, err
 	}

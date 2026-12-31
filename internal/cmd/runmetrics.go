@@ -16,6 +16,7 @@ import (
 
 	"github.com/sunstoneinstitute/worklode/internal/runner"
 	"github.com/sunstoneinstitute/worklode/internal/runner/meter"
+	"github.com/sunstoneinstitute/worklode/internal/runner/plan"
 )
 
 // runMetrics are the instruments of a process that drives runs (WL-REQ-32).
@@ -23,6 +24,7 @@ import (
 type runMetrics struct {
 	meter  *meter.Metrics
 	runner *runner.Metrics
+	plan   *plan.Metrics
 }
 
 // tailnet holds the addresses that machines have in a tailnet.
@@ -56,7 +58,7 @@ func metricsAddress(listen string) (netip.AddrPort, error) {
 func serveMetrics(ctx context.Context, listen netip.AddrPort, retry time.Duration, say func(string)) runMetrics {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
-	m := runMetrics{meter: meter.NewMetrics(reg), runner: runner.NewMetrics(reg)}
+	m := runMetrics{meter: meter.NewMetrics(reg), runner: runner.NewMetrics(reg), plan: plan.NewMetrics(reg)}
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{
 		ErrorHandling: promhttp.ContinueOnError,

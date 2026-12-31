@@ -7051,6 +7051,7 @@ export interface paths {
                     project?: string[];
                     kind?: string[];
                     task?: string[];
+                    on_plan?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -7396,7 +7397,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Take a run over as its runner, or report that the runner is alive, which renews the run's leases */
+        /** Take a run over as its runner, which of all people only its starter may, or report that the runner is alive, which renews the run's leases */
         post: {
             parameters: {
                 query?: never;
@@ -12637,6 +12638,7 @@ export interface components {
             max_repairs?: number;
             max_restarts?: number;
             may_merge?: boolean;
+            on_plan?: boolean;
             projects?: string[] | null;
             /** Format: int64 */
             task_micros?: number;
@@ -12694,6 +12696,7 @@ export interface components {
             /** Format: int64 */
             epoch?: number;
             merged?: components["schemas"]["MergedPullRequest"][];
+            on_plan?: boolean;
             runner?: string;
         };
         SearchHit: {

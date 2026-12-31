@@ -25,13 +25,17 @@ const (
 	maxListedRuns = 200
 )
 
-// nightCap holds the runs of one night to --max-budget together. It counts from
-// the server's records alone, so that every machine comes to the same answer.
+// nightCap holds the runs of one night to --max-budget or --max-plan-budget
+// together. It counts from the server's records alone, so that every machine comes
+// to the same answer.
 //
 // A run counts from its first task on, not from when a person started it: one
 // that had to wait for this cap begins hours later, and its money is spent then.
+//
+// Each way of paying has a cap of its own, and counts its own runs.
 type nightCap struct {
 	micros int64
+	onPlan bool                // the runs are paid by a plan, and not with a key
 	began  map[int64]time.Time // by run, once it has begun: that never changes
 }
 
@@ -85,6 +89,9 @@ func (n *nightCap) recent(ctx context.Context, c *cli.Client, projects []string,
 		}
 		for _, run := range list.Runs {
 			r := nightRun{Run: run, began: n.began[run.ID]}
+			if run.Limits.OnPlan != n.onPlan {
+				continue
+			}
 			if seen[r.ID] || over(run) || r.State == model.RunEnded && r.money() == 0 {
 				continue
 			}
@@ -138,7 +145,7 @@ func (n *nightCap) refuse(run model.Run, recent []nightRun, name string, now tim
 		return nil
 	}
 	if len(parts) == 0 {
-		return fmt.Errorf("it needs %s, and one night has %s (--max-budget)", cli.USD(want), cli.USD(n.micros))
+		return fmt.Errorf("it needs %s, and one night has %s (%s)", cli.USD(want), cli.USD(n.micros), capFlag(n.onPlan))
 	}
 	slices.SortFunc(parts, func(a, b part) int {
 		if a.until.IsZero() != b.until.IsZero() {
@@ -169,6 +176,6 @@ func (n *nightCap) refuse(run model.Run, recent []nightRun, name string, now tim
 	if len(ids) > 1 {
 		who = "runs " + strings.Join(ids, ", ")
 	}
-	return fmt.Errorf("its budget is %s, and of the %s for one night (--max-budget) %s spent or may still spend %s. %s",
-		cli.USD(want), cli.USD(n.micros), who, cli.USD(used), when)
+	return fmt.Errorf("its budget is %s, and of the %s for one night (%s) %s spent or may still spend %s. %s",
+		cli.USD(want), cli.USD(n.micros), capFlag(n.onPlan), who, cli.USD(used), when)
 }

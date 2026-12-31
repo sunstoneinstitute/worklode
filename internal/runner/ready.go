@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -107,7 +108,7 @@ func (g *GitHubREST) Ready(ctx context.Context) error {
 		}
 	}
 	if len(missing) == 0 {
-		return g.deployWorkflowThere(ctx)
+		return cmp.Or(g.draftsThere(ctx), g.deployWorkflowThere(ctx))
 	}
 	return &RefusedError{
 		What: "GitHub does not let the runner do what a night needs on " + g.cfg.Repository,

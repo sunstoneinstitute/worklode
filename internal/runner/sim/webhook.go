@@ -24,7 +24,7 @@ func (h *Hub) webhookPR(pr *PullRequest, action string) {
 		state = "closed"
 	}
 	payload := map[string]any{
-		"number": pr.number, "title": pr.title, "state": state, "merged": pr.state == "merged",
+		"number": pr.number, "title": pr.title, "state": state, "draft": pr.draft, "merged": pr.state == "merged",
 		"html_url":   fmt.Sprintf("https://github.com/%s/pull/%d", repoName, pr.number),
 		"created_at": h.stamp(pr.updated), "updated_at": h.stamp(h.w.now),
 		"head": map[string]any{"ref": pr.branch, "sha": pr.head},

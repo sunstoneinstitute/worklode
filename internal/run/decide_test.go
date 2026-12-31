@@ -84,6 +84,18 @@ func pushed(f *Facts, a *Attempt) {
 		{Name: "test", RunID: 70, Attempt: 1, Conclusion: "success", FinishedAt: ago(3)}}}
 }
 
+// draft is one that GitHub does not merge yet.
+var draft = set(func(a *Attempt) { a.PR.Draft = true })
+
+// skipped are the checks that did not run on it.
+func skipped(which ...int) edit {
+	return set(func(a *Attempt) {
+		for _, i := range which {
+			a.PR.Checks[i].Conclusion = "skipped"
+		}
+	})
+}
+
 const (
 	ownLog = "--- FAIL: TestTotals (0.01s)\n    orders_test.go:40: total = 3, want 4\nFAIL\tgithub.com/acme/shop/internal/orders\t2.0s\n"
 	oddLog = "--- FAIL: TestOdd (0.01s)\n    odd_test.go:4: odd\nFAIL\tgithub.com/acme/shop/internal/odd\t2.0s\n"
@@ -292,6 +304,9 @@ func TestDecide(t *testing.T) {
 		{"the same, and GitHub is down", []edit{pushed, running("repair", 1), down(ServiceGitHub), set(func(a *Attempt) { a.State, a.PR.HeadSHA = "working", "fff" })}, ""},
 		{"Worklode is down", []edit{running("build", 40), down(ServiceWorklode)}, ""},
 		{"Worklode is down after a stop", []edit{running("build", 1), down(ServiceWorklode), stopped}, "kill killed"},
+		{"no model before the end", []edit{running("build", 1), down(ServiceModel), modelGone}, "kill killed"},
+		{"no model before the end, and its workspace is being made ready", []edit{preparing(70), down(ServiceModel), modelGone}, "settle killed"},
+		{"no model before the end, and it has finished", []edit{running("build", 1), dead, says("done", ""), down(ServiceModel), modelGone}, "settle done"},
 		{"its workspace is being made ready", []edit{preparing(70)}, ""},
 		{"its workspace is being made ready, and GitHub is down", []edit{preparing(70), down(ServiceGitHub)}, ""},
 		{"its workspace is being made ready, seen as alive", []edit{preparing(70), set(func(a *Attempt) { a.Sandbox.Alive = true })}, ""},
@@ -328,6 +343,9 @@ func TestDecide(t *testing.T) {
 		{"the run has no money until another agent ends", []edit{ran("build", "crashed", 1), forRun(func(f *Facts) { f.Run.SpentMicros, f.Run.ReservedMicros = 46*usd, 4*usd })}, ""},
 		{"it is blocked, and the runner restarted", []edit{ran("build", "blocked", 1)}, "park blocked"},
 		{"no model after a crash", []edit{ran("build", "crashed", 1), down(ServiceModel)}, ""},
+		{"no model before the end, and it needs an agent", []edit{ran("build", "killed", 0.1), down(ServiceModel), modelGone}, "park stopped"},
+		{"no model before the end, and it needs a repair", []edit{red(ownLog, 1, 1), down(ServiceModel), modelGone}, "park stopped"},
+		{"no model before the end, and it needs none", []edit{pushed, down(ServiceModel), modelGone}, "state merging, merge"},
 		{"no GitHub after a crash", []edit{ran("build", "crashed", 1), down(ServiceGitHub)}, ""},
 		{"no GitHub and no agent yet", []edit{down(ServiceGitHub)}, ""},
 		{"no GitHub after a crash with a pull request", []edit{pushed, ran("repair", "crashed", 1), down(ServiceGitHub)}, ""},
@@ -444,6 +462,28 @@ func TestDecide(t *testing.T) {
 		})}, ""},
 		{"there are none", []edit{pushed, set(func(a *Attempt) { a.PR.Checks = nil })}, ""},
 		{"there are none for 10 minutes", []edit{pushed, set(func(a *Attempt) { a.PR.Checks, a.UpdatedAt = nil, ago(10) })}, "park review"},
+		{"a required one never begins on the draft", []edit{pushed, draft, set(func(a *Attempt) {
+			a.PR.ChecksDone, a.PR.Checks, a.UpdatedAt = false, []Check{{Name: "test"}}, ago(29)
+		})}, ""},
+		{"the same, for 30 minutes", []edit{pushed, draft, set(func(a *Attempt) {
+			a.PR.ChecksDone, a.PR.Checks, a.UpdatedAt = false, []Check{{Name: "test"}}, ago(30)
+		})}, "park review"},
+		{"a required one waits for a machine", []edit{pushed, draft, set(func(a *Attempt) {
+			a.PR.ChecksDone, a.PR.Checks, a.UpdatedAt = false, []Check{{Name: "test", RunID: 70, Attempt: 1}}, ago(30)
+		})}, ""},
+		{"the draft skips them all", []edit{pushed, draft, skipped(0, 1), set(func(a *Attempt) { a.UpdatedAt = ago(9) })}, ""},
+		{"the draft has skipped them all for 10 minutes", []edit{pushed, draft, skipped(0, 1), set(func(a *Attempt) { a.UpdatedAt = ago(10) })}, "park review"},
+		{"a draft skips one", []edit{pushed, draft, skipped(1)}, "ready"},
+		{"it was made ready just now, and had skipped one", []edit{pushed, skipped(1), set(func(a *Attempt) { a.PR.UpdatedAt = ago(0.5) })}, ""},
+		{"it was made ready a minute ago, and had skipped one", []edit{pushed, skipped(1), set(func(a *Attempt) { a.PR.UpdatedAt = ago(1) })}, "state merging, merge"},
+		{"a green draft", []edit{pushed, draft}, "ready"},
+		{"a green draft that needs a review", []edit{pushed, draft, review}, "park review"},
+		{"a green draft, and the run may not merge", []edit{pushed, draft, forRun(func(f *Facts) { f.Run.Limits.MayMerge = false })}, "park merge-off"},
+		{"a green draft, and a deploy failed", []edit{pushed, draft, failedDeploy}, ""},
+		{"a green draft that is behind", []edit{pushed, draft, behind}, "rebase"},
+		{"a green draft, the time is up", []edit{pushed, draft, expired(0)}, "park stopped"},
+		{"somebody made it a draft when it was about to merge", []edit{pushed, draft, set(func(a *Attempt) { a.State, a.UpdatedAt = "merging", ago(0.5) })}, "ready"},
+		{"a draft in the queue", []edit{pushed, draft, queued, set(func(a *Attempt) { a.State, a.UpdatedAt = "merging", ago(1) })}, ""},
 		{"green", []edit{pushed}, "state merging, merge"},
 		{"green, a second before the time is up", []edit{pushed, expired(-1.0 / 60)}, "state merging, merge"},
 		{"green, the time is up", []edit{pushed, expired(0)}, "park stopped"},
@@ -822,6 +862,8 @@ func TestDecideNext(t *testing.T) {
 		{"stopped", []edit{stopped}, ""},
 		{"closed by the server", []edit{expired(0), forRun(func(f *Facts) { f.Run.State, f.Run.EndReason = "ended", "expired" })}, ""},
 		{"no model", []edit{last("", 0), down(ServiceModel)}, ""},
+		{"no model before the end", []edit{last("", 0), down(ServiceModel), modelGone}, "end budget"},
+		{"no model before the end, while a change is under way", []edit{busy, last("", 0), down(ServiceModel), modelGone}, "kill killed"},
 		{"no Worklode", []edit{last("", 0), down(ServiceWorklode)}, ""},
 		{"no Worklode at the end", []edit{expired(0), down(ServiceWorklode)}, ""},
 		{"no GitHub", []edit{last("", 0), down(ServiceGitHub)}, ""},
@@ -835,6 +877,9 @@ func TestDecideNext(t *testing.T) {
 		})
 	}
 }
+
+// modelGone is a limit of a plan that resets after the run.
+func modelGone(f *Facts, _ *Attempt) { f.ModelGone = "the plan's weekly limit is reached" }
 
 func review(_ *Facts, a *Attempt) {
 	a.Change.Review = "It changes the CI settings: .github/workflows/ci.yml. The agent says: is the timeout right?"

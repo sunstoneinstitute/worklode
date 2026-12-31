@@ -133,12 +133,23 @@ func input(spec runner.Spec) ([]byte, error) {
 
 // publicEnv is what worker.sh finds in its environment from the start.
 func publicEnv(spec runner.Spec) map[string]string {
-	return map[string]string{
+	env := map[string]string{
 		"WORKLODE_TASK":    spec.Task,
 		"WORKLODE_BRANCH":  spec.Branch,
 		"WORKLODE_PURPOSE": string(spec.Agent.Purpose),
 	}
+	if spec.OnlyTools {
+		env["WORKLODE_TOOLS"] = "1"
+	}
+	return env
 }
+
+// scripts is where the image has the scripts of docker/worker.
+const scripts = "/usr/local/lib/worklode/"
+
+// toolsScript answers one call of an agent's tool from inside its sandbox, see
+// runner.Spec.OnlyTools.
+const toolsScript = "tools.py"
 
 // throughProxy refuses a server address that does not get through the meter.
 // Programs in a sandbox look for localhost in the sandbox itself, and the meter

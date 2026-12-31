@@ -39,9 +39,9 @@ type GitHubConfig struct {
 	Now     func() time.Time // defaults to the real clock
 }
 
-// GitHubREST is GitHub for one repository, over its REST API. The merge queue
-// has no REST API, so putting a pull request in and out of it uses GraphQL,
-// and only where the branch rules ask for a queue.
+// GitHubREST is GitHub for one repository, over its REST API. That has nothing
+// for the merge queue, nor to make a pull request a draft or ready, so those use
+// GraphQL.
 //
 // It asks politely: what it has read before it asks for with the ETag, which
 // costs nothing when nothing changed, and when GitHub says it is too much it
@@ -408,6 +408,7 @@ type pull struct {
 	Title          string    `json:"title"`
 	Body           string    `json:"body"`
 	Merged         bool      `json:"merged"`
+	Draft          bool      `json:"draft"`
 	MergeCommitSHA string    `json:"merge_commit_sha"`
 	Mergeable      *bool     `json:"mergeable"`
 	MergeableState string    `json:"mergeable_state"`
@@ -478,7 +479,7 @@ func (g *GitHubREST) PullRequest(ctx context.Context, branch string, number int6
 	}
 	pr := &run.PullRequest{
 		OtherBase: other,
-		Number:    p.Number, HeadSHA: p.Head.SHA, Open: p.State == "open", Merged: p.Merged, UpdatedAt: p.UpdatedAt,
+		Number:    p.Number, HeadSHA: p.Head.SHA, Open: p.State == "open", Draft: p.Draft, Merged: p.Merged, UpdatedAt: p.UpdatedAt,
 		Conflicting: p.MergeableState == "dirty" || (p.Mergeable != nil && !*p.Mergeable),
 		ReviewOpen:  len(p.Reviewers)+len(p.Teams) > 0,
 	}
@@ -674,7 +675,7 @@ func (g *GitHubREST) OpenPullRequest(ctx context.Context, branch, title, body st
 		if err != nil {
 			return nil, err
 		}
-		in := map[string]any{"title": title, "body": body, "head": branch, "base": repo.DefaultBranch}
+		in := map[string]any{"title": title, "body": body, "head": branch, "base": repo.DefaultBranch, "draft": true}
 		p = &pull{}
 		if err := g.call(ctx, http.MethodPost, g.path+"/pulls", in, p); err != nil {
 			return nil, err
@@ -685,7 +686,7 @@ func (g *GitHubREST) OpenPullRequest(ctx context.Context, branch, title, body st
 			return nil, err
 		}
 	}
-	return &run.PullRequest{Number: p.Number, HeadSHA: p.Head.SHA, Open: p.State == "open", Merged: p.Merged, UpdatedAt: p.UpdatedAt}, nil
+	return &run.PullRequest{Number: p.Number, HeadSHA: p.Head.SHA, Open: p.State == "open", Draft: p.Draft, Merged: p.Merged, UpdatedAt: p.UpdatedAt}, nil
 }
 
 // RerunFailed repeats the failed jobs of a workflow run. See GitHub.

@@ -262,7 +262,7 @@ func (s *session) push(p *piece) {
 		again()
 		return
 	}
-	pr, err := h.openPR(p.branch, p.task.Title, "")
+	pr, err := h.openPR(p.branch, p.task.Title, "", false)
 	if err != nil {
 		w.logf("%s: %v", p.task.ID, err)
 		again()

@@ -14,9 +14,9 @@
   ],
   "others": [],
   "faults": [
-    {"when": {"task": "T1", "event": "started", "nth": 2, "delay_min": 0}, "kind": "person_merges", "params": {"during": "push", "then": "push", "disarm": true}, "task": "T1"},
-    {"when": {"task": "T2", "event": "started", "nth": 2, "delay_min": 0}, "kind": "person_merges", "params": {"during": "push", "then": "open", "disarm": true}, "task": "T2"},
-    {"when": {"task": "T3", "event": "started", "nth": 2, "delay_min": 0}, "kind": "person_merges", "params": {"during": "push", "then": "server", "disarm": true}, "task": "T3"},
-    {"when": {"task": "T4", "event": "started", "nth": 2, "delay_min": 0}, "kind": "person_merges", "params": {"during": "push", "then": "look", "disarm": true}, "task": "T4"}
+    {"when": {"task": "T1", "event": "started", "nth": 2, "delay_min": 0}, "kind": "person_merges", "params": {"during": "push", "then": "push"}, "task": "T1"},
+    {"when": {"task": "T2", "event": "started", "nth": 2, "delay_min": 0}, "kind": "person_merges", "params": {"during": "push", "then": "open"}, "task": "T2"},
+    {"when": {"task": "T3", "event": "started", "nth": 2, "delay_min": 0}, "kind": "person_merges", "params": {"during": "push", "then": "server"}, "task": "T3"},
+    {"when": {"task": "T4", "event": "started", "nth": 2, "delay_min": 0}, "kind": "person_merges", "params": {"during": "push", "then": "look"}, "task": "T4"}
   ]
 }

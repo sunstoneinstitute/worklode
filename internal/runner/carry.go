@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -24,7 +25,8 @@ import (
 //	         3. write the launch down, then start it
 //	launch   the same, with one request id per attempt
 //	start    1. nothing, when the sandbox exists
-//	         2. clone the workspace beside its place, then rename it there
+//	         2. make its pull request a draft, if there is one, then clone the
+//	            workspace beside its place, then rename it there
 //	         3. write down that the meter knows the launch, then open the meter
 //	         4. read the run once more: a stopped run starts nothing
 //	         5. start the sandbox, which does nothing when it exists
@@ -35,15 +37,21 @@ import (
 //	         4. close the meter, and write the final spend down
 //	         5. tell the server the outcome and the final spend, which frees the rest
 //	         6. remove the sandbox and its workspace, then forget the launch
-//	publish  1. write down the commit that is about to be pushed
-//	         2. push it, only over what the runner pushed before
-//	         3. open the pull request, or update the open one
-//	         4. tell the server the commit, the number and the state
+//	publish  1. see the open pull request as a draft that nothing merges, or
+//	            make it one: out of the merge queue first, then the draft
+//	         2. write down the commit that is about to be pushed, and what the
+//	            pull request shows before that
+//	         3. push it, only over what the runner pushed before, and look
+//	            whether that is a draft still
+//	         4. open the pull request as a draft, or update the open one
+//	         5. tell the server the commit, the number and the state
 //	rebase   1. rebase in the runner's repository, and write the new commit down
 //	         2. push it as publish does, and tell the server
 //	rerun    1. write down which attempt of the check failed
 //	         2. ask GitHub, which does nothing while a repeat runs
 //	         3. tell the server the new count, which is a number and no increment
+//	ready    1. read the run once more, then make the pull request ready. The
+//	            next pass looks at it again, and merges
 //	merge    1. read the run once more: a stopped run merges nothing,
 //	            nor does one that waits for the deploy of another task
 //	         2. write down the commit, and ask GitHub for that commit only; the
@@ -53,7 +61,8 @@ import (
 //	         2. take the pull request out of the merge queue
 //	         3. push work that is not on the pull request under another name, or
 //	            write it to files when it may not be pushed or GitHub stays away
-//	         4. tell the server, which ends the attempt
+//	         4. make the pull request ready, when all of it is there and passed
+//	         5. tell the server, which ends the attempt
 //	end      1. read the run once more: nothing may be open
 //	         2. tell the server
 //
@@ -103,19 +112,20 @@ func (r *Runner) carryOut(ctx context.Context, w *view, actions []run.Action) {
 	for _, id := range order {
 		s, acts := byID[id], todo[id]
 		r.do(ctx, id, func(ctx context.Context) {
-			if errors.Is(r.lookNow(ctx, s), errLeft) {
-				return
-			}
+			gone := r.lookNow(ctx, s)
 			for i, act := range acts {
+				if gone && act.Kind != run.ActKill && act.Kind != run.ActSettle {
+					return // what the rules knew of its pull request is not so any more
+				}
 				err := r.guarded(func() error { return r.carry(ctx, s, act) })
-				if waits := errors.Is(err, errTaken) || errors.Is(err, errHeld) || errors.Is(err, errLeft) || errors.Is(err, ErrRunBusy); !waits {
+				if waits := errors.Is(err, errTaken) || errors.Is(err, errHeld) || errors.Is(err, errOver) || errors.Is(err, ErrRunBusy); !waits {
 					r.cfg.Metrics.action(act.Kind, err)
 				}
 				switch {
 				case mayNotLeave(err):
 					r.sayErr(s.Task+" park", r.byHand(ctx, s, err))
 					return
-				case errors.Is(err, errTaken), errors.Is(err, errHeld), errors.Is(err, errLeft), errors.Is(err, ErrRunBusy):
+				case errors.Is(err, errTaken), errors.Is(err, errHeld), errors.Is(err, errOver), errors.Is(err, ErrRunBusy):
 					r.quiet(s.Task + " " + string(act.Kind))
 					return // the next pass sees what there is to do instead
 				case err != nil:
@@ -159,7 +169,7 @@ func (r *Runner) gaveUp(ctx context.Context, s *seen, act run.Action, err error)
 	}
 	reason := model.ParkBlocked
 	switch act.Kind {
-	case run.ActMerge:
+	case run.ActMerge, run.ActReady:
 		reason = model.ParkReview // the branch rules want something only a person can give
 	case run.ActLaunch, run.ActPublish, run.ActRebase, run.ActRerun:
 	default:
@@ -223,6 +233,8 @@ func (r *Runner) carry(ctx context.Context, s *seen, act run.Action) (err error)
 		return r.rerun(ctx, s, act)
 	case run.ActRedeploy:
 		return r.redeploy(ctx, s, act)
+	case run.ActReady:
+		return r.makeReady(ctx, s)
 	case run.ActMerge:
 		return r.merge(ctx, s, act.HeadSHA)
 	case run.ActUnqueue:
@@ -538,7 +550,7 @@ func (r *Runner) byHand(ctx context.Context, s *seen, why error) error {
 	}
 	note := "It changes files under .github/workflows, so no machine may push it. If the .patch file is good, " + fetch + ", " + push
 	if secret != "" {
-		note = secret + ", so no machine may push it. Revoke that if it is real, " + fetch + ", take it out of every commit, and " + push
+		note = secret + ", so no machine may push it. " + cmp.Or(revoke(secret), "To push it yourself") + ", " + fetch + ", take it out of every commit, and " + push
 	}
 	return r.park(ctx, s, model.ParkReview, sentence(note, r.st.attempt(&s.RunAttempt).doubt()))
 }
@@ -552,16 +564,7 @@ func (r *Runner) publish(ctx context.Context, s *seen) error {
 	if ok, err := r.stillOurs(ctx, s.ID); err != nil || !ok {
 		return err
 	}
-	sha, number, err := r.push(ctx, s, st.Save.SHA)
-	if errors.Is(err, errOver) {
-		return nil
-	}
-	if refused(err) && !mayNotLeave(err) && !errors.Is(err, ErrHeadMoved) {
-		// It is tried again for a while. Until then the work must not be on
-		// this machine alone.
-		place, kerr := r.keepElsewhere(ctx, &s.RunAttempt)
-		r.sayErr(fmt.Sprintf("keep %d", s.ID), errors.Join(kerr, r.tellPlace(ctx, s, place)))
-	}
+	number, err := r.push(ctx, s, st.Save.SHA)
 	if errors.Is(err, ErrHeadMoved) {
 		// Nothing on GitHub may be overwritten. The rules see the foreign head
 		// when there is a pull request, or that it merged and its branch is
@@ -591,33 +594,37 @@ func (r *Runner) publish(ctx context.Context, s *seen) error {
 		return fmt.Errorf("open the pull request: %w", err)
 	}
 	if !pr.Open {
-		if err := r.over(ctx, s, pr.Number, pr.HeadSHA); !errors.Is(err, errOver) {
-			return err
-		}
-		return nil
+		return r.over(ctx, s, pr.Number, pr.HeadSHA)
 	}
 	r.forget(s.ID)
 	waiting := model.AttemptWaiting
-	if err := r.patch(ctx, s, model.UpdateAttemptInput{State: &waiting, HeadSHA: &sha, PRNumber: &pr.Number}); err != nil {
+	if err := r.patch(ctx, s, model.UpdateAttemptInput{State: &waiting, HeadSHA: &st.Save.SHA, PRNumber: &pr.Number}); err != nil {
 		return err
 	}
-	r.say(s.Task, fmt.Sprintf("pushed %s to pull request #%d.", short(sha), pr.Number))
-	return r.lookNow(ctx, s)
+	r.say(s.Task, fmt.Sprintf("pushed %s to pull request #%d.", short(st.Save.SHA), pr.Number))
+	return nil
 }
 
 // push sends the attempt's branch to GitHub, and returns the number of its pull
-// request if there is one already. The commit is written down first: a head on
-// GitHub that nobody here knows is somebody else's. So is what the pull request
-// shows until then, for lookBehind.
-//
-// It pushes nothing when mayPush does not allow it.
-func (r *Runner) push(ctx context.Context, s *seen, sha string) (string, int64, error) {
+// request if there is one already. It pushes only while that is a draft which
+// nothing merges (hold). The commit is written down first: a head on GitHub that
+// nobody here knows is somebody else's. So is what the pull request shows until
+// then, for lookBehind, which comes right after the push.
+func (r *Runner) push(ctx context.Context, s *seen, sha string) (number int64, err error) {
+	defer func() {
+		if refused(err) && !mayNotLeave(err) {
+			// It is tried again for a while. Until then the work must not be on
+			// this machine alone.
+			place, kerr := r.keepElsewhere(ctx, &s.RunAttempt)
+			r.sayErr(fmt.Sprintf("keep %d", s.ID), errors.Join(kerr, r.tellPlace(ctx, s, place)))
+		}
+	}()
 	if err := r.lookBehind(ctx, s); err != nil {
-		return "", 0, err
+		return 0, err
 	}
-	shown, number, err := r.mayPush(ctx, s)
+	yes, err := r.hold(ctx, s)
 	if err != nil {
-		return "", number, err
+		return yes.Number, err
 	}
 	now := r.cfg.Now()
 	err = r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) {
@@ -625,28 +632,34 @@ func (r *Runner) push(ctx context.Context, s *seen, sha string) (string, int64, 
 			heads := append(slices.Clone(st.Heads), sha)
 			st.Heads = heads[max(0, len(heads)-20):]
 		}
-		if shown != sha {
-			st.Shown = shown
+		if yes.HeadSHA != sha {
+			st.Shown = cmp.Or(st.Shown, yes.HeadSHA)
+			if yes.Approved != "" && (st.Agreed == nil || st.Agreed.Head != yes.HeadSHA) {
+				st.Agreed = &agreed{Say: fmt.Sprintf("%s approved #%d as it was at %s", yes.Approved, yes.Number, short(yes.HeadSHA)), Head: yes.HeadSHA}
+			}
 		}
 		st.PushedAt = now
 	})
 	if err != nil {
-		return "", number, err
+		return yes.Number, err
 	}
 	sctx, cancel := r.step(ctx)
 	defer cancel()
 	got, err := r.cfg.Repo.Push(sctx, s.Branch)
 	switch {
 	case errors.Is(err, ErrHeadMoved):
-		return "", number, err
+		return yes.Number, err
 	case err != nil:
 		r.githubAway(ctx, err)
-		return "", number, fmt.Errorf("push %s: %w", s.Branch, err)
+		return yes.Number, fmt.Errorf("push %s: %w", s.Branch, err)
 	case got != sha:
-		return "", number, fmt.Errorf("pushed %s where %s was saved", short(got), short(sha))
+		return yes.Number, fmt.Errorf("pushed %s where %s was saved", short(got), short(sha))
 	}
 	r.note(run.ServiceGitHub, true)
-	return got, number, nil
+	if r.lookNow(ctx, s) {
+		return yes.Number, errOver
+	}
+	return yes.Number, nil
 }
 
 // rebase moves the change onto the newest default branch.
@@ -681,9 +694,7 @@ func (r *Runner) rebase(ctx context.Context, s *seen) error {
 	if ok, err := r.stillOurs(ctx, s.ID); err != nil || !ok {
 		return err
 	}
-	switch _, _, err := r.push(ctx, s, sha); {
-	case errors.Is(err, errOver):
-		return nil
+	switch _, err := r.push(ctx, s, sha); {
 	case errors.Is(err, ErrHeadMoved):
 		r.forget(s.ID)
 		return nil // the next look at GitHub shows whose head it is
@@ -696,7 +707,7 @@ func (r *Runner) rebase(ctx context.Context, s *seen) error {
 		return err
 	}
 	r.say(s.Task, fmt.Sprintf("rebased onto the default branch and pushed %s.", short(sha)))
-	return r.lookNow(ctx, s)
+	return nil
 }
 
 // rerun repeats the failed jobs of a check on the same commit.
@@ -753,6 +764,9 @@ func (r *Runner) merge(ctx context.Context, s *seen, head string) error {
 	if s.PR == nil || head == "" {
 		return errors.New("there is no pull request to merge")
 	}
+	if err := r.lookBehind(ctx, s); err != nil {
+		return err
+	}
 	if main := s.PR.Main; main != "" {
 		// The rules allowed the merge on top of this commit. Without a merge
 		// queue nothing else notices that another change landed since.
@@ -780,7 +794,7 @@ func (r *Runner) merge(ctx context.Context, s *seen, head string) error {
 		return errHeld // since the rules looked
 	}
 	if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) {
-		st.QueuedHead, st.LeftQueueAt = head, s.PR.LeftQueueAt
+		st.Ordered, st.QueuedHead, st.LeftQueueAt = head, head, s.PR.LeftQueueAt
 	}); err != nil {
 		return err
 	}
@@ -806,6 +820,18 @@ func (r *Runner) merge(ctx context.Context, s *seen, head string) error {
 		return nil
 	}
 	return r.moveTo(ctx, s, model.AttemptMerging, "")
+}
+
+// errNotShown is an answer of GitHub that is older than the run's last push.
+var errNotShown error = errorString("GitHub does not show the run's last push yet")
+
+// enough reports whether the last steps of an attempt have waited long enough
+// for something that keeps failing. They then go on without it, and say so.
+func (r *Runner) enough(key string, err error) bool {
+	if refused(err) {
+		return r.failed(key, 3, refusedAfter)
+	}
+	return r.failed(key, 3, giveUpAfter)
 }
 
 // timeUp reports whether the run's time is over, by this machine's clock.
@@ -835,21 +861,25 @@ func (r *Runner) stillOurs(ctx context.Context, attempt int64) (bool, error) {
 }
 
 func (r *Runner) unqueue(ctx context.Context, s *seen) error {
-	number := s.PRNumber
+	yes := Yes{Number: s.PRNumber}
 	if s.PR != nil {
-		number = s.PR.Number
+		yes = Yes{Number: s.PR.Number, HeadSHA: s.PR.HeadSHA, Queued: s.PR.Queued}
 	}
-	if number == 0 {
+	if yes.Number == 0 {
 		return nil
 	}
-	return r.takeOut(ctx, s, number)
+	return r.takeOut(ctx, s, yes)
 }
 
 // takeOut takes a pull request of the attempt out of the merge queue.
-func (r *Runner) takeOut(ctx context.Context, s *seen, number int64) error {
+func (r *Runner) takeOut(ctx context.Context, s *seen, yes Yes) error {
+	if err := r.agree(s, yes); err != nil {
+		return err
+	}
 	// Written first, so that leaving the queue does not look like being
 	// thrown out of it.
-	if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.QueuedHead = "" }); err != nil {
+	number := yes.Number
+	if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.QueuedHead, st.Ordered = "", "" }); err != nil {
 		return err
 	}
 	sctx, cancel := r.step(ctx)
@@ -877,6 +907,21 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 	}
 	if (to == model.AttemptMerged || to == model.AttemptLanded) && s.PR != nil && s.PR.MergeSHA != "" && s.PR.MergeSHA != s.MergeSHA {
 		in.MergeSHA = &s.PR.MergeSHA
+	}
+	if to == model.AttemptMerging || to == model.AttemptMerged {
+		// In these states the server counts the last push as looked behind.
+		err := r.lookBehind(ctx, s)
+		pending := r.st.attempt(&s.RunAttempt).Shown != ""
+		switch {
+		case to == model.AttemptMerging && (err != nil || pending):
+			return cmp.Or(err, errNotShown)
+		case pending && !r.enough(fmt.Sprintf("%d look behind", s.ID), err):
+			return cmp.Or(err, errNotShown)
+		case pending:
+			if err := r.unseen(s, mergedUnknown(s.PRNumber)); err != nil {
+				return err
+			}
+		}
 	}
 	if to == model.AttemptMerged {
 		note = sentence(r.st.attempt(&s.RunAttempt).mergedNote(s.PRNumber, s.HeadSHA), note)
@@ -930,9 +975,18 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 		unqueue = true // GitHub is away, and it may be in the queue
 	}
 	first := "" // what a person must not miss: the report shows one sentence
+	switch err := r.lookBehind(ctx, s); {
+	case errors.Is(err, errOver):
+		return err
+	case err != nil && !r.enough(fmt.Sprintf("%d look behind", s.ID), err):
+		return err
+	case err != nil:
+		first = fmt.Sprintf("Look first whether #%d is a draft: GitHub could not be asked whether somebody made it ready while the run pushed to it.", s.PRNumber)
+	}
+	queued := false
 	if unqueue {
 		if err := r.unqueue(ctx, s); err != nil {
-			if !r.failed(fmt.Sprintf("unqueue %d", s.ID), 3, giveUpAfter) {
+			if queued = r.failed(fmt.Sprintf("unqueue %d", s.ID), 3, giveUpAfter); !queued {
 				return err
 			}
 			first = "It may still be in the merge queue: GitHub could not be asked to take it out."
@@ -940,6 +994,10 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 	}
 	place, err := r.keepRest(ctx, s)
 	if err != nil {
+		return err
+	}
+	still, err := r.handOver(ctx, s)
+	if err != nil && !r.enough(fmt.Sprintf("%d hand over", s.ID), err) {
 		return err
 	}
 	if st := r.st.attempt(&s.RunAttempt); note != "" && st.Stopped != nil && st.Stopped.Agent == lastAgent(s.RunAttempt) {
@@ -957,11 +1015,7 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 	}
 	first = sentence(first, st.secretNote(note))
 	note = sentence(first, note)
-	note = sentence(note, st.leftNote(false), st.Unseen, st.Disarmed)
-	if st.Back != nil && st.Shown != "" && !strings.Contains(note, st.Back.Order) {
-		note = sentence(note, st.backNote(s.PRNumber))
-	}
-	note = sentence(note, r.hiddenNote(s.ID))
+	note = sentence(note, st.leftNote(false), st.Unseen, r.agreedNote(ctx, s, queued), still, r.hiddenNote(s.ID))
 	if reason == model.ParkCrashed {
 		log := filepath.Join(r.st.dir, "logs", fmt.Sprintf("%d.log", lastAgent(s.RunAttempt)))
 		if _, err := os.Stat(log); err == nil {

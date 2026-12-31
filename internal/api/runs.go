@@ -84,7 +84,7 @@ func (s *server) previewRun(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	preview, err := s.st.PreviewRun(r.Context(), model.RunLimits{Projects: p.Projects, Kinds: p.Kinds, Tasks: p.Tasks})
+	preview, err := s.st.PreviewRun(r.Context(), actorIDFrom(r), model.RunLimits{Projects: p.Projects, Kinds: p.Kinds, Tasks: p.Tasks, OnPlan: p.OnPlan})
 	answer(s, w, http.StatusOK, preview, err)
 }
 
@@ -135,7 +135,7 @@ func (s *server) runnerBeat(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	run, err := s.st.RunnerBeat(r.Context(), id, in)
+	run, err := s.st.RunnerBeat(r.Context(), id, actorIDFrom(r), in)
 	answer(s, w, http.StatusOK, run, err)
 }
 
@@ -223,7 +223,7 @@ var runRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.Run{}},
 	},
 	"POST /api/v1/runs/{id}/runner": {
-		summary:   "Take a run over as its runner, or report that the runner is alive, which renews the run's leases",
+		summary:   "Take a run over as its runner, which of all people only its starter may, or report that the runner is alive, which renews the run's leases",
 		request:   model.RunnerInput{},
 		responses: map[int]any{http.StatusOK: model.Run{}},
 	},

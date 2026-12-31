@@ -202,6 +202,66 @@ func TestRunRouteGuards(t *testing.T) {
 	}
 }
 
+// TestOthersAndAPersonsPlan: a run on the Claude plan of a person works for that
+// person. Nobody else can give it a task once it has started, nor take it up,
+// unless it is a machine with an account of its own.
+func TestOthersAndAPersonsPlan(t *testing.T) {
+	t.Parallel()
+	f := newRunAPI(t)
+	mallory := seedActor(t, f.st, "mallory", "human", "Mallory", true)
+	file := func(title string) string {
+		t.Helper()
+		return createTaskViaAPI(t, f.h, mallory, map[string]any{"project": "proj", "title": title, "priority": "high", "kind": "feature"})["id"].(string)
+	}
+	assign := func(id string) {
+		t.Helper()
+		f.must(http.StatusOK, "POST", "/api/v1/tasks/"+id+"/assign", mallory, map[string]any{"assignee": "alice"}, nil)
+	}
+	early, late := file("Early"), file("Late")
+	f.must(http.StatusCreated, "POST", "/api/v1/projects/proj/participants", mallory, map[string]any{"actor": "alice"}, nil)
+	assign(early)
+
+	limits := f.limits()
+	limits.OnPlan = true
+	var run model.Run
+	f.must(http.StatusCreated, "POST", "/api/v1/runs", f.person, model.StartRunInput{Limits: limits, PolicyVersion: "1"}, &run)
+	base := fmt.Sprintf("/api/v1/runs/%d", run.ID)
+	f.must(http.StatusForbidden, "POST", base+"/runner", mallory, model.RunnerInput{Runner: "m", OnPlan: true}, nil)
+	f.must(http.StatusOK, "GET", base, f.person, nil, &run)
+	if run.Epoch != 0 || run.Runner != "" || run.RunnerSeenAt != nil {
+		t.Errorf("mallory's runner left a trace: %+v", run)
+	}
+	f.must(http.StatusOK, "POST", base+"/runner", f.bot, model.RunnerInput{Runner: "r1", OnPlan: true}, &run)
+
+	if n := f.next(run); n.Attempt == nil || n.Attempt.Task != early {
+		t.Fatalf("the run took %+v, want %s, which was assigned before it started", n, early)
+	}
+	assign(late)
+	assign(early) // says nothing new
+	if n := f.next(run); n.Reason != model.NoAttemptNoneReady {
+		t.Errorf("the run took %+v, assigned after it started", n.Attempt)
+	}
+	f.must(http.StatusOK, "POST", base+"/stop", f.person, nil, nil)
+
+	// The next run finds it there, and the person sees it before it starts.
+	var preview model.RunPreview
+	f.must(http.StatusOK, "GET", "/api/v1/runs/preview?project=proj&on_plan=true", f.person, nil, &preview)
+	if len(preview.Eligible) != 1 || preview.Eligible[0].ID != late {
+		t.Errorf("preview = %+v, want %s", preview, late)
+	}
+
+	// The same for a run that is paid per token. Its starter may take it up.
+	f.must(http.StatusCreated, "POST", "/api/v1/runs", f.person, model.StartRunInput{Limits: f.limits(), PolicyVersion: "1"}, &run)
+	base = fmt.Sprintf("/api/v1/runs/%d", run.ID)
+	service := seedActor(t, f.st, "night", "service", "Night", false)
+	for _, by := range []struct {
+		token string
+		want  int
+	}{{mallory, http.StatusForbidden}, {service, http.StatusOK}, {f.person, http.StatusOK}, {mallory, http.StatusForbidden}} {
+		f.must(by.want, "POST", base+"/runner", by.token, model.RunnerInput{Runner: "r1"}, nil)
+	}
+}
+
 // TestRunNeedsAnIdentity covers an instance without a login provider, where a
 // page request has a permission but no name.
 func TestRunNeedsAnIdentity(t *testing.T) {

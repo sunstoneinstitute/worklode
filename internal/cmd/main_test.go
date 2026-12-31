@@ -53,6 +53,10 @@ func runTests(m *testing.M) int {
 		}
 	}()
 
+	// A developer's machine may have settings for Claude Code, and a runner
+	// refuses to work there. Nothing is in this place.
+	managedSettings = filepath.Join(dir, "managed")
+
 	home, wd := filepath.Join(dir, "home"), filepath.Join(dir, "wd")
 	for _, d := range []string{home, wd} {
 		if err := os.Mkdir(d, 0o755); err != nil {

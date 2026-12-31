@@ -505,7 +505,7 @@ func TestOpenPullRequest(t *testing.T) {
 	}
 	sent := h.sent[patch]
 	h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"closed"`)
-	if _, err := g.OpenPullRequest(t.Context(), "b", "T", "B", runner.Own{}); err != nil || !strings.Contains(h.sent[pulls], `"head":"b"`) || !strings.Contains(h.sent[pulls], `"base":"main"`) {
+	if _, err := g.OpenPullRequest(t.Context(), "b", "T", "B", runner.Own{}); err != nil || !strings.Contains(h.sent[pulls], `"head":"b"`) || !strings.Contains(h.sent[pulls], `"base":"main"`) || !strings.Contains(h.sent[pulls], `"draft":true`) {
 		t.Errorf("open after a closed one: %v, sent %s", err, h.sent[pulls])
 	}
 	at := time.Date(2026, 1, 2, 2, 0, 0, 0, time.UTC)

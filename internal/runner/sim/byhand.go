@@ -61,6 +61,7 @@ func (n *night) reviewAll(deaf bool) (evening func()) {
 			w.hub.mergeAside(pr)
 		case handMerges, handPutsBack:
 			w.hub.approve(pr)
+			w.hub.setDraft(pr, false)
 			if err := w.hub.enqueue(pr); err != nil {
 				w.logf("a person cannot merge pull request %d: %v", pr.number, err)
 			} else if how == handPutsBack {

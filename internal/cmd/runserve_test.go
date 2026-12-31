@@ -30,7 +30,7 @@ import (
 // clearCredentials keeps what the machine running the test has out of it.
 func clearCredentials(t *testing.T) {
 	t.Helper()
-	names := []string{credDirectory, "GITHUB_TOKEN", "GH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "STATE_DIRECTORY"}
+	names := []string{credDirectory, "GITHUB_TOKEN", "GH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "STATE_DIRECTORY"}
 	for name := range credentialFiles {
 		names = append(names, name, name+"_FILE")
 	}
@@ -59,7 +59,7 @@ func TestReadCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{credProviderKey: "from-the-variable", credGitHubToken: "from-a-file", credWorklode: "from-the-directory", credGitHubAppKey: ""}
+	want := map[string]string{credProviderKey: "from-the-variable", credGitHubToken: "from-a-file", credWorklode: "from-the-directory", credGitHubAppKey: "", credClaudeToken: ""}
 	if !maps.Equal(got, want) {
 		t.Errorf("got %v", got)
 	}
@@ -67,6 +67,7 @@ func TestReadCredentials(t *testing.T) {
 		t.Errorf("the client would read %q", v)
 	}
 	t.Setenv("ANTHROPIC_API_KEY", "somebody's")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "somebody's")
 	dropCredentials()
 	for _, kv := range os.Environ() {
 		if strings.Contains(kv, "from-") || strings.Contains(kv, "somebody's") {

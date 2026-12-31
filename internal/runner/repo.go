@@ -797,60 +797,33 @@ func (g *GitRepo) Push(ctx context.Context, branch string) (string, error) {
 	if sha == "" {
 		return "", &RefusedError{What: "push " + branch, Err: errors.New("nothing was saved of it")}
 	}
-	if err := g.set(ctx, branch, sha); err != nil {
-		return "", err
-	}
-	return sha, nil
-}
-
-// PutBack takes back the last push of a branch. See PutterBack.
-func (g *GitRepo) PutBack(ctx context.Context, branch, sha string) error {
-	if _, err := g.main(ctx, anyAge); err != nil {
-		return err
-	}
-	if err := g.check(ctx, branch); err != nil {
-		return err
-	}
-	known, err := g.resolve(ctx, sha)
-	if err != nil {
-		return err
-	}
-	if known == "" {
-		return &RefusedError{What: "put " + branch + " back", Err: fmt.Errorf("commit %s is not here", sha)}
-	}
-	return g.set(ctx, branch, known)
-}
-
-// set moves a branch on GitHub to sha from the runner's own last push to it,
-// and from nothing else.
-func (g *GitRepo) set(ctx context.Context, branch, sha string) error {
 	heads, err := g.remote(ctx, branch)
 	if err != nil {
-		return err
+		return "", err
 	}
 	there := heads[branch]
 	if there != sha {
 		pushed, err := g.resolve(ctx, pushedRef(branch))
 		if err != nil {
-			return err
+			return "", err
 		}
 		pushing, err := g.resolve(ctx, pushingRef(branch))
 		if err != nil {
-			return err
+			return "", err
 		}
 		// There is no such thing as a branch that somebody else deleted being
 		// free again: that was a decision too.
 		if there != pushed && (there == "" || there != pushing) {
-			return ErrHeadMoved
+			return "", ErrHeadMoved
 		}
 		if err := g.refs(ctx, moving(pushedRef(branch), there, pushingRef(branch), sha)...); err != nil {
-			return err
+			return "", err
 		}
-		if err := g.push(ctx, sha, branch, there); err != nil {
-			return err
+		if err := g.push(ctx, branch, sha, branch, there); err != nil {
+			return "", err
 		}
 	}
-	return g.refs(ctx, "update "+pushedRef(branch)+" "+sha, "delete "+pushingRef(branch))
+	return sha, g.refs(ctx, "update "+pushedRef(branch)+" "+sha, "delete "+pushingRef(branch))
 }
 
 // moving writes down, before a push, what is on GitHub now and what will be.
@@ -863,11 +836,12 @@ func moving(now, there, next, sha string) []string {
 	return tx
 }
 
-// push sets one branch on GitHub from the commit expected there to sha.
-func (g *GitRepo) push(ctx context.Context, sha, branch, expected string) error {
+// push sets name on GitHub from the commit expected there to sha, which is of
+// the work on branch.
+func (g *GitRepo) push(ctx context.Context, branch, sha, name, expected string) error {
 	// The credential first: it must not leave this machine by a person's hand
 	// either, and a change of a workflow may.
-	if err := g.secretFree(ctx, sha); err != nil {
+	if err := g.secretFree(ctx, branch, sha); err != nil {
 		return err
 	}
 	if touched, err := g.touchesWorkflows(ctx, sha); err != nil {
@@ -875,15 +849,15 @@ func (g *GitRepo) push(ctx context.Context, sha, branch, expected string) error 
 	} else if touched {
 		return ErrWorkflowChange
 	}
-	ref := "refs/heads/" + branch
+	ref := "refs/heads/" + name
 	out, err := g.remoteGit(ctx, "push", "--porcelain", "--no-verify", "--no-signed",
 		"--force-with-lease="+ref+":"+expected, g.cfg.URL, sha+":"+ref)
 	if err == nil {
 		return nil
 	}
 	// The answer may have been lost on the way, or somebody was faster.
-	if heads, rerr := g.remote(ctx, branch); rerr == nil {
-		switch heads[branch] {
+	if heads, rerr := g.remote(ctx, name); rerr == nil {
+		switch heads[name] {
 		case sha:
 			return nil
 		case expected:
@@ -896,7 +870,7 @@ func (g *GitRepo) push(ctx context.Context, sha, branch, expected string) error 
 		if strings.Contains(why, "refusing to allow") && strings.Contains(why, "workflow") {
 			return ErrWorkflowChange // GitHub's own rule for a credential like the runner's
 		}
-		return &RefusedError{What: "push " + branch, Err: fmt.Errorf("GitHub refused it: %s: %w", why, err)}
+		return &RefusedError{What: "push " + name, Err: fmt.Errorf("GitHub refused it: %s: %w", why, err)}
 	}
 	return err
 }
@@ -1088,7 +1062,7 @@ func (g *GitRepo) Pack(ctx context.Context, branch, base string) error {
 			return fmt.Errorf("keep the work of %s: %w", branch, err)
 		}
 	}
-	return g.secretFree(ctx, sha)
+	return g.secretFree(ctx, branch, sha)
 }
 
 // addBeside puts the commits that are kept beside the branch at the end of a
@@ -1183,13 +1157,13 @@ func (g *GitRepo) PushSaved(ctx context.Context, branch string) (string, error) 
 			} else if !older {
 				continue
 			}
-			return name, g.push(ctx, sha, name, there)
+			return name, g.push(ctx, branch, sha, name, there)
 		}
 		if err := g.refs(ctx, moving(copiedRef(branch), there, copyingRef(branch), sha)...); err != nil {
 			return "", err
 		}
 		if there != sha {
-			if err := g.push(ctx, sha, name, there); err != nil {
+			if err := g.push(ctx, branch, sha, name, there); err != nil {
 				return "", err
 			}
 		}

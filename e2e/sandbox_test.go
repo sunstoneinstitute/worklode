@@ -260,11 +260,14 @@ func modelProvider(t *testing.T) string {
 	}))
 }
 
-// buildInto builds commands of this module into dir.
+// buildInto builds commands of this module into dir. Their runner looks for this
+// machine's settings for Claude Code in managed under dir, and not where the
+// machine may have some.
 func buildInto(t *testing.T, dir string, names ...string) {
 	t.Helper()
+	link := fmt.Sprintf("-ldflags=-X 'github.com/sunstoneinstitute/worklode/internal/cmd.managedSettings=%s'", filepath.Join(dir, "managed"))
 	for _, name := range names {
-		build := exec.Command("go", "build", "-trimpath", "-o", filepath.Join(dir, name), "./cmd/"+name)
+		build := exec.Command("go", "build", "-trimpath", link, "-o", filepath.Join(dir, name), "./cmd/"+name)
 		build.Dir = ".."
 		if out, err := build.CombinedOutput(); err != nil {
 			t.Fatalf("build %s: %v\n%s", name, err, out)

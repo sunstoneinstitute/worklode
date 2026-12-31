@@ -49,14 +49,16 @@ type Hub struct {
 	// Readers may write comments and nothing else. Everybody else may write to
 	// the repository.
 	Readers []string
-	// NoDisarm is whether GitHub refuses the runner to take back a person's order
-	// to merge.
-	NoDisarm bool
-	// NoTimes is whether GitHub does not say when a person gave such an order.
-	NoTimes bool
+	// NoDraft and NoReady are whether GitHub refuses the runner to make a pull
+	// request a draft, or ready.
+	NoDraft, NoReady bool
 	// NoUnqueue is whether GitHub refuses the runner to take a pull request out
-	// of the merge queue.
+	// of the merge queue. TooLate is whether it says that it does, and merges it.
 	NoUnqueue bool
+	TooLate   func() bool
+	// Owners is whether GitHub asks somebody for a review of what is made ready,
+	// and SkipsDrafts whether the check does not run before that.
+	Owners, SkipsDrafts bool
 	// Deletes is whether GitHub deletes the branch of what merged.
 	Deletes bool
 	// Slow is whether a pull request does not show the newest push yet. Optional.
@@ -87,9 +89,10 @@ type pull struct {
 	mergedAt            time.Time
 	redeploys           []time.Time
 	says                []word
-	stranger            bool // somebody else opened it
-	yes                 runner.Yes
+	stranger            bool   // somebody else opened it
+	order               string // who has told GitHub to merge it once its checks pass
 	by                  string // who ordered the merge it is queued for
+	approved, saw       string // who approved it, and at which commit
 }
 
 // word is what somebody wrote on a pull request.
@@ -106,10 +109,7 @@ type head struct {
 	runID    int64
 }
 
-var (
-	_ runner.GitHub = (*Hub)(nil)
-	_ runner.Yeses  = (*Hub)(nil)
-)
+var _ runner.GitHub = (*Hub)(nil)
 
 // NewHub returns GitHub without pull requests.
 func NewHub(calls *Calls, clock *Clock, origin Origin) *Hub {
@@ -171,23 +171,50 @@ func (h *Hub) Disown(number int64) {
 	h.prs[number-1].stranger = true
 }
 
-// MergeAs is a person merging a pull request.
+// MergeAs is a person making a pull request ready and merging it.
 func (h *Hub) MergeAs(number int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	p := h.prs[number-1]
+	h.setDraft(p, false)
 	p.by = Somebody
 	h.land(p, h.Clock.Now())
 }
 
-// Arm is a person telling GitHub to merge a pull request once its checks pass.
-// Nobody, "", takes that back.
+// SetDraftAs is a person making a pull request a draft, or ready.
+func (h *Hub) SetDraftAs(number int64, draft bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.play()
+	h.setDraft(h.prs[number-1], draft)
+}
+
+// setDraft takes back an order to merge what becomes a draft, for good. It
+// leaves that in the merge queue.
+func (h *Hub) setDraft(p *pull, draft bool) {
+	if !p.Open || p.Draft == draft {
+		return
+	}
+	if p.Draft, p.UpdatedAt = draft, h.Clock.Now(); draft {
+		p.order = ""
+		return
+	}
+	p.ReviewOpen = p.ReviewOpen || h.Owners
+	if h.SkipsDrafts {
+		p.heads[len(p.heads)-1].at = p.UpdatedAt
+	}
+}
+
+// Arm is a person telling GitHub to merge a pull request once its checks pass,
+// which it does not do for a draft. Nobody, "", takes that back.
 func (h *Hub) Arm(number int64, by string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.play()
 	p := h.prs[number-1]
-	p.yes.Armed, p.yes.Since = by, h.Clock.Now()
+	if p.order = by; p.Draft {
+		p.order = ""
+	}
 	h.armed(p)
 }
 
@@ -195,64 +222,59 @@ func (h *Hub) Arm(number int64, by string) {
 func (h *Hub) Approve(number int64, by string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.prs[number-1].yes.Approved = by
+	h.play()
+	p := h.prs[number-1]
+	p.approved, p.saw = by, p.HeadSHA
 }
 
 // armed merges a pull request that a person has told GitHub to merge, if its
 // checks have passed. A push by the runner takes nothing back.
 func (h *Hub) armed(p *pull) {
-	if !p.Open || p.Queued || p.yes.Armed == "" || h.check(p).Conclusion != "success" {
+	if !p.Open || p.Queued || p.order == "" || h.check(p).Conclusion != "success" {
 		return
 	}
 	at := h.check(p).FinishedAt
-	p.by = p.yes.Armed
-	if p.yes.Armed = ""; h.Queue && p.OtherBase == "" {
+	p.by = p.order
+	if p.order = ""; h.Queue && p.OtherBase == "" {
 		p.Queued, p.Dequeued, p.queuedAt, p.queuedHead = true, false, at, p.HeadSHA
 		return
 	}
 	h.land(p, at)
 }
 
-// Yes is for runner.Yeses.
+// Yes is for runner.GitHub.
 func (h *Hub) Yes(_ context.Context, branch string, number int64) (out runner.Yes, err error) {
 	err = h.do("github.Yes", func() error {
 		p, err := h.find(branch, number)
 		if err != nil || p == nil {
 			return err
 		}
-		out = runner.Yes{Number: p.Number, HeadSHA: p.HeadSHA, OpenedAt: p.openedAt, Open: p.Open, Merged: p.Merged}
+		out = runner.Yes{Number: p.Number, HeadSHA: p.HeadSHA, OpenedAt: p.openedAt, Open: p.Open, Merged: p.Merged, Draft: p.Draft}
 		if p.Open {
-			out.Armed, out.Approved, out.Queued = p.yes.Armed, p.yes.Approved, p.Queued
-		}
-		if (out.Armed != "" || out.Queued) && !h.NoTimes {
-			out.Since = p.yes.Since
+			out.Armed, out.Queued = p.order, p.Queued
+			if p.saw == p.HeadSHA {
+				out.Approved = p.approved
+			}
 		}
 		return nil
 	})
 	return out, err
 }
 
-// Pushed is for runner.Yeses.
-func (h *Hub) Pushed(_ context.Context, branch, sha string) (at time.Time, err error) {
-	err = h.do("github.Pushed", func() error {
-		at = h.Origin.Arrived(branch, sha)
-		return nil
-	})
-	return at, err
-}
-
-// Disarm is for runner.Yeses.
-func (h *Hub) Disarm(_ context.Context, number int64) error {
-	return h.do("github.Disarm", func() error {
+// SetDraft is for runner.GitHub.
+func (h *Hub) SetDraft(_ context.Context, number int64, draft bool) error {
+	return h.do("github.SetDraft", func() error {
 		p, err := h.byNumber(number)
-		switch {
-		case err != nil:
-			return err
-		case h.NoDisarm:
-			return &runner.RefusedError{What: "take back the order to merge it", Err: errors.New("Resource not accessible by integration")} //nolint:staticcheck // GitHub's own words
+		if err == nil && (draft && h.NoDraft || !draft && h.NoReady) {
+			return &runner.RefusedError{What: "make it a draft, or ready", Err: errors.New("Resource not accessible by integration")} //nolint:staticcheck // GitHub's own words
 		}
-		p.yes.Armed = ""
-		return nil
+		if err == nil && !p.Open {
+			err = errors.New("it is not open any more")
+		}
+		if err == nil {
+			h.setDraft(p, draft)
+		}
+		return err
 	})
 }
 
@@ -319,7 +341,7 @@ func (h *Hub) play() {
 		if len(p.heads) == 0 || p.heads[len(p.heads)-1].sha != p.HeadSHA {
 			nth := len(p.heads) + 1
 			if i := slices.IndexFunc(p.heads, func(h *head) bool { return h.sha == p.HeadSHA }); i >= 0 {
-				nth = p.heads[i].nth // it was put back, and its checks run again
+				nth = p.heads[i].nth // somebody put it back, and its checks run again
 			}
 			p.heads = append(p.heads, &head{sha: p.HeadSHA, nth: nth, at: now, attempts: 1, runID: p.Number*1000 + int64(len(p.heads))})
 		}
@@ -353,6 +375,9 @@ func (h *Hub) land(p *pull, at time.Time) {
 func (h *Hub) check(p *pull) run.Check {
 	last := p.heads[len(p.heads)-1]
 	c := run.Check{Name: "test", RunID: last.runID, JobID: last.runID*10 + int64(last.attempts), Attempt: last.attempts}
+	if p.Draft && h.SkipsDrafts {
+		return run.Check{Name: "test"} // it is required, and nobody has reported it
+	}
 	if h.Clock.Now().Sub(last.at) < h.CheckTime {
 		return c
 	}
@@ -444,7 +469,7 @@ func (h *Hub) OpenPullRequest(_ context.Context, branch, title, body string, own
 				return &runner.RefusedError{What: "open a pull request", Err: errors.New("there is no such branch")}
 			}
 			p = &pull{branch: branch, openedAt: h.Clock.Now()}
-			p.Number, p.HeadSHA, p.Open, p.UpdatedAt = int64(len(h.prs)+1), sha, true, h.Clock.Now()
+			p.Number, p.HeadSHA, p.Open, p.Draft, p.UpdatedAt = int64(len(h.prs)+1), sha, true, true, h.Clock.Now()
 			h.prs = append(h.prs, p)
 			h.play()
 		}
@@ -500,6 +525,8 @@ func (h *Hub) Merge(_ context.Context, number int64, sha string, until time.Time
 			return &runner.RefusedError{What: "merge", Err: errors.New("it is closed")}
 		case p.HeadSHA != sha:
 			return runner.ErrHeadMoved
+		case p.Draft:
+			return &runner.RefusedError{What: "merge", Err: errors.New("Pull Request is still a draft")} //nolint:staticcheck // GitHub's own words
 		case !until.IsZero() && !h.Clock.Now().Before(until):
 			return runner.ErrTooLate
 		case h.check(p).Conclusion != "success":
@@ -547,7 +574,9 @@ func (h *Hub) Unqueue(_ context.Context, number int64) error {
 			return &runner.RefusedError{What: "take it out of the merge queue", Err: errors.New("Resource not accessible by integration")} //nolint:staticcheck // GitHub's own words
 		}
 		if err == nil && p.Queued {
-			p.Queued, p.Dequeued = false, true
+			if p.Queued, p.Dequeued = false, true; h.TooLate != nil && h.TooLate() {
+				h.land(p, h.Clock.Now())
+			}
 		}
 		return err
 	})

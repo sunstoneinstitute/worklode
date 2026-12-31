@@ -328,7 +328,7 @@ func TestSpecReconcilerKeepsARunToItsProject(t *testing.T) {
 	run, err := f.st.StartRun(ctx, "ann", model.StartRunInput{PolicyVersion: "1", Limits: model.RunLimits{Projects: []string{"wl"},
 		Tasks: []string{task.ID}, MaxAgents: 1, BudgetMicros: 2_000_000, TaskMicros: 1_000_000, ExpiresAt: f.st.Now().Add(time.Hour)}})
 	must(err)
-	run, err = f.st.RunnerBeat(ctx, run.ID, model.RunnerInput{Runner: "r"})
+	run, err = f.st.RunnerBeat(ctx, run.ID, "ann", model.RunnerInput{Runner: "r"})
 	must(err)
 	next, err := f.st.NextAttempt(ctx, run.ID, model.NextAttemptInput{Epoch: run.Epoch, RequestID: "1"})
 	must(err)

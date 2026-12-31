@@ -41,10 +41,18 @@ type GitHub interface {
 	// ChecksDone means that every check there is has ended, a moment ago at
 	// least. It is also set when there is none at all: that is no pass.
 	PullRequest(ctx context.Context, branch string, number int64) (*run.PullRequest, error)
-	// OpenPullRequest opens one for branch, or updates the title and body of
-	// the open one. When own has had one that is not open any more, it changes
-	// nothing and returns that.
+	// OpenPullRequest opens one for branch, as a draft, or updates the title and
+	// body of the open one. When own has had one that is not open any more, it
+	// changes nothing and returns that.
 	OpenPullRequest(ctx context.Context, branch, title, body string, own Own) (*run.PullRequest, error)
+	// Yes says how pull request number stands for a merge, or when that is zero
+	// the newest one of branch, read now. Without one it is empty.
+	Yes(ctx context.Context, branch string, number int64) (Yes, error)
+	// SetDraft makes a pull request a draft, or ready, and fails when it is not
+	// open. A draft merges only from a merge queue that it is in already. Making
+	// it one takes back an order to merge it once its checks pass, also when it
+	// was one before.
+	SetDraft(ctx context.Context, number int64, draft bool) error
 	// RerunFailed repeats the failed jobs of a workflow run. It returns
 	// ErrRunBusy while others of its jobs are still under way.
 	RerunFailed(ctx context.Context, runID int64) error
@@ -115,6 +123,10 @@ type Repo interface {
 	// Diff is the change branch makes, for run.ReviewReason and the pull
 	// request.
 	Diff(ctx context.Context, branch string) (run.Diff, error)
+	// Same reports whether two commits of branch make the same change, each to
+	// the default branch as it was when it left that. An empty now is the work on
+	// branch. When it cannot tell, or was is not here, they do not.
+	Same(ctx context.Context, branch, was, now string) (bool, error)
 }
 
 // The refs a sandbox's bundle may carry beside refs/heads/<branch>. Any other
@@ -216,6 +228,10 @@ type Spec struct {
 	// server is, its key for the meter, and nothing else that is secret. A
 	// launcher refuses a name it does not know.
 	Env map[string]string
+	// OnlyTools is set when the agent's program runs outside of the sandbox. The
+	// sandbox then enters the task, and offers its tools until the agent's result
+	// is there.
+	OnlyTools bool
 }
 
 // Status is what a launcher knows about one sandbox.
@@ -283,6 +299,28 @@ type Usage struct {
 	Stopped string
 }
 
+// Plan is implemented by a Meter whose agents draw on a person's subscription.
+// Such a plan has limits that reset at certain times, and nobody may pay for
+// more than the plan.
+type Plan interface {
+	// Plan says how the subscription stands. The runner asks on every pass.
+	Plan() PlanState
+}
+
+// PlanState is how a subscription stands.
+type PlanState struct {
+	// Away is whether no agent may use the model now: a limit is reached, or it
+	// is not known yet that the model answers.
+	Away bool
+	Back time.Time // when the limit resets; zero when nobody said
+	Why  string    // in plain words
+	// Stop is why the run has to end now, or empty.
+	Stop string
+	// Words are what the run's report must say of the plan. The runner adds
+	// each once.
+	Words []string
+}
+
 // ErrHeadMoved means somebody else changed the branch.
 var ErrHeadMoved = errorString("the branch has moved")
 
@@ -309,6 +347,9 @@ var ErrNotYet = errorString("no task is taken yet")
 // ErrOpenServer means the server takes requests without a token. An agent could
 // drop the token of its task there and be allowed more, so no run is driven.
 var ErrOpenServer = errorString("the server answers without a token (LODE_WEB_OPEN), and an agent could then do more than its task allows")
+
+// ErrMayNotDrive means the server does not let this machine take up the run.
+var ErrMayNotDrive = errorString("the Worklode token of this machine may not take up the run")
 
 // RefusedError is an answer that repeating the call will not change: the other
 // side understood it and said no. Anything else is worth another try.
