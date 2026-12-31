@@ -1,14 +1,14 @@
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router"
 import type { UseQueryResult } from "@tanstack/react-query"
-import { useState, type ReactNode } from "react"
-import { useProjectDocs, useProjectRules } from "@/api/queries"
+import { useId, useState, type ReactNode } from "react"
+import { useProject, useProjectDocs, useProjectRules } from "@/api/queries"
 import { BackboneDocList } from "@/components/BackboneDocList"
 import { BackboneRuleList } from "@/components/BackboneRuleList"
 import { DocumentList } from "@/components/DocumentList"
 import { OpenReviews } from "@/components/review/OpenReviews"
 import { LoadError, LoadingBlock } from "@/components/ui/load-state"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Main } from "@/components/view/main"
+import { Page } from "@/components/view/page"
 import { DOCUMENT_TABS, type DocumentTab } from "@/lib/content-types"
 
 /**
@@ -18,10 +18,11 @@ import { DOCUMENT_TABS, type DocumentTab } from "@/lib/content-types"
 export function ProjectDocuments() {
   const { projectId } = useParams({ from: "/projects/$projectId/documents" })
   const { tab } = useSearch({ from: "/projects/$projectId/documents" })
+  const project = useProject(projectId)
   const navigate = useNavigate()
 
   return (
-    <Main className="p-5 pt-8 lg:p-page">
+    <Page title="Documents" tabTitle={project.data ? `${project.data.name}: Documents` : undefined}>
       <Tabs
         value={tab}
         onValueChange={(value) => void navigate({ to: ".", search: { tab: value as DocumentTab } })}
@@ -46,10 +47,8 @@ export function ProjectDocuments() {
           <DocumentList projectId={projectId} />
         </TabsContent>
       </Tabs>
-      <div className="mt-8 text-sm">
-        <OpenReviews projectId={projectId} />
-      </div>
-    </Main>
+      <OpenReviews projectId={projectId} />
+    </Page>
   )
 }
 
@@ -64,9 +63,9 @@ function SpecsOrPlans({ projectId, kind }: { projectId: string; kind: "spec" | "
   const docs = useProjectDocs(projectId, kind, closed)
   return (
     <>
-      <ShowClosed checked={closed} onChange={setClosed} />
+      <ShowClosed what="superseded, withdrawn or executed" checked={closed} onChange={setClosed} />
       <Loaded query={docs} noun={`${kind}s`}>
-        {(data) => <BackboneDocList docs={data} empty={closed ? `No ${kind}s yet` : `No open ${kind}s`} />}
+        {(data) => <BackboneDocList docs={data} label={kind === "spec" ? "Specs" : "Plans"} empty={closed ? `No ${kind}s yet` : `No open ${kind}s`} />}
       </Loaded>
     </>
   )
@@ -77,7 +76,7 @@ function Rules({ projectId }: { projectId: string }) {
   const rules = useProjectRules(projectId, closed)
   return (
     <>
-      <ShowClosed checked={closed} onChange={setClosed} />
+      <ShowClosed what="superseded or withdrawn" checked={closed} onChange={setClosed} />
       <Loaded query={rules} noun="rules">
         {(data) => <BackboneRuleList rules={data} empty={closed ? "No rules yet" : "No open rules"} />}
       </Loaded>
@@ -86,11 +85,17 @@ function Rules({ projectId }: { projectId: string }) {
 }
 
 /** Lists hide withdrawn, superseded and executed items until this is checked (WL-REQ-1805) */
-function ShowClosed({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
+function ShowClosed({ what, checked, onChange }: { what: string; checked: boolean; onChange: (checked: boolean) => void }) {
+  const id = useId()
   return (
-    <label className="flex items-center gap-1.5 py-2.5 text-sm text-text-primary">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-      Show closed
-    </label>
+    <div className="flex flex-wrap items-center gap-x-2 py-2.5">
+      <label className="flex items-center gap-1.5">
+        <input type="checkbox" checked={checked} aria-describedby={id} onChange={(e) => onChange(e.target.checked)} />
+        Show closed
+      </label>
+      <span id={id} className="text-text-primary/75">
+        {what}
+      </span>
+    </div>
   )
 }

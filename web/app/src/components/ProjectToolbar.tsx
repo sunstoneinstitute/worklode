@@ -3,7 +3,7 @@ import { FolderCurve } from "@/components/FolderCurve"
 import { MoreIcon } from "@/components/icons"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { AppLink } from "@/components/view/app-link"
-import { isCurrent, projectNavItems } from "@/lib/project-nav"
+import { isCurrentItem, projectNavItems } from "@/lib/project-nav"
 
 // 20px (Header's own px-5) + 43px (Header's lg icon width, w-10.75) + 10px
 // (Header's icon-to-text gap-2.5) — the exact left edge of "Worklode" in
@@ -32,7 +32,7 @@ export function ProjectToolbar({
   const bar = items.filter((item) => "bar" in item)
   const more = items.filter((item) => !("bar" in item))
   // On a page that lives under More, the button names it
-  const current = more.find((item) => isCurrent(pathname, base + item.path))
+  const current = more.find((item) => isCurrentItem(pathname, base, item))
   return (
     <div
       data-secondary-toolbar
@@ -73,33 +73,34 @@ export function ProjectToolbar({
         AGENTS.md) — so lg gets the icon-only tier instead of overlapping.
       */}
       <nav aria-label="Project" className="hidden shrink-0 items-center gap-6 lg:flex 2xl:gap-10">
-        {bar.map(({ label, Icon, path }) => (
+        {bar.map((item) => (
           <AppLink
-            key={label}
-            href={base + path}
-            aria-label={label}
-            aria-current={isCurrent(pathname, base + path) ? "page" : undefined}
+            key={item.label}
+            href={base + item.path}
+            aria-label={item.label}
+            title={item.label}
+            aria-current={isCurrentItem(pathname, base, item) ? "page" : undefined}
             className={BAR_ITEM}
           >
-            <Icon size={24} />
-            <span className="hidden xl:inline">{label}</span>
+            <item.Icon size={24} />
+            <span className="hidden xl:inline">{item.label}</span>
           </AppLink>
         ))}
         <DropdownMenu>
-          <DropdownMenuTrigger aria-label="More project pages" className={`${BAR_ITEM} cursor-pointer`}>
+          <DropdownMenuTrigger aria-label={current ? `${current.label}. More project pages` : "More project pages"} title="More project pages" className={`${BAR_ITEM} cursor-pointer`}>
             <MoreIcon size={24} />
             <span className="hidden xl:inline">{current?.label ?? "More"}</span>
           </DropdownMenuTrigger>
           <DropdownMenuContent>
-            {more.map(({ label, Icon, path }) => (
-              <DropdownMenuItem key={label} asChild>
+            {more.map((item) => (
+              <DropdownMenuItem key={item.label} asChild>
                 <AppLink
-                  href={base + path}
-                  aria-current={isCurrent(pathname, base + path) ? "page" : undefined}
+                  href={base + item.path}
+                  aria-current={isCurrentItem(pathname, base, item) ? "page" : undefined}
                   className="gap-2.5 no-underline aria-[current=page]:font-medium"
                 >
-                  <Icon size={20} />
-                  {label}
+                  <item.Icon size={20} />
+                  {item.label}
                 </AppLink>
               </DropdownMenuItem>
             ))}

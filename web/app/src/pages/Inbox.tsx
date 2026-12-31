@@ -1,5 +1,6 @@
 import { useInbox } from "@/api/inbox"
 import { AppLink } from "@/components/view/app-link"
+import { ProjectLink } from "@/components/view/names"
 import { Empty, Page, QueryPart, Section } from "@/components/view/page"
 import { Time } from "@/components/view/time"
 
@@ -23,7 +24,13 @@ export function Inbox() {
                           {item.text}
                         </AppLink>
                         <span className="text-13 wrap-anywhere text-text-primary/75">
-                          {item.project} · <Time value={item.since} age />
+                          {item.ref ? `${item.ref} · ` : null}
+                          {item.project ? (
+                            <>
+                              <ProjectLink id={item.project} /> ·{" "}
+                            </>
+                          ) : null}
+                          <Time value={item.since} age />
                         </span>
                       </li>
                     ))}

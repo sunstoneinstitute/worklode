@@ -69,7 +69,7 @@ test('ruleChanges lists newer and withdrawn rules', () => {
 const read = (counts: [string, number][] | null): ProgressSpec => ({
   ref: 'WL-SPEC-90',
   title: 'The Claude Code task pane',
-  next: { kind: 'in_progress', text: '4 open task(s) in WL-PLAN-180' },
+  next: { kind: 'in_progress', text: '4 open tasks in WL-PLAN-180' },
   sections: [],
   plans: [],
   counts: counts && counts.map(([state, count]) => ({ state, count })),
@@ -83,12 +83,12 @@ test('statusText builds the WL-REQ-1940 entry', () => {
     ['idle before blocked', [read([['blocked', 2], ['machine', 1], ['idle', 1]])], 'SPEC-90 · 1 idle'],
     // working and machine need nobody, so they never rank.
     ['blocked, not working', [read([['blocked', 1], ['working', 1]])], 'SPEC-90 · 1 blocked'],
-    ['all working or machine: the next act', [read([['machine', 1], ['working', 2]])], 'SPEC-90 · 4 open task(s) in WL-PLAN-180'],
+    ['all working or machine: the next act', [read([['machine', 1], ['working', 2]])], 'SPEC-90 · 4 open tasks in WL-PLAN-180'],
     // A draft plan the subject owns counts as your_turn (WL-REQ-1962).
     ['accept is your turn', [read([['idle', 3], ['accept', 1], ['unplanned', 2]])], 'SPEC-90 · 1 to accept'],
-    ['unplanned alone: the next act', [read([['unplanned', 2]])], 'SPEC-90 · 4 open task(s) in WL-PLAN-180'],
-    ['no stall: the next act', [read([])], 'SPEC-90 · 4 open task(s) in WL-PLAN-180'],
-    ['null counts: the next act', [read(null)], 'SPEC-90 · 4 open task(s) in WL-PLAN-180'],
+    ['unplanned alone: the next act', [read([['unplanned', 2]])], 'SPEC-90 · 4 open tasks in WL-PLAN-180'],
+    ['no stall: the next act', [read([])], 'SPEC-90 · 4 open tasks in WL-PLAN-180'],
+    ['null counts: the next act', [read(null)], 'SPEC-90 · 4 open tasks in WL-PLAN-180'],
     ['empty focus clears', [], undefined],
   ]
   for (const [name, progress, want] of cases) expect(statusText(progress), name).toBe(want)

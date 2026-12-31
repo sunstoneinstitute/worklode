@@ -218,15 +218,11 @@ function SummaryCard({ name, summary, crew }: { name: string; summary: Summary; 
         </Button>
 
         {/* The design's progress bar and days remaining are left out: the
-            backbone records neither for a project. Their column stays empty
-            on desktop so the lists keep the right half. */}
-        <div className="flex flex-col gap-10 pt-2 lg:flex-row lg:items-start lg:gap-12.5">
-          <div className="hidden lg:block lg:flex-1" />
-
-          <div className="flex flex-col gap-10 lg:flex-1 lg:gap-6">
-            <SummaryList title="Past Due Tasks" items={summary.past_due} />
-            <SummaryList title="Awaiting Review" items={summary.awaiting_review} />
-          </div>
+            backbone records neither for a project. The two lists share the
+            width instead. */}
+        <div className="grid grid-cols-1 gap-10 pt-2 lg:grid-cols-2 lg:pt-6 lg:items-start lg:gap-12.5">
+          <SummaryList title="Past Due Tasks" items={summary.past_due} />
+          <SummaryList title="Awaiting Review" items={summary.awaiting_review} />
         </div>
       </div>
 
