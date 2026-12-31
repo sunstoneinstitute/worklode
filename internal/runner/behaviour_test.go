@@ -374,6 +374,34 @@ func TestHaltSavesAndKills(t *testing.T) {
 	}
 }
 
+// TestKillIsRepeatedWithoutTheServer has the first kill go wrong while the
+// server is away for so long that another runner may take over.
+func TestKillIsRepeatedWithoutTheServer(t *testing.T) {
+	n := one(t, nil, nil)
+	n.minutes(3)
+	kills := 0
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		switch {
+		case name == "launcher.Kill":
+			if kills++; kills <= 2 {
+				return runnertest.Fail
+			}
+		case strings.HasPrefix(name, "server."):
+			return runnertest.Fail
+		}
+		return runnertest.None
+	}
+	n.minutes(29)
+	if n.alive() || kills != 3 {
+		t.Errorf("after %d kills an agent runs: %t\n%s", kills, n.alive(), n.story())
+	}
+	if got := strings.Count(n.story(), "Killing the agents"); got != 1 {
+		t.Errorf("it said so %d times", got)
+	}
+	n.away("server", false)
+	n.r.Close()
+}
+
 // TestLeaveAgents is a restart of the runner's service: the agents go on, and
 // the next runner picks them up as if nothing had happened.
 func TestLeaveAgents(t *testing.T) {
