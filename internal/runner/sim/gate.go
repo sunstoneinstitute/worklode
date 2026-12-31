@@ -166,6 +166,7 @@ type gateNight struct {
 	lateBy   time.Duration // of webhooks
 	lostTill time.Time     // of webhooks, too
 	refuses  time.Time     // until when GitHub refuses statuses
+	unposted bool          // GitHub asked for a status that nobody could post for longer than a run waits
 	forgets  int           // answers to statuses that get lost
 	outages  []stretch     // when a service was away, or an answer lost
 
@@ -258,6 +259,8 @@ const (
 	gateCalm  = time.Minute
 	gateIdle  = 3 * time.Minute
 	gateSyncs = 3 * time.Minute
+	// runWaits is how long a run waits for a review when nothing else is left.
+	runWaits = 15 * time.Minute
 	// deskEvery is how often a reviewer looks for work.
 	deskEvery = 2 * time.Minute
 )
@@ -382,6 +385,7 @@ func (g *gateNight) die(away time.Duration) {
 	g.down, g.dies = true, ""
 	back := w.now.Add(max(away, time.Second))
 	w.logf("the server dies")
+	g.unposted = g.unposted || g.Required && away >= runWaits
 	w.netLoss["worklode"] = maxTime(w.netLoss["worklode"], back)
 	g.away(back)
 	w.at(back, func() {
@@ -439,6 +443,7 @@ func (g *gateNight) strike(t *taskTruth, kind string, p Params) bool {
 		return g.act(t, *p.By, *p.Cause)
 	case StatusLate:
 		g.refuses = w.now.Add(minutes(*p.Minutes))
+		g.unposted = g.unposted || g.Required && minutes(*p.Minutes) >= runWaits
 	case StatusTwice:
 		g.forgets += value(p.Calls, 1)
 	case WebhooksLate:
@@ -507,7 +512,7 @@ func (n *night) goOn(r *Result, first Report) error {
 		n.idle()
 	}
 	n.judgeGateEnd()
-	r.LandedLate, r.Forgotten = g.late, g.forgot
+	r.LandedLate, r.Forgotten, r.unposted = g.late, g.forgot, g.unposted
 	r.Findings, r.Trace = w.found, w.trace
 	return nil
 }

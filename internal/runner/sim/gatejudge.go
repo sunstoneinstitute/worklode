@@ -99,8 +99,7 @@ func (g *gateNight) judgeLanding(pr *PullRequest) {
 		return
 	}
 	for _, o := range no {
-		could := w.couldSee(o.at) && pr.orderedBy == theRun || g.serverCould(o.at, gateSees) && (g.Required || pr.orderedBy == theGate)
-		if could {
+		if g.heard(pr, o) {
 			w.breach(Ungated, t.ID, "pull request %d merges for %s, and %s has asked for a change %s (%s)", pr.number, pr.orderedBy, actorOf(o.by), w.sinceMinutes(o.at), o.mark)
 			return
 		}
@@ -121,6 +120,13 @@ func (g *gateNight) judgeLanding(pr *PullRequest) {
 	}
 }
 
+// heard is whether somebody who can stop the merge of a pull request has had the time
+// to do so since a reviewer has asked for a change: the runner for its own order, and
+// the server for its own, or for any where GitHub asks for the status.
+func (g *gateNight) heard(pr *PullRequest, o *word) bool {
+	return pr.orderedBy == theRun && g.w.couldSee(o.at) || (g.Required || pr.orderedBy == theGate) && g.serverCould(o.at, gateSees)
+}
+
 // left is why a person had to look at a change, by what the run said when it let go of
 // it, and by whether it is finished. The files that a person has to look at are judged
 // with every merge (Unreviewed).
@@ -128,7 +134,7 @@ func (g *gateNight) left(t *taskTruth, pr *PullRequest) string {
 	if !g.w.hub.work(pr.head, t).finished(t.lines) {
 		return "it is not finished"
 	}
-	if o := g.askedEarlier(pr); o != nil {
+	if o := g.askedEarlier(pr); o != nil && g.heard(pr, o) {
 		return fmt.Sprintf("a person has asked for a change (%s) and has approved nothing since", o.mark)
 	}
 	all := g.w.ctl.(*night).attemptsOf(t)
@@ -141,6 +147,9 @@ func (g *gateNight) left(t *taskTruth, pr *PullRequest) string {
 	}
 	if last.EndedAt == nil || last.State == model.AttemptMerged || slices.Contains([]model.ParkReason{"", model.ParkWaits, model.ParkStopped}, last.ParkReason) {
 		return ""
+	}
+	if last.ParkReason == model.ParkOutage && last.HeadSHA == pr.head && last.NeedsPerson != nil && len(*last.NeedsPerson) == 0 {
+		return "" // its runner is gone, and had said that its rules let this commit merge
 	}
 	return fmt.Sprintf("the run left it to a person (%s)", last.ParkReason)
 }
@@ -266,8 +275,8 @@ func (n *night) judgeGateEnd() {
 	w, g := n.w, n.w.gate
 	for _, t := range w.order {
 		for _, a := range n.attemptsOf(t) {
-			if a.EndedAt == nil || a.ParkReason != model.ParkOutage {
-				continue
+			if a.EndedAt == nil || a.ParkReason != model.ParkOutage || strings.Contains(a.Note, "runner has not been seen") {
+				continue // or the runner itself was gone
 			}
 			if !slices.ContainsFunc(g.outages, func(s stretch) bool {
 				return !s.from.After(*a.EndedAt) && a.EndedAt.Sub(s.to) < 90*time.Minute
@@ -332,7 +341,8 @@ func withoutGate(sc *Scenario, opt Options, r *Result) {
 	}
 	r.Plain = plain.Landed
 	for _, id := range plain.LandedTasks {
-		if !slices.Contains(r.LandedTasks, id) {
+		// Without the status that the ruleset asks for, it is GitHub that holds it.
+		if !slices.Contains(r.LandedTasks, id) && !r.unposted {
 			f := Finding{Rule: HeldBack, Task: id, What: "it lands in the same night without the gate", At: sc.StartsAt.Add(time.Duration(sc.Hours * float64(time.Hour)))}
 			r.Findings = append(r.Findings, f)
 			if opt.Trace {

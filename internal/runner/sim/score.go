@@ -110,6 +110,7 @@ type Result struct {
 	// run, and Forgotten counts the approved changes that nobody has merged.
 	Gated                              bool
 	LandedLate, LandedAgain, Forgotten int
+	unposted                           bool // see gateNight
 	SpentAgain                         int64
 	// Plain is what the same night lands with its advisory gate switched off, or -1,
 	// and LandedTasks what this one did.
