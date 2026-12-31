@@ -669,7 +669,7 @@ func (r *Runner) rebase(ctx context.Context, s *seen) error {
 	}
 	if sha != old {
 		next := *st.Save
-		next.SHA = sha
+		next.SHA, next.Was = sha, append(slices.Clone(next.Was), old)
 		if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Save = &next }); err != nil {
 			return err
 		}
@@ -878,6 +878,10 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 	if (to == model.AttemptMerged || to == model.AttemptLanded) && s.PR != nil && s.PR.MergeSHA != "" && s.PR.MergeSHA != s.MergeSHA {
 		in.MergeSHA = &s.PR.MergeSHA
 	}
+	if to == model.AttemptMerged {
+		note = sentence(r.st.attempt(&s.RunAttempt).mergedNote(s.PRNumber, s.HeadSHA), note)
+		in.Note = &note
+	}
 	if to == model.AttemptLanded {
 		// Files the agent left uncommitted are not in what merged.
 		if in.SavedAt, err = r.keepRest(ctx, s); err != nil {
@@ -893,8 +897,7 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 			note = sentence("Work that did not land is in "+strings.Join(left, " and ")+".", note)
 		}
 		note = sentence(note, stuckNote(copies.Stuck))
-		if note != "" {
-			in.Note = &note
+		if in.Note = &note; note != "" {
 			r.say(s.Task, note)
 		}
 	}
@@ -955,6 +958,9 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 	first = sentence(first, st.secretNote(note))
 	note = sentence(first, note)
 	note = sentence(note, st.leftNote(false), st.Unseen, st.Disarmed)
+	if st.Back != "" && !strings.Contains(note, st.Back) {
+		note = sentence(note, stillArmed(st.Back, s.PRNumber))
+	}
 	note = sentence(note, r.hiddenNote(s.ID))
 	if reason == model.ParkCrashed {
 		log := filepath.Join(r.st.dir, "logs", fmt.Sprintf("%d.log", lastAgent(s.RunAttempt)))
@@ -992,7 +998,7 @@ func (r *Runner) keepRest(ctx context.Context, s *seen) (*string, error) {
 		}
 		return &place
 	}
-	published := st.Save != nil && st.Save.Changed && st.Save.SHA == s.HeadSHA && s.PRNumber != 0
+	published := st.Save != nil && st.Save.Changed && st.Save.SHA == s.HeadSHA && s.PRNumber != 0 && st.Back == ""
 	if st.Save == nil || ((published || !st.Save.Changed) && st.Save.Snapshot == "" && st.Save.Other == 0) {
 		switch {
 		case st.Place == "" && len(st.Held) == 0 && !st.Dropped:
@@ -1078,7 +1084,7 @@ func (r *Runner) keepElsewhere(ctx context.Context, a *model.RunAttempt) (string
 func (r *Runner) pushCopy(ctx context.Context, a *model.RunAttempt) (string, error) {
 	st := r.st.attempt(a)
 	// What is on the pull request needs no copy, and neither does no work.
-	same := st.Save != nil && st.Save.SHA == a.HeadSHA && a.PRNumber != 0
+	same := st.Save != nil && st.Save.SHA == a.HeadSHA && a.PRNumber != 0 && st.Back == ""
 	if st.Save == nil || ((!st.Save.Changed || same) && st.Save.Snapshot == "" && st.Save.Other == 0) {
 		return st.places(), nil
 	}

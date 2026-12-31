@@ -298,6 +298,7 @@ func (n *randomNight) plan(tasks int) {
 	n.hub.Queue = n.chance(50)
 	n.hub.Deletes = n.chance(50)
 	n.hub.NoDisarm = n.chance(15)
+	n.remote.NoBack = n.hub.NoDisarm && n.seed%3 == 0
 	n.hub.CheckTime = time.Duration(3+n.rnd.IntN(10)) * time.Minute
 	n.hub.QueueTime = time.Duration(2+n.rnd.IntN(25)) * time.Minute
 	n.hub.Slow = func() bool { return n.call < n.slow }
@@ -332,9 +333,9 @@ func (n *randomNight) plan(tasks int) {
 		}
 		return ""
 	}
-	n.setup = fmt.Sprintf("%d tasks, %d agents at once, until %s, %d calls of 100 go wrong%s%s%s%s", tasks, n.server.Record().Limits.MaxAgents,
+	n.setup = fmt.Sprintf("%d tasks, %d agents at once, until %s, %d calls of 100 go wrong%s%s%s%s%s", tasks, n.server.Record().Limits.MaxAgents,
 		n.end.Format("15:04"), n.faults, yes(n.hub.Queue, "a merge queue"), yes(n.hub.UpToDate, "only up to date branches merge"),
-		yes(n.hub.Deletes, "branches go when they merge"), yes(n.hub.NoDisarm, "no order to merge can be taken back"))
+		yes(n.hub.Deletes, "branches go when they merge"), yes(n.hub.NoDisarm, "no order to merge can be taken back"), yes(n.remote.NoBack, "no push either"))
 
 	// What the agents do with each task.
 	type plan struct {
@@ -872,7 +873,7 @@ func (n *randomNight) landed(l runnertest.Landing) {
 			n.breaks(atTheEnd, "#%d of %s merges although the run knows that it is stopped", l.Number, a.ref)
 		}
 	} else if unseen != "" && known(a.unseen) {
-		if n.hub.NoDisarm {
+		if n.remote.NoBack {
 			a.mustSay = unseen
 		} else {
 			n.breaks(seenFirst, "%s of %s merges on the order of %s, who has not seen it, and the run had time to stop that", unseen, a.ref, l.By)

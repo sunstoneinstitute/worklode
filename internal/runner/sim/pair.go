@@ -148,7 +148,7 @@ func (n *night) nextNight(p *Pair, first Report, day Day, newMachine bool) (*Res
 		return nil, err
 	}
 	evening()
-	ready := n.waiting()
+	ready := n.waiting(first)
 	if day == DayReviewsNamed && len(ready) > 0 {
 		named = []string{ready[0].t.ref}
 	}

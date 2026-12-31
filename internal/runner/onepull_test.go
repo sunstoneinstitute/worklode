@@ -252,8 +252,48 @@ func TestMergedWithoutTheRepairOfALostMachine(t *testing.T) {
 		n.gone()
 		n.play()
 		a := n.attempt("WL-1")
-		if a.State != model.AttemptLanded || !strings.Contains(a.Note, "is in it: if not, look at the machine that ran it") || !n.told() {
+		says := "is in it: if not, look at the machine that ran it"
+		if tells {
+			says = "the rest is on the machine that ran it"
+		}
+		if a.State != model.AttemptLanded || !strings.Contains(a.Note, says) || !n.told() {
 			t.Errorf("the server knows of the merge: %t: %s, %q, and the run ends with %q\n%s", tells, a.State, a.Note, n.server.Record().EndNote, n.story())
+		}
+	}
+}
+
+// TestLostDuringTheDeploy loses the machine after a merge that the run asked for
+// itself, or that has all that its agent did. Nobody has to look for more.
+func TestLostDuringTheDeploy(t *testing.T) {
+	for what, queue := range map[string]bool{"the run merges it": false, "the run queues it": true, "a person merges it before a rebase": false} {
+		n, over := repaired(t, "more.txt", queue, nil), false
+		person := what == "a person merges it before a rebase"
+		if person {
+			n.hub.UpToDate, n.hub.Checks = true, nil
+		}
+		n.calls.Fault = func(_ int, name string) runnertest.Fault {
+			switch {
+			case !person:
+			case name == "github.OpenPullRequest" && n.calls.Count(name) == 1:
+				n.remote.Land(runnertest.Commit{Msg: "Theirs", Files: map[string]string{"theirs.txt": "a"}})
+			case name == "repo.Push" && n.calls.Count(name) == 2:
+				ends["merged"](n.hub)
+			}
+			if as := n.server.Record().Attempts; !over && len(as) > 0 && as[0].State == model.AttemptMerged {
+				over = true
+				return runnertest.Kill
+			}
+			return runnertest.None
+		}
+		n.start()
+		for killed := false; !killed; {
+			_, killed, _ = n.pass()
+			_ = n.clock.Sleep(t.Context(), n.cfg.Interval)
+		}
+		n.gone()
+		n.play()
+		if a := n.attempt("WL-1"); a.State != model.AttemptLanded || a.Note != "" || strings.Contains(n.server.Record().EndNote, "WL-1") {
+			t.Errorf("%s: %s, %q, and the run ends with %q\n%s", what, a.State, a.Note, n.server.Record().EndNote, n.story())
 		}
 	}
 }

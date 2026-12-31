@@ -131,6 +131,7 @@ type Origin interface {
 // Remote is an Origin for the pretend git.
 type Remote struct {
 	NoDelete bool // GitHub refuses to delete a branch
+	NoBack   bool // GitHub refuses to put a branch back to an older commit
 
 	mu       sync.Mutex
 	main     []Commit
@@ -329,8 +330,9 @@ type Repo struct {
 }
 
 var (
-	_ runner.Repo   = (*Repo)(nil)
-	_ runner.Unseen = (*Repo)(nil)
+	_ runner.Repo       = (*Repo)(nil)
+	_ runner.Unseen     = (*Repo)(nil)
+	_ runner.PutterBack = (*Repo)(nil)
 )
 
 // NewRepo returns an empty repository of the runner's own.
@@ -481,6 +483,29 @@ func (r *Repo) Push(_ context.Context, branch string) (sha string, err error) {
 		return nil
 	})
 	return sha, err
+}
+
+// PutBack is for runner.PutterBack.
+func (r *Repo) PutBack(_ context.Context, branch, sha string) error {
+	return r.do("repo.PutBack", func() error {
+		there := r.Remote.Head(branch)
+		r.Remote.mu.Lock()
+		defer r.Remote.mu.Unlock()
+		w, ok := r.Remote.known[sha]
+		switch {
+		case !ok:
+			return &runner.RefusedError{What: "put the branch back", Err: errors.New("the commit is not here")}
+		case there == sha:
+		case there != r.pushed[branch]:
+			return runner.ErrHeadMoved
+		case r.Remote.NoBack:
+			return &runner.RefusedError{What: "push " + branch, Err: errors.New("[remote rejected] (protected branch hook declined)")}
+		default:
+			r.Remote.put(branch, w)
+		}
+		r.pushed[branch] = sha
+		return nil
+	})
 }
 
 // whole is the work on a branch with what was not committed.
