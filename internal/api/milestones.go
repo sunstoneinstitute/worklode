@@ -117,7 +117,7 @@ func (s *server) getMilestone(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	refs, err := s.st.InlineRefsOf(r.Context(), "milestone", d.ID)
+	refs, err := s.st.InlineRefsOf(r.Context(), actorIDFrom(r), "milestone", d.ID)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
