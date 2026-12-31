@@ -83,14 +83,19 @@ func ResolveDelivery(tx *sql.Tx, now time.Time, taskID, repo string, eventID int
 	// error. A tombstoned task joins them (WL-REQ-117): its commits still land,
 	// but nothing advances a row nothing can see.
 	//
-	// FOR UPDATE because this read is the from-state of up to two transitions
+	// The lock because this read is the from-state of up to two transitions
 	// below (transitionKnown), and because a resolve is a read-then-write on
 	// the task either way: without the lock a concurrent writer could move the
 	// task between the read and the UPDATE. Every other delivery-state writer
 	// locks the task row first too, so the lock order is unchanged.
+	//
+	// NO KEY, the lock the UPDATE itself takes, because the caller has inserted
+	// the task's commit by now and so holds a share lock on this row. Two
+	// deliveries of one merge both hold it, and FOR UPDATE would have each wait
+	// for the other.
 	var state string
 	if err := tx.QueryRow(
-		`SELECT state FROM tasks WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, taskID).Scan(&state); err != nil {
+		`SELECT state FROM tasks WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`, taskID).Scan(&state); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}

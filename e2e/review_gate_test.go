@@ -65,8 +65,11 @@ func newGateEnv(t *testing.T) *gateEnv {
 		for n := 0; ; n++ {
 			select {
 			case d := <-hub.out:
-				deliverGitHub(t, srv.URL, d.event, fmt.Sprintf("e2e-gate-%d", n), d.payload)
-				close(d.sent)
+				go func() { // its own goroutine: a refused delivery ends the one it is on
+					defer close(d.sent)
+					deliverGitHub(t, srv.URL, d.event, fmt.Sprintf("e2e-gate-%d", n), d.payload)
+				}()
+				<-d.sent
 			case <-stop:
 				return
 			}

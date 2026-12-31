@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -1108,5 +1109,39 @@ func TestResolveDeliveryLeavesCompleted(t *testing.T) {
 	}
 	if st := taskStateForTest(t, tx, taskID); st != "completed" {
 		t.Fatalf("state = %q, want completed", st)
+	}
+}
+
+// TestResolveDeliveryTogether: GitHub reports one merge in several deliveries at
+// once. Each records its commit, which share-locks the task through the foreign
+// key, and then resolves the task. Neither may wait for the other's share lock.
+func TestResolveDeliveryTogether(t *testing.T) {
+	t.Parallel()
+	s := OpenTestStore(t)
+	taskID := seedDeliveryTask(t, s)
+	now := time.Now().UTC()
+	var txs [2]*sql.Tx
+	for i, sha := range []string{"a1", "b2"} {
+		tx, err := s.db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if err := InsertTaskCommit(tx, TaskCommit{TaskID: taskID, Repo: "acme/app", SHA: sha, Source: "branch_push", SeenAt: now}); err != nil {
+			t.Fatal(err)
+		}
+		txs[i] = tx
+	}
+	done := make(chan error)
+	for _, tx := range txs {
+		go func() {
+			_, err := ResolveDelivery(tx, now, taskID, "acme/app", 0)
+			done <- errors.Join(err, tx.Commit())
+		}()
+	}
+	for range txs {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
 	}
 }
