@@ -184,10 +184,14 @@ Extra usage must be switched off for that account, at claude.ai under Settings,
 Usage. The runner asks with one small request before the first task. When the
 answer does not say clearly that it is off, the run ends there, and its report
 says so first. It also ends at the first sign that answers are billed beyond the
-plan, or could be. Some accounts get no word about it. If you have seen on
-claude.ai that extra usage is off, --allow-unknown-extra-usage lets the runner go
-on without that word. If you are wrong, the agents cost real money, up to
---max-plan-budget in a night. When the answer is that it is on, no flag helps.
+plan, or could be. When an agent's answer does not say that it is off, all agents
+stop until a new small request says that. This then holds for 70 minutes, and the
+report has a sentence about it.
+
+Some accounts get no word about extra usage at all. If you have seen on claude.ai
+that it is off, --allow-unknown-extra-usage lets the runner go on without that
+word. If you are wrong, the agents cost real money, up to --max-plan-budget in a
+night. When the answer is that it is on, no flag helps.
 
 Budgets still count on a plan, at list price, though nobody pays it. The runner
 adds up what Claude Code says it used, so an agent may go over its limit by one

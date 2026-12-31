@@ -48,8 +48,13 @@ type event struct {
 		Delta struct {
 			Text        string `json:"text"`
 			Thinking    string `json:"thinking"`
+			Signature   string `json:"signature"`
 			PartialJSON string `json:"partial_json"`
 		} `json:"delta"`
+		// Block is what begins. Data is thinking that nobody can read.
+		Block struct {
+			Data string `json:"data"`
+		} `json:"content_block"`
 		Usage json.RawMessage `json:"usage"`
 	} `json:"event"`
 

@@ -247,13 +247,14 @@ type turn struct {
 	limited bool   // the provider refused an answer for a limit of the plan
 	extra   extra  // what was said last of extra usage
 	offWhy  string // the reason that came with it
-	stood   bool   // something was said of the plan, or was missed already
+	stood   bool   // something was said of the plan
 	whole   bool   // an answer has come to its end
 
 	// Of the answer that is under way.
 	final   bool  // the program has said what it used in the end
 	shown   int64 // bytes of text and of tools' input that came
 	thinks  int64 // bytes of thinking
+	sealed  int64 // bytes of thinking that nobody can read, and of signatures
 	thought int64 // tokens of thinking, as the program guesses them
 	counted bool  // an answer with its use has come
 	unsure  bool  // it was said that something of the use is not known
@@ -367,13 +368,11 @@ func (t *turn) take(p *program, e event) (end turnEnd, why string, over bool) {
 			if stop := t.h.limit(e.Limit); stop != "" {
 				return turnRefused, stop, true
 			}
-			if t.l != nil && t.extra == extraUnknown {
-				t.h.doubt()
-			}
+			t.unsaid()
 		}
 	case "stream_event":
-		if e.Event.Type == "message_start" {
-			t.missed()
+		if e.Event.Type == "message_start" && t.whole {
+			t.unsaid()
 		}
 		if stop := t.stream(e); stop != "" {
 			return turnStopped, stop, true
@@ -387,7 +386,9 @@ func (t *turn) take(p *program, e event) (end turnEnd, why string, over bool) {
 		t.trouble = cmp.Or(e.Error, t.trouble)
 		t.log.event(e)
 	case "result":
-		t.missed()
+		if t.whole {
+			t.unsaid()
+		}
 		if stop := t.total(e); stop != "" {
 			return turnStopped, stop, true
 		}
@@ -397,11 +398,11 @@ func (t *turn) take(p *program, e event) (end turnEnd, why string, over bool) {
 	return 0, "", false
 }
 
-// missed looks whether anything was said of the plan with the first answer. The
-// program says it once the answer has ended, and then only what has changed.
-func (t *turn) missed() {
-	if t.l != nil && t.whole && !t.stood {
-		t.stood = true
+// unsaid raises a doubt while no answer has said that extra usage is off. The
+// program says how the plan stands once an answer has ended, and then only what
+// has changed. So what it said last holds, and also that it said nothing.
+func (t *turn) unsaid() {
+	if t.l != nil && t.extra == extraUnknown {
 		t.h.doubt()
 	}
 }
@@ -475,11 +476,14 @@ func (t *turn) stream(e event) (stop string) {
 			return "its conversation cannot be written down: " + err.Error()
 		}
 		usage = e.Event.Message.Usage
-		t.final, t.shown, t.thinks, t.thought = false, 0, 0, 0
+		t.final, t.shown, t.thinks, t.sealed, t.thought = false, 0, 0, 0, 0
+	case "content_block_start":
+		t.sealed += int64(len(e.Event.Block.Data))
 	case "content_block_delta":
 		d := e.Event.Delta
 		t.shown += int64(len(d.Text) + len(d.PartialJSON))
 		t.thinks += int64(len(d.Thinking))
+		t.sealed += int64(len(d.Signature))
 	case "message_delta":
 		var in struct {
 			Output *int64 `json:"output_tokens"`
@@ -542,9 +546,15 @@ func (t *turn) count() (stop string) {
 const bytesPerToken = 2
 
 // guess is how many tokens an answer had that was cut off, and rather too many:
-// what it used is said only at its end.
+// what it used is said only at its end. The signature of thinking holds all of
+// it, and with most models it is all that comes of it. No answer is longer than
+// what the program may ask for.
 func (t *turn) guess() int64 {
-	return t.shown/bytesPerToken + max(t.thinks/bytesPerToken, t.thought) + 1
+	n := t.shown/bytesPerToken + max(t.thinks/bytesPerToken, t.sealed/bytesPerToken, t.thought) + 1
+	if most := int64(t.h.cfg.OutputTokens); most > 0 {
+		n = min(n, most)
+	}
+	return n
 }
 
 // add counts tokens for the limits, and by day for the session's statistics.

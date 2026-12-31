@@ -20,7 +20,8 @@ type subscription struct {
 	why    string    // why it is not open
 	tries  int       // questions in a row without an answer
 	stop   string    // why no agent may start until a person has done something
-	doubt  bool      // an answer in the night did not say that extra usage is off
+	doubt  bool      // an agent's answer did not say that extra usage is off
+	sure   time.Time // when the small request last cleared such a doubt
 	words  []string  // for the run's report
 }
 
@@ -32,6 +33,11 @@ const (
 	askWithin = 3 * time.Minute
 	// askMicros bounds it, in case it is no small one.
 	askMicros = 500_000
+	// sureFor is how long it holds when the small request has cleared a doubt.
+	// With an account whose agents never hear of extra usage, the doubt comes
+	// back with every answer. The longest command gets done in this time, so
+	// that the agents get on.
+	sureFor = toolWithin + 5*time.Minute
 
 	askPrompt = "Answer with the one word: ready"
 )
@@ -75,9 +81,6 @@ func (h *Host) ask1(ctx context.Context) {
 	h.cfg.Metrics.start(startOutcomes[end])
 	a, now := &h.account, h.cfg.Now()
 	a.asking = false
-	if a.doubt && end != turnDone {
-		h.cut() // nobody knows for longer than a moment who pays
-	}
 	switch {
 	case a.stop != "":
 	case end == turnRefused:
@@ -100,10 +103,13 @@ func (h *Host) ask1(ctx context.Context) {
 		if !a.back.IsZero() || a.tries > 0 || a.doubt {
 			h.cfg.Log("Claude answers again.")
 		}
-		a.open, a.why, a.back, a.tries, a.doubt = true, "", time.Time{}, 0, false
 		if t.extra != extraOff {
 			h.wordUnknown()
+		} else if a.doubt {
+			a.sure = now
+			h.word("An answer to an agent did not say that extra usage is switched off for this Claude account, so all agents were stopped until a small request said that it is.")
 		}
+		a.open, a.why, a.back, a.tries, a.doubt = true, "", time.Time{}, 0, false
 	}
 	h.cfg.Metrics.waiting(!a.open)
 }
@@ -165,25 +171,28 @@ func (h *Host) cut() {
 	h.gate = make(chan struct{})
 }
 
-// doubt closes the plan after an answer that did not say that extra usage is
-// off, and sends the small request. Agents that are at work go on until that is
-// answered, which takes seconds.
+// doubt ends every program after an answer that did not say that extra usage is
+// off, and sends the small request. The agents go on when that says so.
 func (h *Host) doubt() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	a := &h.account
+	a, now := &h.account, h.cfg.Now()
 	if h.cfg.AllowUnknown {
 		h.wordUnknown()
 		return
 	}
-	if !a.open || a.stop != "" {
-		return // nothing starts before the next small request
+	if a.doubt || a.stop != "" || now.Sub(a.sure) < sureFor {
+		return
 	}
-	a.open, a.doubt, a.back, a.next = false, true, time.Time{}, h.cfg.Now()
-	a.why = "an answer did not say that extra usage is switched off for this Claude account"
-	h.cfg.Log("No agent starts until Claude was asked again: " + a.why + ".")
-	h.cfg.Metrics.waiting(true)
-	h.askAgain()
+	a.doubt = true
+	h.cut()
+	why := "an answer did not say that extra usage is switched off for this Claude account"
+	h.cfg.Log("No agent goes on until Claude was asked again: " + why + ".")
+	if a.open { // or it waits for a limit, and is asked after that
+		a.open, a.back, a.next, a.why = false, time.Time{}, now, why
+		h.cfg.Metrics.waiting(true)
+		h.askAgain()
+	}
 	h.changed()
 }
 

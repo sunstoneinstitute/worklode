@@ -60,6 +60,7 @@ type bed struct {
 	program string // Claude Code; empty is the stand-in
 	login   Login
 	unknown bool // AllowUnknown
+	longest int  // OutputTokens
 	secrets *runner.Secrets
 	h       *Host
 	box     *sandbox.Process
@@ -131,7 +132,7 @@ func (b *bed) start() {
 	b.h, err = New(Config{
 		Managed: filepath.Join(b.dir, "managed"), Hide: func(email string) { b.secrets.Hide(email, "an address") },
 		Dir: filepath.Join(b.dir, "plan"), Logs: filepath.Join(b.dir, "agents"), Live: filepath.Join(b.dir, "live.log"),
-		Program: cmp.Or(b.program, b.claude.Program()), Login: b.login, Model: testModel, Serve: []string{os.Args[0], "serve-tools"}, AllowUnknown: b.unknown,
+		Program: cmp.Or(b.program, b.claude.Program()), Login: b.login, Model: testModel, Serve: []string{os.Args[0], "serve-tools"}, AllowUnknown: b.unknown, OutputTokens: b.longest,
 		Box: b.box, Proxy: b.proxy, Prices: testPrices, Blank: b.secrets.Blank,
 		Log: func(line string) {
 			b.mu.Lock()
@@ -470,6 +471,23 @@ func TestCutAnswer(t *testing.T) {
 	}
 	b.h.Resume()
 	b.must(b.h.Kill(t.Context(), 6))
+
+	// Current models send no thinking to read, only its signature.
+	b.agent(7, 5_000_000, "broken 80000 sealed", "commit --allow-empty", doneLine)
+	b.ended(7)
+	if u, want := b.h.Usage(7), int64(5*oneAnswer+100*5+(2*80000/2+1)*25); u.SpentMicros != want {
+		t.Errorf("with thinking under seal Usage = %+v, want %d", u, want)
+	}
+	// No answer is longer than the runner lets the program ask for.
+	b.stop()
+	b.longest = 20_000
+	b.start()
+	b.open()
+	b.agent(8, 5_000_000, "broken 80000 sealed", "commit --allow-empty", doneLine)
+	b.ended(8)
+	if u, want := b.h.Usage(8), int64(5*oneAnswer+100*5+20_000*25); u.SpentMicros != want {
+		t.Errorf("with a limit for an answer Usage = %+v, want %d", u, want)
+	}
 }
 
 // A conversation that is lost ends neither the task nor the night.
@@ -637,7 +655,7 @@ func TestExtraUsage(t *testing.T) {
 			b.set(set)
 			b.wait("it stops", func() bool { return b.h.Plan().Stop != "" })
 			b.wait("no program runs", func() bool { return b.programs() == 0 })
-			if n := len(b.starts()); n != 1 || !strings.Contains(b.said(), "No agent starts until Claude was asked again") {
+			if n := len(b.starts()); n != 1 || !strings.Contains(b.said(), "No agent goes on until Claude was asked again") {
 				t.Errorf("%d starts, and the runner said:\n%s", n, b.said())
 			}
 			if _, err := os.Stat(tree); err != nil {
@@ -646,19 +664,53 @@ func TestExtraUsage(t *testing.T) {
 			b.must(b.h.Kill(t.Context(), 5))
 		})
 	}
-	t.Run("unknown for a moment", func(t *testing.T) {
-		b := newBed(t)
-		b.open()
-		b.set(map[string]any{"limit": nothing, "limit_asked": map[string]any{}})
-		b.agent(5, 1_000_000, "append a.txt 1\\n", "commit Add", doneLine)
-		if s := b.ended(5); s.Result == nil {
-			t.Error("it has no result")
-		}
-		b.wait("the plan is open again", func() bool { return !b.h.Plan().Away })
-		if n := len(b.starts()); n != 1 || !strings.Contains(b.said(), "No agent starts until Claude was asked again") {
-			t.Errorf("%d starts, and the runner said:\n%s", n, b.said())
-		}
-	})
+	// The small request says that it is off, and the agents' answers never do.
+	for name, set := range map[string]map[string]any{"off by the small request alone": limit(nothing), "no word but in the small request": {"silent": true, "silent_asked": false}} {
+		t.Run(name, func(t *testing.T) {
+			b := newBed(t)
+			b.open()
+			set["limit_asked"], set["slow_asked"] = map[string]any{}, true
+			b.set(set)
+			steps := []string{"append a.txt 1\\n", "append a.txt 2\\n", "append a.txt 3\\n", "commit Add", doneLine}
+			b.agent(5, 1_000_000, steps...)
+			b.agent(6, 1_000_000, "hang")
+			b.wait("the plan is in doubt", func() bool { return b.h.Plan().Away })
+			b.wait("no agent goes on until that is answered", func() bool { return b.programs() == 1 })
+			at := b.h.Usage(5).SpentMicros
+			time.Sleep(300 * time.Millisecond)
+			if u := b.h.Usage(5); u.SpentMicros != at || b.programs() != 1 || !b.h.Plan().Away || len(b.h.Plan().Words) != 0 {
+				t.Errorf("then it has used %+v, and not %d, and the plan is %+v", u, at, b.h.Plan())
+			}
+			set["slow_asked"] = false
+			b.set(set)
+			if s := b.ended(5); s.Result == nil {
+				t.Fatal("it has no result")
+			}
+			// One doubt, although no answer has said it since.
+			ofIt := func() int {
+				return len(slices.DeleteFunc(b.starts(), func(s plantest.Start) bool { return !strings.Contains(s.Dir, "/plan/5/") }))
+			}
+			if n := ofIt(); n < 1 || n > 2 || strings.Count(b.said(), "No agent goes on until Claude was asked again") != 1 {
+				t.Errorf("%d starts, and the runner said:\n%s", n, b.said())
+			}
+			if p := b.h.Plan(); p.Away || p.Stop != "" || len(p.Words) != 1 || !strings.Contains(p.Words[0], "until a small request said that it is") {
+				t.Errorf("the plan is %+v", p)
+			}
+			b.must(b.h.Kill(t.Context(), 6))
+
+			// What the small request said does not hold for ever.
+			b.h.mu.Lock()
+			b.h.account.sure = time.Now().Add(-sureFor)
+			b.h.mu.Unlock()
+			b.agent(7, 1_000_000, steps...)
+			if s := b.ended(7); s.Result == nil {
+				t.Fatal("it has no result")
+			}
+			if p := b.h.Plan(); strings.Count(b.said(), "No agent goes on until Claude was asked again") != 2 || len(p.Words) != 1 {
+				t.Errorf("the report would say %q, and the runner said:\n%s", p.Words, b.said())
+			}
+		})
+	}
 }
 
 // A program that finds another login, or has more at hand than it was given,

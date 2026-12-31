@@ -171,6 +171,19 @@ func TestClaudeCode(t *testing.T) {
 			t.Errorf("Stop = %q", got)
 		}
 	})
+	t.Run("no word of extra usage to an agent", func(t *testing.T) {
+		b, p := setup(t)
+		b.open()
+		p.set(func() { p.mute = true })
+		p.follow(call("run", `{"command":"echo 1 >a.txt"}`), call("run", `{"command":"echo 2 >>a.txt; git add -A; git commit -qm Add"}`), done)
+		b.agent(5, 5_000_000, "not a script")
+		if s := b.ended(5); s.Result == nil {
+			t.Fatal("it has no result")
+		}
+		if p := b.h.Plan(); p.Stop != "" || len(p.Words) != 1 || strings.Count(b.said(), "No agent goes on until Claude was asked again") != 1 {
+			t.Errorf("the plan is %+v, and the runner said:\n%s", p, b.said())
+		}
+	})
 	t.Run("an answer that breaks off", func(t *testing.T) {
 		b, p := setup(t)
 		b.open()
@@ -181,7 +194,7 @@ func TestClaudeCode(t *testing.T) {
 			t.Fatal("it has no result")
 		}
 		one := int64(100*5 + 2000*10 + 3000/2)
-		if u, want := b.h.Usage(5), 3*(one+50*25)+one+(6000/bytesPerToken+1)*25; u.SpentMicros < want || u.SpentMicros > want+one || len(p.asked()) != 5 {
+		if u, want := b.h.Usage(5), 3*(one+50*25)+one+(2*6000/bytesPerToken+1)*25; u.SpentMicros < want || u.SpentMicros > want+one || len(p.asked()) != 5 {
 			t.Errorf("Usage = %+v after %d requests, want %d", u, len(p.asked()), want)
 		}
 	})
@@ -251,7 +264,8 @@ type provider struct {
 	headers map[string]string
 	status  int
 	bare    bool // no word about the plan
-	breaks  int  // so many answers with tools break off after 6000 bytes
+	mute    bool // the same for agents alone
+	breaks  int  // so many answers with tools break off after 6000 bytes of text and a signature as long
 
 	mu     sync.Mutex
 	steps  []string
@@ -323,7 +337,7 @@ func (p *provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"status": state, "representative-claim": "five_hour", "reset": fmt.Sprint(reset.Unix()), "overage-status": "rejected",
 		"overage-disabled-reason": "org_level_disabled", "5h-utilization": "0.4", "5h-reset": fmt.Sprint(reset.Unix()), "5h-status": state,
 	} {
-		if !p.bare {
+		if !p.bare && (!p.mute || len(q.Tools) == 0) {
 			w.Header().Set("anthropic-ratelimit-unified-"+name, value)
 		}
 	}
@@ -355,23 +369,30 @@ func (p *provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	const used = `"input_tokens":100,"cache_creation_input_tokens":2000,"cache_read_input_tokens":3000,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":2000}`
 	whole := len(q.Tools) == 0 || p.breaks == 0
-	if !whole {
-		p.breaks--
-		block, delta = `{"type":"text","text":""}`, `{"type":"text_delta","text":"`+strings.Repeat("word ", 1200)+`"}`
-	}
-	for i, e := range [][2]string{
+	events := [][2]string{
 		{"message_start", fmt.Sprintf(`"message":{"id":"msg_%d","type":"message","role":"assistant","model":%q,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{%s,"output_tokens":1}}`, time.Now().UnixNano(), q.Model, used)},
 		{"content_block_start", `"index":0,"content_block":` + block},
 		{"content_block_delta", `"index":0,"delta":` + delta},
 		{"content_block_stop", `"index":0`},
 		{"message_delta", fmt.Sprintf(`"delta":{"stop_reason":%q,"stop_sequence":null},"usage":{"output_tokens":50}`, why)},
 		{"message_stop", `"z":0`},
-	} {
-		if !whole && i > 2 {
-			w.(http.Flusher).Flush()
-			time.Sleep(200 * time.Millisecond) // the program shows only what it has read
-			panic(http.ErrAbortHandler)        // the connection is gone
-		}
+	}
+	if !whole {
+		p.breaks--
+		events = append(events[:1:1], [][2]string{
+			{"content_block_start", `"index":0,"content_block":{"type":"thinking","thinking":"","signature":""}`},
+			{"content_block_delta", `"index":0,"delta":{"type":"signature_delta","signature":"` + strings.Repeat("c2ln", 1500) + `"}`},
+			{"content_block_stop", `"index":0`},
+			{"content_block_start", `"index":1,"content_block":{"type":"text","text":""}`},
+			{"content_block_delta", `"index":1,"delta":{"type":"text_delta","text":"` + strings.Repeat("word ", 1200) + `"}`},
+		}...)
+	}
+	for _, e := range events {
 		fmt.Fprintf(w, "event: %s\ndata: {\"type\":%q,%s}\n\n", e[0], e[0], e[1])
+	}
+	if !whole {
+		w.(http.Flusher).Flush()
+		time.Sleep(200 * time.Millisecond) // the program shows only what it has read
+		panic(http.ErrAbortHandler)        // the connection is gone
 	}
 }

@@ -14,10 +14,12 @@ an answer of the model with 100 tokens in and 10 out, and `call <out> [<bytes in
     write, append, commit, sh, result    as there, each through a tool
     sleep, hang                          between two answers
     crash                                kills this program, once
-    broken <bytes> [hang]                an answer that breaks off after so much
+    broken <bytes> [hang|sealed]         an answer that breaks off after so much
                                          text and input of a tool, with as many
                                          tokens of thinking that it does not show.
-                                         Then it hangs, or asks again
+                                         Then it hangs, or asks again. Sealed, all
+                                         that comes is a signature of thinking and
+                                         a redacted block, so long each
 
 What it says of the account comes from claude.json beside it, if there is one:
 
@@ -26,6 +28,8 @@ What it says of the account comes from claude.json beside it, if there is one:
     limit     members of rate_limit_info
     limit_asked  the same in place of limit, for a start without tools
     silent    true: not a word about the plan
+    silent_asked  false: but not for a start without tools
+    slow_asked  true: a start without tools waits with its answer until it is not
     reject    {"after": <answers>, "until": <unix time>}: the plan's limit is
               reached after so many answers of all starts, until then
     fail      {"times": n, "status": 529, "word": "overloaded"}: so many answers fail
@@ -182,7 +186,7 @@ class Talk:
         given = setting("limit", {})
         info.update(given if self.server.child else setting("limit_asked", given))
         info.update(more)
-        if not setting("silent", False):
+        if not (setting("silent", False) and (self.server.child or setting("silent_asked", True))):
             emit(type="rate_limit_event", rate_limit_info={k: v for k, v in info.items() if v is not None})
 
     def answer(self, tokens_in=100, tokens_out=10, text=None, call=None):
@@ -215,13 +219,17 @@ class Talk:
         self.keep()
         return True
 
-    def broken(self, size, hang):
+    def broken(self, size, how):
         counter("answers", 1)
         emit(type="stream_event", event={"type": "message_start", "message": {"id": "msg_1", "model": self.model, "usage": {"input_tokens": 100, "output_tokens": 1}}}, session_id=self.id)
-        emit(type="system", subtype="thinking_tokens", estimated_tokens=size, estimated_tokens_delta=size)
-        for delta in ({"type": "thinking_delta", "thinking": "hmm"}, {"type": "text_delta", "text": "x" * size}, {"type": "input_json_delta", "partial_json": "x" * size}):
+        sealed = how == "sealed"
+        if sealed:
+            emit(type="stream_event", event={"type": "content_block_start", "index": 0, "content_block": {"type": "redacted_thinking", "data": "x" * size}}, session_id=self.id)
+        else:
+            emit(type="system", subtype="thinking_tokens", estimated_tokens=size, estimated_tokens_delta=size)
+        for delta in ({"type": "signature_delta", "signature": "x" * size},) if sealed else ({"type": "thinking_delta", "thinking": "hmm"}, {"type": "text_delta", "text": "x" * size}, {"type": "input_json_delta", "partial_json": "x" * size}):
             emit(type="stream_event", event={"type": "content_block_delta", "index": 0, "delta": delta}, session_id=self.id)
-        while hang:
+        while how == "hang":
             time.sleep(3600)
         emit(type="stream_event", event={"type": "message_stop"}, session_id=self.id)
         emit(type="user", message={"role": "user", "content": [{"type": "text", "text": "Your response above was cut off mid-stream."}]})
@@ -280,8 +288,8 @@ class Talk:
             time.sleep(float(rest))
             return True
         elif verb == "broken":
-            size, _, hang = rest.partition(" ")
-            self.broken(int(size), hang == "hang")
+            size, _, how = rest.partition(" ")
+            self.broken(int(size), how)
             return self.answer(text="Where was I?")
         elif verb == "hang":
             while True:
@@ -307,6 +315,8 @@ class Talk:
     def hear(self, said):
         if setting("init", True):
             self.introduce()
+        while not self.server.child and setting("slow_asked", False):
+            time.sleep(0.02)
         if not self.server.child:
             return self.answer(text="ready") and self.end()
         if self.kept["steps"] is None or FINISH in said:
