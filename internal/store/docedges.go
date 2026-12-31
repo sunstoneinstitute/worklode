@@ -80,6 +80,13 @@ func changeDocEdge(tx *sql.Tx, now time.Time, docID int64, in model.DocEdgeInput
 		if _, err := bumpDocVersion(tx, docID, "edit"); err != nil {
 			return err
 		}
+		// The text is the same, so the version is as accepted as the one it
+		// replaces (WL-REQ-1909).
+		if _, err := tx.Exec(
+			`UPDATE docs d SET version_accepted = v.accepted FROM doc_versions v
+			  WHERE d.id = $1 AND v.doc_id = d.id AND v.version = d.version - 1`, docID); err != nil {
+			return fmt.Errorf("carry accepted flag of doc %d: %w", docID, err)
+		}
 	case d.status == "accepted":
 		candidate = true
 		var open bool

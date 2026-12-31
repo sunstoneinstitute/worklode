@@ -270,9 +270,10 @@ func RuleVersionsTable(w io.Writer, vs []model.RuleVersion) {
 		column{header: "VERSION"},
 		titleColumn("HEADING"),
 		column{header: "CREATED"},
+		column{header: "ACCEPTED"},
 	)
 	for _, v := range vs {
-		tbl.add(strconv.Itoa(v.Version), v.Heading, LocalTime(v.CreatedAt))
+		tbl.add(strconv.Itoa(v.Version), v.Heading, LocalTime(v.CreatedAt), yesNo(v.Accepted))
 	}
 	tbl.flush(w)
 }

@@ -57,6 +57,9 @@ func TestHeadingRuleRef(t *testing.T) {
 	if got := StripRuleRefs(src); got != "## 4. Sections and anchors {#sec-4}\n\nx\n" {
 		t.Fatalf("StripRuleRefs = %q", got)
 	}
+	if got := PrintRuleRefs(StripRuleRefs(src), map[string]string{"sec-4": "WL-REQ-165"}); got != src {
+		t.Fatalf("PrintRuleRefs = %q, want %q", got, src)
+	}
 	if got := Editable(src, map[string]string{"sec-4": "WL-REQ-165"}); got != "## 4. Sections and anchors {#sec-4 rule=WL-REQ-165}\n\nx\n" {
 		t.Fatalf("Editable = %q", got)
 	}

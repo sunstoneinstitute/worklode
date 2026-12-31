@@ -355,7 +355,7 @@ func (s *server) getTask(w http.ResponseWriter, r *http.Request) {
 		resp.Blobs = append(resp.Blobs, b)
 	}
 	if wantBlocks {
-		if resp.BlocksBody, err = bodyBlocks("task", t.Body); err != nil {
+		if resp.BlocksBody, err = s.readingBlocks(r.Context(), p, "task", t.Body, t.Project, nil); err != nil {
 			s.mapStoreErr(w, err)
 			return
 		}
