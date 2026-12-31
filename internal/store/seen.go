@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -8,17 +9,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-// seen.go keeps an accept, a decision, an answer, a publish (PublishTasks) or an
-// impact note (CheckNoteSeen) on the text its caller was shown (WL-REQ-1925,
-// WL-REQ-124). The caller names the version and the hash of that text. The
-// write's own transaction compares them with what it is about to act on, after
-// it has locked the rows it writes. A hash is needed beside the version because
-// a draft is rewritten in place. A caller who names neither is not checked.
+// seen.go keeps an accept, a decision, an answer, a publish (PublishTasks), an
+// impact note (CheckNoteSeen) or a new title on the text its caller was shown
+// (WL-REQ-1925, WL-REQ-124). The caller names the version and the hash of that
+// text, or a title itself. The write's own transaction compares them with what
+// it is about to act on, after it has locked the rows it writes. A hash is
+// needed beside the version because a draft is rewritten in place. A decision on
+// an approval names the one it replaces, or comes after, in the same way. A
+// caller who names none is not checked.
 
 // ChangedError refuses an act because someone changed what its caller was shown.
 // Nothing was written.
@@ -188,6 +193,234 @@ func checkApprovalSeen(tx *sql.Tx, a *Approval, in DecideInput) error {
 		return nil
 	}
 	return docChanged(tx, "decided", id)
+}
+
+// CheckTitleSeen refuses to give task id another title unless the stored one is
+// in known: the one its writer read, or their own from a save whose answer got
+// lost. An empty known asks for no check. A title that is stored already
+// passes, so a save sent again does.
+func CheckTitleSeen(tx *sql.Tx, id string, title *model.Markdown, known []string) error {
+	if title == nil || len(known) == 0 {
+		return nil
+	}
+	var stored string
+	err := tx.QueryRow(`SELECT title FROM tasks WHERE id = $1 FOR UPDATE`, id).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("task %s: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return fmt.Errorf("lock task %s: %w", id, err)
+	}
+	if slices.Contains(known, stored) || stored == string(*title) {
+		return nil
+	}
+	e := changed("saved", "the title")
+	e.Why = "someone changed the title to " + quoted(stored) + " after you read it"
+	return e
+}
+
+// ReviewDecisionSHA256 is the hash of the decision that stands on an open
+// approval, "none yet" included, and "" on a closed one, which asks for no
+// decision. reopenedBy is the event that last opened it again, 0 for none
+// (approvalReopenedBy): whoever gave it before has not read why it is asked for
+// once more.
+func ReviewDecisionSHA256(a *Approval, reopenedBy int64) string {
+	if !isOpen(a) {
+		return ""
+	}
+	stands, err := json.Marshal([]any{a.State, a.ResolvingActor, a.DecisionNote, reopenedBy})
+	if err != nil {
+		return "" // strings and numbers always marshal
+	}
+	return TextSHA256(string(stands))
+}
+
+// AlreadyDecidedError stops a decision that its decider recorded already, as
+// when the answer to it got lost and they sent it again. Approval is the row as
+// it stands, and PromotedTo the project that the decision created, "" for none.
+// Nothing is written a second time.
+type AlreadyDecidedError struct {
+	Approval   *Approval
+	PromotedTo string
+}
+
+func (e *AlreadyDecidedError) Error() string { return "you already made this decision" }
+
+// checkRepeated returns an AlreadyDecidedError when in is the decision that its
+// decider recorded on a, locked, and in names the one before it.
+func checkRepeated(tx *sql.Tx, a *Approval, in DecideInput) error {
+	state, _ := DecisionState(in.Decision)
+	if in.DecisionSHA256 == "" || in.DecisionSHA256 == a.DecisionSHA256 ||
+		deref(a.ResolvingActor) != in.ActorID || state != a.State || strings.TrimSpace(in.Note) != deref(a.DecisionNote) {
+		return nil
+	}
+	again := &AlreadyDecidedError{Approval: a}
+	if IsEditorialSignOff(a) {
+		var err error
+		if again.PromotedTo, err = promotedBy(tx, a.EntityID, in.ActorID); err != nil {
+			return err
+		}
+	}
+	return again
+}
+
+// checkReviewSeen refuses a decision on a, locked, that would replace an
+// earlier one, or come after it, without its decider having seen that one.
+func checkReviewSeen(tx *sql.Tx, a *Approval, in DecideInput) error {
+	if in.DecisionSHA256 == "" || in.DecisionSHA256 == a.DecisionSHA256 {
+		return nil
+	}
+	if a.State == "awaiting" && in.Revision != "" && in.Revision != a.SubjectRevision {
+		return nil // a new version asked again: checkApprovalSeen says so
+	}
+	what, name, err := calledInADecision(tx, a)
+	if err != nil {
+		return err
+	}
+	e := changed("recorded", what)
+	if a.State != "awaiting" {
+		act := approvalAct{Type: "approval.decided", Actor: deref(a.ResolvingActor), ReviewKind: a.ReviewKind,
+			State: a.State, Why: deref(a.DecisionNote)}
+		e.Why = act.news(tx, in.ActorID, name, "")
+		return e
+	}
+	var reopenedBy int64
+	if err := tx.QueryRow(`SELECT `+approvalReopenedBy("a")+` FROM approvals a WHERE a.id = $1`, a.ID).Scan(&reopenedBy); err != nil {
+		return fmt.Errorf("what opened approval %d again: %w", a.ID, err)
+	}
+	if reopenedBy == 0 {
+		e.Why = "the decision on " + name + " that you read was taken back"
+		return e
+	}
+	act, err := loadApprovalAct(tx, reopenedBy)
+	if err != nil {
+		return err
+	}
+	e.Why = act.news(tx, in.ActorID, name, ", so it is asked for again")
+	return e
+}
+
+// approvalAct is what somebody did to an approval, as its event tells it.
+type approvalAct struct {
+	Type       string // of the event
+	Actor      string // "" when nobody is known
+	ReviewKind string
+	State      string // what a decision left on the approval, "" for another act
+	Why        string // in the actor's words, "" for none
+}
+
+func loadApprovalAct(tx *sql.Tx, eventID int64) (*approvalAct, error) {
+	var act approvalAct
+	var decision string
+	if err := tx.QueryRow(
+		`SELECT type, coalesce(payload ->> 'actor', ''), coalesce(payload ->> 'review_kind', ''),
+		        coalesce(payload ->> 'decision', ''), coalesce(payload ->> 'note', payload ->> 'reason', '')
+		   FROM events WHERE id = $1`, eventID).
+		Scan(&act.Type, &act.Actor, &act.ReviewKind, &decision, &act.Why); err != nil {
+		return nil, fmt.Errorf("load the act of event %d: %w", eventID, err)
+	}
+	act.State, _ = DecisionState(decision)
+	return &act, nil
+}
+
+// news is the act on an approval of name as a clause for reader, whose page is
+// from before it, with what came of it and its reason: "Ada asked for changes
+// to WL-PLAN-7 after you read it: “Cite the source.”"
+func (act *approvalAct) news(tx *sql.Tx, reader, name, outcome string) string {
+	who, unseen := cmp.Or(actorName(tx, act.Actor), "somebody"), " after you read it"
+	if act.Actor == reader {
+		who, unseen = "you already", ""
+	}
+	var what string
+	switch {
+	case act.Type == "approval.withdrawn":
+		what = who + " withdrew this sign-off of " + name + unseen
+	case act.State == "":
+		// The one other act that touches approvals is a new version, whose
+		// reason is a note about that version.
+		return "there is a new version of " + name + outcome
+	case act.ReviewKind == "impact" && ImpactDecisionEffect(act.State) == ImpactConfirm:
+		what = who + " said" + unseen + " that the approval of " + name + " still holds"
+	case act.ReviewKind == "impact":
+		what = who + " said" + unseen + " that the approval of " + name + " no longer holds"
+	default:
+		did := map[string]string{"changes_requested": "asked for changes to", "approved": "approved", "rejected": "rejected"}[act.State]
+		what = who + " " + did + " " + name + unseen
+	}
+	what += outcome
+	if act.Why != "" {
+		what += ": " + quoted(act.Why)
+	}
+	return what
+}
+
+// approvalGone refuses a decision by actorID on approval id, which there is no
+// more: a ChangedError with what took it away, as far as the log says, else an
+// ErrNotFound for a person to read. A withdrawal is logged on what the approval
+// was about (logWithdrawal). One that sent a dossier back is an event of its own
+// that names the decision, which is the event before it (withdrawSignOffs).
+func approvalGone(tx *sql.Tx, id int64, actorID string) error {
+	var a Approval
+	var eventID int64
+	err := tx.QueryRow(
+		`SELECT l.entity_kind, l.entity_id, coalesce(l.change ->> 'lane', ''), coalesce(l.change ->> 'old', ''), l.event_id
+		   FROM state_log l
+		  WHERE l.change ->> 'field' = 'approval' AND l.change ->> 'op' = 'withdraw' AND l.change ->> 'approval' = $1
+		    AND (l.entity_kind = 'deliverable'
+		         OR l.event_id = ANY (ARRAY(SELECT w.id FROM events w WHERE w.type = 'approval.withdrawn')))
+		 UNION ALL
+		 SELECT 'task', w.payload ->> 'task', w.payload ->> 'lane', w.payload ->> 'revision',
+		        (SELECT max(d.id) FROM events d
+		          WHERE d.type = 'approval.decided' AND d.id < w.id AND d.payload ->> 'approval_id' = w.payload ->> 'because_of')
+		   FROM events w
+		  WHERE w.type = 'approval.withdrawn' AND w.payload ->> 'approval_id' = $1 AND w.payload ? 'because_of'
+		  LIMIT 1`, strconv.FormatInt(id, 10)).
+		Scan(&a.EntityKind, &a.EntityID, &a.Lane, &a.SubjectRevision, &eventID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return plainly(ErrNotFound, "this approval was not found: it may no longer be asked for, so open the page again to see what is")
+	}
+	if err != nil {
+		return fmt.Errorf("what became of approval %d: %w", id, err)
+	}
+	what, name, err := calledInADecision(tx, &a)
+	if err != nil {
+		return err
+	}
+	act, err := loadApprovalAct(tx, eventID)
+	if err != nil {
+		return err
+	}
+	outcome := ", so this sign-off is no longer asked for"
+	switch {
+	case act.Type == "approval.withdrawn":
+		outcome = ""
+	case strings.Contains(a.SubjectRevision, "+"): // an impact question names both versions
+		outcome = ", so nobody has to answer this question any more"
+	}
+	e := changed("recorded", what)
+	e.Why = act.news(tx, actorID, name, outcome)
+	return e
+}
+
+// calledInADecision is what a refusal calls the subject of an approval: cite is
+// how people cite it, and name is it in a sentence.
+func calledInADecision(tx *sql.Tx, a *Approval) (cite, name string, err error) {
+	if id, ok := model.DocIDFromEntityID(a.EntityID); ok && a.EntityKind == "doc" {
+		ref, err := docRefByID(tx, id)
+		return ref, ref, err
+	}
+	switch {
+	case a.EntityKind == "deliverable":
+		err = tx.QueryRow(`SELECT name FROM deliverables WHERE id = $1`, a.EntityID).Scan(&name)
+	case IsEditorialSignOff(a):
+		if err = tx.QueryRow(`SELECT title FROM tasks WHERE id = $1`, a.EntityID).Scan(&name); err == nil {
+			name = "the idea " + quoted(name)
+		}
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", "", fmt.Errorf("name %s: %w", a.EntityID, err)
+	}
+	return a.EntityID, cmp.Or(name, a.EntityID), nil
 }
 
 // DocTextSHAs is the hash of each document's text as it stands, by document id.

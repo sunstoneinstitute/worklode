@@ -262,9 +262,8 @@ export function ActForm({
     refusal.clear()
     const act = start()
     if (act) {
-      const going = refusal.attempt(label, () => act)
-      written.sent(going)
-      void send(() => going).then(actAnswered)
+      written.sent(act)
+      void send(() => refusal.attempt(label, () => act)).then(actAnswered)
     }
     focusProblem()
   }

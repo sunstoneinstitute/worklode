@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { useParams } from "@tanstack/react-router"
 import { type ApprovalDetail, type ApprovalHistoryEntry, useApproval, useNoteApproval } from "@/api/approvals"
-import { HttpError } from "@/api/queries"
+import { HttpError, isGone } from "@/api/queries"
 import { ApprovalDecision } from "@/components/approval/ApprovalDecision"
 import { EntityLink } from "@/components/approval/ApprovalRow"
 import { ApprovalWithdrawal } from "@/components/approval/WithdrawSignOff"
@@ -28,13 +28,18 @@ export function Approval() {
     <div className="min-h-screen bg-background pt-13 lg:pt-19">
       <QueryPage query={approval} noun="this approval">
         {/* What is being written belongs to one approval */}
-        {(detail) => <ApprovalBody key={detail.id} detail={detail} loading={approval.isFetching} />}
+        {(detail) => <ApprovalBody key={detail.id} last={detail} gone={isGone(approval.error)} loading={approval.isFetching} />}
       </QueryPage>
     </div>
   )
 }
 
-function ApprovalBody({ detail, loading }: { detail: ApprovalDetail; loading: boolean }) {
+/** What an approval that is gone says of every act on it */
+const GONE = { allowed: false, reason: "nobody is asked for this any more" }
+
+/** `gone`: what somebody did elsewhere took the approval away while it was open here. It stays to read, as it stood `last`. */
+function ApprovalBody({ last, gone, loading }: { last: ApprovalDetail; gone: boolean; loading: boolean }) {
+  const detail = gone ? { ...last, decide: GONE, write_note: GONE, withdraw: undefined } : last
   const impact = detail.review_kind === "impact"
   /** The impact note the viewer sent from this page: they have read that one */
   const [ownNote, setOwnNote] = useState<string>()
@@ -76,6 +81,11 @@ function ApprovalBody({ detail, loading }: { detail: ApprovalDetail; loading: bo
         </>
       }
     >
+      {gone ? (
+        <p role="status" className="rounded-card bg-surface p-5">
+          Nobody is asked for this any more. This is how it last stood. What waits for a decision now is in <AppLink href="/reviews">Reviews</AppLink>.
+        </p>
+      ) : null}
       <div className="flex min-w-0 flex-col gap-3">
         <p>
           {detail.url ? (
@@ -130,7 +140,9 @@ function ApprovalBody({ detail, loading }: { detail: ApprovalDetail; loading: bo
 }
 
 function Decision({ detail, loading, ownNote }: { detail: ApprovalDetail; loading: boolean; ownNote?: string }) {
-  const open = detail.state === "awaiting" || detail.state === "changes_requested"
+  // An impact review that was sent back is over for whoever may not decide it
+  const sentBack = detail.review_kind === "impact" && detail.decide?.allowed === false
+  const open = detail.state === "awaiting" || (detail.state === "changes_requested" && !sentBack)
   const decided = !!detail.resolved_at || !!detail.resolving_actor
   const by = detail.resolving_actor_name || detail.resolving_actor
   const flow = detail.flow_name ? `${detail.flow_name}${detail.flow_rev ? `@${detail.flow_rev}` : ""}` : ""
@@ -186,12 +198,12 @@ function ImpactNote({ detail, loading, onSend }: { detail: ApprovalDetail; loadi
   // It also goes with the note that stands above the form: the server refuses it
   // when somebody else has written one since, and ReasonForm says when one came in.
   const [revision, takeNewest] = useAsRead(detail.subject_revision, loading)
-  const note = useNoteApproval(String(detail.id))
+  const note = useNoteApproval()
   const refused = detail.write_note?.allowed === false ? detail.write_note.reason : undefined
   async function save(text: string) {
     onSend(text)
     try {
-      await note.mutateAsync({ note: text, revision, note_sha256: detail.note_sha256 })
+      await note.mutateAsync({ id: detail.id ?? 0, note: text, revision, note_sha256: detail.note_sha256 })
     } catch (error) {
       if (error instanceof HttpError && error.status === 409) takeNewest()
       throw error

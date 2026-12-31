@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from "react"
 import { toast } from "sonner"
 import { type Approval, useAddSignOff, useApprovals } from "@/api/approvals"
-import { useProject } from "@/api/queries"
+import { useProject, whenThrough } from "@/api/queries"
 import { useProjectStage } from "@/api/stage"
 import { WithdrawSignOff } from "@/components/approval/WithdrawSignOff"
 import { waitsFor } from "@/components/approval/words"
@@ -121,7 +121,7 @@ function AddSignOff({ gates, onDone }: { gates: PublishGate[]; onDone: (free: Fr
     if (Object.values(missing).some(Boolean)) return
     const title = gates.find((g) => g.deliverable === deliverable)?.name
     const free = watchFocus()
-    return add.mutateAsync({ deliverable, name: name.trim(), ...(of === "role" ? { role: typed } : { actor: person }) }).then(() => {
+    return whenThrough(add.mutateAsync({ deliverable, name: name.trim(), ...(of === "role" ? { role: typed } : { actor: person }) }), () => {
       toast.success(`${title} now also waits for the sign-off “${name.trim()}”`)
       onDone(free)
     })

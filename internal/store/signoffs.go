@@ -295,7 +295,7 @@ func loadSignOffs(q queryer, projectID string) (*signOffs, error) {
 	})
 
 	rows, err = q.QueryContext(ctx,
-		`SELECT `+qualifyColumns(approvalColumns, "a")+`
+		`SELECT `+approvalColumnsA+`
 		   FROM approvals a JOIN deliverables d ON d.id = a.entity_id
 		  WHERE a.entity_kind = 'deliverable' AND d.project_id = $1 ORDER BY a.id`, projectID)
 	if err != nil {
@@ -909,15 +909,7 @@ func reopenSignOffs(tx *sql.Tx, impact *Approval, in DecideInput) error {
 				return err
 			}
 		case a.ReviewKind != "impact" && a.State == "approved" && a.SubjectRevision == revision:
-			if _, err := tx.Exec(
-				`UPDATE approvals SET state = 'awaiting', resolving_actor = NULL, resolved_at = NULL,
-				   decision_note = NULL, exception_authorized_by = NULL WHERE id = $1`, a.ID); err != nil {
-				return fmt.Errorf("reopen approval %d: %w", a.ID, err)
-			}
-			if err := LogChange(tx, a.EntityKind, a.EntityID, in.EventID, map[string]any{
-				"field": "approval", "old": "approved", "new": "awaiting", "approval": a.ID, "lane": a.Lane,
-				"was_decided_by": a.ResolvingActor,
-			}); err != nil {
+			if err := reopenApproval(tx, &a, in); err != nil {
 				return err
 			}
 		}

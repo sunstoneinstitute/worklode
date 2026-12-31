@@ -186,7 +186,7 @@ func (h *LeadHandoff) authorize(tx *sql.Tx, actor string) (slot string, err erro
 // incomingLeft refuses the act that would complete h once its incoming lead
 // has left the Crew.
 func (h *LeadHandoff) incomingLeft(tx *sql.Tx) error {
-	return plainly(ErrInvalidInput, "%s is no longer on the Crew; cancel this handoff and start a new one", actorName(tx, h.ToActor))
+	return plainly(ErrInvalidInput, "%s. Cancel this handoff and start a new one", notOnCrew(tx, h.ToActor))
 }
 
 // LeadHandoffRefusals says why actor cannot accept, or cannot authorize, the
@@ -291,7 +291,7 @@ func RequestLeadHandoff(tx *sql.Tx, now time.Time, projectID, toActor, by string
 		return 0, fmt.Errorf("check crew member %s: %w", toActor, err)
 	}
 	if !member {
-		return 0, plainly(ErrInvalidInput, "%s is not on the Crew of this project; add them to the Crew first", actorName(tx, toActor))
+		return 0, plainly(ErrInvalidInput, "%s. Add them to the Crew first", notOnCrew(tx, toActor))
 	}
 	var requestedBy sql.NullString
 	if by != "" {

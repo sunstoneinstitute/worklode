@@ -81,10 +81,12 @@ func TestClaimRanOutSaysWhereItsTaskWent(t *testing.T) {
 func TestActivityWording(t *testing.T) {
 	task := model.EventAttribution{Kind: model.EventEntityTask, ID: "AB-1", Project: "p"}
 	doc := model.EventAttribution{Kind: model.EventEntityDoc, ID: "7", Project: "p"}
+	rule := model.EventAttribution{Kind: model.EventEntityRule, ID: "AB-REQ-4", Project: "p"}
 	project := model.EventAttribution{Kind: model.EventEntityProject, ID: "p", Project: "p"}
 	several := model.EventAttribution{Kind: model.EventEntityTask, ID: "AB-1", Project: "p", Tasks: []model.EventTask{
 		{ID: "AB-1", Project: "p"}, {ID: "CD-9", Project: "q"}, {ID: "AB-2", Project: "p"}}}
 	const one, spec = "[AB-1 One](/projects/p/bug/1)", "[AB-SPEC-3 Loads](/projects/p/spec/3)"
+	const inputs = "[AB-REQ-4 Inputs](/projects/p/rule/4)"
 	const pr = `{"number":5,"repository":{"full_name":"o/r"},"pull_request":{"number":5,"merged":true,"html_url":"javascript:x","user":{"login":"AnnLee"}}}`
 	for _, c := range []struct {
 		typ, source, payload string
@@ -102,6 +104,9 @@ func TestActivityWording(t *testing.T) {
 		{"task.reviewers_set", "cli", `{"reviewers":[]}`, task, "The reviewers of " + one + " were removed"},
 		{"task.checklist_set", "cli", `{"ordinal":2,"checked":false}`, task, "Item 2 of " + one + " was unticked"},
 		{"task.governed", "watcher", `{"rule":"AB-REQ-4"}`, task, "Worklode linked " + one + " to [AB-REQ-4](/projects/p/rule/4)"},
+		{"rule.unlinked", "cli", `{"actor":"bo","to":"CMS-REQ-4"}`, rule, "Bo Ek unlinked " + inputs + " from CMS-REQ-4"},
+		{"rule.superseded", "cli", `{"actor":"bo","resolved":[{"old":"AB-REQ-4","new":[]}]}`, rule, "Bo Ek withdrew " + inputs},
+		{"rule.superseded", "cli", `{"resolved":[{"old":"AB-REQ-4","new":[]},{"old":"AB-REQ-5","new":[]}]}`, rule, inputs + " and other rules were withdrawn"},
 		// A ref of no project here, or an address, is no link.
 		{"doc.edge_linked", "cli", `{"actor":"bo","request":{"to":"CMS-SPEC-4"}}`, doc, "Bo Ek linked " + spec + " to CMS-SPEC-4"},
 		{"doc.edge_linked", "cli", `{"actor":"bo","request":{"to":"AB-SPEC-9"}}`, doc, "Bo Ek linked " + spec + " to [AB-SPEC-9](/projects/p/spec/9)"},

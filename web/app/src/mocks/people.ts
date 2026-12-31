@@ -1,3 +1,4 @@
+import { pageSession } from "@/api/session"
 import { db } from "./db"
 
 // The people of the example investigation, with the groups the story flow's
@@ -28,8 +29,9 @@ export function seedPeople() {
   }
 }
 
-/** Signs in as someone else; the caller refetches */
+/** Signs in as someone else, and the page goes on as theirs without being loaded again: that would lose the mock's data. The caller refetches. */
 export function actAs(actor: string) {
+  pageSession.reset()
   Object.assign(db.me, { id: actor, kind: "human", groups: PEOPLE.find((p) => p.actor === actor)?.groups ?? [] })
 }
 

@@ -1,5 +1,6 @@
 import { HttpResponse, delay, http } from "msw"
 import type { components } from "@/api/schema"
+import { withDecision } from "../as-read"
 import { db } from "../db"
 import {
   Refusal,
@@ -131,7 +132,7 @@ export const handlers = [
     if (!row) return
     return act(async () => {
       decideVersion(row.inv, row.deliverable, row.approval, (await request.json()) as Schemas["DecideApprovalInput"])
-      const body: Ok<"/api/v1/approvals/{id}/decide", "post"> = row.approval
+      const body: Ok<"/api/v1/approvals/{id}/decide", "post"> = withDecision(row.approval)
       return HttpResponse.json(body)
     })
   }),

@@ -1,8 +1,9 @@
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent, { type UserEvent } from "@testing-library/user-event"
-import { HttpResponse, http } from "msw"
+import { HttpResponse, getResponse, http } from "msw"
 import { beforeEach, describe, expect, it } from "vitest"
 import { stageKeys } from "@/api/stage"
+import { handlers } from "@/mocks/all"
 import { type Investigation, investigations, newApproval } from "@/mocks/investigation"
 import { server } from "@/mocks/node"
 import { seedExampleProject } from "@/mocks/pages/stage"
@@ -31,6 +32,13 @@ function asked(fields: Parameters<typeof newApproval>[0] = {}) {
   dataset.approvals.push(row)
   return row
 }
+
+/** The server records the write, and its answer never comes */
+const recordedUnheard = (route: string) =>
+  http.post(route, async ({ request }) => {
+    await getResponse(handlers, request)
+    return HttpResponse.error()
+  })
 
 const section = async () => within(await screen.findByRole("region", { name: TITLE }))
 
@@ -64,6 +72,21 @@ describe("the sign-offs added by hand, on the Deliverables page", () => {
     await waitFor(() => expect(screen.queryByRole("list", { name: TITLE })).toBeNull())
     expect(project.deliverables[0].approvals).toEqual([])
     expect(await screen.findByText("Withdrew the sign-off “legal” of Dataset / data product")).toBeInTheDocument()
+  })
+
+  it("count as withdrawn when only the answer got lost", async () => {
+    asked()
+    actAs("tomas")
+    const user = userEvent.setup()
+    server.use(recordedUnheard("/api/v1/approvals/:id/withdraw"))
+    await renderApp(page)
+    const row = within(await (await section()).findByRole("listitem"))
+    await user.click(row.getByRole("button", { name: "Withdraw this sign-off" }))
+    await user.type(row.getByRole("textbox"), "The lawyers read it last week")
+    await user.click(row.getByRole("button", { name: "Withdraw it" }))
+    expect(await screen.findByText("Withdrew the sign-off “legal” of Dataset / data product")).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole("list", { name: TITLE })).toBeNull())
+    expect(screen.queryByText(/not known whether|What you had written/)).toBeNull()
   })
 
   it("can be left as they are after the first step", async () => {
@@ -185,6 +208,23 @@ describe("adding a sign-off by hand", () => {
     expect(project.deliverables[0].approvals[0]).toMatchObject({ lane: "legal", required_role: "editors", required_actor: null, subject_revision: "v1", created_by: "tomas" })
     expect((await section()).getByText("Add a sign-off", { selector: "summary" }).closest("details")).not.toHaveAttribute("open")
     expect(screen.getByRole("textbox", { name: "Name", hidden: true })).toHaveValue("")
+  })
+
+  it("counts as added when only the answer got lost", async () => {
+    actAs("tomas")
+    const user = userEvent.setup()
+    server.use(recordedUnheard("/api/v1/approvals"))
+    await renderApp(page)
+    const form = await openForm(user)
+    await pick(user, form.getByRole("combobox", { name: "Deliverable" }), "Dataset / data product")
+    await user.type(form.getByRole("textbox", { name: "Name" }), "legal")
+    await user.click(form.getByRole("button", { name: "editors" }))
+    await user.click(form.getByRole("button", { name: "Add the sign-off" }))
+    expect(within(await screen.findByRole("list", { name: TITLE })).getByRole("link")).toHaveTextContent("Dataset / data product: legal")
+    expect(await screen.findByText("Dataset / data product now also waits for the sign-off “legal”")).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Name", hidden: true })).toHaveValue(""))
+    expect(screen.queryByText(/not known whether|What you had written/)).toBeNull()
+    expect(project.deliverables[0].approvals).toHaveLength(1)
   })
 
   it("can ask one person, and never the role that was typed before", async () => {

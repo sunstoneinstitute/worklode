@@ -241,9 +241,15 @@ function SignOff({ approval: a, gate, submitter, closed, paused, onDone }: { app
       : a.state === "approved"
         ? `${by} gave this sign-off while you were writing.`
         : `${by} turned this version down while you were writing.`
+  const row = useRef<HTMLParagraphElement>(null)
+  // A sign-off stays open when somebody asks for changes, and opens again when an approval no longer holds:
+  // whoever decides next has to have read that. One that was closed here a moment ago had no decision under way.
+  const stands = a.resolving_actor || again?.change.answered_by
+  const seen = useSeenVersion(a.decision_sha256 ?? "", (since) => no !== "" || !since || !stands || stands === me.id)
+  const news = seen.changed && !paused && stands ? name(stands) : ""
   return (
     <li className="flex min-w-0 flex-col gap-2 border-l-2 border-divider-line/25 pl-4">
-      <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <p ref={row} tabIndex={-1} className="flex flex-wrap items-center gap-x-2 gap-y-1 outline-none">
         <span className="font-medium">{role}</span>
         <Chip tone={tone}>{state}</Chip>
         <span>
@@ -259,6 +265,24 @@ function SignOff({ approval: a, gate, submitter, closed, paused, onDone }: { app
         </span>
       </p>
       {note ? <Quote>{note}</Quote> : null}
+      {news ? (
+        <div role="alert" className="flex flex-col items-start gap-2.5 rounded-card bg-secondary p-4">
+          <p className="font-medium">
+            {again ? `${news} said while you had this open that the approval of this version no longer holds. Read why` : `${news} decided while you had this open. Read what they say`} before you decide.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            className="px-4"
+            onClick={() => {
+              seen.markSeen()
+              row.current?.focus()
+            }}
+          >
+            I have read it
+          </Button>
+        </div>
+      ) : null}
       {/* Changes asked for keep the sign-off open: it can still be given on this version */}
       <More title="Decide again" plain={a.state !== "changes_requested"} gone={no}>
         <DecisionForm
@@ -267,8 +291,8 @@ function SignOff({ approval: a, gate, submitter, closed, paused, onDone }: { app
           refuse="Ask for changes"
           refuseHint="Needed when you ask for changes: say what has to be different."
           pending={decide.isPending}
-          paused={paused}
-          onDecide={(verdict, text) => perform(decide, { id: a.id ?? 0, verdict: verdict === "approve" ? "approve" : "request_changes", note: text, revision: a.subject_revision }, onDone)}
+          paused={news ? `Read what ${news} ${again ? "said" : "decided"} first, then decide.` : paused}
+          onDecide={(verdict, text) => perform(decide, { approval: a, verdict: verdict === "approve" ? "approve" : "request_changes", note: text }, onDone)}
         />
       </More>
     </li>
@@ -425,7 +449,7 @@ function ImpactQuestion({
           refuseHint="Needed when it does not hold: say what has to be checked. Every sign-off on this version then opens again."
           pending={decide.isPending}
           paused={paused || wait}
-          onDecide={(verdict, note) => perform(decide, { id: question.id ?? 0, verdict: verdict === "approve" ? "approve" : "request_changes", note, revision: question.subject_revision, note_sha256: question.note_sha256 }, onDone)}
+          onDecide={(verdict, note) => perform(decide, { approval: question, verdict: verdict === "approve" ? "approve" : "request_changes", note }, onDone)}
         />
       ) : mine ? (
         <p>{asSentence(question.decide?.reason ?? "")}</p>
@@ -502,7 +526,10 @@ function ExplainImpact({
             const text = note.trim()
             if (!text) return
             onSend(text)
-            return perform(explain, { id: question.id ?? 0, note: text, revision, note_sha256: question.note_sha256 }, onDone).then(() => setSaved(true))
+            return perform(explain, { id: question.id ?? 0, note: text, revision, note_sha256: question.note_sha256 }, (free) => {
+              setSaved(true)
+              onDone(free)
+            })
           }}
         >
           <TextArea

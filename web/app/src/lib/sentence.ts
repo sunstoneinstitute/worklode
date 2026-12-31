@@ -4,7 +4,7 @@ export function asSentence(reason: string, end = ".") {
   if (!text) return ""
   // An address or an id keeps its spelling: "ada@example.org is already invited"
   const start = /^[a-z]*[^a-z\s,;:.'’-]/.test(text) ? text[0] : text[0].toUpperCase()
-  return start + text.slice(1) + (/[.!?:]$/.test(text) ? "" : end)
+  return start + text.slice(1) + (/[.!?:]”?$/.test(text) ? "" : end)
 }
 
 const LIST = new Intl.ListFormat("en-GB")

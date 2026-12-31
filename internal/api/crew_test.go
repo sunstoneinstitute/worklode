@@ -154,7 +154,7 @@ func TestAddCrewMemberAPIRefusals(t *testing.T) {
 		{"unknown project", "/api/v1/projects/nosuch/participants",
 			map[string]any{"actor": "ada"}, http.StatusNotFound, "not found"},
 		{"duplicate role", "/api/v1/projects/proj/participants",
-			map[string]any{"actor": "ada", "role": "editor"}, http.StatusUnprocessableEntity, "already holds the role editor"},
+			map[string]any{"actor": "ada", "role": "editor"}, http.StatusUnprocessableEntity, "Ada Person already holds the role editor on this project"},
 		{"second lead", "/api/v1/projects/proj/participants",
 			map[string]any{"actor": "bob", "role": "domain-expert", "lead": true}, http.StatusUnprocessableEntity, "already has a lead"},
 		{"blank role", "/api/v1/projects/proj/participants",
@@ -247,6 +247,9 @@ func TestRemoveCrewMemberAPI(t *testing.T) {
 	rr = doReq(t, h, "DELETE", "/api/v1/projects/proj/participants/nosuch", token, nil)
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("unknown member status = %d, want 404; body %s", rr.Code, rr.Body.String())
+	}
+	if got := decodeMap(t, rr)["error"]; got != "nosuch is not on this project's Crew; somebody may have removed them already" {
+		t.Errorf("unknown member error = %q", got)
 	}
 
 	// With the work unassigned, the removal succeeds and takes both roles.
@@ -538,7 +541,8 @@ func TestCrewRefusalsNamePeople(t *testing.T) {
 	c.want(no, "POST", "proj/participants", map[string]any{"actor": "ada", "role": "reporter", "deputy": true}, "Ada Lind cannot be both the lead and the deputy")
 	c.want(no, "DELETE", "proj/participants/ada", nil, "Ada Lind leads this project")
 	c.want(no, "POST", "proj/lead-handoff", map[string]any{"to": "ada"}, "Ada Lind already leads this project")
-	c.want(no, "POST", "proj/lead-handoff", map[string]any{"to": "eva"}, "Eva Roy is not on the Crew")
+	c.want(no, "POST", "proj/lead-handoff", map[string]any{"to": "eva"},
+		"Eva Roy is not on this project's Crew; somebody may have removed them already. Add them to the Crew first")
 
 	task := seedCrewTask(t, c.h, c.token, "proj", "bob", "Read the tide tables")
 	c.want(no, "DELETE", "proj/participants/bob", nil, "Bob Moe still owns open work")

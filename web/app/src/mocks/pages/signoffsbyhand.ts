@@ -1,5 +1,6 @@
 import { HttpResponse, http } from "msw"
 import type { components } from "@/api/schema"
+import { withDecision } from "../as-read"
 import { db } from "../db"
 import { type Approval, type Investigation, type MockDeliverable, Refusal, current, findDeliverable, investigationApproval, investigations, newApproval, noteSha } from "../investigation"
 import { me, nameOf } from "../people"
@@ -16,7 +17,7 @@ type Schemas = components["schemas"]
 function detail(inv: Investigation, d: MockDeliverable, a: Approval): Ok<"/api/v1/approvals/{id}", "get"> {
   const project = db.projects.find((p) => p.id === inv.project)
   return {
-    ...a,
+    ...withDecision(a),
     entity_ref: d.id,
     title: d.name,
     url: `/projects/${inv.project}/deliverables`,

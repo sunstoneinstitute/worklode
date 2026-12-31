@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { type ReactNode, useState } from "react"
 import { describe, expect, it, vi } from "vitest"
+import { LostAnswer } from "@/api/queries"
 import { ReasonForm } from "@/components/approval/ReasonForm"
 import { More } from "@/components/investigation/More"
 import { ActForm, TextArea, TextField } from "@/components/investigation/fields"
@@ -110,6 +111,39 @@ describe("what is written in a form that leaves the page", () => {
     const kept = await screen.findByRole("region", { name: "What you wrote under “Withdraw it”" })
     expect(kept).toHaveTextContent("Not needed")
     expect(screen.getByText(/Somebody else saved it/)).toBeInTheDocument()
+  })
+
+  it("goes again when it turns out to be recorded, and what was typed since stays", async () => {
+    const user = userEvent.setup()
+    let settle = () => {}
+    const recorded = new Promise<void>((resolve) => (settle = resolve))
+    const unheard = async () => {
+      throw new LostAnswer(new Error("it is not known whether this was recorded"), recorded, async () => false)
+    }
+    render(
+      <Page>
+        {() => (
+          <>
+            <ReasonForm label="Why?" submit="Send" act="Withdraw it" onSubmit={unheard} />
+            <ReasonForm label="What else?" submit="Send it" act="Ask for more" onSubmit={unheard} />
+          </>
+        )}
+      </Page>,
+    )
+    const kept = (act: string) => screen.queryByRole("region", { name: `What you wrote under “${act}”` })
+    await user.type(screen.getByLabelText("Why?"), "Not needed")
+    await user.click(button("Send"))
+    await user.type(screen.getByLabelText("What else?"), "A map")
+    await user.click(button("Send it"))
+    await waitFor(() => expect(button("Send it")).toBeEnabled())
+    await user.type(screen.getByLabelText("What else?"), " of the wells")
+    await user.click(button("Somebody else was faster"))
+    await waitFor(() => expect(kept("Withdraw it")).toHaveTextContent("Not needed"))
+    expect(kept("Ask for more")).toHaveTextContent(GONE)
+    await act(async () => settle())
+    expect(kept("Withdraw it")).not.toBeInTheDocument()
+    expect(kept("Ask for more")).toHaveTextContent("“Ask for more” was recorded without your last changes. This is what you had written by then.")
+    expect(kept("Ask for more")).toHaveTextContent("A map of the wells")
   })
 
   it("goes to the page when the part of it around the form has gone too", async () => {

@@ -568,6 +568,14 @@ func inCrew(q queryer, projectID, actorID string) (bool, error) {
 	return member, nil
 }
 
+// NotOnCrew refuses to act on a Crew member the project does not have, which is
+// what a second person hears who removes somebody.
+func (s *Store) NotOnCrew(actorID string) error { return notOnCrew(s.db, actorID) }
+
+func notOnCrew(q queryer, actorID string) error {
+	return plainly(ErrNotFound, "%s is not on this project's Crew; somebody may have removed them already", actorName(q, actorID))
+}
+
 // RemoveParticipant removes actorID from projectID's Crew — every role row
 // the member holds, in one act — inside the given ingest transaction.
 // Callers reach it through RecordEvent with event type
@@ -632,7 +640,7 @@ func RemoveParticipant(tx *sql.Tx, now time.Time, projectID, actorID, removedBy 
 	rows.Close()
 
 	if len(roles) == 0 {
-		return fmt.Errorf("actor %s is not on project %s's crew: %w", actorID, projectID, ErrNotFound)
+		return notOnCrew(tx, actorID)
 	}
 	if isLead {
 		return plainly(ErrInvalidInput, "%s leads this project; hand the lead off first, then remove them", actorName(tx, actorID))

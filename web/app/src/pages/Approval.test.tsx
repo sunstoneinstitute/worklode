@@ -1,7 +1,9 @@
 import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { HttpResponse, http } from "msw"
-import { describe, expect, it } from "vitest"
+import { toast } from "sonner"
+import { afterEach, describe, expect, it } from "vitest"
+import { takeAway } from "@/mocks/as-read"
 import { server } from "@/mocks/node"
 import { approvals } from "@/mocks/pages/approvals"
 import { renderApp } from "@/test/render"
@@ -79,6 +81,36 @@ describe("/approvals/$approvalId", () => {
     await user.click(within(decision).getByRole("button", { name: "Confirm" }))
     await waitFor(() => expect(decision).toHaveTextContent("Decided by Mona Reviewer"))
     expect(within(decision).queryByRole("button")).toBeNull()
+  })
+
+  it("replaces a decision its reader has seen, and not one that came in while they were writing", async () => {
+    const user = userEvent.setup()
+    const { queryClient } = await renderApp("/approvals/6")
+    const row = approvals.rows[5]
+    const decide = (note: string) => Object.assign(row, { state: "changes_requested", decision_note: note, resolving_actor: "ada", resolving_actor_name: "Ada Lovelace", resolved_at: "2026-10-20T10:00:00Z" })
+    const decision = within(await section("Decision"))
+    const reread = () => act(() => queryClient.refetchQueries({ queryKey: ["approvals"] }))
+
+    // One that the page shows before they start
+    decide("Cite the source")
+    await reread()
+    expect(await decision.findByText("Cite the source")).toBeInTheDocument()
+    await user.click(decision.getByRole("button", { name: "Request changes" }))
+    await user.type(decision.getByRole("textbox"), "Cite both")
+    await user.click(decision.getByRole("button", { name: "Request changes" }))
+    await waitFor(() => expect(row.decision_note).toBe("Cite both"))
+
+    // One that the page reads while they write
+    await user.click(await decision.findByRole("button", { name: "Request changes" }))
+    await user.type(decision.getByRole("textbox"), "Cite three")
+    decide("Cite nothing.")
+    await reread()
+    await user.click(decision.getByRole("button", { name: "Request changes" }))
+    expect(await decision.findByRole("alert")).toHaveTextContent("Nothing was recorded, because Ada Lovelace asked for changes to DP-SPEC-1 after you read it: “Cite nothing.” The page now has the newest version.")
+    expect(row.decision_note).toBe("Cite nothing.")
+    expect(decision.getByRole("textbox")).toHaveValue("Cite three")
+    await user.click(decision.getByRole("button", { name: "Request changes" }))
+    await waitFor(() => expect(row.decision_note).toBe("Cite three"))
   })
 
   it("says what an impact review is about, keeps its note, and reopens with a reason", async () => {
@@ -159,6 +191,40 @@ describe("/approvals/$approvalId", () => {
     await waitFor(() => expect(approvals.rows[4].state).toBe("approved"))
   })
 
+  it("records no answer to an impact review that somebody else answered first, and says who and what", async () => {
+    const user = userEvent.setup()
+    await renderApp("/approvals/5")
+    const decision = within(await section("Decision"))
+    await user.click(decision.getByRole("button", { name: "Confirm decision holds" }))
+    const row = Object.assign(approvals.rows[4], {
+      state: "changes_requested", decision_note: "The header breaks", resolving_actor: "ada", resolving_actor_name: "Ada Lovelace", resolved_at: "2026-10-20T10:00:00Z",
+    })
+    await user.click(decision.getByRole("button", { name: "Confirm" }))
+    const says = "Nothing was recorded, because Ada Lovelace said after you read it that the approval of acme/site#8 no longer holds: “The header breaks”."
+    expect(await screen.findByText(says, { exact: false })).toBeInTheDocument()
+    expect(row).toMatchObject({ state: "changes_requested", resolving_actor: "ada" })
+    expect(decision.getByText("The header breaks", { selector: "blockquote" })).toBeInTheDocument()
+  })
+
+  it("stays, with the reason and the words, when nobody is asked for it any more", async () => {
+    const user = userEvent.setup()
+    await renderApp("/approvals/5")
+    const decision = within(await section("Decision"))
+    await user.click(decision.getByRole("button", { name: "Reopen" }))
+    await user.type(decision.getByRole("textbox"), "The header breaks")
+    const [row] = approvals.rows.splice(4, 1)
+    takeAway(row, "acme/site#8", { state: "new version" })
+    await user.click(decision.getByRole("button", { name: "Reopen" }))
+    expect(await decision.findByRole("alert")).toHaveTextContent(/^Nothing was recorded, because there is a new version of acme\/site#8, so nobody has to answer this question any more\.$/)
+    expect(decision.getByRole("textbox")).toHaveValue("The header breaks")
+    expect(screen.getByText(/^Nobody is asked for this any more\. This is how it last stood\./)).toBeInTheDocument()
+    expect(within(await section("Impact note")).queryByRole("textbox")).toBeNull()
+
+    await user.click(decision.getByRole("button", { name: "Cancel" }))
+    for (const name of ["Reopen", "Confirm decision holds"]) expect(decision.getByRole("button", { name })).toHaveAttribute("aria-disabled", "true")
+    expect(decision.getByText("Nobody is asked for this any more.")).toBeInTheDocument()
+  })
+
   it("refuses an impact note about a change its writer has not read, and keeps the words", async () => {
     const user = userEvent.setup()
     const sent: unknown[] = []
@@ -229,6 +295,153 @@ describe("/approvals/$approvalId", () => {
     expect(await within(note).findByText("Theirs, again.")).toBeInTheDocument()
     expect(box).toBeInTheDocument()
     expect(box).toHaveValue("Theirs. And mine.")
+  })
+
+  describe("when the answer to a write that was recorded is lost", () => {
+    const REASON = "The header breaks"
+    const box = "Why does the decision no longer hold?"
+
+    /** Mona's decision is recorded, and she is no longer one of those who approved it before */
+    const reopened = () =>
+      Object.assign(approvals.rows[4], {
+        state: "changes_requested", decision_note: REASON, resolving_actor: "actor-1", resolving_actor_name: "Mona Reviewer", resolved_at: "2026-10-20T10:00:00Z",
+        decide: { allowed: false, reason: "only someone who approved this before can say whether that decision still holds" },
+      })
+
+    async function reopen() {
+      const user = userEvent.setup()
+      const page = await renderApp("/approvals/5")
+      const decision = within(await section("Decision"))
+      await user.click(decision.getByRole("button", { name: "Reopen" }))
+      await user.type(decision.getByRole("textbox", { name: box }), REASON)
+      await user.click(decision.getByRole("button", { name: "Reopen" }))
+      return { ...page, user, decision }
+    }
+
+    function expectReopened(decision: Awaited<ReturnType<typeof reopen>>["decision"]) {
+      expect(decision.getByText(REASON, { selector: "blockquote" })).toBeInTheDocument()
+      expect(decision.queryByRole("textbox")).toBeNull()
+      expect(decision.queryByRole("button")).toBeNull()
+      expect(screen.queryByText(/only someone who approved this before/i)).toBeNull()
+    }
+
+    it("Reopen counts as done, and its form closes", async () => {
+      server.use(
+        http.post("/api/v1/approvals/:id/decide", () => {
+          reopened()
+          return HttpResponse.error()
+        }),
+      )
+      const { decision } = await reopen()
+      expect(await screen.findByText("Reopened the review of Read the new column")).toBeInTheDocument()
+      expectReopened(decision)
+      expect(screen.queryByText(/not known whether/)).toBeNull()
+    })
+
+    afterEach(() => void toast.dismiss())
+    const corner = () => within(screen.getByRole("region", { name: /Notifications/ }))
+    const lost = http.all("/api/v1/*", () => HttpResponse.error())
+
+    /** Reopen was recorded, but no answer reached the page, not even to its own look at the approval */
+    async function reopenUnheard() {
+      server.use(
+        http.post("/api/v1/approvals/:id/decide", () => {
+          reopened()
+          server.use(lost)
+          return HttpResponse.error()
+        }),
+      )
+      const page = await reopen()
+      expect(await page.decision.findByRole("alert")).toHaveTextContent("it is not known whether this was recorded")
+      server.resetHandlers()
+      return { ...page, reread: () => act(() => page.queryClient.refetchQueries({ queryKey: ["approvals"] })) }
+    }
+
+    it("Reopen's form closes later, when the page can only then see that it was recorded", async () => {
+      const { decision, reread } = await reopenUnheard()
+      await reread()
+      await waitFor(() => expectReopened(decision))
+      expect(await corner().findByText("Reopened the review of Read the new column")).toBeInTheDocument()
+      expect(corner().queryByText(/No clear answer|was not sent/)).toBeNull()
+    })
+
+    it("Reopen counts as done when it is pressed again, though the server then refuses it", async () => {
+      const { user, decision } = await reopenUnheard()
+      server.use(http.post("/api/v1/approvals/:id/decide", () => HttpResponse.json({ error: approvals.rows[4].decide!.reason }, { status: 403 })))
+      await user.click(decision.getByRole("button", { name: "Reopen" }))
+      expect(await corner().findByText("Reopened the review of Read the new column")).toBeInTheDocument()
+      await waitFor(() => expectReopened(decision))
+      expect(corner().queryByText(/No clear answer|was refused/)).toBeNull()
+    })
+
+    it("keeps what was typed after it was sent", async () => {
+      const { user, decision, reread } = await reopenUnheard()
+      await user.type(decision.getByRole("textbox"), " on small phones")
+      await reread()
+      await waitFor(() => expectReopened(decision))
+      const kept = within(await screen.findByRole("region", { name: "What you wrote under “Reopen: Read the new column”" }))
+      expect(kept.getByRole("alert")).toHaveTextContent("was recorded without your last changes. This is what you had written by then.")
+      expect(kept.getByText(`${REASON} on small phones`)).toBeInTheDocument()
+      expect(corner().queryByText(/No clear answer|was not sent/)).toBeNull()
+    })
+
+    it("an approval in the queue takes its notice back once its row has gone and it turns out to be recorded", async () => {
+      const user = userEvent.setup()
+      const { queryClient } = await renderApp("/reviews")
+      const row = within((await screen.findByText("Launch plan")).closest("li")!)
+      const unread = http.get("/api/v1/approvals/:id", () => HttpResponse.error())
+      server.use(
+        http.post("/api/v1/approvals/:id/decide", () => {
+          Object.assign(approvals.rows[0], { state: "approved", resolving_actor: "actor-1", resolved_at: "2026-10-20T10:00:00Z" })
+          return HttpResponse.error()
+        }),
+        unread,
+      )
+      await user.click(row.getByRole("button", { name: "Approve" }))
+      await user.click(row.getByRole("button", { name: "Confirm" }))
+      expect(await corner().findByText("No clear answer to “Approve Launch plan, version 1”")).toBeInTheDocument()
+      expect(screen.queryByRole("link", { name: "Launch plan" })).toBeNull()
+      server.resetHandlers()
+      await act(() => queryClient.refetchQueries({ queryKey: ["approvals"] }))
+      expect(await corner().findByText("Approved Launch plan, version 1")).toBeInTheDocument()
+      await waitFor(() => expect(corner().queryByText(/No clear answer/)).toBeNull())
+    })
+
+    it("a self-review's form closes later too, though its writer may decide again", async () => {
+      const user = userEvent.setup()
+      const { queryClient } = await renderApp("/approvals/6")
+      const decision = within(await section("Decision"))
+      server.use(http.post("/api/v1/approvals/:id/decide", () => HttpResponse.error()))
+      await user.click(decision.getByRole("button", { name: "Request changes" }))
+      await user.type(decision.getByRole("textbox"), "Cite the source")
+      await user.click(decision.getByRole("button", { name: "Request changes" }))
+      // Not recorded: the form stays
+      expect(await decision.findByRole("alert")).toHaveTextContent("it is not known whether this was recorded")
+      expect(decision.getByRole("textbox")).toHaveValue("Cite the source")
+      // The server was slow, not deaf
+      Object.assign(approvals.rows[5], { state: "changes_requested", decision_note: "Cite the source", resolving_actor: "actor-1", resolved_at: "2026-10-20T10:00:00Z" })
+      await act(() => queryClient.refetchQueries({ queryKey: ["approvals"] }))
+      await waitFor(() => expect(decision.queryByRole("textbox")).toBeNull())
+      expect(decision.getByRole("button", { name: "Request changes" })).toBeInTheDocument()
+    })
+
+    it("a note counts as saved", async () => {
+      const user = userEvent.setup()
+      await renderApp("/approvals/5")
+      const note = within(await section("Impact note"))
+      server.use(
+        http.post("/api/v1/approvals/:id/note", () => {
+          approvals.rows[4].note = "Nothing to do"
+          return HttpResponse.error()
+        }),
+      )
+      await user.clear(note.getByRole("textbox"))
+      await user.type(note.getByRole("textbox"), "Nothing to do")
+      await user.click(note.getByRole("button", { name: "Save note" }))
+      expect(await note.findByText("Nothing to do", { selector: "blockquote" })).toBeInTheDocument()
+      await waitFor(() => expect(note.getByRole("button", { name: "Save note" })).toBeEnabled())
+      expect(note.queryByRole("alert")).toBeNull()
+    })
   })
 
   it("says in words what an impact review of a task is about", async () => {

@@ -1,9 +1,10 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { onlineManager } from "@tanstack/react-query"
-import { HttpResponse, http } from "msw"
+import { HttpResponse, getResponse, http } from "msw"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { browser } from "@/api/queries"
+import { browser } from "@/api/session"
+import { handlers } from "@/mocks/all"
 import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
 import { approvals } from "@/mocks/pages/approvals"
@@ -71,6 +72,21 @@ const reject: Act = {
   box: "Why is this rejected?",
 }
 
+const answerUnit: Act = {
+  name: "Answer “Which unit leads?”",
+  path: "/projects/p1/decisions",
+  route: "/api/v1/tasks/:id/decisions/:key/decide",
+  press: async () => {
+    const row = await rowOf("Which unit leads?")
+    await user.click(row.getByRole("button", { name: "Answer" }))
+    await user.click(row.getByRole("radio", { name: "Something else" }))
+    await user.type(row.getByRole("textbox", { name: "Your answer" }), TYPED)
+    await user.click(row.getByRole("button", { name: "Record answer" }))
+  },
+  record: () => {},
+  box: "Your answer",
+}
+
 const lost = [
   { how: "the connection drops", answer: () => HttpResponse.error() },
   { how: "a proxy answers 502", answer: () => new HttpResponse("<h1>Bad Gateway</h1>", { status: 502, headers: { "Content-Type": "text/html" } }) },
@@ -113,6 +129,35 @@ describe("a write whose answer is lost", () => {
       }
     })
   }
+
+  it.each([
+    { act: askForChanges, send: "Request changes", stands: () => approvals.rows[0].decision_note },
+    { act: answerUnit, send: "Record answer", stands: () => decisions.rows[3].answer?.freetext },
+  ])("“$act.name”, recorded but the page not read again: pressed again it is done, not refused", async ({ act: one, send, stands }) => {
+    await renderApp(one.path)
+    await rowOf(one.path === "/reviews" ? "Launch plan" : "Which unit leads?")
+    server.use(
+      http.get("/api/v1/*", () => HttpResponse.error()),
+      http.post(
+        one.route,
+        async ({ request }) => {
+          await getResponse(handlers, request)
+          return HttpResponse.error()
+        },
+        { once: true },
+      ),
+    )
+    await one.press()
+    expect(await screen.findByRole("alert")).toHaveTextContent("The page could not be read again either")
+    expect(stands()).toBe(TYPED)
+    server.resetHandlers()
+    const box = screen.getByRole("textbox", { name: one.box })
+    expect(box).toHaveValue(TYPED)
+    await user.click(within(box.closest("form")!).getByRole("button", { name: send }))
+    await waitFor(() => expect(box).not.toBeInTheDocument())
+    expect(document.body).not.toHaveTextContent(/refused|nothing was recorded|already/i)
+    expect(stands()).toBe(TYPED)
+  })
 
   it("says so when the page could not be read again either", async () => {
     await renderApp("/projects/p1/deleted")
@@ -240,7 +285,7 @@ describe("typed text when somebody else was first", () => {
 
   it.each([
     { page: "Reviews", act: askForChanges.name, path: "/reviews", text: "Launch plan", button: "Request changes", box: "What has to change?", send: "Request changes", route: "/api/v1/approvals/:id/decide", error: "this approval has already been decided", first: decided },
-    { page: "Decisions", act: "Answer WL-3/unit", path: "/projects/p1/decisions", text: "Which unit leads?", button: "Answer", box: "Your answer", send: "Record answer", route: "/api/v1/tasks/:id/decisions/:key/decide", error: "decision WL-3/unit is already answered", first: answered },
+    { page: "Decisions", act: "Answer WL-3/unit", path: "/projects/p1/decisions", text: "Which unit leads?", button: "Answer", box: "Your answer", send: "Record answer", route: "/api/v1/tasks/:id/decisions/:key/decide", error: "Ada Lovelace already answered this question, and an answer is final: “Grams”. To ask again, add a new question", first: answered },
   ])("$page keeps it, to copy, until the reader discards it", async ({ act, path, text, button, box, send, route, error, first }) => {
     const { row } = await write(path, text, button, box)
     server.use(

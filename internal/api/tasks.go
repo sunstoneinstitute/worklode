@@ -582,6 +582,18 @@ var patchStateFrom = map[string]string{
 	"in_review":   "in_progress",
 }
 
+// patchStateRefusal is why PATCH does not move task id from cur to the state to.
+// It is read in the web app's task list, so it says what can be done there.
+func patchStateRefusal(id, cur, to string) error {
+	words := strings.NewReplacer("_", " ")
+	if cur == to {
+		return fmt.Errorf("%s is %s already: %w", id, words.Replace(cur), store.ErrBadTransition)
+	}
+	return fmt.Errorf("%s is %s, so it cannot be moved to %s. Editing a task moves it only from draft to ready, and between in progress and in review. "+
+		"Every other state comes with the work itself, as when somebody starts it or its pull request merges: %w",
+		id, words.Replace(cur), words.Replace(to), store.ErrBadTransition)
+}
+
 // taskFieldEntity is a task as field decisions read it (WL-REQ-1889).
 func (s *server) taskFieldEntity(ctx context.Context, sub Subject, t *model.Task) (fieldEntity, error) {
 	roles, err := s.projectRoles(ctx, sub, "task", t.Project)
@@ -706,20 +718,12 @@ func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var stateFrom string
-	if req.State != nil {
-		var ok bool
-		stateFrom, ok = patchStateFrom[*req.State]
-		if !ok {
-			writeErr(w, http.StatusUnprocessableEntity,
-				`state must be "ready" (from draft), "in_progress" (from in_review), or "in_review" (from in_progress); use the claim, release, state, or abandon endpoints for other transitions`)
-			return
-		}
-	}
-
 	err := s.recordTaskEvent(r.Context(), "cli", "task.updated", id, req,
 		func(tx *sql.Tx, eventID int64) error {
 			if err := store.CheckBodySave(tx, "task", id, req.LockSession, req.IfBodySHA256); err != nil {
+				return err
+			}
+			if err := store.CheckTitleSeen(tx, id, req.Title, req.IfTitle); err != nil {
 				return err
 			}
 			if err := store.UpdateTaskFields(tx, s.st.Now(), id, req.Title, req.Body, req.Priority, req.Concern, req.Secrets, req.NeedsDecomposition, req.HumanOnly, req.Kind, req.Milestone, req.Due); err != nil {
@@ -760,10 +764,14 @@ func (s *server) patchTask(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if req.State != nil {
-				// Transition reads the current state inside the tx and fails
-				// with ErrBadTransition (422) unless it equals stateFrom. It
-				// also writes the state_log row.
-				if err := store.Transition(tx, s.st.Now(), id, stateFrom, *req.State, eventID); err != nil {
+				cur, err := store.TaskState(tx, id)
+				if err != nil {
+					return err
+				}
+				if from, ok := patchStateFrom[*req.State]; !ok || cur != from {
+					return patchStateRefusal(id, cur, *req.State)
+				}
+				if err := store.Transition(tx, s.st.Now(), id, cur, *req.State, eventID); err != nil {
 					return err
 				}
 			}
@@ -1137,7 +1145,7 @@ var taskRouteDocs = map[string]routeDoc{
 	"PATCH /api/v1/tasks/{id}": {
 		summary:   "Update a task's fields; due is YYYY-MM-DD, and \"\" clears it; the body is Markdown or editor blocks",
 		request:   model.EditTaskInput{},
-		responses: map[int]any{http.StatusOK: model.Task{}, http.StatusForbidden: model.ErrorResponse{}, http.StatusUnprocessableEntity: model.ErrorResponse{}, http.StatusConflict: bodySaveConflict},
+		responses: map[int]any{http.StatusOK: model.Task{}, http.StatusForbidden: model.ErrorResponse{}, http.StatusUnprocessableEntity: model.ErrorResponse{}, http.StatusConflict: taskSaveConflict},
 	},
 	"POST /api/v1/projects/{id}/tasks/publish": {
 		summary:   "Publish one draft task, or every draft task of a plan, from a page; refused when they are no longer what the caller was shown",

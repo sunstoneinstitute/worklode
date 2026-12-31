@@ -565,7 +565,7 @@ func CheckDeclaredSeed(tx *sql.Tx, in CreateEntityEdgeInput) error {
 		return err
 	}
 	if f.SeededBy != "" {
-		return plainly(ErrProcess, "project %s already came from the idea %s", in.From, f.SeededBy)
+		return plainly(ErrProcess, "this project already came from the idea %s", f.SeededBy)
 	}
 	return nil
 }

@@ -61,8 +61,9 @@ func TestRefusedIdeaWaitsForTheRole(t *testing.T) {
 		}
 		// The first refusal decides who owns the move.
 		if rr := it.do("both", "POST", fmt.Sprintf("/api/v1/approvals/%d/decide", other.ID),
-			model.DecideApprovalInput{Verdict: "reject", Revision: c.Revision, Note: "Me too."}); rr.Code != http.StatusNotFound {
-			t.Errorf("deciding the withdrawn row = %d %s, want 404", rr.Code, rr.Body)
+			model.DecideApprovalInput{Verdict: "reject", Revision: c.Revision, Note: "Me too."}); rr.Code != http.StatusConflict ||
+			!strings.Contains(rr.Body.String(), "so this sign-off is no longer asked for: “Too wide.”") {
+			t.Errorf("deciding the withdrawn row = %d %s, want 409 and why", rr.Code, rr.Body)
 		}
 		it.refused(id, v.who, "POST", fmt.Sprintf("/api/v1/approvals/%d/decide", first.ID),
 			model.DecideApprovalInput{Verdict: "approve", Revision: c.Revision}, 409, v.takeBack)

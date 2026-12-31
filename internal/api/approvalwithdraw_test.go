@@ -471,7 +471,7 @@ func TestWithdrawRaces(t *testing.T) {
 		a := e.ask(dataset, lane, "editors", e.crew)
 		codes := raceCodes(e.post(withdrawPath(a.ID), e.crew, why),
 			e.post(decidePath(a.ID), e.person["editors"], model.DecideApprovalInput{Verdict: "approve", Revision: at}))
-		if !slices.Equal(codes, []int{200, 404}) && !slices.Equal(codes, []int{200, 409}) {
+		if !slices.Equal(codes, []int{200, 409}) {
 			t.Fatalf("round %d: withdraw and approve = %v", i, codes)
 		}
 		if g := e.gate(dataset, ""); !g.Allowed {
@@ -482,7 +482,7 @@ func TestWithdrawRaces(t *testing.T) {
 		codes = raceCodes(e.post(withdrawPath(no.ID), e.crew, why),
 			e.post(decidePath(no.ID), e.person["editors"], model.DecideApprovalInput{Verdict: "reject", Revision: at, Note: "No."}))
 		if refused := slices.Contains(e.lanes(dataset), lane+"-no@"+at+":rejected"); e.gate(dataset, "").Allowed == refused ||
-			!slices.Equal(codes, []int{200, 404}) && !(refused && slices.Equal(codes, []int{200, 409})) {
+			!slices.Equal(codes, []int{200, 409}) {
 			t.Fatalf("round %d: withdraw and turn down = %v, refused %v, gate %+v", i, codes, refused, e.gate(dataset, ""))
 		}
 

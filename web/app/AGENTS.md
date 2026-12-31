@@ -179,7 +179,16 @@ page renders. A 401 then sends the browser to `/auth/login?next=<this page>`;
 any other failure shows `RootError` with Retry. Once a page is open, a 401 never
 leads away from it, because that would lose what was typed there.
 `SessionNotice` says in the corner that the session has ended, with a link that
-signs in in a new tab, until an answer shows that there is a session again.
+signs in in a new tab, until an answer shows that there is a session again. It
+asks `whoami` when the reader comes back to the page, and every ten seconds while
+nobody is signed in. Then every query that failed with a 401 is read again. A
+feature that stops on a 401 outside a query, as the live feed of the Progress page
+does, goes on when `pageSession.refusals()` (`src/api/session.ts`) is 0 again.
+
+A page belongs to the person it was loaded for. When `whoami` names somebody else,
+`pageSession` deletes the first person's drafts and loads the page again, and
+`SessionNotice` tells the new reader why. Until the page has noticed,
+`X-Lode-Actor` keeps the server from answering one person's page as another.
 
 `RootLayout` also imports the jump box (Cmd+K, WL-REQ-1246): `src/jump.js` and
 `src/jump.css`, which `src/jump.test.ts` tests. The box ignores a prevented
@@ -276,7 +285,17 @@ another. `src/api/client.ts` words them, `isUnanswered` and `isSignedOut` in
   says that. Everything on screen is read again (`lookAgain`), so the reader sees
   how things stand. `useMutation` does this by itself.
 - A 401. Nothing was recorded. The control stays, and works again once the reader
-  has signed in in another tab.
+  has signed in in another tab. Every route answers so when nobody is signed in,
+  the session-only ones too.
+
+A form that stays on the page after its write, such as the one on an approval, has
+to close when the write was recorded and only its answer was lost. Every write in
+`src/api/approvals.ts` reads the approval to find out (`sendSurely`). When it
+cannot be read yet it throws a `LostAnswer`, whose `recorded` settles once a later
+read shows the write. Whatever shows the failure or keeps the words then takes
+them back by itself: `useRefusal`, `KeepRefusals`, the corner and `KeepWritten`.
+Run what follows a write, its toast or its closing form, in `whenThrough`
+(`src/api/queries.ts`), which waits for either.
 
 Show the error where the write was made, and leave it there until the reader acts
 again or closes it:
@@ -324,13 +343,27 @@ one they read. A row about a text that is read elsewhere sends what it first
 showed, which `src/hooks/use-as-read.ts` keeps. The pages of an idea and of a
 deliverable show the thing itself and are read again under their reader, so they
 hold the decision instead (`useSeenVersion`) until the reader says that they read
-the change. A text that several people may write, an impact note, goes with the
-hash of the one that stands above its form, or of none (`note_sha256`), so
-nobody replaces words they have not seen. `Overtaken` says beside the form when
-somebody else's came in, and what was typed stays. The answer to an impact
-review judges that note, so it sends the same hash, and every place that takes
-the answer shows the note. The viewer's own note, sent from the same page,
-counts as read. The mocks refuse an act that does not say what it is about
+the change.
+
+Every decision on an approval goes through `decideApproval`
+(`src/api/approvals.ts`), whatever it is about: a review, a deliverable, an impact
+review, an idea's dossier. It takes the approval as the page showed it and sends
+the hash of the decision that stood on it (`decision_sha256`). So nobody's
+decision is replaced unless its next writer saw it, and a refusal says who
+decided what, and why. Give a `TwoStepButton` that decides that hash in its
+`subject` too, or hold the decision until the reader has read the other one.
+An approval can also go while it is open on a page: withdrawn by hand, or not asked
+for any more after somebody's answer. The refusal says so. It outlives the row like
+any other, and the approval's own page stays to read (`isGone`).
+
+A text that several people may write, an impact note, goes with the hash of the
+one that stands above its form, or of none (`note_sha256`), so nobody replaces
+words they have not seen. `Overtaken` says beside the form when somebody else's
+came in, and what was typed stays. The answer to an impact review judges that
+note, so it sends the same hash, and every place that takes the answer shows the
+note. The viewer's own note, sent from the same page, counts as read. The task
+form sends a changed title with the one its writer read (`asRead` of
+`SchemaForm`). The mocks refuse an act that does not say what it is about
 (`src/mocks/as-read.ts`).
 
 Show a missing fact as missing. A panel with no data is left out or says so in
@@ -420,7 +453,10 @@ Every read goes through `src/api/`:
 - `client.ts`: `api`, the `openapi-fetch` client over that schema. Its
   middleware adds `X-Requested-With: lode-web` and a JSON content type to
   every write, which the server requires of a cookie-authorized write
-  (WL-REQ-1770); the browser adds `Sec-Fetch-Site`.
+  (WL-REQ-1770); the browser adds `Sec-Fetch-Site`. It names whom the page was
+  loaded for in `X-Lode-Actor`, on reads as well, so make every request with
+  `api`. `isForAnyone` lists the two that go without it. An `EventSource` sends
+  no headers: let its events name what to read again, and read that with `api`.
 - `queries.ts`: read hooks (`useMe`, `useProjects`, `useProjectCrew`, `useTasks`, `useProjectSummary`, ...).
 - `mutations.ts`: write hooks (crew add/remove, lead handoff request/cancel, task create/update/delete), each invalidating the queries it changes. An error body is
   `ErrorResponse` (`{ "error": string }`); a hook throws it as an
@@ -525,7 +561,9 @@ A form keeps its values and field errors in React state (WL-REQ-1810);
 `UnsavedChangesDialog` ask before leaving with unsaved changes
 (WL-REQ-1812). `useDraft` (`src/hooks/use-draft.ts`) keeps the unsent
 values in `localStorage` under `worklode:v1:draft:<actor>:<form>[:<id>]`;
-`src/api/client.ts` deletes every draft on any 401 (WL-REQ-1813).
+every 401 deletes all of them (WL-REQ-1813). While its reader is signed out the
+hook writes nothing: the values stay in the form, and are written again once the
+same person is back. A page that loads deletes everybody else's drafts.
 
 A form with more than a few fields, a `showWhen`, a `rows` field or a
 `richtext` field is config-built (WL-REQ-1886): `src/forms/SchemaForm.tsx`

@@ -189,6 +189,33 @@ func TestHandoffWithoutTheOldLead(t *testing.T) {
 	}
 }
 
+// TestHandoffToSomebodyWhoLeft: once the next lead has left the Crew, the page
+// and both routes say who that is, by name, and the lead stays.
+func TestHandoffToSomebodyWhoLeft(t *testing.T) {
+	t.Parallel()
+	p := newPeople(t)
+	if err := p.st.UpsertHumanActor(t.Context(), "dag", "Dag Lie", false, "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	const left = "Dag Lie is not on this project's Crew; somebody may have removed them already. "
+	ask := model.RequestLeadHandoffInput{To: "dag"}
+	p.clicked(http.StatusCreated, "lena", "POST", "/lead-handoff", ask)
+	read := p.read()
+	p.clicked(http.StatusOK, "dag", "POST", "/lead-handoff/accept", read, `"state":"pending"`)
+	p.want(http.StatusNoContent, "DELETE", "/participants/dag", p.alice, nil)
+
+	const says = left + "Cancel this handoff and start a new one"
+	if h := p.roster("lena").LeadHandoff; h.Accept == nil || h.Accept.Allowed || h.Accept.Reason != says {
+		t.Errorf("the page offers %+v, want %q", h.Accept, says)
+	}
+	p.clicked(http.StatusUnprocessableEntity, "lena", "POST", "/lead-handoff/accept", read, says)
+	if at := p.stage(); at.Lead != "lena" {
+		t.Errorf("lead = %q, want lena", at.Lead)
+	}
+	p.clicked(http.StatusNoContent, "lena", "DELETE", "/lead-handoff", nil)
+	p.clicked(http.StatusUnprocessableEntity, "lena", "POST", "/lead-handoff", ask, left+"Add them to the Crew first")
+}
+
 // TestHandoffAnsweredAsRead: an answer counts for the handoff its giver read,
 // never for one that replaced it since.
 func TestHandoffAnsweredAsRead(t *testing.T) {

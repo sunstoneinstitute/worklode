@@ -243,6 +243,20 @@ func promoteIdea(tx *sql.Tx, c *intakeState, in DecideInput) (string, error) {
 	return id, endIntakeTask(tx, in.Now, c, "merged", eventID)
 }
 
+// promotedBy is the id of the project that actor's sign-off made of the idea of
+// an intake task, "" when it made none.
+func promotedBy(q queryer, task, actor string) (string, error) {
+	var id string
+	err := q.QueryRowContext(context.Background(),
+		`SELECT from_id FROM entity_edges
+		  WHERE rel = 'seeded_by' AND from_kind = 'project' AND to_kind = 'task' AND to_id = $1 AND created_by = $2
+		  ORDER BY created_at LIMIT 1`, task, actor).Scan(&id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("project made of %s: %w", task, err)
+	}
+	return id, nil
+}
+
 // createFlowMilestones creates the milestones the flow lists and their
 // deliverables, owned by the flow rather than by whoever approved last. The
 // first milestone is due at the internal review and the last at publication.

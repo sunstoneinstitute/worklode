@@ -500,8 +500,28 @@ test("a reviewer decides an approval where the document is read", async () => {
   await userEvent.click(within(approval).getByRole("button", { name: "Request changes" }))
   expect(await screen.findByText("No approvals open.")).toBeInTheDocument()
   server.events.removeAllListeners()
-  const decision = { verdict: "request_changes", note: "Name the cake.", revision: "1" }
+  const decision = { verdict: "request_changes", note: "Name the cake.", revision: "1", decision_sha256: shaOf("none yet") }
   expect(sent).toEqual([{ ...decision, text_sha256: read }, { ...decision, text_sha256: shaOf(docPages[1].body) }])
+})
+
+test("takes back that nobody knows about a decision once the page, read again, no longer waits for it", async () => {
+  const { queryClient } = await renderApp(PLAN)
+  const approval = within(await screen.findByRole("list", { name: "Approvals" })).getByRole("listitem")
+  await userEvent.click(within(approval).getByRole("button", { name: "Request changes" }))
+  await userEvent.type(within(approval).getByLabelText("What has to change?"), "Name the cake.")
+  // Recorded, but neither the answer nor any read after it reaches the page
+  server.use(http.all("/api/v1/*", () => HttpResponse.error()))
+  await userEvent.click(within(approval).getByRole("button", { name: "Request changes" }))
+  expect(await within(approval).findByRole("alert")).toHaveTextContent("it is not known whether this was recorded")
+  const decided = { ...docPages[1].approvals![0], state: "changes_requested", resolving_actor: db.me.id, decision_note: "Name the cake.", resolved_at: "2026-10-04T12:00:00Z" }
+  docPages[1].approvals = []
+  server.resetHandlers()
+  server.use(http.get("/api/v1/approvals/31", () => HttpResponse.json(decided)))
+  await act(() => queryClient.refetchQueries({ queryKey: ["docs"] }))
+  expect(await screen.findByText("No approvals open.")).toBeInTheDocument()
+  const corner = within(screen.getByRole("region", { name: /Notifications/ }))
+  await waitFor(() => expect(corner.getByText(/^Asked for changes to/)).toBeInTheDocument())
+  await waitFor(() => expect(corner.queryByText(/No clear answer/)).not.toBeInTheDocument())
 })
 
 test("an approval with no version chosen has nothing to decide", async () => {

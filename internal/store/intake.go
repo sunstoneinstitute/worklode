@@ -98,14 +98,15 @@ const (
 	intakeTaskQuery  = `SELECT ` + taskColumns + ` FROM tasks WHERE id = ANY($1)`
 	intakeGatesQuery = `SELECT ` + decisionColumns + ` FROM decisions
 		WHERE task_id = ANY($1) AND "group" IN ('gate1', 'gate2') ORDER BY position, id`
-	intakeApprovalsQuery = `SELECT ` + approvalColumns + ` FROM approvals
-		WHERE entity_kind = 'task' AND entity_id = ANY($1) AND lane LIKE 'editorial/%' ORDER BY id DESC`
 	intakeAdoptersQuery = `SELECT DISTINCT entity_id, change ->> 'new' FROM state_log
 		WHERE entity_kind = 'task' AND entity_id = ANY($1) AND change ->> 'field' = 'assignee' AND change ->> 'new' <> ''`
 	intakeFactsQuery = `SELECT e.payload ->> 'task', e.id, e.type, COALESCE(e.payload ->> 'actor', ''), e.received_at,
 			CASE WHEN e.type IN ('intake.parked', 'intake.closed') THEN COALESCE(e.payload ->> 'reason', '') ELSE '' END
 		FROM events e WHERE e.payload ->> 'task' = ANY($1) AND ` + dossierFact + ` ORDER BY e.id`
 )
+
+var intakeApprovalsQuery = `SELECT ` + approvalColumns + ` FROM approvals
+	WHERE entity_kind = 'task' AND entity_id = ANY($1) AND lane LIKE 'editorial/%' ORDER BY id DESC`
 
 // loadIntake reads the candidates of the given intake tasks, each with its whole
 // dossier; intakelist.go reads many. A candidate whose task was deleted on its
@@ -344,7 +345,7 @@ func (c *intakeState) requireOpen() error {
 	case c.Task.Tombstone != nil:
 		return intakeRefusal(ErrProcess, "The intake task of this idea was deleted, so the idea can only be deleted too.")
 	case c.Phase == model.IntakePromoted:
-		return intakeRefusal(ErrProcess, "This idea became the project %s. Its dossier is kept as it was approved and cannot change any more.", c.PromotedTo)
+		return intakeRefusal(ErrProcess, "This idea became a project. Its dossier is kept as it was approved and cannot change any more.")
 	case c.Phase == model.IntakeKilled:
 		return intakeRefusal(ErrProcess, "This idea was stopped. Its dossier is kept as a record and cannot change any more.")
 	}

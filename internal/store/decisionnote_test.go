@@ -92,6 +92,40 @@ func TestDecisionNoteFollowsTheDecision(t *testing.T) {
 	want("approved", "")
 }
 
+// TestReviewDecisionSHA256: every decision that can stand on an open approval of
+// any kind has its own hash, and so has each time that it was opened again.
+func TestReviewDecisionSHA256(t *testing.T) {
+	t.Parallel()
+	for _, a := range []Approval{
+		{EntityKind: "doc", ReviewKind: "review"}, {EntityKind: "deliverable", ReviewKind: "review"},
+		{EntityKind: "deliverable", ReviewKind: "impact"}, {EntityKind: "pr", ReviewKind: "impact"},
+		{EntityKind: "task", ReviewKind: "review", Lane: "editorial/editor"},
+	} {
+		for state, open := range map[string]bool{"awaiting": true, "changes_requested": true, "approved": false, "rejected": false} {
+			a.State = state
+			if got := ReviewDecisionSHA256(&a, 0); open != (got != "") {
+				t.Errorf("%s %s that is %s gives %q", a.EntityKind, a.ReviewKind, state, got)
+			}
+		}
+	}
+	ada, why, other := "ada", "Cite it", "Cite both"
+	seen := map[string]bool{}
+	for _, a := range []Approval{
+		{State: "awaiting"},
+		{State: "changes_requested", DecisionNote: &why},
+		{State: "changes_requested", ResolvingActor: &ada, DecisionNote: &why},
+		{State: "changes_requested", ResolvingActor: &ada, DecisionNote: &other},
+	} {
+		a.EntityKind, a.ReviewKind = "doc", "review"
+		for _, reopenedBy := range []int64{0, 7, 8} {
+			seen[ReviewDecisionSHA256(&a, reopenedBy)] = true
+		}
+	}
+	if len(seen) != 12 || seen[""] {
+		t.Errorf("four decisions, each of an approval opened again by none, one or another event, have the hashes %v", seen)
+	}
+}
+
 func approvalRowByID(t *testing.T, tx *sql.Tx, id int64) *model.Approval {
 	t.Helper()
 	a, err := scanApproval(tx.QueryRow(`SELECT `+approvalColumns+` FROM approvals WHERE id = $1`, id))

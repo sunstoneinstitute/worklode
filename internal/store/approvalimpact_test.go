@@ -169,6 +169,17 @@ func mustNote(t *testing.T, tx *sql.Tx, id int64) {
 	}
 }
 
+// decidedEvent records the event of a decision, for one that opens an approval
+// again.
+func decidedEvent(t *testing.T, tx *sql.Tx) int64 {
+	t.Helper()
+	id, err := InsertEventTx(tx, taskTestNow, "web", "approval.decided", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 // TestImpactDecideConfirmLeavesDependentUntouched: confirming that the prior
 // decision still holds resolves the impact row and touches nothing else.
 func TestImpactDecideConfirmLeavesDependentUntouched(t *testing.T) {
@@ -212,7 +223,7 @@ func TestImpactDecideReopenMintsReviewRow(t *testing.T) {
 	mustNote(t, tx, id)
 
 	if _, err := DecideApproval(tx, DecideInput{
-		ApprovalID: id, Decision: "request_changes", ActorID: "stig", Note: "no longer holds", Now: taskTestNow,
+		ApprovalID: id, Decision: "request_changes", ActorID: "stig", Note: "no longer holds", Now: taskTestNow, EventID: decidedEvent(t, tx),
 	}); err != nil {
 		t.Fatal(err)
 	}

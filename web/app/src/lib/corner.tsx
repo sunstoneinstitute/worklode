@@ -1,5 +1,5 @@
 import { toast } from "sonner"
-import { isSignedOut, isUnanswered } from "@/api/queries"
+import { isSignedOut, isUnanswered, onceRecorded } from "@/api/queries"
 import { Why } from "@/components/view/why"
 
 // The corner of the window, for what became of a write whose own place on the
@@ -17,12 +17,18 @@ export function dismissRefusals() {
 }
 
 function show(title: string, error: Error) {
-  shown.add(toast.error(title, { description: <Why error={error} />, duration: Infinity, closeButton: true }))
+  const id = toast.error(title, { description: <Why error={error} />, duration: Infinity, closeButton: true })
+  shown.add(id)
+  return id
 }
 
-/** Keeps a failure whose control has left the page. `act` names the act in full: "Accept WL-REQ-12 v3". */
+/** Keeps a failure whose control has left the page, until it turns out that the write was recorded. `act` names the act in full: "Accept WL-REQ-12 v3". */
 export function keepRefusal(act: string, error: Error) {
-  show(isUnanswered(error) ? `No clear answer to “${act}”` : isSignedOut(error) ? `“${act}” was not recorded` : `“${act}” was refused`, error)
+  const id = show(isUnanswered(error) ? `No clear answer to “${act}”` : isSignedOut(error) ? `“${act}” was not recorded` : `“${act}” was refused`, error)
+  onceRecorded(error, () => {
+    toast.dismiss(id)
+    shown.delete(id)
+  })
 }
 
 /** Says that a write failed. `act` completes "Couldn't ...": "create the task". When the session has ended, SessionNotice says it for every write. */

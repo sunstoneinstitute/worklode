@@ -113,9 +113,11 @@ describe("the task page (WL-REQ-1755)", () => {
   })
 
   it("says that a task is deleted, by whom and why", async () => {
-    taskDb.tasks["WL-2"] = taskPage({ id: "WL-2", tombstone: { deleted_at: "2026-10-05T08:00:00Z", deleted_by: "ada", justification: "filed twice" } })
+    taskDb.tasks["WL-2"] = taskPage({ id: "WL-2", tombstone: { deleted_at: "2026-10-05T08:00:00Z", deleted_by: "ada", justification: "filed twice" }, state: "draft" })
     await renderApp("/projects/p1/chore/2")
     expect((await screen.findByText("deleted")).closest("li")).toHaveTextContent("Deleted 2026-10-05 08:00 by ada. It can be restored from the deleted items. Reason: filed twice")
+    // The server refuses to publish it, so it is not offered
+    expect(screen.queryByRole("button", { name: "Publish" })).not.toBeInTheDocument()
   })
 
   it("shows the posed decisions with their answers", async () => {

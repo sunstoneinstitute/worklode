@@ -77,7 +77,7 @@ func TestInvitationAPI(t *testing.T) {
 	if got := c.roster(); len(got.Participants) != 2 || len(got.Invitations) != 2 {
 		t.Fatalf("roster = %+v", got)
 	}
-	c.want(http.StatusUnprocessableEntity, "POST", "proj/lead-handoff", model.RequestLeadHandoffInput{To: "eva"}, "add them to the Crew first")
+	c.want(http.StatusUnprocessableEntity, "POST", "proj/lead-handoff", model.RequestLeadHandoffInput{To: "eva"}, "Add them to the Crew first")
 
 	path := fmt.Sprintf("proj/invitations/%d", eva.ID)
 	for _, refusal := range []struct {

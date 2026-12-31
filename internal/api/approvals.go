@@ -558,25 +558,27 @@ func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 // recordDecision is the write both decide surfaces share: one event, the
 // decision, and what the decision sets in motion, in one transaction. source
 // names the surface. It counts the attempt on
-// worklode_approval_decisions_total.
+// worklode_approval_decisions_total. A decision its decider recorded already is
+// not written again and gets the answer it got the first time.
 func (s *server) recordDecision(ctx context.Context, source string, sub Subject,
 	id int64, decision string, req model.DecideApprovalInput) (out model.DecideApprovalResponse, err error) {
 	err = s.recordEvent(ctx, source, "approval.decided", map[string]any{
 		"approval_id": id, "decision": decision, "actor": sub.ActorID, "note": req.Note, "revision": req.Revision,
 	}, func(tx *sql.Tx, eventID int64) error {
 		in := store.DecideInput{
-			ApprovalID:   id,
-			Decision:     decision,
-			ActorID:      sub.ActorID,
-			Groups:       sub.Groups,
-			HumanSession: sub.humanSession(),
-			Now:          s.st.Now(),
-			Revision:     req.Revision,
-			TextSHA256:   req.TextSHA256,
-			NoteSHA256:   req.NoteSHA256,
-			Note:         req.Note,
-			EventID:      eventID,
-			Flows:        s.flows,
+			ApprovalID:     id,
+			Decision:       decision,
+			ActorID:        sub.ActorID,
+			Groups:         sub.Groups,
+			HumanSession:   sub.humanSession(),
+			Now:            s.st.Now(),
+			Revision:       req.Revision,
+			TextSHA256:     req.TextSHA256,
+			NoteSHA256:     req.NoteSHA256,
+			DecisionSHA256: req.DecisionSHA256,
+			Note:           req.Note,
+			EventID:        eventID,
+			Flows:          s.flows,
 		}
 		decided, err := store.DecideApproval(tx, in)
 		if err != nil {
@@ -590,6 +592,9 @@ func (s *server) recordDecision(ctx context.Context, source string, sub Subject,
 		return err
 	})
 	s.observeApprovalDecision(decision, approvalDecisionOutcome(err))
+	if again := (*store.AlreadyDecidedError)(nil); errors.As(err, &again) {
+		return model.DecideApprovalResponse{Approval: *again.Approval, PromotedTo: again.PromotedTo}, nil
+	}
 	if err == nil {
 		s.observeEditorialDecision(&out.Approval, out.PromotedTo)
 	}
@@ -597,9 +602,13 @@ func (s *server) recordDecision(ctx context.Context, source string, sub Subject,
 }
 
 // groupsStaleFor reports whether approval id is role-gated and actorID's
-// groups are stale. Only a roleGated row needs the check (WL-REQ-1608).
+// groups are stale. Only a roleGated row needs the check (WL-REQ-1608). An
+// approval there is none of is not stale: the decision says what became of it.
 func (s *server) groupsStaleFor(ctx context.Context, id int64, actorID string) (bool, error) {
 	a, err := s.st.GetApproval(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
 	if err != nil || !roleGated(a) {
 		return false, err
 	}
@@ -693,7 +702,7 @@ var approvalRouteDocs = map[string]routeDoc{
 		},
 	},
 	"POST /api/v1/approvals/{id}/decide": {
-		summary:   "Decide an approval: approve, request changes or reject; refused when what it is about is no longer what the caller names",
+		summary:   "Decide an approval: approve, request changes or reject; refused when what it is about, or the decision that stands on it, is no longer what the caller names; the same decision sent again gets the first answer",
 		request:   model.DecideApprovalInput{},
 		responses: map[int]any{http.StatusOK: model.DecideApprovalResponse{}, http.StatusConflict: model.ErrorResponse{}, http.StatusUnprocessableEntity: model.ErrorResponse{}},
 	},

@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react"
 import { useRouter } from "@tanstack/react-router"
+import { LostAnswer, onceRecorded } from "@/api/queries"
 import { focusMain } from "@/components/view/main"
 import { dismissRefusals, keepRefusal } from "@/lib/corner"
 
@@ -19,7 +20,8 @@ export const RefusalPlace = createContext<((error: Error | undefined) => boolean
  * may hide a write that was recorded. The page then reads its data again, and
  * that can take the control away before anyone has read the reason. The reason
  * then goes to the `KeepRefusals` around the control. Without one it stays in
- * the corner of the window (`src/lib/corner.tsx`).
+ * the corner of the window (`src/lib/corner.tsx`). It goes from any of these
+ * when it turns out that the write was recorded (`LostAnswer`).
  */
 export function useRefusal() {
   const [failed, setFailed] = useState<Error | null>(null)
@@ -35,8 +37,15 @@ export function useRefusal() {
     return () => {
       mounted.current = false
       const last = shown.current
-      if (last && !closed.current && !place?.(last.error) && last.path === router?.state.location.pathname) keepRefusal(last.act, last.error)
       shown.current = undefined
+      if (last && !closed.current) {
+        const say = () => {
+          if (!place?.(last.error) && last.path === router?.state.location.pathname) keepRefusal(last.act, last.error)
+        }
+        // What took the control away may also show that the write was recorded
+        if (last.error instanceof LostAnswer) void last.error.isRecorded().then((recorded) => recorded || say())
+        else say()
+      }
       // The control took the keyboard's place with it, unless its list has kept that
       if (acted.current) setTimeout(() => document.activeElement === document.body && focusMain())
     }
@@ -63,10 +72,19 @@ export function useRefusal() {
         return true
       } catch (thrown) {
         const error = thrown instanceof Error ? thrown : new Error("Something went wrong, so it is not known whether this was recorded.")
-        if (mounted.current) {
-          shown.current = { act, error, path: router?.state.location.pathname }
-          setFailed(error)
-        } else if (!place?.(error)) keepRefusal(act, error)
+        // Reading the page again may have shown that it was recorded
+        if (error instanceof LostAnswer && (await error.isRecorded())) return true
+        if (!mounted.current) {
+          if (!place?.(error)) keepRefusal(act, error)
+          return false
+        }
+        shown.current = { act, error, path: router?.state.location.pathname }
+        setFailed(error)
+        onceRecorded(error, () => {
+          if (shown.current?.error !== error) return
+          shown.current = undefined
+          setFailed(null)
+        })
         return false
       }
     },

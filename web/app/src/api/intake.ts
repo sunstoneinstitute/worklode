@@ -1,14 +1,14 @@
 import { type UseMutationResult, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { type FreeFocus, watchFocus } from "@/lib/focus"
+import { type Decision, decideApproval } from "./approvals"
 import { api } from "./client"
-import { HttpError, failure, isUnanswered, queryKeys, readAgain } from "./queries"
+import { HttpError, failure, isUnanswered, queryKeys, readAgain, whenThrough } from "./queries"
 import type { components } from "./schema"
 
 // Intake (WL-REQ-1609): a shared idea's way through Selection and Editorial
 // Evaluation. `task` is the idea's intake task, which names the candidate.
 
 type Schemas = components["schemas"]
-type Decide = Schemas["DecideApprovalInput"]
 
 // Under "ideas", so an edited pitch refreshes the dossier that shows it
 export const intakeKeys = {
@@ -74,8 +74,7 @@ export function useAct<V, R>(write: (vars: V) => Promise<R>, refresh: readonly (
  */
 export async function perform<R, V>(act: UseMutationResult<R, Error, V>, vars: V, done: (free: FreeFocus) => void) {
   const free = watchFocus()
-  await act.mutateAsync(vars)
-  requestAnimationFrame(() => done(free))
+  await whenThrough(act.mutateAsync(vars), () => requestAnimationFrame(() => done(free)))
 }
 
 const REFRESH = [queryKeys.ideas.all, queryKeys.projects.all, queryKeys.tasks.all]
@@ -163,15 +162,9 @@ export function useMoveIdea(task: string) {
   }, REFRESH)
 }
 
-/** Sends one decision. `revision` is the version that was on screen. */
-export async function decideApproval({ id, ...body }: Decide & { id: number }) {
-  const { data, error, response } = await api.POST("/api/v1/approvals/{id}/decide", { params: { path: { id: String(id) } }, body })
-  if (error) throw failure(error, response)
-  return data
-}
-
 export function useDecideDossier() {
-  return useAct(decideApproval, REFRESH)
+  const queryClient = useQueryClient()
+  return useAct((decision: Decision) => decideApproval(queryClient, decision), REFRESH)
 }
 
 /** The refusal's messages by field, for a form whose fields are named like the server's */

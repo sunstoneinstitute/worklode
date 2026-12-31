@@ -11,6 +11,9 @@ import { focusMain } from "./main"
  * until they discard it. Every `Page` has one, and so has every
  * `KeepRefusals`, which is closer to where the reader is looking. The focus
  * left with the form: it goes to `onKept`, or to the words themselves.
+ *
+ * Words that were sent, and whose answer was lost, go again when they turn out
+ * to be recorded. What was typed after they were sent stays.
  */
 export function KeepWritten({ children, onKept }: { children: ReactNode; onKept?: () => void }) {
   const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | null
@@ -39,6 +42,20 @@ export function KeepWritten({ children, onKept }: { children: ReactNode; onKept?
   useEffect(() => {
     if (kept.length) settle()
   }, [kept])
+  function drop(w: Written, later: Written["words"] = [], refocus = true) {
+    setKept((now) => now.flatMap((other) => (other !== w ? [other] : later.length ? [{ act: w.act, path: w.path, words: later, late: true }] : [])))
+    if (!refocus) return
+    if (onKept) onKept()
+    else focusMain()
+  }
+  const takeBack = useEffectEvent((w: Written, later: Written["words"]) => drop(w, later, !later.length && !!box.current?.contains(document.activeElement)))
+  useEffect(() => {
+    let current = true
+    for (const w of kept) void w.recorded?.then((later) => current && takeBack(w, later))
+    return () => {
+      current = false
+    }
+  }, [kept])
   // The router keeps a page when only a parameter in the address changes
   const shown = kept.filter((w) => w.path === router?.state.location.pathname)
   return (
@@ -48,7 +65,9 @@ export function KeepWritten({ children, onKept }: { children: ReactNode; onKept?
           {shown.map((w) => (
             <section key={w.act} aria-label={`What you wrote under “${w.act}”`} className="flex min-w-0 flex-col items-start gap-2.5 rounded-card border border-divider-line/40 bg-secondary p-4">
               <p role="alert" className="font-medium">
-                The page changed, and the form you were writing in is gone. This is what you had written.
+                {w.late
+                  ? `“${w.act}” was recorded without your last changes. This is what you had written by then.`
+                  : "The page changed, and the form you were writing in is gone. This is what you had written."}
               </p>
               {w.words.map(({ label, text }) => (
                 <div key={label} className="flex max-w-full min-w-0 flex-col gap-1">
@@ -60,16 +79,7 @@ export function KeepWritten({ children, onKept }: { children: ReactNode; onKept?
                 <Button type="button" variant="outline" className="px-4" onClick={() => void copy(w)}>
                   Copy it
                 </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="px-4"
-                  onClick={() => {
-                    setKept(kept.filter((other) => other !== w))
-                    if (onKept) onKept()
-                    else focusMain()
-                  }}
-                >
+                <Button type="button" variant="outline" className="px-4" onClick={() => drop(w)}>
                   Discard it
                 </Button>
               </div>

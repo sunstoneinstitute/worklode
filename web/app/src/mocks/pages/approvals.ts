@@ -1,7 +1,8 @@
 import { HttpResponse, http } from "msw"
 import type { components } from "@/api/schema"
-import { refuseChanged } from "../as-read"
+import { decidedSince, isOpen, isRepeated, refuseChanged, withDecision } from "../as-read"
 import { NOTE_CHANGED, investigationApproval, investigations, noteSha, noteUnseen } from "../investigation"
+import { me } from "../people"
 import type { Ok } from "../typed"
 
 type Detail = Ok<"/api/v1/approvals/{id}", "get">
@@ -87,9 +88,8 @@ function find(id: unknown) {
   return approvals.rows.find((a) => String(a.id) === id)
 }
 
-/** The row as the server gives it: an impact review with the hash of its note */
-const shown = (a: Detail): Detail => (a.review_kind === "impact" ? { ...a, note_sha256: noteSha(a) } : a)
-const isOpen = (a: Detail) => a.state === "awaiting" || a.state === "changes_requested"
+/** The row as the server gives it: an open one with the decision that stands on it, an impact review with the hash of its note */
+const shown = (a: Detail): Detail => ({ ...withDecision(a), note_sha256: a.review_kind === "impact" ? noteSha(a) : undefined })
 const refuse = (error: string, status: number) => HttpResponse.json({ error }, { status })
 
 export const handlers = [
@@ -111,9 +111,14 @@ export const handlers = [
   }),
 
   http.post("/api/v1/approvals/:id/decide", async ({ params, request }) => {
-    const { verdict, note, revision, text_sha256, note_sha256 } = (await request.clone().json()) as components["schemas"]["DecideApprovalInput"]
+    const input = (await request.clone().json()) as components["schemas"]["DecideApprovalInput"]
+    const { verdict, note, revision, text_sha256, note_sha256 } = input
     const found = find(params.id)
-    if (!found) return // the dossier and version sign-offs of intake.ts and stage.ts
+    if (!found) return // the sign-offs of intake.ts and stage.ts, and a document's
+    const name = found.entity_kind === "deliverable" ? found.title! : found.entity_ref!
+    if (isRepeated(found, input)) return HttpResponse.json<Ok<"/api/v1/approvals/{id}/decide", "post">>(found)
+    const since = decidedSince(found, input, name)
+    if (since) return refuseChanged("recorded", found.entity_ref!, since)
     if (!isOpen(found)) return refuse("this approval has already been decided", 409)
     if (!revision) return refuse("say which version you are deciding on", 422)
     if (revision !== found.subject_revision) return refuseChanged("decided", found.entity_ref!, found.entity_kind === "pr" ? `${found.entity_ref} got new commits after you read it` : "the version under review changed after you read it")
@@ -123,6 +128,7 @@ export const handlers = [
     found.state = verdict === "approve" ? "approved" : verdict === "reject" ? "rejected" : "changes_requested"
     found.waiting_on = undefined
     found.decision_note = note
+    found.resolving_actor = me()
     found.resolving_actor_name = "Mona Reviewer"
     found.resolved_at = "2026-10-20T10:00:00Z"
     found.decision_source = "web"

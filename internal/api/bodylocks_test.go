@@ -316,6 +316,43 @@ func TestTaskSaveConflict(t *testing.T) {
 	}
 }
 
+// TestTaskTitleConflict: a save that says which title its writer read does not
+// replace one they have not seen. A caller who does not say is not checked, and
+// neither is a title that is stored already, as after an answer that got lost.
+func TestTaskTitleConflict(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	id := createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": "First", "priority": "medium", "kind": "chore"})["id"].(string)
+	save := func(in map[string]any) *httptest.ResponseRecorder {
+		return doReq(t, h, http.MethodPatch, "/api/v1/tasks/"+id, token, in)
+	}
+	stored := func(title, priority string) {
+		t.Helper()
+		var got model.Task
+		decodeInto(t, doReq(t, h, http.MethodGet, "/api/v1/tasks/"+id, token, nil), &got)
+		if string(got.Title) != title || got.Priority != priority {
+			t.Errorf("stored %q %s, want %q %s", got.Title, got.Priority, title, priority)
+		}
+	}
+	wantOK(t, "a retitle", save(map[string]any{"title": "Second"}))
+	wantStale(t, "a save over it", save(map[string]any{"title": "Third", "if_title": []string{"First"}, "priority": "high"}),
+		"the title", "nothing was saved, because someone changed the title to “Second” after you read it")
+	stored("Second", "medium")
+	wantOK(t, "a save that leaves the title alone", save(map[string]any{"priority": "high", "if_title": []string{"First"}}))
+	wantOK(t, "the title that is stored", save(map[string]any{"title": "Second", "if_title": []string{"First"}}))
+	wantOK(t, "a save over the title that was read", save(map[string]any{"title": "Third", "if_title": []string{"Second"}}))
+	stored("Third", "high")
+	// Back to what was read, after a save whose answer got lost: the title may
+	// be the one that was read, or the writer's own
+	undo := map[string]any{"title": "Second", "if_title": []string{"Second", "Third"}}
+	wantOK(t, "undoing a title that was recorded", save(undo))
+	stored("Second", "high")
+	wantOK(t, "a retitle by someone else", save(map[string]any{"title": "Fourth"}))
+	wantStale(t, "undoing it over someone else's", save(undo),
+		"the title", "nothing was saved, because someone changed the title to “Fourth” after you read it")
+}
+
 // TestSaveLockCheck: a save whose lock session is not live is 409 with the
 // lock, can_unlock filled for the caller; a save with no session is never
 // refused for a lock (WL-REQ-1868).

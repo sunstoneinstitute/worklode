@@ -374,6 +374,65 @@ func TestRecordDecisionRefusals(t *testing.T) {
 		}
 	})
 
+	t.Run("whoever is second hears who answered, and what", func(t *testing.T) {
+		// The first answer assigns the task, and on a decision task it closes
+		// it too; neither is what the second person has to know.
+		long := strings.Repeat("Because it reads better. ", 20)
+		for _, tc := range []struct {
+			create func(*testing.T, *Store) *model.Task
+			shape  string
+			answer model.DecisionAnswer
+			want   string
+		}{
+			{decisionTask, "yes_no", model.DecisionAnswer{Value: "yes"}, "Yes"},
+			{decisionTask, "yes_no", model.DecisionAnswer{Value: "unsure"}, "Not sure"},
+			{func(t *testing.T, s *Store) *model.Task { return createTask(t, s, taskTestNow, defaultTaskInput()) },
+				"freetext", model.DecisionAnswer{Freetext: "Grams,\nplease"}, "Grams, please"},
+			{decisionTask, "freetext", model.DecisionAnswer{Freetext: long}, strings.TrimSpace(long[:200]) + "…"},
+		} {
+			task := tc.create(t, s)
+			poseOn(t, s, task.ID, "q1", tc.shape)
+			answer := func(actor string, in model.AnswerDecisionInput) error {
+				_, err := s.RecordDecision(ctx, task.ID, "q1", actor, in)
+				return err
+			}
+			if err := answer("bob", model.AnswerDecisionInput{DecisionAnswer: tc.answer}); err != nil {
+				t.Fatalf("first answer: %v", err)
+			}
+			row := func() (r string) {
+				t.Helper()
+				if err := s.db.QueryRow(`SELECT d::text || (SELECT count(*) FROM events WHERE type = 'task.decided') FROM decisions d WHERE task_id = $1`, task.ID).Scan(&r); err != nil {
+					t.Fatal(err)
+				}
+				return r
+			}
+
+			// Bob sends it again, because the answer to it got lost
+			was := row()
+			d, err := s.RecordDecision(ctx, task.ID, "q1", "bob", model.AnswerDecisionInput{DecisionAnswer: tc.answer})
+			if err != nil || d == nil || d.DecidedBy != "bob" || d.DecidedAt == nil {
+				t.Errorf("the same answer again = %+v, %v; want the one recorded", d, err)
+			}
+			if again := row(); again != was {
+				t.Errorf("the same answer again left %s, want %s", again, was)
+			}
+			other := model.DecisionAnswer{Value: "no"}
+			if tc.shape == "freetext" {
+				other = model.DecisionAnswer{Freetext: "Ounces"}
+			}
+			own := "you already answered this question, and an answer is final: “" + tc.want + "”. To ask again, add a new question"
+			if err := answer("bob", model.AnswerDecisionInput{DecisionAnswer: other}); !errors.Is(err, ErrBadTransition) || err.Error() != own {
+				t.Errorf("another answer of his own err = %v, want %q", err, own)
+			}
+
+			err = answer("stig", model.AnswerDecisionInput{DecisionAnswer: tc.answer, SHA256: "of an older wording"})
+			want := "Bob already answered this question, and an answer is final: “" + tc.want + "”. To ask again, add a new question"
+			if !errors.Is(err, ErrBadTransition) || err.Error() != want {
+				t.Errorf("second answer err = %v, want %q", err, want)
+			}
+		}
+	})
+
 	t.Run("a task assigned to someone else is theirs to decide", func(t *testing.T) {
 		task := decisionTask(t, s)
 		poseOn(t, s, task.ID, "q1", "yes_no")
@@ -384,8 +443,8 @@ func TestRecordDecisionRefusals(t *testing.T) {
 			t.Fatalf("assign to bob: %v", err)
 		}
 		err := recordAndExpectRefusal(t, s, task.ID, "q1", "stig", ErrInvalidInput)
-		if !strings.Contains(err.Error(), "assigned to Bob") {
-			t.Fatalf("refusal %v does not name the assignee", err)
+		if want := task.ID + " is assigned to Bob, who decides it; unassign it first"; err.Error() != want {
+			t.Fatalf("refusal = %q, want %q", err, want)
 		}
 	})
 

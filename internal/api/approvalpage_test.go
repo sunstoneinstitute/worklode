@@ -388,8 +388,8 @@ func TestNoteApprovalAPI(t *testing.T) {
 	if rr := doReq(t, h, "POST", path, humanToken(t, st, "gina", "ginag", []string{"user"}), in); rr.Code != http.StatusForbidden {
 		t.Errorf("note by token = %d, want 403", rr.Code)
 	}
-	if rr := sessionAPI(t, h, "", "POST", path, in); rr.Code != http.StatusForbidden {
-		t.Errorf("note signed out = %d, want 403", rr.Code)
+	if rr := sessionAPI(t, h, "", "POST", path, in); rr.Code != http.StatusUnauthorized {
+		t.Errorf("note signed out = %d, want 401", rr.Code)
 	}
 	if rr := sessionAPI(t, h, session, "POST", path, model.ApprovalNoteInput{Note: "  "}); rr.Code != http.StatusUnprocessableEntity {
 		t.Errorf("empty note = %d, want 422", rr.Code)

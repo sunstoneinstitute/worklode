@@ -807,11 +807,16 @@ func (s *server) apiGuard(g routeGuard, next http.HandlerFunc) http.HandlerFunc 
 					return
 				}
 			}
+			if !s.pageActorSignedIn(w, r, sub) {
+				return
+			}
 		}
 
 		// sessionOnly routes (WL-REQ-1771): a bearer subject and the open
-		// subject are refused regardless of what Decide would allow.
-		if g.session && sub.Via != authSession {
+		// subject are refused regardless of what Decide would allow. Nobody
+		// at all is not refused here: that is a 401 like on any other route,
+		// which is how a page learns that its session has ended.
+		if g.session && sub.Via != authSession && sub.Via != authNone {
 			d := Decision{Reason: "session_required"}
 			s.logDenial(r, sub, g.perm, d)
 			s.observeAPISessionRequest("session_required")

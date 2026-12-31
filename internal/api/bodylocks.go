@@ -200,6 +200,10 @@ func (s *server) mapSaveErr(w http.ResponseWriter, r *http.Request, err error) {
 // body moved (BodyConflict) or the lock session is dead (BodyLock).
 var bodySaveConflict = jsonschema.OneOf(model.BodyConflict{}, model.BodyLock{})
 
+// taskSaveConflict adds what a task's save is refused for besides its body: a
+// title someone else changed.
+var taskSaveConflict = jsonschema.OneOf(model.BodyConflict{}, model.BodyLock{}, model.ErrorResponse{})
+
 // bodylocksRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var bodylocksRouteDocs = map[string]routeDoc{
 	"GET /api/v1/locks/{kind}/{id}": {

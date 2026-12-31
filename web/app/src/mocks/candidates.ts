@@ -1,6 +1,7 @@
 import type { components } from "@/api/schema"
 import { type Idea, db, idea } from "./db"
-import { type Approval, Refusal, createInvestigation, newApproval, nextId, versionMoved } from "./investigation"
+import { decisionSha, isRepeated, takeAway, withDecision } from "./as-read"
+import { type Approval, Refusal, createInvestigation, mustHaveReadDecision, newApproval, nextId, versionMoved } from "./investigation"
 import { PEOPLE, me, nameOf } from "./people"
 
 // Shared ideas on their way to a project: the rules of Selection and Editorial
@@ -86,7 +87,7 @@ export function toCandidate(c: Candidate): Schemas["IntakeCandidate"] {
     gate1: last("gate1"),
     gate2: last("gate2"),
     gates: c.gates,
-    approvals: [...c.approvals].reverse(),
+    approvals: c.approvals.map(withDecision).reverse(),
     revision: revisionOf(c),
     facts: c.facts,
     promoted_to: c.promotedTo,
@@ -406,12 +407,15 @@ export function closeCandidate(c: Candidate, reason: string) {
 }
 
 /** Records one editorial decision; the second approval creates the project and returns its id */
+/** The open sign-off of one lane, decided by the viewer as the page shows it */
+export function decideAsRead(c: Candidate, lane: string, verdict: "approve" | "request_changes" | "reject", note?: string) {
+  const a = c.approvals.find((x) => x.lane === lane && x.state === "awaiting")!
+  return decideEditorial(c, a, { verdict, note, revision: revisionOf(c), decision_sha256: decisionSha(a) })
+}
+
 export function decideEditorial(c: Candidate, a: Approval, input: Schemas["DecideApprovalInput"]): string | undefined {
-  mustBeWritable(c)
-  if (!isOpen(a)) throw new Refusal(409, "this approval has already been decided")
-  if (!input.revision) throw new Refusal(422, "say which version you are deciding on")
-  if (input.revision !== a.subject_revision) throw versionMoved(a)
-  const author = db.ideas.find((i) => i.id === c.idea)?.author
+  if (isRepeated(a, input)) return c.promotedTo
+  const { author, title } = db.ideas.find((i) => i.id === c.idea) ?? {}
   if (me() === author) throw new Refusal(403, "This is your own idea, so somebody else has to sign it off.")
   if (me() === c.task.assignee) throw new Refusal(403, "You took this idea through Selection, so somebody else has to sign it off.")
   if (c.gates.some((g) => g.decided_by === me())) throw new Refusal(403, "You recorded a gate on this idea, so somebody else has to sign it off.")
@@ -421,11 +425,17 @@ export function decideEditorial(c: Candidate, a: Approval, input: Schemas["Decid
   if (current.some((x) => x.lane !== a.lane && x.resolving_actor === me())) {
     throw new Refusal(403, "You already gave the other sign-off on this idea. The two have to come from two people.")
   }
+  mustHaveReadDecision(a, input, `the idea “${title}”`)
+  mustBeWritable(c)
+  if (!isOpen(a)) throw new Refusal(409, "this approval has already been decided")
+  if (!input.revision) throw new Refusal(422, "say which version you are deciding on")
+  if (input.revision !== a.subject_revision) throw versionMoved(a)
   if (input.verdict !== "approve" && !input.note?.trim()) throw new Refusal(422, "say why")
 
   if (input.verdict !== "approve") {
     // The first refusal decides whose move it is: nobody is asked for the other one any more
     resolve(a, input.verdict === "reject" ? "rejected" : "changes_requested", input.note)
+    for (const x of c.approvals.filter(isOpen)) takeAway(x, `the idea “${title}”`, a)
     c.approvals = c.approvals.filter((x) => !isOpen(x))
     c.parked = undefined
     return undefined

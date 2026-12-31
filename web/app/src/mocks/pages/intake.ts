@@ -1,5 +1,6 @@
 import { HttpResponse, delay, http } from "msw"
 import type { components } from "@/api/schema"
+import { withDecision } from "../as-read"
 import {
   type Candidate,
   answerGate1,
@@ -93,13 +94,20 @@ export const handlers = [
     })
   }),
 
+  http.get("/api/v1/approvals/:id", ({ params }) => {
+    const approval = [...candidates.values()].flatMap((c) => c.approvals).find((a) => String(a.id) === params.id)
+    if (!approval) return
+    const body: Ok<"/api/v1/approvals/{id}", "get"> = { ...withDecision(approval), governed: [], history: [] }
+    return HttpResponse.json(body)
+  }),
+
   http.post("/api/v1/approvals/:id/decide", ({ params, request }) => {
     for (const c of candidates.values()) {
       const approval = c.approvals.find((a) => String(a.id) === params.id)
       if (!approval) continue
       return act(async () => {
         const promoted_to = decideEditorial(c, approval, (await request.json()) as Schemas["DecideApprovalInput"])
-        const body: Ok<"/api/v1/approvals/{id}/decide", "post"> = { ...approval, promoted_to }
+        const body: Ok<"/api/v1/approvals/{id}/decide", "post"> = { ...withDecision(approval), promoted_to }
         return HttpResponse.json(body)
       })
     }

@@ -64,9 +64,9 @@ export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decisio
     setProblem(gap)
     if (gap) return
     await send(() => {
-      const going = refusal.attempt(act, () => onSubmit(answer()))
-      written.sent(going)
-      return going
+      const write = onSubmit(answer())
+      written.sent(write)
+      return refusal.attempt(act, () => write)
     })
     actAnswered()
   }

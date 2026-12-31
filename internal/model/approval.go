@@ -87,6 +87,11 @@ type Approval struct {
 	// impact note above. A later decision on the row replaces it; the
 	// approval.decided event keeps each one.
 	DecisionNote *string `json:"decision_note,omitempty"`
+	// DecisionSHA256 is the hash of the decision that stands on an open
+	// approval, "no decision yet" included; "" on a closed one. It is another
+	// one each time that an impact review opens the approval again. The next
+	// decision sends it back (DecideApprovalInput).
+	DecisionSHA256 string `json:"decision_sha256,omitempty"`
 }
 
 // AwaitingApproval is one row of the awaiting queue: the approval plus what a
@@ -263,8 +268,11 @@ type SetDocReviewersInput struct {
 // Revision, TextSHA256 and NoteSHA256 are what the caller was shown: the
 // approval's subject_revision, which moves with each new commit of a pull
 // request, on a document its text_sha256, and on an impact review the
-// note_sha256 of the note the decision judges. The decision is refused with a
-// 409 when one of them has changed since. A field left out is not checked.
+// note_sha256 of the note the decision judges. DecisionSHA256 is the row's
+// decision_sha256, so a decision replaces an earlier one, or comes after it,
+// only when its caller saw that one. The decision is refused with a 409 when
+// one of them has changed since; the same decision by the same person is not,
+// and gets the answer it got the first time. A field left out is not checked.
 type DecideApprovalInput struct {
 	Verdict string `json:"verdict"`
 	Note    string `json:"note,omitempty"`
@@ -274,7 +282,8 @@ type DecideApprovalInput struct {
 	Revision   string `json:"revision,omitempty"`
 	TextSHA256 string `json:"text_sha256,omitempty"`
 	// NoteSHA256 is read on an impact review only.
-	NoteSHA256 string `json:"note_sha256,omitempty"`
+	NoteSHA256     string `json:"note_sha256,omitempty"`
+	DecisionSHA256 string `json:"decision_sha256,omitempty"`
 }
 
 // DecideApprovalResponse is the decided row. PromotedTo is the project the

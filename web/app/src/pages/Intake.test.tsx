@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { http, HttpResponse } from "msw"
 import { describe, expect, it } from "vitest"
-import { candidates, decideEditorial, parkCandidate } from "@/mocks/candidates"
+import { candidates, decideAsRead, parkCandidate } from "@/mocks/candidates"
 import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
 import { actAs } from "@/mocks/people"
@@ -61,7 +61,7 @@ describe("/intake", () => {
   it("keeps the ideas that were sent back together, with whose turn it is and why one is parked", async () => {
     const rent = candidates.get("WL-6")!
     actAs("marit")
-    decideEditorial(rent, rent.approvals.find((a) => a.lane === "editorial/editor" && a.state === "awaiting")!, { verdict: "reject", note: "Too wide.", revision: rent.facts.at(-1)!.revision })
+    decideAsRead(rent, "editorial/editor", "reject", "Too wide.")
     actAs("ingerid")
     const { queryClient } = await renderApp("/intake")
     const back = await group("Sent back by an Editor or the Science Lead")

@@ -1,6 +1,6 @@
 import createClient, { type Middleware } from "openapi-fetch"
-import { clearDrafts } from "@/hooks/use-draft"
 import { asSentence } from "@/lib/sentence"
+import { pageSession } from "./session"
 import type { paths } from "./schema"
 
 const isWrite = (request: Request) => request.method !== "GET" && request.method !== "HEAD"
@@ -16,27 +16,42 @@ const writeHeaders: Middleware = {
   },
 }
 
-let refused = 0
-const watchers = new Set<() => void>()
+const WHOAMI = "/api/v1/whoami"
+/**
+ * The requests that whoever is signed in may make on this page: asking who that
+ * is, and giving a body lock back. The lock's own session, which only this page
+ * knows, guards the second, and the page sends it on its way out.
+ */
+const isForAnyone = (request: Request, schemaPath: string) =>
+  schemaPath === WHOAMI || (request.method === "DELETE" && schemaPath === "/api/v1/locks/{kind}/{id}")
+const numbers = new WeakMap<Request, number>()
 
-/** How many answers since the last good one said that nobody is signed in. 0 while the session lasts. */
-export const sessionRefusals = {
-  count: () => refused,
-  subscribe(watcher: () => void) {
-    watchers.add(watcher)
-    return () => void watchers.delete(watcher)
-  },
-}
-
-/** Notices the end of the session. WL-REQ-1813: drafts can hold unpublished work, so they end with it. */
+/**
+ * Ties every request to the person this page was loaded for, and notices the
+ * end of their session. `X-Lode-Actor` names them, so the server refuses what
+ * one person's page asks once somebody else is signed in in this browser, with
+ * a 401: nothing they typed is recorded under the other's name.
+ */
 const watchSession: Middleware = {
-  onResponse({ response }) {
-    if (response.status === 401) {
-      clearDrafts()
-      refused++
-    } else if (response.ok && refused > 0) refused = 0
-    else return
-    for (const watcher of watchers) watcher()
+  onRequest({ request, schemaPath }) {
+    numbers.set(request, pageSession.sends())
+    const reader = pageSession.reader()
+    if (reader && !isForAnyone(request, schemaPath)) request.headers.set("X-Lode-Actor", encodeURIComponent(reader))
+    return request
+  },
+  async onResponse({ request, response, schemaPath }) {
+    const number = numbers.get(request) ?? 0
+    if (response.status === 401) pageSession.refused(number, { asked: schemaPath === WHOAMI })
+    if (!response.ok) return
+    if (schemaPath === WHOAMI) {
+      const said: unknown = await response.clone().json()
+      const id = said && typeof said === "object" && "id" in said ? said.id : undefined
+      // Not our server's answer: it always names somebody, "" on an instance without sign-in
+      if (typeof id !== "string") return new Response(JSON.stringify({ error: wordless(502) }), { status: 502, headers: { "Content-Type": "application/json" } })
+      // The page is being loaded again for somebody else: this answer never arrives on it
+      if (!pageSession.isFor(id)) await new Promise(() => {})
+    } else if (isForAnyone(request, schemaPath)) return // whoever that is
+    pageSession.works(number)
   },
 }
 

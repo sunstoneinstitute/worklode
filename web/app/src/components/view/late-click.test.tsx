@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider, useMutation } from "@tanstack/react-query"
 import userEvent from "@testing-library/user-event"
-import { http } from "msw"
+import { HttpResponse, http } from "msw"
 import { useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ApprovalDecision } from "@/components/approval/ApprovalDecision"
@@ -348,6 +348,37 @@ describe("a click that was on its way before the act was there", () => {
     await waitFor(() => expect(sent).toEqual([shaOf("Old"), shaOf("New")]))
     answer()
     await waitFor(() => expect(screen.getByRole("button", { name: "Confirm decision holds" })).toBeInTheDocument())
+  })
+
+  it("does not decide over somebody else's decision that came in just before", async () => {
+    const sent: unknown[] = []
+    server.use(
+      http.post("/api/v1/approvals/6/decide", async ({ request }) => {
+        sent.push(((await request.json()) as { decision_sha256?: string }).decision_sha256)
+        return HttpResponse.json({ id: 6 })
+      }),
+    )
+    const client = new QueryClient()
+    const about = (decision: string) => (
+      <QueryClientProvider client={client}>
+        <ApprovalDecision approval={{ id: 6, state: decision ? "changes_requested" : "awaiting", subject_revision: "1", decision_note: decision, decision_sha256: shaOf(decision), decide: { allowed: true } }} />
+      </QueryClientProvider>
+    )
+    const { rerender } = render(about(""))
+    later()
+    click("Approve")
+    later()
+    rerender(about("Cite the source."))
+    // The question about the approval as it was is gone, and the button under the pointer does not ask the next one yet
+    expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument()
+    click("Approve")
+    expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument()
+    later()
+    click("Approve")
+    later()
+    click("Confirm")
+    await waitFor(() => expect(sent).toEqual([shaOf("Cite the source.")]))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument())
   })
 
   it("does not send a reason or say yes in a dialog", async () => {

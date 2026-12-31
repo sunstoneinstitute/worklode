@@ -481,20 +481,29 @@ func checkActorExists(tx *sql.Tx, id string) error {
 	return nil
 }
 
-// approvalColumns is the SELECT list scanApproval expects, in order.
-const approvalColumns = `id, entity_kind, entity_id, subject_revision, lane,
+// approvalRowColumns are the columns of an approval that approvalColumns reads.
+const approvalRowColumns = `id, entity_kind, entity_id, subject_revision, lane,
 	required_role, required_actor, resolving_actor, state, review_kind, note,
 	exception_authorized_by, created_at, created_by, resolved_at, decision_note`
 
+// approvalColumns is the SELECT list scanApproval expects, in order, and
+// approvalColumnsA the same of a table called a.
+var (
+	approvalColumns  = approvalRowColumns + `, ` + approvalReopenedBy("approvals")
+	approvalColumnsA = qualifyColumns(approvalRowColumns, "a") + `, ` + approvalReopenedBy("a")
+)
+
 func scanApproval(row rowScanner) (*Approval, error) {
 	var a Approval
+	var reopenedBy int64
 	err := row.Scan(&a.ID, &a.EntityKind, &a.EntityID, &a.SubjectRevision,
 		&a.Lane, &a.RequiredRole, &a.RequiredActor, &a.ResolvingActor, &a.State,
 		&a.ReviewKind, &a.Note, &a.ExceptionAuthorizedBy,
-		&a.CreatedAt, &a.CreatedBy, &a.ResolvedAt, &a.DecisionNote)
+		&a.CreatedAt, &a.CreatedBy, &a.ResolvedAt, &a.DecisionNote, &reopenedBy)
 	if err != nil {
 		return nil, err
 	}
+	a.DecisionSHA256 = ReviewDecisionSHA256(&a, reopenedBy)
 	return &a, nil
 }
 
@@ -586,9 +595,12 @@ type DecideInput struct {
 	Revision   string
 	TextSHA256 string
 	NoteSHA256 string
-	Now        time.Time
+	// DecisionSHA256 is the decision they were shown on the row, "" likewise
+	// (checkReviewSeen).
+	DecisionSHA256 string
+	Now            time.Time
 	// EventID is the event recording this decision. A promotion hangs its
-	// writes on it.
+	// writes on it, and an impact review the sign-offs it opens again.
 	EventID int64
 	// Flows is the instance's loaded flow set; a promotion snapshots the one
 	// that matches the new project's labels.
@@ -599,12 +611,19 @@ type DecideInput struct {
 // say why (WL-REQ-1847).
 var ErrNoDecisionNote = fmt.Errorf("%w: a request for changes and a rejection each need a note saying why", ErrInvalidInput)
 
+// movedByADecision are the refusals of CheckDecision that another person's
+// decision can bring about: it closed the approval, moved the process on, or,
+// on an impact review, opened again what the decider had approved. The decider
+// then hears of that decision and not of what it did.
+var movedByADecision = []error{ErrApprovalResolved, ErrProcess, ErrStaleRevision, ErrNotPriorApprover}
+
 // DecideApproval records a decision on an open approval: CheckDecision over
 // the row and its DecisionFacts, then what the request itself has to carry (a
 // revision, a note), then ResolveApproval. A decision the rules refuse
-// returns their sentinel; an unknown approval is ErrNotFound. An allowed
-// self-decision stamps the author as exception_authorized_by, so the row
-// records that it was self-reviewed.
+// returns their sentinel; one on an approval that is gone gets approvalGone's; one
+// that ActorID recorded already is an AlreadyDecidedError. An allowed self-decision stamps
+// the author as exception_authorized_by, so the row records that it was
+// self-reviewed.
 //
 // The row is locked FOR UPDATE, so two concurrent decisions serialize and the
 // second sees the resolved state rather than overwriting it: ResolveApproval
@@ -620,23 +639,39 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 
 	// A closed project is CheckDecision's to refuse, so that the refusal is the
 	// one the pages show.
-	if err := lockApprovalSubject(tx, in.ApprovalID); err != nil && !errors.Is(err, ErrProjectClosed) {
+	if err := lockApprovalSubject(tx, in.ApprovalID); err != nil && !errors.Is(err, ErrProjectClosed) && !errors.Is(err, ErrNotFound) {
 		return nil, err
 	}
-	a, err := scanApproval(tx.QueryRow(
-		`SELECT `+approvalColumns+` FROM approvals WHERE id = $1 FOR UPDATE`,
-		in.ApprovalID))
+	// Read after the lock and not with it: a read that waited for the lock sees
+	// the row as the decision before left it, and the log as it was before.
+	if err := lockRow(tx, "approvals", strconv.FormatInt(in.ApprovalID, 10)); err != nil {
+		return nil, err
+	}
+	load := func() (*Approval, error) {
+		return scanApproval(tx.QueryRow(`SELECT `+approvalColumns+` FROM approvals WHERE id = $1`, in.ApprovalID))
+	}
+	a, err := load()
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
+		return nil, approvalGone(tx, in.ApprovalID, in.ActorID)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("load approval %d: %w", in.ApprovalID, err)
+	}
+	// First, because a decision that is recorded already stays so, whatever
+	// became of the text, the rules or the project since.
+	if err := checkRepeated(tx, a, in); err != nil {
+		return nil, err
 	}
 	facts, err := decisionFacts(context.Background(), tx, in.ActorID, []int64{a.ID})
 	if err != nil {
 		return nil, err
 	}
 	selfReview, err := CheckDecision(a, facts[a.ID], in.Groups, in.HumanSession)
+	if err == nil || slices.ContainsFunc(movedByADecision, func(e error) bool { return errors.Is(err, e) }) {
+		if seen := checkReviewSeen(tx, a, in); seen != nil {
+			return nil, seen
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -669,18 +704,40 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 		if governed {
 			err = reopenSignOffs(tx, a, in)
 		} else {
-			err = reopenDependentReview(tx, in.Now, a)
+			err = reopenDependentReview(tx, a, in)
 		}
 		if err != nil {
 			return nil, err
 		}
 	}
-	a.State = state
-	a.ResolvingActor = &in.ActorID
-	resolvedAt := in.Now.UTC()
-	a.ResolvedAt = &resolvedAt
-	a.DecisionNote = note
+	if a, err = load(); err != nil {
+		return nil, fmt.Errorf("load approval %d as decided: %w", in.ApprovalID, err)
+	}
 	return a, nil
+}
+
+// reopenApproval opens approval a, which was given, again: in is the impact
+// decision that says it no longer holds. approvalReopenedBy reads the log line.
+func reopenApproval(tx *sql.Tx, a *Approval, in DecideInput) error {
+	if _, err := tx.Exec(
+		`UPDATE approvals SET state = 'awaiting', resolving_actor = NULL, resolved_at = NULL,
+		   decision_note = NULL, exception_authorized_by = NULL WHERE id = $1`, a.ID); err != nil {
+		return fmt.Errorf("reopen approval %d after an impact decision: %w", a.ID, err)
+	}
+	return LogChange(tx, a.EntityKind, a.EntityID, in.EventID, map[string]any{
+		"field": "approval", "old": "approved", "new": "awaiting", "approval": a.ID, "lane": a.Lane,
+		"was_decided_by": a.ResolvingActor,
+	})
+}
+
+// approvalReopenedBy is the SQL for the event that last opened the given row of
+// approvals again (reopenApproval), 0 for none and on a closed row.
+func approvalReopenedBy(a string) string {
+	return `coalesce(CASE WHEN ` + a + `.state IN ('awaiting', 'changes_requested') THEN (
+		SELECT max(l.event_id) FROM state_log l
+		 WHERE l.entity_kind = ` + a + `.entity_kind AND l.entity_id = ` + a + `.entity_id
+		   AND l.change ->> 'field' = 'approval' AND l.change ->> 'old' = 'approved'
+		   AND l.change ->> 'new' = 'awaiting' AND l.change ->> 'approval' = ` + a + `.id::text) END, 0)`
 }
 
 // reopenDependentReview is ImpactReopen's side effect (WL-REQ-124): the prior
@@ -695,23 +752,17 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 // approved row itself is reopened instead. Either way the dependent ends with
 // one open review row at that revision, which is the outcome the reopen
 // exists for.
-func reopenDependentReview(tx *sql.Tx, now time.Time, impact *Approval) error {
+func reopenDependentReview(tx *sql.Tx, impact *Approval, in DecideInput) error {
 	approved, err := approvedReviewFor(tx, impact.EntityKind, impact.EntityID)
 	if err != nil || approved == nil {
 		return err
 	}
-	inserted, err := InsertAwaitingApproval(tx, now, impact.EntityKind, impact.EntityID,
+	inserted, err := InsertAwaitingApproval(tx, in.Now, impact.EntityKind, impact.EntityID,
 		approved.SubjectRevision, "", approved.RequiredRole, approved.RequiredActor, approved.CreatedBy)
 	if err != nil || inserted {
 		return err
 	}
-	if _, err := tx.Exec(
-		`UPDATE approvals SET state = 'awaiting', resolving_actor = NULL,
-		   resolved_at = NULL, decision_note = NULL, exception_authorized_by = NULL
-		 WHERE id = $1`, approved.ID); err != nil {
-		return fmt.Errorf("reopen review %d after an impact decision: %w", approved.ID, err)
-	}
-	return nil
+	return reopenApproval(tx, approved, in)
 }
 
 // clearPatchedOnFullApproval is WL-REQ-170's other half: the WL-REQ-171 patched marks
@@ -1005,20 +1056,22 @@ const approvalWaits = `(` + approvalPROpen + ` AND p.closed_at IS NULL)`
 type AwaitingApproval = model.AwaitingApproval
 
 // scanAwaitingApproval reads one row selected with the SELECT list
-// ListAwaitingApprovals builds: approvalColumns qualified under "a", then the
+// ListAwaitingApprovals builds: approvalColumnsA, then the
 // entity/task/project/actor columns in the order below. All of them scan
 // through sql.NullString: under the LEFT JOINs every one can be NULL.
 func scanAwaitingApproval(row rowScanner) (*AwaitingApproval, error) {
 	var aa AwaitingApproval
 	var title, url, author, taskID, projectID, projectName, actorName sql.NullString
+	var reopenedBy int64
 	err := row.Scan(&aa.ID, &aa.EntityKind, &aa.EntityID, &aa.SubjectRevision,
 		&aa.Lane, &aa.RequiredRole, &aa.RequiredActor, &aa.ResolvingActor,
 		&aa.State, &aa.ReviewKind, &aa.Note, &aa.ExceptionAuthorizedBy,
-		&aa.CreatedAt, &aa.CreatedBy, &aa.ResolvedAt, &aa.DecisionNote,
+		&aa.CreatedAt, &aa.CreatedBy, &aa.ResolvedAt, &aa.DecisionNote, &reopenedBy,
 		&aa.EntityRef, &title, &url, &author, &taskID, &projectID, &projectName, &actorName)
 	if err != nil {
 		return nil, err
 	}
+	aa.DecisionSHA256 = ReviewDecisionSHA256(&aa.Approval, reopenedBy)
 	aa.Title = title.String
 	aa.URL = url.String
 	aa.Author = author.String
@@ -1035,7 +1088,7 @@ func scanAwaitingApproval(row rowScanner) (*AwaitingApproval, error) {
 // reads. Title/URL come from whichever entity join matched
 // (approvalEntityTitle/URL); Author is the PR's login where there is one and
 // otherwise the actor that filed the requirement.
-var awaitingApprovalSelect = `SELECT ` + qualifyColumns(approvalColumns, "a") + `,
+var awaitingApprovalSelect = `SELECT ` + approvalColumnsA + `,
 	        ` + approvalEntityRef + `, ` + approvalEntityTitle + `, ` + approvalEntityURL + `,
 	        coalesce(pr.author, a.created_by), t.id,
 	        ` + approvalProjectID + `, p.name, ra.display_name

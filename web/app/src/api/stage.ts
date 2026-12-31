@@ -1,6 +1,7 @@
-import { queryOptions, useQueries, useQuery } from "@tanstack/react-query"
+import { queryOptions, useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
+import { type Decision, type ImpactNote, decideApproval, noteApproval } from "./approvals"
 import { api } from "./client"
-import { decideApproval, useAct } from "./intake"
+import { useAct } from "./intake"
 import { failure, olderVersionOf, queryKeys, useMe, useProject, useProjectCrew } from "./queries"
 import type { components } from "./schema"
 import { isInvestigation } from "@/lib/signoffs"
@@ -135,14 +136,12 @@ export function useReportPublished(deliverable: string) {
 }
 
 export function useDecideVersion() {
-  return useAct(decideApproval, REFRESH)
+  const queryClient = useQueryClient()
+  return useAct((decision: Decision) => decideApproval(queryClient, decision), REFRESH)
 }
 
-/** What an upstream change means for the deliverable, for whoever has to answer the question. `revision` and `note_sha256` say what the writer read (useNoteApproval). */
+/** What an upstream change means for the deliverable, for whoever has to answer the question */
 export function useExplainImpact() {
-  return useAct(async ({ id, ...body }: Schemas["ApprovalNoteInput"] & { id: number }) => {
-    const { data, error, response } = await api.POST("/api/v1/approvals/{id}/note", { params: { path: { id: String(id) } }, body })
-    if (error) throw failure(error, response)
-    return data
-  }, REFRESH)
+  const queryClient = useQueryClient()
+  return useAct((note: ImpactNote) => noteApproval(queryClient, note), REFRESH)
 }

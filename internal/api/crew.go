@@ -181,8 +181,7 @@ func (s *server) crewMember(ctx context.Context, projectID, actorID string) (mod
 			return toCrewMember(p), nil
 		}
 	}
-	return model.CrewMember{}, fmt.Errorf("actor %s is not on project %s's crew: %w",
-		actorID, projectID, store.ErrNotFound)
+	return model.CrewMember{}, s.st.NotOnCrew(actorID)
 }
 
 // recordCrewRemove removes one member from a project's Crew — every role row

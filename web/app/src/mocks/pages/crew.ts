@@ -57,6 +57,18 @@ function join(project: string, actor: string, role: string, lead: boolean, deput
   return member
 }
 
+/** What a second person hears about somebody who left the Crew meanwhile */
+const notOnCrew = (actor: string) => `${nameOf(actor)} is not on this project's Crew; somebody may have removed them already`
+
+/** The lead cannot move to somebody who has left the Crew */
+function mustReach(h: Handoff) {
+  const complete = h.incoming_accepted_at && (h.outgoing_accepted_at || (h.editor_authorized_by && h.science_lead_authorized_by))
+  if (complete && !db.participants[h.project ?? ""]?.some((m) => m.actor === h.to)) {
+    throw new Refusal(422, `${notOnCrew(h.to ?? "")}. Cancel this handoff and start a new one`)
+  }
+  return !!complete
+}
+
 /** Records the viewer's acceptance on h, or refuses it */
 function accept(h: Handoff) {
   const at = me() === h.from ? "outgoing_accepted_at" : me() === h.to ? "incoming_accepted_at" : undefined
@@ -89,7 +101,9 @@ function authorize(h: Handoff) {
 /** Whether the viewer could take a step now, tried on a copy */
 function may(step: (h: Handoff) => void, h: Handoff): Schemas["LeadHandoffAct"] {
   try {
-    step({ ...h })
+    const after = { ...h }
+    step(after)
+    mustReach(after)
     return { allowed: true }
   } catch (refusal) {
     return { allowed: false, reason: (refusal as Refusal).message }
@@ -104,8 +118,11 @@ async function handoffStep(project: string, request: Request, step: (h: Handoff)
   if (handoff?.id !== id) {
     throw new Refusal(409, handoff ? "this handoff is over and another one is under way; read that one before you answer it" : "this handoff was cancelled, so the lead stays as it was")
   }
-  step(handoff)
-  if (handoff.incoming_accepted_at && (handoff.outgoing_accepted_at || (handoff.editor_authorized_by && handoff.science_lead_authorized_by))) {
+  const after = { ...handoff }
+  step(after)
+  const complete = mustReach(after)
+  Object.assign(handoff, after)
+  if (complete) {
     handoff.state = "completed"
     for (const m of members) m.lead = m.actor === handoff.to
     delete db.leadHandoffs[project]
@@ -149,7 +166,7 @@ export const handlers = [
       const members = open(project)
       mustBeInCharge(project, !!members.find((m) => m.actor === params.actor)?.deputy && params.actor !== me())
       const at = members.findIndex((m) => m.actor === params.actor)
-      if (at < 0) throw new Refusal(404, "not found")
+      if (at < 0) throw new Refusal(404, notOnCrew(String(params.actor)))
       const name = nameOf(String(params.actor))
       if (members[at].lead) throw new Refusal(422, `${name} leads this project; hand the lead off first, then remove them`)
       const owned = db.tasks.filter((t) => t.project === project && t.assignee === params.actor && !["merged", "completed", "released", "abandoned"].includes(t.state ?? ""))
@@ -172,7 +189,7 @@ export const handlers = [
       if (!from) throw new Refusal(422, "this project has no lead to hand off; add someone to the Crew as lead instead")
       if (to === from) throw new Refusal(422, `${nameOf(to)} already leads this project`)
       if (db.leadHandoffs[project]) throw new Refusal(422, "a handoff of the lead is already under way; finish or cancel it first")
-      if (!members.some((m) => m.actor === to)) throw new Refusal(422, `${nameOf(to)} is not on the Crew of this project; add them to the Crew first`)
+      if (!members.some((m) => m.actor === to)) throw new Refusal(422, `${notOnCrew(to)}. Add them to the Crew first`)
       const handoff: Schemas["LeadHandoff"] = { id: nextId(), project, from, to, state: "pending", requested_by: me(), requested_at: new Date().toISOString() }
       db.leadHandoffs[project] = handoff
       record(project, `${nameOf(me())} asked ${nameOf(to)} to take over the lead`)

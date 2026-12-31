@@ -90,7 +90,9 @@ describe("the Crew of any project", () => {
     db.participants.p1 = db.participants.p1.filter((m) => m.actor !== "ada")
     await twoSteps(user, ada, "Remove")
     await waitFor(() => expect(within(screen.getByRole("list", { name: "Crew members" })).queryByText("Ada Lovelace")).not.toBeInTheDocument())
-    expect(within(screen.getByRole("region", { name: /Who is on it/ })).getByRole("alert")).toHaveTextContent(/Nothing was recorded\.$/)
+    expect(within(screen.getByRole("region", { name: /Who is on it/ })).getByRole("alert")).toHaveTextContent(
+      "Ada Lovelace is not on this project's Crew; somebody may have removed them already. Nothing was recorded.",
+    )
   })
 
   it("removes someone", async () => {
@@ -198,6 +200,25 @@ describe("handing off the lead", () => {
     expect(await card.findByText("Ingerid Solheim or Tomas Lind can cancel it.")).toBeInTheDocument()
   })
 
+  it("says what to do when the next lead has left the Crew, and refuses to hand over to them", async () => {
+    const user = userEvent.setup()
+    ask()
+    db.leadHandoffs.pfas.incoming_accepted_at = "2026-11-10T10:00:00Z"
+    actAs("ingerid")
+    const { queryClient } = await open()
+    const card = await pending()
+    await user.click(card.getByRole("button", { name: "Hand over the lead" }))
+    db.participants.pfas = db.participants.pfas.filter((m) => m.actor !== "tomas")
+    await user.click(card.getByRole("button", { name: "Confirm" }))
+    const says = "Tomas Lind is not on this project's Crew; somebody may have removed them already. Cancel this handoff and start a new one. Nothing was recorded."
+    expect(await screen.findByText(says)).toBeInTheDocument()
+    await act(() => queryClient.invalidateQueries())
+    expect(await card.findByText(/^Tomas Lind is not on this Crew any more, so the lead cannot go to them\./)).toBeInTheDocument()
+    await waitFor(() => expect(card.queryByRole("button", { name: "Hand over the lead" })).not.toBeInTheDocument())
+    await twoSteps(user, card, "Cancel the handoff")
+    expect(await screen.findByText("Hand the lead to someone else")).toBeInTheDocument()
+  })
+
   it("shows the server's words when a step is refused", async () => {
     const user = userEvent.setup()
     ask()
@@ -222,11 +243,15 @@ describe("handing off the lead", () => {
     actAs("ingerid")
     await open()
     const card = await pending()
-    server.use(http.post("/api/v1/projects/:id/lead-handoff/accept", () => HttpResponse.json({ error: "unauthorized" }, { status: 401 }), { once: true }))
+    server.use(http.all("/api/v1/*", () => HttpResponse.json({ error: "unauthorized" }, { status: 401 })))
     await twoSteps(user, card, "Hand over the lead")
     const said = await card.findByRole("alert")
     expect(said).toHaveTextContent("Your session has ended, so nothing was recorded. Sign in (opens in a new tab), then try again here.")
     expect(within(said).getByRole("link", { name: "Sign in" })).toHaveAttribute("target", "_blank")
+    // Back from the tab where the reader signed in
+    server.resetHandlers()
+    document.dispatchEvent(new Event("visibilitychange"))
+    await waitFor(() => expect(said).toHaveTextContent("You are signed in again, so you can try again here."))
     await twoSteps(user, card, "Hand over the lead")
     expect(await card.findByText("Agreed")).toBeInTheDocument()
   })

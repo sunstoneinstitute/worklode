@@ -279,7 +279,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Decide an approval: approve, request changes or reject; refused when what it is about is no longer what the caller names */
+        /** Decide an approval: approve, request changes or reject; refused when what it is about, or the decision that stands on it, is no longer what the caller names; the same decision sent again gets the first answer */
         post: {
             parameters: {
                 query?: never;
@@ -10204,7 +10204,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["BodyConflict"] | components["schemas"]["BodyLock"];
+                        "application/json": components["schemas"]["BodyConflict"] | components["schemas"]["BodyLock"] | components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Unprocessable Entity */
@@ -12803,6 +12803,7 @@ export interface components {
             created_at?: string;
             created_by?: null | string;
             decision_note?: null | string;
+            decision_sha256?: string;
             entity_id?: string;
             entity_kind?: string;
             exception_authorized_by?: null | string;
@@ -12833,6 +12834,7 @@ export interface components {
             created_by_name?: string;
             decide?: components["schemas"]["ApprovalAct"];
             decision_note?: null | string;
+            decision_sha256?: string;
             decision_source?: string;
             entity_id?: string;
             entity_kind?: string;
@@ -12875,6 +12877,7 @@ export interface components {
             created_at?: string;
             created_by?: null | string;
             decision_note?: null | string;
+            decision_sha256?: string;
             entity_id?: string;
             entity_kind?: string;
             exception_authorized_by?: null | string;
@@ -12930,6 +12933,7 @@ export interface components {
             created_by?: null | string;
             decide?: components["schemas"]["ApprovalAct"];
             decision_note?: null | string;
+            decision_sha256?: string;
             entity_id?: string;
             entity_kind?: string;
             entity_ref?: string;
@@ -13388,6 +13392,7 @@ export interface components {
             tasks?: components["schemas"]["FrontierTask"][] | null;
         };
         DecideApprovalInput: {
+            decision_sha256?: string;
             note?: string;
             note_sha256?: string;
             revision?: string;
@@ -13399,6 +13404,7 @@ export interface components {
             created_at?: string;
             created_by?: null | string;
             decision_note?: null | string;
+            decision_sha256?: string;
             entity_id?: string;
             entity_kind?: string;
             exception_authorized_by?: null | string;
@@ -14073,6 +14079,7 @@ export interface components {
             due?: null | string;
             human_only?: null | boolean;
             if_body_sha256?: string;
+            if_title?: string[];
             kind?: null | string;
             lock_session?: string;
             milestone?: null | string;
@@ -14150,6 +14157,7 @@ export interface components {
             id?: string;
             kind?: string;
             project?: string;
+            rules?: components["schemas"]["EventRule"][];
             state?: string;
             tasks?: components["schemas"]["EventTask"][];
         };
@@ -14158,6 +14166,10 @@ export interface components {
             events?: components["schemas"]["Event"][] | null;
             /** Format: int64 */
             next_after?: number;
+        };
+        EventRule: {
+            id?: string;
+            project?: string;
         };
         EventStreamFrame: {
             attribution?: components["schemas"]["EventAttribution"];
@@ -14367,6 +14379,7 @@ export interface components {
             created_by?: null | string;
             decide?: components["schemas"]["ApprovalAct"];
             decision_note?: null | string;
+            decision_sha256?: string;
             entity_id?: string;
             entity_kind?: string;
             exception_authorized_by?: null | string;

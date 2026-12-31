@@ -128,7 +128,9 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 			"session paths; session_required is a sessionOnly route refusing a " +
 			"bearer token or the open subject (WL-REQ-1771); the refused_* " +
 			"outcomes are a non-bearer state-changing request failing the " +
-			"origin, page-header or content-type check (WL-REQ-1770).",
+			"origin, page-header or content-type check (WL-REQ-1770), or, for " +
+			"refused_actor, any session request from a page that was loaded for " +
+			"another actor.",
 	}, []string{"outcome"})
 	s.approvalDecisions = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_approval_decisions_total",
@@ -1039,7 +1041,7 @@ func (s *server) observeHomeRender(mode string) {
 // worklode_api_session_requests_total.
 var apiSessionRequestOutcomes = []string{
 	"allowed", "unauthenticated", "forbidden", "session_required",
-	"refused_origin", "refused_header", "refused_content_type",
+	"refused_origin", "refused_header", "refused_content_type", "refused_actor",
 }
 
 // The SPA handler's outcomes (spa.go): "page" for the shell, "asset"/
@@ -1111,7 +1113,7 @@ func (s *server) observeAPISessionRequest(outcome string) {
 // before a decision could be read (a cross-origin POST, an unreadable body).
 var (
 	approvalDecisionKinds    = []string{"approve", "request_changes", "reject", decisionInvalid}
-	approvalDecisionOutcomes = []string{"resolved", "refused_self", "refused_role",
+	approvalDecisionOutcomes = []string{"resolved", "repeated", "refused_self", "refused_role",
 		"refused_prior", "refused_stale", "forbidden", "refused_process",
 		"no_revision", "conflict", "not_found", "invalid", "error"}
 )
@@ -1177,6 +1179,8 @@ func approvalDecisionOutcome(err error) string {
 	switch {
 	case err == nil:
 		return "resolved"
+	case errors.As(err, new(*store.AlreadyDecidedError)):
+		return "repeated"
 	case errors.Is(err, store.ErrNotFound):
 		return "not_found"
 	case errors.Is(err, store.ErrApprovalResolved), errors.Is(err, store.ErrKeyTaken),

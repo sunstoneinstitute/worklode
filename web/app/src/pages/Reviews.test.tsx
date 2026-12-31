@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { HttpResponse, http } from "msw"
 import { describe, expect, it } from "vitest"
+import { takeAway } from "@/mocks/as-read"
 import { approvals } from "@/mocks/pages/approvals"
 import { server } from "@/mocks/node"
 import { renderApp } from "@/test/render"
@@ -148,15 +149,60 @@ describe("/reviews", () => {
     await waitFor(() => expect(approvals.rows[0]).toMatchObject({ state: "rejected", decision_note: "Not ours to launch" }))
   })
 
-  it("says so when somebody else decided first, and reads the queue again", async () => {
+  it.each([
+    { act: "Approve", first: { state: "rejected", decision_note: "Out of scope" }, says: "rejected WL-SPEC-3 after you read it: “Out of scope”." },
+    { act: "Request changes", first: { state: "changes_requested", decision_note: "Cite the source" }, says: "asked for changes to WL-SPEC-3 after you read it: “Cite the source”." },
+    { act: "Reject", first: { state: "approved" }, says: "approved WL-SPEC-3 after you read it." },
+  ])("$act after another reviewer: nothing is replaced, the corner says who decided what, and the page keeps the words typed here", async ({ act, first, says }) => {
     const user = userEvent.setup()
     await renderApp("/reviews")
     const [plan] = await rows("Waiting on you")
-    await user.click(within(plan).getByRole("button", { name: "Approve" }))
-    approvals.rows[0].state = "rejected"
-    await user.click(within(plan).getByRole("button", { name: "Confirm" }))
-    expect(await screen.findByText("This approval has already been decided.")).toBeInTheDocument()
+    await user.click(within(plan).getByRole("button", { name: act }))
+    if (act !== "Approve") await user.type(within(plan).getByRole("textbox"), "My own reason")
+    const theirs = Object.assign(approvals.rows[0], first, { resolving_actor_name: "Ada Lovelace" })
+    await user.click(within(plan).getByRole("button", { name: act === "Approve" ? "Confirm" : act }))
+    const note = (await screen.findByText(`Nothing was recorded, because Ada Lovelace ${says}`, { exact: false })).closest("li")!
+    expect(note).toHaveTextContent("was refused")
+    if (act !== "Approve") expect(screen.getByRole("region", { name: `What you wrote under “${act}: Launch plan, version 1”` })).toHaveTextContent("My own reason")
     await waitFor(() => expect(screen.queryByRole("link", { name: "Launch plan" })).toBeNull())
+    expect(approvals.rows[0]).toMatchObject({ ...first, resolving_actor_name: theirs.resolving_actor_name })
+  })
+
+  it("a deliverable and an impact review are not decided over an answer that came in first either", async () => {
+    const user = userEvent.setup()
+    Object.assign(approvals.rows[2], { decide: { allowed: true }, waiting_on: "you" })
+    await renderApp("/reviews")
+    const rowOf = async (name: string) => within((await screen.findByRole("link", { name })).closest("li")!)
+    const theirs = { resolving_actor: "ada", resolving_actor_name: "Ada Lovelace", resolved_at: "2026-10-20T10:00:00Z" }
+
+    const report = await rowOf("Launch report")
+    await user.click(report.getByRole("button", { name: "Approve" }))
+    Object.assign(approvals.rows[2], theirs, { state: "changes_requested", decision_note: "Cite the source." })
+    await user.click(report.getByRole("button", { name: "Confirm" }))
+    expect(await screen.findByText("Nothing was recorded, because Ada Lovelace asked for changes to Launch report after you read it: “Cite the source.”", { exact: false })).toBeInTheDocument()
+
+    const impact = await rowOf("Read the new column")
+    await user.click(impact.getByRole("button", { name: "Confirm decision holds" }))
+    Object.assign(approvals.rows[4], theirs, { state: "changes_requested", decision_note: "The header breaks." })
+    await user.click(impact.getByRole("button", { name: "Confirm" }))
+    expect(await screen.findByText("Nothing was recorded, because Ada Lovelace said after you read it that the approval of acme/site#8 no longer holds: “The header breaks.”", { exact: false })).toBeInTheDocument()
+    for (const row of [approvals.rows[2], approvals.rows[4]]) expect(row).toMatchObject({ ...theirs, state: "changes_requested" })
+  })
+
+  it("keeps the reason and the words when nobody is asked for an approval any more, and its row goes", async () => {
+    const user = userEvent.setup()
+    await renderApp("/reviews")
+    const impact = within((await screen.findByRole("link", { name: "Read the new column" })).closest("li")!)
+    await user.click(impact.getByRole("button", { name: "Reopen" }))
+    await user.type(impact.getByRole("textbox"), "The header breaks")
+    // The last ones in the queue: the page says that there are none
+    const rows = approvals.rows.splice(0)
+    takeAway(rows[4], "acme/site#8", { by: "ada", review_kind: "impact", state: "changes_requested", why: "Table 2 is wrong now." })
+    await user.click(impact.getByRole("button", { name: "Reopen" }))
+    expect(await screen.findByText("No approvals are waiting.")).toBeInTheDocument()
+    const says = "Nothing was recorded, because Ada Lovelace said after you read it that the approval of acme/site#8 no longer holds, so nobody has to answer this question any more: “Table 2 is wrong now.”"
+    expect(await screen.findByText(says, { exact: false })).toBeInTheDocument()
+    expect(screen.getByRole("region", { name: "What you wrote under “Reopen: Read the new column”" })).toHaveTextContent("The header breaks")
   })
 
   it("names versions as people say them, and shows the newest one", async () => {

@@ -1186,7 +1186,7 @@ func TestLeadHandsOver(t *testing.T) {
 	path := "/projects/" + p
 
 	s.refused(http.StatusUnprocessableEntity, "hand", "lena", "DELETE", path+"/participants/lena", nil)
-	s.refused(http.StatusUnprocessableEntity, "not on the Crew", "lena", "POST", path+"/lead-handoff", model.RequestLeadHandoffInput{To: "otto"})
+	s.refused(http.StatusUnprocessableEntity, "not on this project's Crew", "lena", "POST", path+"/lead-handoff", model.RequestLeadHandoffInput{To: "otto"})
 	var asked model.LeadHandoff
 	s.ok("lena", "POST", path+"/lead-handoff", model.RequestLeadHandoffInput{To: "david"}, &asked)
 	read := model.LeadHandoffStepInput{Handoff: asked.ID}

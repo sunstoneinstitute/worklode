@@ -1,6 +1,6 @@
 import type { components } from "@/api/schema"
 import { laneName } from "@/lib/signoffs"
-import { shaOf } from "./as-read"
+import { decidedSince, isOpen, isRepeated, reopen, shaOf, takeAway, withDecision } from "./as-read"
 import { db } from "./db"
 import { holds, me, nameOf } from "./people"
 import { byHandFacts, stillAsked } from "./signoffsbyhand"
@@ -105,6 +105,12 @@ export class Refusal extends Error {
 /** The version a decision names is not the one under review any more */
 export function versionMoved(a: Approval) {
   return Object.assign(new Refusal(409, "nothing was decided, because the version under review changed after you read it"), { changed: a.entity_id })
+}
+
+/** Refuses a decision on `name` whose writer has not read the one that stands */
+export function mustHaveReadDecision(a: Approval, input: Schemas["DecideApprovalInput"], name: string) {
+  const why = decidedSince(a, input, name)
+  if (why) throw Object.assign(new Refusal(409, `nothing was recorded, because ${why}`), { changed: a.entity_id })
 }
 
 const NOTE_OUTDATED = "nothing was recorded, because there was another change after you read about this one"
@@ -235,7 +241,6 @@ export function explainImpact(inv: Investigation, d: MockDeliverable, a: Approva
 }
 
 const isImpact = (a: Approval) => a.review_kind === "impact"
-const isOpen = (a: Approval) => a.state === "awaiting" || a.state === "changes_requested"
 
 /** What put the approvals of one version in question: open questions, and those that opened its sign-offs again */
 function changesUnder(inv: Investigation, d: MockDeliverable, revision: string): Schemas["UpstreamChange"][] {
@@ -304,8 +309,8 @@ export function gate(inv: Investigation, d: MockDeliverable, asked?: string): Ga
     version: revision,
     allowed,
     reasons,
-    sign_offs: signOffs,
-    impact: impact.map((a) => ({ ...a, decide: act(answerRefusal(inv, d, a)), write_note: act(noteRefusal(inv, d)), note_sha256: noteSha(a) })),
+    sign_offs: signOffs.map(withDecision),
+    impact: impact.map((a) => ({ ...withDecision(a), decide: act(answerRefusal(inv, d, a)), write_note: act(noteRefusal(inv, d)), note_sha256: noteSha(a) })),
     published,
     stage: d.stage,
     needs_commit: d.lanes.some((l) => !!l.commit),
@@ -434,7 +439,7 @@ export function submitVersion(inv: Investigation, d: MockDeliverable, input: Sch
     built_on: d.builtOn.map((name) => ({ deliverable: byName(inv, name).id, name, revision: current(byName(inv, name))!.revision })),
   }
   d.versions.push(version)
-  d.approvals = d.approvals.filter((a) => !isImpact(a) || a.state !== "awaiting")
+  withoutQuestions(d, { state: "new version" })
   // A sign-off somebody added is asked for again on every version, like the flow's own
   const added = d.approvals.filter((a) => !isImpact(a) && !d.lanes.some((l) => l.lane === a.lane) && stillAsked(d, a))
   const lanes = [...d.lanes.map((l) => laneRow(d.id, l, version.revision!)), ...new Map(added.map((a) => [a.lane, a])).values()]
@@ -458,24 +463,33 @@ export function submitVersion(inv: Investigation, d: MockDeliverable, input: Sch
   return version
 }
 
+/** Nobody has to answer the open questions any more, because of `by` */
+function withoutQuestions(d: MockDeliverable, by: Parameters<typeof takeAway>[2]) {
+  const open = d.approvals.filter((a) => isImpact(a) && a.state === "awaiting")
+  for (const a of open) takeAway(a, d.name, by)
+  d.approvals = d.approvals.filter((a) => !open.includes(a))
+}
+
 /** Decides a deliverable's sign-off or impact question */
 export function decideVersion(inv: Investigation, d: MockDeliverable, a: Approval, input: Schemas["DecideApprovalInput"]) {
+  if (isRepeated(a, input)) return
   mustBeOpen(inv)
   const newest = current(d)
-  if (!isOpen(a)) throw new Refusal(409, "this approval has already been decided")
+  if (!isImpact(a)) {
+    if (a.required_actor && a.required_actor !== me()) throw new Refusal(403, "this sign-off waits for the reviewer it names, and that is somebody else")
+    if (!holds(a.required_role)) throw new Refusal(403, "deciding this approval needs a role you do not hold")
+    if (newest?.created_by === me()) throw new Refusal(403, "you submitted this version, so someone else has to sign it off")
+  }
+  mustHaveReadDecision(a, input, d.name)
+  if (!isOpen(a) || (isImpact(a) && a.state !== "awaiting")) throw new Refusal(409, "this approval has already been decided")
   if (!newest) throw new Refusal(422, "nothing has been designated for review yet")
   if (!input.revision) throw new Refusal(422, "say which version you are deciding on")
   if (input.revision !== a.subject_revision) throw versionMoved(a)
   if (input.verdict !== "approve" && !input.note?.trim()) throw new Refusal(422, "say why")
   if (isImpact(a)) {
-    if (a.state !== "awaiting") throw new Refusal(409, "this approval has already been decided")
     const refused = answerRefusal(inv, d, a)
     if (refused) throw new Refusal(refused.startsWith("only someone") ? 403 : 409, refused)
     if (input.note_sha256 !== noteSha(a)) throw Object.assign(new Refusal(409, `nothing was decided, because ${NOTE_CHANGED}`), { changed: a.entity_id })
-  } else {
-    if (a.required_actor && a.required_actor !== me()) throw new Refusal(403, "this sign-off waits for the reviewer it names, and that is somebody else")
-    if (!holds(a.required_role)) throw new Refusal(403, "deciding this approval needs a role you do not hold")
-    if (newest.created_by === me()) throw new Refusal(403, "you submitted this version, so someone else has to sign it off")
   }
   const state = { approve: "approved", request_changes: "changes_requested", reject: "rejected" }[input.verdict ?? ""]
   if (!state) throw new Refusal(422, "verdict must be approve, request_changes or reject")
@@ -483,10 +497,8 @@ export function decideVersion(inv: Investigation, d: MockDeliverable, a: Approva
   if (isImpact(a) && state !== "approved") {
     const given = d.approvals.filter((x) => !isImpact(x) && x.subject_revision === newest.revision && x.state === "approved")
     d.reopened.set(a, given.map((x) => ({ approval: x.id, approved_by: x.resolving_actor ?? "" })))
-    for (const row of given) {
-      Object.assign(row, { state: "awaiting", resolving_actor: null, resolved_at: null, decision_note: null })
-    }
-    d.approvals = d.approvals.filter((x) => !isImpact(x) || x.state !== "awaiting")
+    for (const row of given) reopen(row, a)
+    withoutQuestions(d, a)
   }
 }
 

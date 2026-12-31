@@ -170,7 +170,7 @@ function SignOff({
           refuseHint={`Needed when you send it back. ${asSentence(oneOfRole(role), "")} then says what happens next: another round of Selection, a pause, or the end.`}
           pending={decide.isPending}
           paused={paused}
-          onDecide={(verdict, note) => perform(decide, { id: open.id ?? 0, verdict: verdict === "approve" ? "approve" : "reject", note, revision: candidate.revision }, onDecided)}
+          onDecide={(verdict, note) => perform(decide, { approval: open, verdict: verdict === "approve" ? "approve" : "reject", note }, onDecided)}
         />
       )}
     </section>

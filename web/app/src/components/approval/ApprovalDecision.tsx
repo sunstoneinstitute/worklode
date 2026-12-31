@@ -2,7 +2,7 @@ import { useId, useState } from "react"
 import { cn } from "cn"
 import { toast } from "sonner"
 import { type Approval, type Verdict, useDecideApproval } from "@/api/approvals"
-import { HttpError } from "@/api/queries"
+import { HttpError, whenThrough } from "@/api/queries"
 import { Button } from "@/components/ui/button"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { useAsRead } from "@/hooks/use-as-read"
@@ -41,7 +41,8 @@ const IMPACT: Act[] = [
  * elsewhere, so it is what stood when this page had loaded (`useAsRead`). When
  * that has moved on the server refuses, and says what changed.
  * `follow` takes what stands now: while the page still loads, and always on one
- * that shows the text itself.
+ * that shows the text itself. An earlier decision is on the page beside the
+ * buttons, so the one it replaces is what stood when its form opened.
  *
  * The answer to an impact review judges its note, which the page shows. It goes
  * with the note that stood there first, also when another came in since. One
@@ -66,7 +67,9 @@ export function ApprovalDecision({
   // Nobody can answer before there is a note, so the first one is what they read
   const [noteRead, takeNewestNote] = useAsRead(approval.note_sha256, follow || !approval.note)
   const note_sha256 = approval.note && approval.note === ownNote ? approval.note_sha256 : noteRead
-  const [asking, setAsking] = useState<Act | null>(null)
+  /** The act whose form is open, and the decision that stood when it opened; none after a refusal that said what stands now */
+  const [asking, setAsking] = useState<{ act: Act; stood?: string } | null>(null)
+  const decision_sha256 = asking?.stood ?? approval.decision_sha256
   // Cancelling the form puts focus back on the button that opened it
   const [cancelled, setCancelled] = useState<Verdict>()
   const reasonId = useId()
@@ -82,31 +85,31 @@ export function ApprovalDecision({
   async function send(act: Act, note?: string) {
     const { subject_revision, text_sha256 } = read
     try {
-      await decide.mutateAsync({ approval: { ...approval, subject_revision, text_sha256, note_sha256 }, verdict: act.verdict, note })
+      await whenThrough(decide.mutateAsync({ approval: { ...approval, subject_revision, text_sha256, note_sha256, decision_sha256 }, verdict: act.verdict, note }), () => {
+        toast.success(`${act.done} ${what}`)
+        setAsking((now) => (now?.act === act ? null : now))
+      })
     } catch (error) {
       if (error instanceof HttpError && error.changed) {
         takeNewest()
         takeNewestNote()
+        setAsking((now) => now && { act: now.act })
       }
       throw error
     }
-    toast.success(`${act.done} ${what}`)
     onDecided?.()
   }
 
   if (asking) {
     return (
       <ReasonForm
-        label={asking.ask ?? ""}
-        submit={asking.label}
-        act={`${asking.label}: ${what}`}
+        label={asking.act.ask ?? ""}
+        submit={asking.act.label}
+        act={`${asking.act.label}: ${what}`}
         autoFocus
-        onSubmit={async (note) => {
-          await send(asking, note)
-          setAsking(null)
-        }}
+        onSubmit={(note) => send(asking.act, note)}
         onCancel={() => {
-          setCancelled(asking.verdict)
+          setCancelled(asking.act.verdict)
           setAsking(null)
         }}
       />
@@ -117,13 +120,13 @@ export function ApprovalDecision({
       <div role="group" aria-label={`Decide ${what}`} className={cn("flex flex-wrap items-center gap-2", atEnd && "sm:justify-end")}>
         {acts.map((act) =>
           act.ask && !refused ? (
-            <Button key={act.verdict} type="button" variant="outline" autoFocus={cancelled === act.verdict} onClick={() => setAsking(act)}>
+            <Button key={act.verdict} type="button" variant="outline" autoFocus={cancelled === act.verdict} onClick={() => setAsking({ act, stood: approval.decision_sha256 })}>
               {act.label}
             </Button>
           ) : (
             <TwoStepButton
               key={act.verdict}
-              subject={`${read.subject_revision} ${note_sha256 ?? ""}`}
+              subject={`${read.subject_revision} ${note_sha256 ?? ""} ${decision_sha256 ?? ""}`}
               variant={act.ask ? "outline" : "default"}
               confirm={`${act.label === "Approve" ? "Approve" : "Confirm the decision on"} ${what}`}
               disabledReason={refused}

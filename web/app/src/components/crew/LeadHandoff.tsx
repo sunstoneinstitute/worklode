@@ -54,7 +54,7 @@ export function AskForHandoff({ projectId, crew, lead }: { projectId: string; cr
  * lead has agreed, and either the current one has or, when they cannot
  * answer, an Editor and a Science Lead of the Crew stand in for them.
  */
-export function PendingHandoff({ projectId, handoff }: { projectId: string; handoff: Handoff }) {
+export function PendingHandoff({ projectId, handoff, left }: { projectId: string; handoff: Handoff; /** The next lead has left the Crew meanwhile */ left: boolean }) {
   const { id: me = "" } = useMe()
   const name = useNames()
   const accept = useAcceptHandoff(projectId)
@@ -74,6 +74,7 @@ export function PendingHandoff({ projectId, handoff }: { projectId: string; hand
       <h2 className="text-lg font-medium">
         {name(to)} is asked to take over the lead from {name(from)}
       </h2>
+      {left ? <p className="font-medium">{name(to)} is not on this Crew any more, so the lead cannot go to them. This handoff has to be cancelled before a new one can start.</p> : null}
       <ul className="flex flex-col gap-2.5">
         <Consent who={name(to)} at={handoff.incoming_accepted_at}>
           takes the lead

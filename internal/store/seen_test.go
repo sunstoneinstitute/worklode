@@ -526,3 +526,192 @@ func openApprovalOf(t *testing.T, tx *sql.Tx, now time.Time, kind, id, revision 
 	mustInsertAwaiting(t, tx, now, kind, id, revision, nil, nil)
 	return mustOpenApproval(t, tx, kind, id).ID
 }
+
+// TestDecisionKnowsTheOneBefore: two people hold the role an approval asks for,
+// and one decides from what they read before the other did. That decision is
+// refused, also when the other one is only being recorded as it comes in, and
+// the same person's own is recorded once (WL-REQ-1925).
+func TestDecisionKnowsTheOneBefore(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	if err := s.CreateActor(t.Context(), "ada", "human", "Ada", false); err != nil {
+		t.Fatal(err)
+	}
+	del, err := createDeliverable(s, DeliverableInput{ProjectID: "horndb", Name: "the report"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var signOff, impact int64
+	if err := s.Tx(t.Context(), func(tx *sql.Tx) error {
+		signOff = openApprovalID(t, tx, "deliverable", del.ID, "rev1", "lane")
+		impact = impactFixture(t, tx, "acme/up#16", "acme/dep#16", "ada")
+		mustNote(t, tx, impact)
+		// stig approved the dependent too, so either may answer
+		_, err := InsertAwaitingApproval(tx, taskTestNow, "pr", "acme/dep#16", "dep-a", "second", nil, nil, nil)
+		if err != nil {
+			return err
+		}
+		a, err := OpenApprovalForLane(tx, "pr", "acme/dep#16", "second")
+		if err != nil {
+			return err
+		}
+		stig := "stig"
+		return ResolveApproval(tx, a.ID, "approved", &stig, taskTestNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	row := func(id int64) *Approval {
+		t.Helper()
+		a, err := s.GetApproval(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	in := func(id int64, who, decision, note, seen string) DecideInput {
+		return DecideInput{ApprovalID: id, Decision: decision, ActorID: who, Note: note, DecisionSHA256: seen, HumanSession: true, Now: taskTestNow}
+	}
+	decide := func(in DecideInput) error {
+		return s.Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := DecideApproval(tx, in)
+			return err
+		})
+	}
+
+	for name, tc := range map[string]struct {
+		id              int64
+		what, why, mine string
+	}{
+		"a deliverable's sign-off": {signOff, del.ID,
+			"Ada asked for changes to the report after you read it: “cite the source”", "you already asked for changes to the report: “cite the source”"},
+		"an impact review": {impact, "acme/dep#16",
+			"Ada said after you read it that the approval of acme/dep#16 no longer holds: “cite the source”", "you already said that the approval of acme/dep#16 no longer holds: “cite the source”"},
+	} {
+		read := row(tc.id).DecisionSHA256
+		if read == "" {
+			t.Fatalf("%s that is open does not say what stands on it", name)
+		}
+		tx := mustBegin(t, s)
+		first := in(tc.id, "ada", "request_changes", "cite the source", read)
+		first.EventID = decidedEvent(t, tx)
+		if _, err := DecideApproval(tx, first); err != nil {
+			t.Fatal(err)
+		}
+		answered := make(chan error, 1)
+		go func() { answered <- decide(in(tc.id, "stig", "approve", "", read)) }()
+		waitForLock(t, s)
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		refused := func(what string, err error, why string) {
+			t.Helper()
+			var changed *ChangedError
+			if !errors.As(err, &changed) || *changed != (ChangedError{Act: "recorded", What: tc.what, Why: why}) {
+				t.Errorf("%s: %s: %#v, want a ChangedError on %s because %s", name, what, err, tc.what, why)
+			}
+			if a := row(tc.id); a.State != "changes_requested" || *a.ResolvingActor != "ada" || *a.DecisionNote != "cite the source" {
+				t.Fatalf("%s: %s left %+v", name, what, a)
+			}
+		}
+		refused("another person's approval", <-answered, tc.why)
+		refused("their own approval", decide(in(tc.id, "ada", "approve", "", read)), tc.mine)
+		var again *AlreadyDecidedError
+		if err := decide(in(tc.id, "ada", "request_changes", " cite the source\n", read)); !errors.As(err, &again) || again.Approval.State != "changes_requested" {
+			t.Errorf("%s: the same decision again: %v, want an AlreadyDecidedError", name, err)
+		}
+	}
+
+	// Both at once: one is recorded, and the other hears of it.
+	for round := range 20 {
+		if _, err := s.db.Exec(`UPDATE approvals SET state = 'awaiting', resolving_actor = NULL, resolved_at = NULL, decision_note = NULL WHERE id = $1`, signOff); err != nil {
+			t.Fatal(err)
+		}
+		read := row(signOff).DecisionSHA256
+		ada, stig := make(chan error, 1), make(chan error, 1)
+		go func() { ada <- decide(in(signOff, "ada", "request_changes", "cite", read)) }()
+		go func() { stig <- decide(in(signOff, "stig", "approve", "", read)) }()
+		adaErr, stigErr := <-ada, <-stig
+		a := row(signOff)
+		won, lost, state := adaErr, stigErr, "changes_requested"
+		if *a.ResolvingActor == "stig" {
+			won, lost, state = stigErr, adaErr, "approved"
+		}
+		if won != nil || !errors.As(lost, new(*ChangedError)) || a.State != state {
+			t.Fatalf("round %d: %+v after ada's %v and stig's %v", round, a, adaErr, stigErr)
+		}
+	}
+}
+
+// TestReviewOpenedAgainIsAnotherQuestion: on a pull request, which no flow
+// governs, an impact answer opens the approval again too. The approver's own
+// decision sent again waits for that answer when it is just being recorded, and
+// is refused (WL-REQ-1925).
+func TestReviewOpenedAgainIsAnotherQuestion(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	if err := s.CreateActor(t.Context(), "ada", "human", "Ada", false); err != nil {
+		t.Fatal(err)
+	}
+	review := func() *Approval {
+		t.Helper()
+		rows, err := s.ListApprovalsForEntityCtx(t.Context(), "pr", "acme/dep#17")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &rows[slices.IndexFunc(rows, func(a Approval) bool { return a.ReviewKind == "review" })]
+	}
+	never := ReviewDecisionSHA256(&Approval{State: "awaiting"}, 0)
+	approve := func(seen string) error {
+		return s.Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := DecideApproval(tx, DecideInput{ApprovalID: review().ID, Decision: "approve", ActorID: "ada", DecisionSHA256: seen, HumanSession: true, Now: taskTestNow})
+			return err
+		})
+	}
+	var impact int64
+	if err := s.Tx(t.Context(), func(tx *sql.Tx) error {
+		impact = impactFixture(t, tx, "acme/up#17", "acme/dep#17", "ada")
+		mustNote(t, tx, impact)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := approve(never); !errors.As(err, new(*AlreadyDecidedError)) {
+		t.Fatalf("the approval sent again: %v, want an AlreadyDecidedError", err)
+	}
+
+	// The answer is recorded while the approval comes in once more.
+	answered, sent := make(chan struct{}), make(chan error, 1)
+	go func() {
+		<-answered
+		sent <- approve(never)
+	}()
+	payload, err := EventPayload(map[string]any{"approval_id": impact, "decision": "request_changes", "actor": "ada", "note": "One table moved.", "review_kind": "impact"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.RecordEvent(t.Context(), "web", "answer-17", "approval.decided", payload, func(tx *sql.Tx, eventID int64) error {
+		if _, err := DecideApproval(tx, DecideInput{ApprovalID: impact, Decision: "request_changes", ActorID: "ada", Note: "One table moved.", Now: taskTestNow, EventID: eventID}); err != nil {
+			return err
+		}
+		close(answered)
+		waitForLock(t, s)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := ChangedError{Act: "recorded", What: "acme/dep#17",
+		Why: "you already said that the approval of acme/dep#17 no longer holds, so it is asked for again: “One table moved.”"}
+	for _, err := range []error{<-sent, approve(never)} {
+		var changed *ChangedError
+		if !errors.As(err, &changed) || *changed != want {
+			t.Errorf("the approval from before = %#v, want %#v", err, want)
+		}
+	}
+	a := review()
+	if a.State != "awaiting" || a.DecisionSHA256 == never {
+		t.Fatalf("the review that was opened again = %+v", a)
+	}
+	if err := approve(a.DecisionSHA256); err != nil {
+		t.Errorf("the approval given again: %v", err)
+	}
+}

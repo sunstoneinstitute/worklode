@@ -70,7 +70,15 @@ func (s *Store) SupersedeRules(ctx context.Context, project, actor string, in mo
 		if err != nil {
 			return err
 		}
-		if err := MergeEventPayload(tx, eventID, map[string]any{"resolved": r.Entries}); err != nil {
+		// Every rule of the map is named, for whoever reads the event by its
+		// rule (WL-REQ-1916): the withdrawn ones first, then their successors.
+		var olds, news []string
+		for _, e := range r.Entries {
+			olds, news = append(olds, e.Old), append(news, e.New...)
+		}
+		if err := MergeEventPayload(tx, eventID, map[string]any{
+			"resolved": r.Entries, "rule": olds[0], "rules": append(olds, news...),
+		}); err != nil {
 			return err
 		}
 		res = r

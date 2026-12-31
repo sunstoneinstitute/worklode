@@ -6,8 +6,8 @@ import { createRoot } from "react-dom/client"
 import { QueryClientProvider } from "@tanstack/react-query"
 import { RouterProvider, createMemoryHistory } from "@tanstack/react-router"
 import "@/index.css"
-import { browser } from "@/api/queries"
 import { createQueryClient } from "@/api/query-client"
+import { browser, pageSession } from "@/api/session"
 import { createAppRouter } from "@/router"
 import spaRoutes from "@/routes.json"
 import { connect } from "./bridge.js"
@@ -87,6 +87,7 @@ async function main() {
   let root
   function mount() {
     root?.unmount()
+    pageSession.reset()
     root = createRoot($("root"))
     const queryClient = createQueryClient()
     root.render(
@@ -104,8 +105,11 @@ async function main() {
     await bridge.login(username)
     mount()
   }
-  // The app sends a visitor whose session ended to the login page
+  // The app sends a visitor whose session ended to the login page, and loads
+  // itself again when somebody else is signed in. A reload here would start the
+  // server over, so the app is only mounted again.
   browser.assign = () => void become($("bar-who").value)
+  browser.reload = mount
 
   $("bar-who").replaceChildren(...personas.map((p) => new Option(`${p.name}, ${p.role.toLowerCase()}`, p.username)))
   $("bar-who").onchange = (event) => {

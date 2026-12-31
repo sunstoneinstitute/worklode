@@ -1,4 +1,6 @@
+import { useSyncExternalStore } from "react"
 import { isSignedOut, isUnanswered } from "@/api/queries"
+import { pageSession } from "@/api/session"
 import { linkClass } from "@/components/view/app-link"
 import { asSentence } from "@/lib/sentence"
 
@@ -22,11 +24,20 @@ export function SignIn() {
  * `words` can put the server's own no in other words, or add to it.
  */
 export function Why({ error, words = asSentence }: { error: Error; words?: (reason: string) => string }) {
+  const signedOut = useSyncExternalStore(pageSession.subscribe, () => pageSession.refusals() > 0)
   if (isUnanswered(error)) return asSentence(error.message)
   if (!isSignedOut(error)) return words(error.message)
   return (
     <>
-      {asSentence(error.message)} <SignIn />, then try again here.
+      {asSentence(error.message)}
+      {signedOut ? (
+        <>
+          {" "}
+          <SignIn />, then try again here.
+        </>
+      ) : (
+        " You are signed in again, so you can try again here."
+      )}
     </>
   )
 }

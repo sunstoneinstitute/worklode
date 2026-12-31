@@ -1,4 +1,5 @@
 import { type FormEvent, useId, useRef, useState } from "react"
+import { whenThrough } from "@/api/queries"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Refusal } from "@/components/view/refusal"
@@ -69,12 +70,9 @@ export function ReasonForm({
     event.preventDefault()
     if (!aimed()) return
     await send(() => {
-      const going = attempt(act, async () => {
-        await onSubmit(text)
-        setFrom(text)
-      })
-      written.sent(going)
-      return going
+      const write = onSubmit(text)
+      written.sent(write)
+      return attempt(act, () => whenThrough(write, () => setFrom(text)))
     })
     actAnswered()
   }

@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event"
 import { HttpResponse, http } from "msw"
 import { afterEach, beforeAll, expect, test, vi } from "vitest"
 import type { components } from "@/api/schema"
+import { pageSession } from "@/api/session"
 import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
 import { renderWithRouter } from "@/test/render"
@@ -108,4 +109,13 @@ test("pagehide with unsaved changes still releases the lock, after onBeforeRelea
   window.dispatchEvent(new Event("pagehide"))
   await waitFor(() => expect(db.locks.has("rule:7")).toBe(false))
   expect(heldAtBeforeRelease).toEqual([true])
+})
+
+test("the lock is released also when somebody else has signed in since", async () => {
+  pageSession.isFor(db.me.id!)
+  await renderWithRouter(<Harness />)
+  await waitFor(() => expect(status()).toHaveTextContent("held"))
+  db.me = { ...db.me, id: "zoe", name: "Zoe Newcomer" }
+  window.dispatchEvent(new Event("pagehide"))
+  await waitFor(() => expect(db.locks.has("rule:7")).toBe(false))
 })

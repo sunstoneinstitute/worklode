@@ -1,5 +1,6 @@
 import type { components } from "@/api/schema"
 import { laneName } from "@/lib/signoffs"
+import { takeAway } from "./as-read"
 import { db } from "./db"
 import { type Investigation, type MockDeliverable, Refusal } from "./investigation"
 import { me, nameOf } from "./people"
@@ -83,7 +84,9 @@ export function withdraw(d: MockDeliverable, a: Approval, reason: string): Schem
     required_role: a.required_role, required_actor: a.required_actor, requested_by: a.created_by,
     state: a.state, decided_by: a.resolving_actor, withdrawn_by: me(), withdrawn_at: new Date().toISOString(), reason,
   }
-  d.approvals = d.approvals.filter((x) => x.review_kind === "impact" || !same(x, a) || x.state !== "awaiting")
+  const rows = d.approvals.filter((x) => x.review_kind !== "impact" && same(x, a) && x.state === "awaiting")
+  for (const x of rows) takeAway(x, d.name, { by: me(), state: "withdrawn", why: reason })
+  d.approvals = d.approvals.filter((x) => !rows.includes(x))
   withdrawn.set(d, [gone, ...(withdrawn.get(d) ?? [])])
   return gone
 }
