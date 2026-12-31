@@ -376,8 +376,8 @@ func (f *furnished) probes() map[string][]probe {
 		"POST /api/v1/projects/{id}/invitations/{inv}/link": {{"/api/v1/projects/proj/invitations/" + f.invitation + "/link", model.LinkInvitationInput{Actor: "alice"}}},
 		"DELETE /api/v1/projects/{id}/invitations/{inv}":    {{"/api/v1/projects/proj/invitations/" + f.invitation, nil}},
 		"POST /api/v1/projects/{id}/lead-handoff":           {{"/api/v1/projects/proj/lead-handoff", model.RequestLeadHandoffInput{To: "dag"}}},
-		"POST /api/v1/projects/{id}/lead-handoff/accept":    {{"/api/v1/projects/proj/lead-handoff/accept", nil}},
-		"POST /api/v1/projects/{id}/lead-handoff/authorize": {{"/api/v1/projects/proj/lead-handoff/authorize", nil}},
+		"POST /api/v1/projects/{id}/lead-handoff/accept":    {{"/api/v1/projects/proj/lead-handoff/accept", model.LeadHandoffStepInput{Handoff: 1}}},
+		"POST /api/v1/projects/{id}/lead-handoff/authorize": {{"/api/v1/projects/proj/lead-handoff/authorize", model.LeadHandoffStepInput{Handoff: 1}}},
 		"DELETE /api/v1/projects/{id}/lead-handoff":         {{"/api/v1/projects/proj/lead-handoff", nil}},
 
 		"POST /api/v1/projects/{id}/tasks/publish":          {{"/api/v1/projects/proj/tasks/publish", map[string]any{"task": f.draft}}},

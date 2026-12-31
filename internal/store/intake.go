@@ -386,8 +386,6 @@ func (c *intakeState) requireGate(group string) (*model.Decision, error) {
 	switch {
 	case len(c.Gates) == 0:
 		return nil, intakeRefusal(ErrProcess, "Selection has not started yet. Start it before you record a gate.")
-	case c.Refusal != nil:
-		return nil, c.notYourMove(ErrProcess)
 	case open == nil:
 		return nil, intakeRefusal(ErrProcess, "Both gates are recorded. The idea now waits for the Editor and the Science Lead.")
 	case open.Group == group:
@@ -788,6 +786,7 @@ func (s *Store) intakeAct(ctx context.Context, caller, taskID, typ string, field
 	act func(tx *sql.Tx, now time.Time, eventID int64, c *intakeState) error) (*model.IntakeCandidate, error) {
 	return s.intakeActAs(ctx, caller, taskID, typ, fields, nil,
 		func(tx *sql.Tx, now time.Time, eventID int64, c *intakeState) error {
+			// Before the adopter's own rule, so that everybody reads whose turn it is.
 			if typ == eventGateAnswered && c.Refusal != nil {
 				return c.notYourMove(ErrForbidden)
 			}

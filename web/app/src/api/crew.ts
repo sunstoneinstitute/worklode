@@ -46,10 +46,10 @@ export function useContributors(project: string) {
   })
 }
 
-/** The viewer, who leads now or would lead next, agrees to the pending handoff */
+/** The viewer, who leads now or would lead next, agrees to the handoff they read */
 export function useAcceptHandoff(project: string) {
-  return useAct(async () => {
-    const { data, error, response } = await api.POST("/api/v1/projects/{id}/lead-handoff/accept", { params: { path: { id: project } } })
+  return useAct(async (handoff: number) => {
+    const { data, error, response } = await api.POST("/api/v1/projects/{id}/lead-handoff/accept", { params: { path: { id: project } }, body: { handoff } })
     if (error) throw failure(error, response)
     return data
   }, refreshes(project))
@@ -57,8 +57,8 @@ export function useAcceptHandoff(project: string) {
 
 /** The viewer, an Editor or Science Lead on the Crew, stands in for a lead who cannot answer */
 export function useAuthorizeHandoff(project: string) {
-  return useAct(async () => {
-    const { data, error, response } = await api.POST("/api/v1/projects/{id}/lead-handoff/authorize", { params: { path: { id: project } } })
+  return useAct(async (handoff: number) => {
+    const { data, error, response } = await api.POST("/api/v1/projects/{id}/lead-handoff/authorize", { params: { path: { id: project } }, body: { handoff } })
     if (error) throw failure(error, response)
     return data
   }, refreshes(project))

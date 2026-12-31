@@ -305,11 +305,14 @@ func TestArtifactReportNeedsTheCrew(t *testing.T) {
 			}
 		}
 	}
+	helper := seedActor(t, e.st, "helper", "agent", "Helper", false)
+	send(http.StatusForbidden, helper, "cms://"+strings.ReplaceAll(dataset, " ", "-"), "removed", "agent")
 	if got := count(`artifact_evidence`) + count(`events WHERE source = 'prober'`); got != "00" {
 		t.Errorf("evidence and events after the refusals = %s, want none", got)
 	}
 
 	at := "cms://" + strings.ReplaceAll(analysis, " ", "-")
+	send(http.StatusOK, outsider, "https://nobody.example/declares", "failed", "by-prober") // takes no key from the prober
 	send(http.StatusOK, prober, at, "failed", "by-prober")
 	send(http.StatusOK, e.crew, at, "removed", "by-cora")
 	send(http.StatusOK, e.admin, at, "failed", "by-alice")
@@ -317,8 +320,8 @@ func TestArtifactReportNeedsTheCrew(t *testing.T) {
 	if got := count(`artifact_evidence`); got != "4" {
 		t.Errorf("evidence rows = %s, want 4", got)
 	}
-	if got := queryString(t, e.st, `SELECT string_agg(external_id || ' ' || (payload->>'actor'), ', ' ORDER BY id) FROM events WHERE source = 'prober'`); got !=
-		"by-prober prober, by-cora cora, by-alice alice, by-eddie eddie" {
+	if got := queryString(t, e.st, `SELECT string_agg((payload->>'dedupe_key') || ' ' || (payload->>'actor'), ', ' ORDER BY id) FROM events WHERE source = 'prober'`); got !=
+		"by-prober eddie, by-prober prober, by-cora cora, by-alice alice, by-eddie eddie" {
 		t.Errorf("who sent each report = %q", got)
 	}
 

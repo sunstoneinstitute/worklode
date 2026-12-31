@@ -1280,10 +1280,11 @@ func (s *Store) HasInboxItems(ctx context.Context, actorID string) (bool, error)
 			-- WL-REQ-1769 buckets 4-5: active-state work assigned to or created by
 			-- the actor. An idea that was sent back waits for the role that did so
 			-- and not for its adopter (WL-REQ-1609)
-			SELECT 1 FROM tasks t
-			 WHERE t.deleted_at IS NULL
-			   AND t.state IN ('ready', 'in_progress', 'in_review')
-			   AND (t.created_by = $1 OR t.assignee = $1 AND t.id NOT IN (SELECT i.task`+intakeSentBackFrom+`))
+			SELECT 1 FROM tasks own
+			 WHERE own.deleted_at IS NULL
+			   AND own.state IN ('ready', 'in_progress', 'in_review')
+			   AND (own.created_by = $1
+			        OR own.assignee = $1 AND NOT EXISTS (SELECT 1`+intakeSentBackFrom+` AND t.id = own.id))
 
 			UNION ALL
 

@@ -848,7 +848,7 @@ func crewOutcome(err error) string {
 	if err == nil {
 		return "ok"
 	}
-	for _, refusal := range []error{store.ErrNotFound, store.ErrInvalidInput, store.ErrForbidden, store.ErrProjectClosed} {
+	for _, refusal := range []error{store.ErrNotFound, store.ErrInvalidInput, store.ErrForbidden, store.ErrStaleRevision, store.ErrProjectClosed} {
 		if errors.Is(err, refusal) {
 			return "rejected"
 		}
