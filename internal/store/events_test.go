@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1149,4 +1151,88 @@ func TestSubscriberLockHealthyDetectsLostSession(t *testing.T) {
 	// load and nothing more.
 	waitFor(t, func() bool { return advisoryLockHolderPID(t, ctx, s, "doc-lifecycle") == 0 },
 		"advisory lock still held after its session died")
+}
+
+// TestEventsOfATypeSkipTheRest: a filter on event types and the read of a
+// decision's source go through the index on the type, so a rare or an absent
+// type does not cost the whole log. The filter finds what a look at each event
+// finds.
+func TestEventsOfATypeSkipTheRest(t *testing.T) {
+	t.Parallel()
+	s := OpenTestStore(t)
+	if _, err := s.db.Exec(`
+		INSERT INTO events (source, external_id, type, payload, received_at)
+		SELECT 'cli', 'fill-' || i,
+		       CASE WHEN i % 5000 = 7 THEN 'approval.decided' WHEN i % 5000 = 8 THEN 'approval_flow.stamped' WHEN i % 5000 = 9 THEN 'approvals.other'
+		            WHEN i % 7 = 0 THEN 'task.created' WHEN i % 7 = 1 THEN 'wl:DocumentAccepted' ELSE 'lease.renewed' END,
+		       jsonb_build_object('approval_id', i, 'text', repeat('x', 200)), now()
+		  FROM generate_series(1, 30000) i`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`VACUUM ANALYZE events`); err != nil {
+		t.Fatal(err)
+	}
+	AwaitCommitHorizon(t, s)
+
+	explain := func(name, query string, args ...any) {
+		t.Helper()
+		rows, err := s.db.Query(`EXPLAIN `+query, args...)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		plan, err := scanColumn[string](rows, "plan")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text := strings.Join(plan, "\n"); !strings.Contains(text, "events_type_id") || strings.Contains(text, "Seq Scan on events") {
+			t.Errorf("%s reads the log and not the index on its type:\n%s", name, text)
+		}
+	}
+	explain("a decision's source", decisionSourceSQL, 7, time.Now())
+	byType, args := listEventsSQL(EventFilter{Type: "approval.decided"})
+	explain("one type", byType, args...)
+
+	reviews := EventFilter{Latest: true, Families: []string{"review", "approval", "approval_flow"}, Limit: 5}
+	page, args := listEventsSQL(reviews)
+	explain("a filter", page, args...)
+
+	all, err := s.db.Query(`SELECT ` + eventColumns + ` FROM events ORDER BY id DESC`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, err := collectRows(all, "the log", scanEvent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, f := range map[string]EventFilter{
+		"rare types":         reviews,
+		"rare types, page 2": {Latest: true, Families: reviews.Families, Limit: 5, Before: 15008},
+		"most of the log":    {Latest: true, Families: []string{"lease", "task", "wl:DocumentAccepted"}, Limit: 50},
+		"with types left out": {Latest: true, Families: []string{"lease", "approval", "task"},
+			NotTypes: []string{"lease.renewed", "task.created"}, Limit: 50},
+		"no such type": {Latest: true, Families: []string{"idea"}},
+	} {
+		var want []int64
+		for _, e := range log {
+			family, _, _ := strings.Cut(e.Type, ".")
+			if len(want) < f.Limit && (f.Before == 0 || e.ID < f.Before) && slices.Contains(f.Families, family) && !slices.Contains(f.NotTypes, e.Type) {
+				want = append(want, e.ID)
+			}
+		}
+		events, err := s.ListEvents(t.Context(), f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []int64
+		for _, e := range events {
+			got = append(got, e.ID)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: events %v, want %v", name, got, want)
+		}
+	}
+	f := EventFilter{Families: []string{"approval"}, After: 5007, Limit: 2}
+	if events, err := s.ListEvents(t.Context(), f); err != nil || len(events) != 2 || events[0].ID != 10007 || events[1].ID != 15007 {
+		t.Errorf("oldest first after an id: %+v, %v", events, err)
+	}
 }
