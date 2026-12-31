@@ -492,19 +492,6 @@ export const handlers = [
     return HttpResponse.json(body)
   }),
 
-  http.patch("/api/v1/ideas/:id/intake", async ({ params, request }) => {
-    await delay(LATENCY_MS)
-    const shared = sharedIdea(String(params.id))
-    if ("error" in shared) return HttpResponse.json({ error: shared.error }, { status: shared.status })
-    const input = (await request.json()) as components["schemas"]["PatchIdeaIntakeInput"]
-    if (!["accept", "narrow", "park", "stop", ""].includes(input.decision ?? "")) {
-      return HttpResponse.json({ error: `unknown decision ${input.decision}` }, { status: 400 })
-    }
-    shared.idea.intake = { pre_research_authorized: input.pre_research_authorized ?? false, decision: input.decision ?? "" }
-    const body: Ok<"/api/v1/ideas/{id}/intake", "patch"> = shared.idea
-    return HttpResponse.json(body)
-  }),
-
   http.get("/api/v1/ideas/:id/litmus-tests", async ({ params }) => {
     await delay(LATENCY_MS)
     const shared = sharedIdea(String(params.id))

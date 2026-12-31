@@ -76,10 +76,6 @@ func TestIdeaVisibilityAndShare(t *testing.T) {
 		t.Fatalf("requireShared(b, private) = %v, want ErrNotFound", err)
 	}
 
-	if _, err := s.SetIdeaIntake(ctx, "a", idea.ID, model.PatchIdeaIntakeInput{Decision: "park"}); !errors.Is(err, ErrNotShared) {
-		t.Fatalf("intake on private = %v, want ErrNotShared", err)
-	}
-
 	shared, err := s.ShareIdea(ctx, "a", idea.ID, "intake")
 	if err != nil {
 		t.Fatalf("share: %v", err)
@@ -106,7 +102,7 @@ func TestIdeaVisibilityAndShare(t *testing.T) {
 		t.Fatalf("intake tasks = %d, %v", tasks, err)
 	}
 
-	// Shared: b reads it, cannot patch it, and can record the intake decision.
+	// Shared: b reads it and cannot patch it.
 	if list, err := s.ListIdeas(ctx, "b"); err != nil || len(list) != 1 || list[0].ID != idea.ID {
 		t.Fatalf("b list shared = %+v, %v", list, err)
 	}
@@ -118,14 +114,6 @@ func TestIdeaVisibilityAndShare(t *testing.T) {
 	}
 	if _, err := s.ShareIdea(ctx, "b", idea.ID, "intake"); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("b share shared = %v, want ErrForbidden", err)
-	}
-
-	got, err := s.SetIdeaIntake(ctx, "b", idea.ID, model.PatchIdeaIntakeInput{PreResearchAuthorized: true, Decision: "narrow"})
-	if err != nil || !got.Intake.PreResearchAuthorized || got.Intake.Decision != "narrow" {
-		t.Fatalf("b intake = %+v, %v", got, err)
-	}
-	if _, err := s.SetIdeaIntake(ctx, "b", idea.ID, model.PatchIdeaIntakeInput{Decision: "maybe"}); !errors.Is(err, ErrInvalidInput) {
-		t.Fatalf("bad decision = %v, want ErrInvalidInput", err)
 	}
 
 	// The author's edit of a shared idea edits the intake task too.

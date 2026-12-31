@@ -159,7 +159,6 @@ func TestIdeasAPI(t *testing.T) {
 		{"PATCH", p, map[string]any{"title": "x"}},
 		{"POST", p + "/share", nil},
 		{"DELETE", p, nil},
-		{"PATCH", p + "/intake", map[string]any{"decision": "park"}},
 	} {
 		if rr := doReq(t, h, c.method, c.path, admin, c.body); rr.Code != http.StatusNotFound {
 			t.Errorf("admin %s %s = %d, want 404; body %s", c.method, c.path, rr.Code, rr.Body)
@@ -172,10 +171,6 @@ func TestIdeasAPI(t *testing.T) {
 	wantErr(t, openReq(h, "GET", p, ""), http.StatusNotFound, "")
 	wantErr(t, openReq(h, "POST", "/api/v1/ideas", `{"title":"x","type":"general"}`), http.StatusBadRequest,
 		"idea needs an author: invalid input")
-
-	// The author's intake-side act on a private idea is 409.
-	wantErr(t, doReq(t, h, "PATCH", p+"/intake", bob, map[string]any{"decision": "park"}),
-		http.StatusConflict, "idea not shared")
 
 	// Field and body errors.
 	rr := doReq(t, h, "POST", "/api/v1/ideas", bob, map[string]any{"title": " ", "type": "general"})
@@ -212,10 +207,9 @@ func TestIdeasAPI(t *testing.T) {
 	if rr := doReq(t, h, "PATCH", p, admin, map[string]any{"title": "mine"}); rr.Code != http.StatusForbidden {
 		t.Fatalf("admin patch shared = %d, want 403; body %s", rr.Code, rr.Body)
 	}
-	in := decodeIdea(t, doReq(t, h, "PATCH", p+"/intake", admin,
-		map[string]any{"pre_research_authorized": true, "decision": "accept"}), http.StatusOK)
-	if !in.Intake.PreResearchAuthorized || in.Intake.Decision != "accept" {
-		t.Fatalf("intake = %+v", in.Intake)
+	// The route that decided the intake for anyone is gone (WL-REQ-1610).
+	if rr := doReq(t, h, "PATCH", p+"/intake", admin, map[string]any{"decision": "accept"}); rr.Code != http.StatusNotFound && rr.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("PATCH intake = %d, want no such route; body %s", rr.Code, rr.Body)
 	}
 
 	// Only its author or adopter deletes a shared idea; it is gone afterwards.
@@ -231,7 +225,6 @@ func TestIdeasAPI(t *testing.T) {
 		`worklode_ideas_writes_total{op="create"} 1`,
 		`worklode_ideas_writes_total{op="update"} 1`,
 		`worklode_ideas_writes_total{op="share"} 2`,
-		`worklode_ideas_writes_total{op="intake"} 1`,
 		`worklode_ideas_writes_total{op="delete"} 1`,
 	} {
 		if !strings.Contains(metrics, want) {

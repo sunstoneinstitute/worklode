@@ -239,20 +239,6 @@ export function useShareIdea() {
   })
 }
 
-/**
- * Records a shared idea's intake fields, shown at once and rolled back if
- * the server refuses. The route replaces both fields, so `intake` is whole.
- */
-export function useSaveIntake() {
-  return useUpdateInList<Idea>(IDEAS, async (id, { intake }) => {
-    const { error, response } = await api.PATCH("/api/v1/ideas/{id}/intake", {
-      params: { path: { id } },
-      body: { pre_research_authorized: intake?.pre_research_authorized ?? false, decision: intake?.decision ?? "" },
-    })
-    if (error) throw failure(error, response)
-  })
-}
-
 // Body locks (WL-REQ-1868). `id` is the doc id, the numeric rule id or the task id.
 
 export type LockKind = "doc" | "rule" | "task"

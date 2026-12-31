@@ -13,7 +13,7 @@ import (
 // The path itself is tested through the API, in internal/api/intake_test.go.
 // These cover what no request reaches on its own.
 
-// adoptedIdea is a shared idea of a's that b adopted, with a litmus test.
+// adoptedIdea is a shared idea of a's that b adopted and took to Gate 1.
 func adoptedIdea(t *testing.T) (*Store, *model.Idea) {
 	t.Helper()
 	s, ctx := openIdeaStore(t)
@@ -27,7 +27,7 @@ func adoptedIdea(t *testing.T) (*Store, *model.Idea) {
 	if _, err := s.AddLitmusTest(ctx, "b", i.ID, model.CreateLitmusTestInput{Date: "2026-10-01"}); err != nil {
 		t.Fatal(err)
 	}
-	adoptIdea(t, s, i.Task, "b")
+	passGate1(t, s, i.Task, "b")
 	return s, i
 }
 

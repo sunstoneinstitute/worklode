@@ -25,7 +25,16 @@ const visibleTo = `(i.author = $1 OR i.shared_at IS NOT NULL) AND i.deleted_at I
 const (
 	ideaColumns = `i.id, i.title, i.body, i.author, i.type, i.story_type, i.litmus_test_id,
 		COALESCE(to_char(i.shared_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), ''), COALESCE(i.task, ''),
-		to_char(i.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), i.pre_research_authorized, i.decision, i.updated_at`
+		to_char(i.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), ` + ideaGate1 + `, ` + ideaGate2 + `, i.updated_at`
+
+	// The intake side of an idea is read from its gate rows: whether the
+	// newest Gate 1 row says yes, and the newest answer at Gate 2 since then.
+	ideaGate1 = `COALESCE((SELECT d.answer ->> 'value' = 'yes' FROM decisions d
+		WHERE d.task_id = i.task AND d."group" = 'gate1' ORDER BY d.position DESC LIMIT 1), false)`
+	ideaGate2 = `COALESCE((SELECT d.answer -> 'picked' ->> 0 FROM decisions d
+		WHERE d.task_id = i.task AND d."group" = 'gate2' AND d.answer IS NOT NULL
+		  AND d.position > (SELECT max(g.position) FROM decisions g WHERE g.task_id = i.task AND g."group" = 'gate1')
+		ORDER BY d.position DESC LIMIT 1), '')`
 
 	ideaListQuery = `SELECT ` + ideaColumns + ` FROM ideas i WHERE ` + visibleTo +
 		` ORDER BY i.created_at DESC, i.id`
@@ -46,8 +55,6 @@ const (
 		WHERE i.id = $2 AND i.author = $1 AND i.shared_at IS NULL AND ` + visibleTo
 	ideaTombstoneQuery = `UPDATE ideas i SET deleted_at = $3, updated_at = $3
 		WHERE i.id = $2 AND i.shared_at IS NOT NULL AND ` + visibleTo
-	ideaIntakeQuery = `UPDATE ideas i SET pre_research_authorized = $3, decision = $4, updated_at = $5
-		WHERE i.id = $2 AND i.shared_at IS NOT NULL AND ` + visibleTo
 
 	// The insert is the one statement without visibleTo: it writes a row
 	// whose author is the caller, which the predicate admits by definition.
@@ -60,7 +67,6 @@ const (
 var (
 	ideaTypes      = []string{"general", "story-pitch"}
 	ideaStoryTypes = []string{"data-story", "short-story", ""}
-	ideaDecisions  = []string{"accept", "narrow", "park", "stop", ""}
 )
 
 // errAlreadyShared rolls back ShareIdea's event when there is nothing to do.
@@ -354,7 +360,8 @@ func (s *Store) ShareIdea(ctx context.Context, caller, id, intakeProject string)
 
 // DeleteIdea removes a private idea outright (its author only) or, once
 // shared, tombstones the idea and its intake task, and records idea.deleted.
-// Only the author of a shared idea or the person who adopted it deletes one.
+// A shared idea goes only before Selection starts, and only by its author or
+// the person who adopted it.
 func (s *Store) DeleteIdea(ctx context.Context, caller, id, justification string) error {
 	return s.recordIdeaEvent(ctx, "idea.deleted", caller, id, func(tx *sql.Tx, now time.Time, eventID int64) error {
 		c, err := lockIntakeOf(ctx, tx, caller, id)
@@ -396,25 +403,4 @@ func (s *Store) DeleteIdea(ctx context.Context, caller, id, justification string
 		}
 		return AttributeEventToTask(tx, eventID, i.Task)
 	})
-}
-
-// SetIdeaIntake replaces a shared idea's intake fields and records
-// idea.intake_updated. A private idea is ErrNotShared to its author.
-func (s *Store) SetIdeaIntake(ctx context.Context, caller, id string, in model.PatchIdeaIntakeInput) (*model.Idea, error) {
-	if err := validIdeaEnum("decision", in.Decision, ideaDecisions); err != nil {
-		return nil, err
-	}
-	if err := s.recordIdeaEvent(ctx, "idea.intake_updated", caller, id, func(tx *sql.Tx, now time.Time, _ int64) error {
-		if err := requireShared(ctx, tx, caller, id); err != nil {
-			return err
-		}
-		res, err := tx.ExecContext(ctx, ideaIntakeQuery, caller, id, in.PreResearchAuthorized, in.Decision, now)
-		if err != nil {
-			return fmt.Errorf("set intake on idea %s: %w", id, err)
-		}
-		return requireOneAffected(res, "set intake on idea "+id, fmt.Errorf("idea %s: %w", id, ErrNotFound))
-	}); err != nil {
-		return nil, err
-	}
-	return s.GetIdea(ctx, caller, id)
 }

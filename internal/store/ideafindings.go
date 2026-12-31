@@ -132,6 +132,9 @@ func (s *Store) addFinding(ctx context.Context, caller, ideaID, kind, date, summ
 				return err
 			}
 			if kind == findingKindPreResearch {
+				if !c.preResearchAuthorized() {
+					return intakeRefusal(ErrProcess, "Pre-research starts when Gate 1 is answered with yes. The person who adopted this idea records that.")
+				}
 				last, err := scanFinding(tx.QueryRowContext(ctx, findingLatest, ideaID, kind))
 				if err != nil && !errors.Is(err, sql.ErrNoRows) {
 					return fmt.Errorf("read pre-research of %s: %w", ideaID, err)

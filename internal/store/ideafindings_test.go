@@ -88,6 +88,12 @@ func TestIdeaFindings(t *testing.T) {
 		t.Fatalf("no recommendations = %#v, %v; want []", noRec, err)
 	}
 
+	// Pre-research waits for a yes at Gate 1.
+	if _, err := s.PutPreResearch(ctx, "b", idea.ID, pr); !errors.Is(err, ErrProcess) {
+		t.Fatalf("pre-research before Gate 1 = %v, want ErrProcess", err)
+	}
+	passGate1(t, s, shared.Task, "b")
+
 	// Pre-research: the newest run wins; an older-dated put does not replace it.
 	for _, p := range []model.PutPreResearchInput{
 		{Date: "2026-10-04", Findings: []string{"new"}},
@@ -106,8 +112,9 @@ func TestIdeaFindings(t *testing.T) {
 	}
 }
 
-// adoptIdea has adopter take on an idea in intake.
-func adoptIdea(t *testing.T, s *Store, task, adopter string) {
+// passGate1 has adopter take an idea in intake through a yes at Gate 1. The
+// idea needs a litmus test already.
+func passGate1(t *testing.T, s *Store, task, adopter string) {
 	t.Helper()
 	ctx := t.Context()
 	SeedCrewForTests(t, s, "intake", adopter)
@@ -117,5 +124,11 @@ func adoptIdea(t *testing.T, s *Store, task, adopter string) {
 			return err
 		}); err != nil {
 		t.Fatalf("adopt %s: %v", task, err)
+	}
+	if _, err := s.StartSelection(ctx, adopter, task); err != nil {
+		t.Fatalf("start Selection on %s: %v", task, err)
+	}
+	if _, err := s.RecordGate1(ctx, adopter, task, model.Gate1Input{Value: "yes"}); err != nil {
+		t.Fatalf("Gate 1 on %s: %v", task, err)
 	}
 }

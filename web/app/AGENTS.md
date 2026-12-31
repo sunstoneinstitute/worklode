@@ -421,9 +421,9 @@ the idea mutations, WL-REQ-1806). An idea is private to its author until
 `LODE_INTAKE_PROJECT` project (WL-REQ-1799). The old `/work` routes are deleted, not
 redirected. The Intake page (`src/pages/IdeaIntake.tsx`) reads an idea's
 litmus tests, pre-research and sources (`useLitmusTests`, `usePreResearch`,
-`useIdeaSources`) and writes the decision with `useSaveIntake` (WL-REQ-1800,
-WL-REQ-1807). The litmus-test and pre-research skills write those findings
-through the API; the page never does. Every page of the design is ported
+`useIdeaSources`; WL-REQ-1800, WL-REQ-1807). The litmus-test and pre-research
+skills write those findings through the API; the page never does. Every page of
+the design is ported
 except its Home: `/` shows what the server's Home holds (WL-REQ-346), not the
 design's meetings band. Page code from the
 `worklode-design` prototype is written against `schema.d.ts`. That repo's
