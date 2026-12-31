@@ -13,7 +13,7 @@
     "test:watch": "vitest",
     "preview": "vite preview",
     "iconfont": "mkdir -p src/assets/iconfont && fantasticon",
-    "gen:api": "pnpm dlx openapi-typescript@7.13.0 ../../bin/openapi.json -o src/api/schema.d.ts"
+    "gen:api": "pnpm --dir ../gen-api install --frozen-lockfile && pnpm --dir ../gen-api gen"
   },
   "dependencies": {
     "@blocknote/core": "0.56.0",
