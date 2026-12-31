@@ -874,7 +874,7 @@ func (g *GitHubREST) enqueue(ctx context.Context, p pull, headSHA string) error 
 	case qerr != nil:
 	case now.Head != headSHA:
 		return ErrHeadMoved
-	case now.In:
+	case now.In != nil && *now.In:
 		return nil // since before
 	}
 	return err
@@ -884,11 +884,11 @@ func (g *GitHubREST) enqueue(ctx context.Context, p pull, headSHA string) error 
 type inQueue struct {
 	ID   string `json:"id"`
 	Head string `json:"headRefOid"`
-	In   bool   `json:"isInMergeQueue"`
+	In   *bool  `json:"isInMergeQueue"`
 }
 
-// queued asks whether a pull request is in the merge queue now. What a refusal
-// says about that is written down nowhere.
+// queued asks whether a pull request is in the merge queue, to understand a
+// refusal: what one says about that is written down nowhere. The answer may be old.
 func (g *GitHubREST) queued(ctx context.Context, number int64) (inQueue, error) {
 	var out struct {
 		Repository struct {
@@ -912,10 +912,14 @@ func (g *GitHubREST) Unqueue(ctx context.Context, number int64) error {
 		return err
 	}
 	p, err := g.queued(ctx, number)
-	if err != nil || !p.In {
+	if err != nil {
 		return err
 	}
-	return g.graphQL(ctx, "take it out of the merge queue", `mutation($id:ID!){dequeuePullRequest(input:{id:$id}){clientMutationId}}`, map[string]any{"id": p.ID}, nil)
+	err = g.graphQL(ctx, "take it out of the merge queue", `mutation($id:ID!){dequeuePullRequest(input:{id:$id}){clientMutationId}}`, map[string]any{"id": p.ID}, nil)
+	if refused(err) && p.In != nil && !*p.In {
+		return nil // there was nothing to take out
+	}
+	return err
 }
 
 // DefaultBranchHead returns the newest commit on the default branch.

@@ -671,8 +671,8 @@ func TestMergeWithQueue(t *testing.T) {
 		t.Errorf("sent %s", s)
 	}
 
-	// GitHub refuses both in words that nobody knows. Only what it shows counts.
-	head, in, changes := headSHA, false, 0
+	// GitHub refuses in words that nobody knows. Only what it shows counts.
+	head, in := headSHA, false
 	h.extra = func(w http.ResponseWriter, r *http.Request) bool {
 		switch {
 		case r.URL.Path != "/graphql":
@@ -680,7 +680,6 @@ func TestMergeWithQueue(t *testing.T) {
 		case strings.Contains(h.sent[post], "isInMergeQueue"):
 			fmt.Fprintf(w, `{"data":{"repository":{"pullRequest":{"id":"PR_7","headRefOid":%q,"isInMergeQueue":%t}}}}`, head, in)
 		default:
-			changes++
 			fmt.Fprint(w, `{"errors":[{"message":"Pull request is not eligible"}]}`)
 		}
 		return true
@@ -695,20 +694,42 @@ func TestMergeWithQueue(t *testing.T) {
 	if head = mainSHA; !errors.Is(merge(), runner.ErrHeadMoved) {
 		t.Errorf("something else is queued: %v", merge())
 	}
-	if err := g.Unqueue(t.Context(), 7); !isRefused(err) {
-		t.Errorf("it may not take it out: %v", err)
-	}
-	in, changes = false, 0
-	if err := g.Unqueue(t.Context(), 7); err != nil || changes != 0 {
-		t.Errorf("unqueue what is not queued: %v, after %d changes", err, changes)
-	}
-	in, h.extra = true, nil
-	h.reply[post] = `{"data":{"repository":{"pullRequest":{"id":"PR_7","isInMergeQueue":true}}}}`
-	if err := g.Unqueue(t.Context(), 7); err != nil || !strings.Contains(h.sent[post], "dequeuePullRequest") || !strings.Contains(h.sent[post], "PR_7") {
-		t.Errorf("unqueue: %v, sent %s", err, h.sent[post])
-	}
 	if h.asked("PUT ") != 0 {
 		t.Error("it merged past the queue")
+	}
+}
+
+// TestUnqueue always tells GitHub to take it out. Whether it is in the queue GitHub
+// may show late, so that only explains a refusal: also of what is closed or merged by
+// then, which is in no queue either.
+func TestUnqueue(t *testing.T) {
+	const post = "POST /graphql"
+	for _, in := range []string{"true", "false", "null"} {
+		for _, refuses := range []bool{false, true} {
+			h, sent := newHub(t), 0
+			queueRules(h)
+			h.extra = func(w http.ResponseWriter, r *http.Request) bool {
+				switch {
+				case r.URL.Path != "/graphql":
+					return false
+				case strings.Contains(h.sent[post], "isInMergeQueue"):
+					fmt.Fprintf(w, `{"data":{"repository":{"pullRequest":{"id":"PR_7","headRefOid":%q,"isInMergeQueue":%s}}}}`, headSHA, in)
+					return true
+				case strings.Contains(h.sent[post], "dequeuePullRequest") && strings.Contains(h.sent[post], "PR_7"):
+					sent++
+				}
+				if refuses {
+					fmt.Fprint(w, `{"errors":[{"message":"Pull request is not eligible"}]}`)
+				} else {
+					fmt.Fprint(w, `{"data":{}}`)
+				}
+				return true
+			}
+			err := h.client("").Unqueue(t.Context(), 7)
+			if sent != 1 || isRefused(err) != (refuses && in != "false") || err != nil && !isRefused(err) {
+				t.Errorf("in the queue %s, refused %t: told GitHub %d times, %v", in, refuses, sent, err)
+			}
+		}
 	}
 }
 
