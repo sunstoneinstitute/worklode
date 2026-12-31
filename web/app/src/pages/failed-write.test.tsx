@@ -327,12 +327,12 @@ describe("typed text when somebody else was first", () => {
 describe("a person who could not be added to the Crew", () => {
   async function fill() {
     const page = await renderApp("/projects/p1/crew")
-    await screen.findByRole("row", { name: /Ada Lovelace/ })
-    await user.click(screen.getByRole("combobox", { name: "Person" }))
-    await user.click(screen.getByRole("option", { name: "Bob" }))
-    await user.type(screen.getByRole("textbox", { name: "Role" }), "editor")
-    await user.click(screen.getByRole("checkbox", { name: "Lead" }))
-    return page
+    const form = within(await screen.findByRole("form", { name: "Add someone to the Crew" }))
+    for (const [label, option] of [["Person", "Bob"], ["Role", "Editor"]]) {
+      await user.click(form.getByLabelText(label))
+      await user.click(screen.getByRole("option", { name: option }))
+    }
+    return { ...page, form }
   }
 
   it.each([
@@ -340,7 +340,7 @@ describe("a person who could not be added to the Crew", () => {
     { what: "a proxy's 502", answer: lost[1].answer, says: "The server could not finish this (error 502), so it is not known whether it was recorded." },
     { what: "no connection", answer: lost[0].answer, says: "The server did not answer, so it is not known whether this was recorded." },
   ])("stays chosen after $what, with the reason, and is sent once", async ({ answer, says }) => {
-    const { queryClient } = await fill()
+    const { queryClient, form } = await fill()
     let sent = 0
     server.use(
       http.post("/api/v1/projects/:id/participants", () => {
@@ -348,30 +348,29 @@ describe("a person who could not be added to the Crew", () => {
         return answer()
       }),
     )
-    const add = screen.getByRole("button", { name: "Add" })
+    const add = form.getByRole("button", { name: "Add to the Crew" })
     fireEvent.click(add)
     fireEvent.click(add)
-    expect(await screen.findByRole("alert")).toHaveTextContent(says)
+    expect(await form.findByRole("alert")).toHaveTextContent(says)
     await waitFor(() => expect(queryClient.isMutating() + queryClient.isFetching()).toBe(0))
     expect(sent).toBe(1)
-    expect(screen.getByRole("alert")).toHaveTextContent(says)
-    expect(screen.getByRole("combobox", { name: "Person" })).toHaveTextContent("Bob")
-    expect(screen.getByRole("textbox", { name: "Role" })).toHaveValue("editor")
-    expect(screen.getByRole("checkbox", { name: "Lead" })).toBeChecked()
+    expect(form.getByRole("alert")).toHaveTextContent(says)
+    expect(form.getByLabelText("Person")).toHaveTextContent("Bob")
+    expect(form.getByLabelText("Role")).toHaveTextContent("Editor")
   })
 
-  it("is shown in the Crew when only the answer was lost", async () => {
-    await fill()
+  it("is shown in the Crew when only the answer was lost, and is not added twice", async () => {
+    const { form } = await fill()
     server.use(
       http.post("/api/v1/projects/:id/participants", () => {
         db.participants.p1.push({ actor: "bob", display_name: "Bob", roles: ["editor"], lead: false })
         return HttpResponse.error()
       }),
     )
-    await user.click(screen.getByRole("button", { name: "Add" }))
-    expect(await screen.findByRole("row", { name: /Bob/ })).toBeInTheDocument()
-    expect(screen.getByRole("combobox", { name: "Person" })).toHaveTextContent("Person")
-    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled()
+    await user.click(form.getByRole("button", { name: "Add to the Crew" }))
+    expect(await within(screen.getByRole("list", { name: "Crew members" })).findByText("Bob")).toBeInTheDocument()
+    expect(await form.findByRole("alert")).toHaveTextContent("The page has been read again, so look there before you try again.")
+    expect(form.getByLabelText("Role")).toHaveAccessibleDescription(/Bob already has this role/)
   })
 })
 
