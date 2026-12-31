@@ -12546,6 +12546,7 @@ export interface components {
             /** Format: int64 */
             id?: number;
             limits?: components["schemas"]["RunLimits"];
+            on_plan?: null | boolean;
             open_attempts?: number;
             /** Format: int64 */
             overspent_micros?: number;
@@ -12694,6 +12695,7 @@ export interface components {
             /** Format: int64 */
             epoch?: number;
             merged?: components["schemas"]["MergedPullRequest"][];
+            on_plan?: boolean;
             runner?: string;
         };
         SearchHit: {

@@ -41,6 +41,9 @@ CREATE TABLE runs (
     runner           text NOT NULL DEFAULT '',
     epoch            bigint NOT NULL DEFAULT 0 CHECK (epoch >= 0),
     runner_seen_at   timestamptz,
+    -- Whether its agents draw on a person's subscription, at list price, in
+    -- place of a key. The first runner says it, and it never changes.
+    on_plan          boolean,
     CONSTRAINT runs_within_budget CHECK (spent_micros + reserved_micros <= budget_micros),
     CONSTRAINT runs_unconfirmed_check CHECK (unconfirmed_micros BETWEEN 0 AND spent_micros),
     CONSTRAINT runs_time_check CHECK (expires_at > created_at AND expires_at <= created_at + interval '24 hours'),

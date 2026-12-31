@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sunstoneinstitute/worklode/internal/cli"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/runner/plan/plantest"
 )
@@ -58,6 +59,17 @@ result {"outcome": "done", "title": "Say hello", "body": "It greets the world."}
 	time.Sleep(time.Second)
 	n.must(first.Process.Signal(syscall.SIGKILL))
 	_ = first.Wait()
+
+	// A runner with a key may not have it now, and does nothing to it.
+	pays, key := n.pays, filepath.Join(n.creds, "provider-key")
+	n.pays = nil
+	n.must(os.WriteFile(key, []byte("provider-key"), 0o600))
+	if err := n.serve(run.ID).Wait(); err == nil || !strings.Contains(n.out.String(), "draws on the subscription of ann, and this runner pays with a key") {
+		t.Errorf("a runner with a key took the run: %v", err)
+	}
+	n.pays = pays
+	n.must(os.Remove(key))
+
 	if err := n.serve(run.ID).Wait(); err != nil {
 		t.Fatalf("lode run serve: %v", err)
 	}
@@ -77,6 +89,11 @@ result {"outcome": "done", "title": "Say hello", "body": "It greets the world."}
 	}
 	if got := n.hub.git("show", "main:docs/forged.txt"); got != "200" {
 		t.Errorf("its false report did not arrive: %s", got)
+	}
+	var words strings.Builder
+	cli.RunReportRender(&words, report)
+	if !strings.Contains(words.String(), "(at list price, on your plan, not billed)") {
+		t.Errorf("the report does not say how it was paid:\n%s", words.String())
 	}
 	if msg := n.hub.git("log", "main", "-1", "--format=%B"); !strings.Contains(msg, task.ID) {
 		t.Errorf("the merged commit says %q", msg)

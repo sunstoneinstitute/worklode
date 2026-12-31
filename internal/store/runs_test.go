@@ -675,6 +675,14 @@ func TestRunnerTakeover(t *testing.T) {
 
 	// Every call of the runner that was replaced is refused.
 	ctx := t.Context()
+	if got, err := f.s.GetRun(ctx, r.ID); err != nil || got.OnPlan == nil || *got.OnPlan {
+		t.Errorf("the way it is paid = %+v, %v", got, err)
+	}
+	_, err = f.s.RunnerBeat(ctx, r.ID, model.RunnerInput{Runner: "r2", OnPlan: true})
+	wantErr(t, "the same runner, now on a plan", err, ErrRunConflict)
+	if !strings.Contains(err.Error(), "is paid with a key, and runner r2 would pay by a subscription") {
+		t.Errorf("the refusal says %v", err)
+	}
 	_, err = beat("r1", 1)
 	wantErr(t, "old heartbeat", err, ErrNotRunner)
 	_, err = beat("r1", 2)

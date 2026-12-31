@@ -21,8 +21,8 @@ const (
 type RunEndReason string
 
 const (
-	RunEndStopped RunEndReason = "stopped" // a person stopped it
-	RunEndBudget  RunEndReason = "budget"  // what is left cannot pay for another agent
+	RunEndStopped RunEndReason = "stopped" // a person stopped it, or its runner because agents could be billed (EndNote says so)
+	RunEndBudget  RunEndReason = "budget"  // what is left of it, or of the plan, is not enough for another agent
 	RunEndExpired RunEndReason = "expired" // its time is up
 	RunEndIdle    RunEndReason = "idle"    // nothing is ready and nothing is under way
 )
@@ -78,6 +78,10 @@ type Run struct {
 	Runner       string     `json:"runner,omitempty"`
 	Epoch        int64      `json:"epoch"`
 	RunnerSeenAt *time.Time `json:"runner_seen_at,omitempty"`
+	// OnPlan is whether the agents draw on the subscription of AuthorizedBy.
+	// Then every amount is at list price and nobody is billed for it. The first
+	// runner says it, and it never changes. Nil until then.
+	OnPlan *bool `json:"on_plan,omitempty"`
 
 	// OpenAttempts counts the tasks the run still holds, also when it has
 	// ended. A list of runs has it too, and carries no Attempts.
@@ -381,6 +385,9 @@ type EndRunInput struct {
 type RunnerInput struct {
 	Runner string `json:"runner"`
 	Epoch  int64  `json:"epoch"`
+	// OnPlan is Run.OnPlan. It counts when the runner takes the run over, and
+	// one that pays the other way is refused.
+	OnPlan bool `json:"on_plan,omitempty"`
 	// Agents says what the open agents have spent so far. It is all anybody
 	// knows of their cost when the runner never comes back.
 	Agents []AgentSpend `json:"agents,omitempty"`

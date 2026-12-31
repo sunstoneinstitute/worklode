@@ -172,7 +172,9 @@ small request before the first task.
 Budgets still count on a plan, at list price, though nobody pays it. The runner
 adds up what Claude Code says it used, so an agent may go over its limit by one
 answer. That costs no money. --max-plan-budget takes the place of --max-budget,
-so that one machine can have a value for each. The small requests of the runner
+so that one machine can have a value for each. Each counts only the runs that are
+paid its way. A run keeps the way it began with, and a runner that pays the other
+way refuses it. The small requests of the runner
 count for no task.
 
 When a limit of the plan is reached, the agents keep their work and wait. They go
@@ -264,7 +266,8 @@ An interrupt starts nothing new and leaves once the running agents are done. A
 second one saves their work and kills them. SIGTERM is the first and then, in
 time for --stop-timeout, the second. With --leave-agents it leaves the agents
 running instead, for a restart: they wait for the next runner whenever they
-need the model.`,
+need the model. On a plan Claude Code ends with the runner in any case, and the
+next runner goes on with the same conversation.`,
 		Example: `  lode run serve 12 --github-repo acme/shop --github-app 123456 --model <model> \
     --image <worker image> --author "Acme agents <agents@acme.example>"
   lode run serve --github-repo acme/shop --github-app 123456 --model <model> \

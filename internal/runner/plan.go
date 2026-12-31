@@ -13,6 +13,12 @@ import (
 // This file looks after a night on a person's plan (Plan). A run whose agents
 // pay per token never gets here.
 
+// onPlan reports whether the agents draw on a person's subscription.
+func (r *Runner) onPlan() bool {
+	_, ok := r.cfg.Meter.(Plan)
+	return ok
+}
+
 // askPlan asks how the plan stands, notes it for the rules, and ends the run
 // when the plan says so. It returns the run as it is then. An error means that
 // another runner has the run.

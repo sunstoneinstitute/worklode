@@ -403,6 +403,9 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	case errors.Is(err, ErrOpenServer):
 		return false, err
 	case refused(err):
+		if err := CheckPayment(r.current(), r.onPlan()); err != nil {
+			return false, err
+		}
 		if cur := r.current(); cur.State == model.RunEnded && len(openAttempts(cur)) == 0 {
 			through = true
 			return r.lastWords(ctx), nil
@@ -503,6 +506,19 @@ func CheckPolicy(r model.Run, version string) error {
 		r.ID, r.PolicyVersion, version, r.ID)
 }
 
+// CheckPayment says why a runner may not drive a run that another one began: it
+// pays its agents in another way. That holds for one that has ended too: only a
+// runner of the same kind can tell what its last agents used.
+func CheckPayment(r model.Run, onPlan bool) error {
+	switch {
+	case r.OnPlan == nil || *r.OnPlan == onPlan:
+		return nil
+	case onPlan:
+		return fmt.Errorf("run %d is paid with a key, and this runner draws on a subscription: drive it with lode run serve without --on-plan", r.ID)
+	}
+	return fmt.Errorf("run %d draws on the subscription of %s, and this runner pays with a key: drive it with lode run serve --on-plan", r.ID, r.AuthorizedBy)
+}
+
 // finished reports whether the run has ended and nothing of it is left here.
 func (r *Runner) finished(w *view) bool {
 	return w.run.State == model.RunEnded && len(w.attempts) == 0 && len(w.left) == 0 && !r.anyBusy()
@@ -525,7 +541,7 @@ func (r *Runner) drained(w *view) bool {
 // process has not done so yet.
 func (r *Runner) beat(ctx context.Context) error {
 	epoch, spends := r.epochNow(), r.spends()
-	got, err := r.beatWith(ctx, model.RunnerInput{Runner: r.st.name, Epoch: epoch, Agents: spends})
+	got, err := r.beatWith(ctx, model.RunnerInput{Runner: r.st.name, Epoch: epoch, OnPlan: r.onPlan(), Agents: spends})
 	if err != nil {
 		return err
 	}

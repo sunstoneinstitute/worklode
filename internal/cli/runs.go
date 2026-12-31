@@ -230,7 +230,11 @@ func RunTable(w io.Writer, runs []model.Run) {
 		if r.EndedAt != nil {
 			state, ends = string(r.State)+": "+string(r.EndReason), *r.EndedAt
 		}
-		tbl.add(strconv.FormatInt(r.ID, 10), state, strings.Join(r.Limits.Projects, ","), upTo(r.SpentMicros, r.UnconfirmedMicros),
+		spent := upTo(r.SpentMicros, r.UnconfirmedMicros)
+		if onPlan(r) {
+			spent += " on plan"
+		}
+		tbl.add(strconv.FormatInt(r.ID, 10), state, strings.Join(r.Limits.Projects, ","), spent,
 			USD(r.Limits.BudgetMicros), LocalTime(r.CreatedAt), LocalTime(ends), r.AuthorizedBy)
 	}
 	tbl.flush(w)
@@ -333,9 +337,13 @@ func runState(r model.Run) string {
 	if r.State != model.RunEnded {
 		return string(r.State) + ", until " + LocalTime(r.Limits.ExpiresAt)
 	}
+	budget := "its money was gone"
+	if onPlan(r) {
+		budget = "its budget or the plan was used up"
+	}
 	why := map[model.RunEndReason]string{
 		model.RunEndStopped: "it was stopped",
-		model.RunEndBudget:  "its money was gone",
+		model.RunEndBudget:  budget,
 		model.RunEndExpired: "its time was up",
 		model.RunEndIdle:    "nothing was left to do",
 	}[r.EndReason]
@@ -349,6 +357,9 @@ func runState(r model.Run) string {
 	return "ended " + LocalTime(at) + ", " + why
 }
 
+// onPlan reports whether what the run spent is no money.
+func onPlan(r model.Run) bool { return r.OnPlan != nil && *r.OnPlan }
+
 func runMoney(r model.Run) string {
 	s := fmt.Sprintf("%s of %s spent", USD(r.SpentMicros-r.UnconfirmedMicros), USD(r.Limits.BudgetMicros))
 	if r.UnconfirmedMicros > 0 {
@@ -356,6 +367,9 @@ func runMoney(r model.Run) string {
 	}
 	if r.ReservedMicros > 0 {
 		s += fmt.Sprintf(", %s held for running agents", USD(r.ReservedMicros))
+	}
+	if onPlan(r) {
+		s += " (at list price, on your plan, not billed)"
 	}
 	return s
 }
@@ -369,9 +383,14 @@ func upTo(spent, unconfirmed int64) string {
 	return USD(spent)
 }
 
-// overspendRender says loudly that the runner's meter failed.
+// overspendRender says loudly that the runner's meter failed. On a plan, an
+// answer is counted only once it is there, so a little too much is normal.
 func overspendRender(w io.Writer, r model.Run) {
-	if r.OverspentMicros > 0 {
+	switch {
+	case r.OverspentMicros <= 0:
+	case onPlan(r):
+		fmt.Fprintf(w, "Agents used %s more than was set aside for them: on a plan, an agent can end only after the answer that passes its limit.\n", USD(r.OverspentMicros))
+	default:
 		fmt.Fprintf(w, "WARNING: agents spent %s more than was reserved for them. "+
 			"The meter is wrong: do not start another run before it is mended.\n", USD(r.OverspentMicros))
 	}
@@ -880,7 +899,7 @@ func parkedAdvice(i model.RunReportItem) string {
 			do = "Read " + pr + " and merge it if it is all the task needs, " + sendBack + "."
 		}
 	case model.ParkTaskBudget:
-		lead, note = "It used all the money one task may cost", dropped
+		lead, note = "It used the whole budget for one task", dropped
 		do = either("Finish "+pr+" yourself, or name the task in the next run with a higher --task-budget.",
 			"Split the task, or name it with a higher --task-budget in "+next+".")
 	case model.ParkOutage:
@@ -891,7 +910,7 @@ func parkedAdvice(i model.RunReportItem) string {
 	case model.ParkBudget, model.ParkStopped:
 		lead = "The run ended before it was finished"
 		if i.Reason == model.ParkBudget {
-			lead, note = "The run's money ran out before it was finished", dropped
+			lead, note = "The run's budget ran out before it was finished", dropped
 		}
 		do = either("Read "+pr+" and merge it if its checks passed, "+sendBack+".", "The next run goes on with it.")
 		if partly {

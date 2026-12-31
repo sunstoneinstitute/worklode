@@ -105,6 +105,16 @@ func TestRunReportRender(t *testing.T) {
 	if strings.Contains(got, "Landed\n") {
 		t.Errorf("an empty list is printed:\n%s", got)
 	}
+
+	// On a person's plan nothing of it is money.
+	r.State, r.EndedAt, r.EndReason, r.ReservedMicros, r.OnPlan = model.RunEnded, new(r.CreatedAt), model.RunEndBudget, 0, new(true)
+	got = renderRun(func(w io.Writer) { RunReportRender(w, model.RunReport{Run: r}) })
+	wantAll(t, got, "0 landed, 0 need you, $41.20 of $60.00 spent (at list price, on your plan, not billed).",
+		"its budget or the plan was used up", "Agents used $0.25 more than was set aside for them")
+	if strings.Contains(got, "WARNING") || strings.Contains(got, "money") {
+		t.Errorf("a plan is told like money:\n%s", got)
+	}
+	wantAll(t, renderRun(func(w io.Writer) { RunTable(w, []model.Run{r}) }), " on plan ")
 }
 
 // TestUnconfirmedSpend: what a dead runner's agents may have cost is told

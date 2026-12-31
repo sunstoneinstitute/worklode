@@ -130,7 +130,7 @@ func (s *Store) TokenRunProject(ctx context.Context, token, taskID string) (proj
 const runColumns = `r.id, r.state, r.kinds, r.max_agents, r.budget_micros, r.task_micros, r.expires_at,
 	r.max_restarts, r.max_repairs, r.may_merge, r.authorized_by, r.policy_version, r.created_at,
 	r.ended_at, coalesce(r.end_reason, ''), r.end_note, r.spent_micros, r.reserved_micros,
-	r.overspent_micros, r.unconfirmed_micros, r.runner, r.epoch, r.runner_seen_at,
+	r.overspent_micros, r.unconfirmed_micros, r.runner, r.epoch, r.runner_seen_at, r.on_plan,
 	(SELECT count(*) FROM run_attempts ra WHERE ra.run_id = r.id AND ra.ended_at IS NULL),
 	ARRAY(SELECT rp.project_id FROM run_projects rp WHERE rp.run_id = r.id ORDER BY rp.project_id),
 	ARRAY(SELECT rt.task_id FROM run_tasks rt WHERE rt.run_id = r.id ORDER BY rt.task_id)`
@@ -143,7 +143,7 @@ func scanRun(row rowScanner) (*model.Run, error) {
 	if err := row.Scan(&r.ID, &r.State, &kinds, &l.MaxAgents, &l.BudgetMicros, &l.TaskMicros, &l.ExpiresAt,
 		&l.MaxRestarts, &l.MaxRepairs, &l.MayMerge, &r.AuthorizedBy, &r.PolicyVersion, &r.CreatedAt,
 		&endedAt, &r.EndReason, &r.EndNote, &r.SpentMicros, &r.ReservedMicros,
-		&r.OverspentMicros, &r.UnconfirmedMicros, &r.Runner, &r.Epoch, &seenAt, &r.OpenAttempts, &projects, &tasks); err != nil {
+		&r.OverspentMicros, &r.UnconfirmedMicros, &r.Runner, &r.Epoch, &seenAt, &r.OnPlan, &r.OpenAttempts, &projects, &tasks); err != nil {
 		return nil, err
 	}
 	var err error
@@ -484,7 +484,8 @@ func (s *Store) ListRuns(ctx context.Context, p model.RunListParams) ([]model.Ru
 // RunnerBeat is the runner's sign of life. Epoch 0 takes the run over: it
 // succeeds when no runner has been seen for runnerSilence, or when the same
 // runner asks again after a restart, and it raises the epoch so the last
-// runner's calls are refused. Any other epoch must be the current one, and
+// runner's calls are refused. A run keeps the way it is paid for: what it spent
+// is either money or not. Any other epoch must be the current one, and
 // renews the lease and the task token of every open attempt. Both record what
 // the runner says its open agents have spent (confirmSpend), and work on a
 // run that has ended, whose open attempts still have to be put away. A run
@@ -503,7 +504,7 @@ func (s *Store) RunnerBeat(ctx context.Context, runID int64, in model.RunnerInpu
 		return nil, err
 	}
 	if in.Epoch == 0 {
-		err = s.recordRunEvent(ctx, "cli", "run.runner_changed", runID, map[string]any{"runner": runner},
+		err = s.recordRunEvent(ctx, "cli", "run.runner_changed", runID, map[string]any{"runner": runner, "on_plan": in.OnPlan},
 			func(tx *sql.Tx, eventID int64) error {
 				r, err := lockRun(tx, runID)
 				if err != nil {
@@ -514,8 +515,12 @@ func (s *Store) RunnerBeat(ctx context.Context, runID int64, in model.RunnerInpu
 					return fmt.Errorf("runner %s drives run %d and was seen at %s: %w",
 						r.Runner, runID, r.RunnerSeenAt.Format(time.RFC3339), ErrNotRunner)
 				}
-				if _, err := tx.Exec(`UPDATE runs SET runner = $2, epoch = epoch + 1 WHERE id = $1`,
-					runID, runner); err != nil {
+				if r.OnPlan != nil && *r.OnPlan != in.OnPlan {
+					return fmt.Errorf("run %d is paid %s, and runner %s would pay %s: %w",
+						runID, payment(*r.OnPlan), runner, payment(in.OnPlan), ErrRunConflict)
+				}
+				if _, err := tx.Exec(`UPDATE runs SET runner = $2, epoch = epoch + 1, on_plan = $3 WHERE id = $1`,
+					runID, runner, in.OnPlan); err != nil {
 					return fmt.Errorf("take over run %d: %w", runID, err)
 				}
 				if err := MergeEventPayload(tx, eventID, map[string]any{"epoch": r.Epoch + 1}); err != nil {
@@ -552,6 +557,13 @@ func (s *Store) RunnerBeat(ctx context.Context, runID int64, in model.RunnerInpu
 	}
 	run.PullRequests, err = runPullRequests(ctx, s.db, run)
 	return run, err
+}
+
+func payment(onPlan bool) string {
+	if onPlan {
+		return "by a subscription"
+	}
+	return "with a key"
 }
 
 // beatRun notes that the runner is alive, and renews what its open attempts

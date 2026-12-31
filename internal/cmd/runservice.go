@@ -305,7 +305,7 @@ func (s *service) room(ctx context.Context, c *cli.Client, r model.Run) error {
 func (s *service) pick(runs []model.Run, recent []nightRun, name string, now time.Time) (found []int64) {
 	var others []int64
 	for _, r := range runs {
-		no := runner.CheckPolicy(r, rules.PolicyVersion)
+		no := cmp.Or(runner.CheckPayment(r, s.o.plan.on), runner.CheckPolicy(r, rules.PolicyVersion))
 		if no == nil && r.State != model.RunEnded {
 			if no = s.o.admit(r); no == nil {
 				no = s.night.refuse(r, recent, name, now, false)

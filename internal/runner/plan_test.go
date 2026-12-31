@@ -136,3 +136,36 @@ func TestPlanStopsTheRun(t *testing.T) {
 		})
 	}
 }
+
+// TestOneWayOfPaying refuses a run that a runner of the other kind began,
+// before anything is done with it.
+func TestOneWayOfPaying(t *testing.T) {
+	for name, tc := range map[string]struct {
+		began bool
+		want  string
+	}{
+		"a plan's run, with a key":  {true, "draws on the subscription of ann, and this runner pays with a key: drive it with lode run serve --on-plan"},
+		"a key's run, on a plan":    {false, "is paid with a key, and this runner draws on a subscription: drive it with lode run serve without --on-plan"},
+		"a plan's run, it is ended": {true, "draws on the subscription of ann"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n, _ := newPlanNight(t, good, "WL-1")
+			if tc.began {
+				n.cfg.Meter = n.meter
+			}
+			n.server.Change(func(r *model.Run) {
+				r.OnPlan, r.AuthorizedBy = new(tc.began), "ann"
+				if strings.Contains(name, "ended") {
+					r.State, r.EndReason = model.RunEnded, model.RunEndStopped
+				}
+			})
+			n.start()
+			if done, _, err := n.pass(); done || err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("the first pass: %t, %v", done, err)
+			}
+			if got := n.server.Record(); len(got.Attempts) != 0 || got.Epoch != 0 || got.Runner != "" {
+				t.Errorf("the run is %+v", got)
+			}
+		})
+	}
+}
