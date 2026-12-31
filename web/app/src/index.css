@@ -114,6 +114,8 @@
  * point pick a non-colliding exposed name.
  */
 :root {
+    /* The browser's own parts: scrollbars, checkboxes, date pickers. */
+    color-scheme: light;
     --color-text-primary: #071426;
     --color-text-light: #f7faff;
     --color-text-dark: #071426;
@@ -209,6 +211,7 @@
  *     the identical values in :root above.
  */
 .dark {
+    color-scheme: dark;
     --color-text-primary: #f7faff;
     --color-text-light: #f7faff;
     --color-text-dark: #071426;
