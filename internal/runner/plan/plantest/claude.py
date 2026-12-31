@@ -6,7 +6,8 @@ It speaks what internal/runner/plan uses of Claude Code: `auth status`, and
 --print with JSON lines both ways. It starts the MCP server that it is given and
 works through that alone, so a script of the task runs where an agent's work
 would. The script is the one of docker/worker/standin.py: a fenced block
-```standin in the prompt or in the task's brief, one step a line. Every step is
+```standin in the prompt or in the task's brief, one step a line, or one like
+```standin rebase for a launch with that purpose. Every step is
 an answer of the model with 100 tokens in and 10 out, and `call <out> [<bytes in>]
 [<times>]` one that is as long as it says.
 
@@ -209,10 +210,14 @@ class Talk:
                 texts = list(strings(json.loads(self.tool("run", {"command": 'lode task brief "$WORKLODE_TASK" --json'}))))
             except ValueError:
                 texts = []
+        kinds = [purpose]
+        if not purpose:  # the sandbox knows what kind of launch this is
+            kinds.insert(0, self.tool("run", {"command": 'echo "$WORKLODE_PURPOSE"'}).strip())
         for text in texts:
             blocks = dict(reversed(BLOCK.findall(text)))
-            if purpose in blocks:
-                return [line.strip() for line in blocks[purpose].splitlines() if line.strip()]
+            for kind in kinds:
+                if kind in blocks:
+                    return [line.strip() for line in blocks[kind].splitlines() if line.strip()]
         return [] if purpose else DEFAULT
 
     def step(self, line):
