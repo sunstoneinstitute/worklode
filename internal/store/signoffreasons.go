@@ -1,7 +1,6 @@
 // signoffreasons.go adds to a publish gate what a person needs beside its
 // yes or no (WL-REQ-1608): the stage in which the deliverable takes versions,
-// whether a version is a commit, what put approvals of it in question, the
-// roles its project's flow names, and the sign-offs somebody withdrew.
+// whether a version is a commit, and what put approvals of it in question.
 
 package store
 
@@ -15,9 +14,11 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-// explainGates fills in what a gate says beside its yes or no, except what the
-// caller may do, for publish gates that belong to one project.
+// explainGates fills in Stage, NeedsCommit and Changes of publish gates that
+// belong to one project.
 func explainGates(q queryer, projectID string, gates []model.PublishGate) error {
+	// The roles the flow names and the sign-offs somebody withdrew are for
+	// people who add one by hand.
 	withdrawn, err := withdrawnSignOffs(q, projectID)
 	if err != nil {
 		return err
@@ -51,6 +52,21 @@ func explainGates(q queryer, projectID string, gates []model.PublishGate) error 
 			func(l model.ApprovalRequirement) bool { return l.Revision == revisionIsCommit })
 		g.Changes = append(g.Changes, changes[g.Deliverable+"@"+g.Version]...)
 	}
+	return nil
+}
+
+// explainGate is explainGates for one deliverable's gate.
+func explainGate(q queryer, g *model.PublishGate) error {
+	var projectID string
+	if err := q.QueryRowContext(context.Background(), `SELECT project_id FROM deliverables WHERE id = $1`,
+		g.Deliverable).Scan(&projectID); err != nil {
+		return fmt.Errorf("look up deliverable %s: %w", g.Deliverable, err)
+	}
+	gates := []model.PublishGate{*g}
+	if err := explainGates(q, projectID, gates); err != nil {
+		return err
+	}
+	*g = gates[0]
 	return nil
 }
 
@@ -91,21 +107,6 @@ func (s *Store) AddSignOffActs(ctx context.Context, actorID string, admin bool, 
 			g.AddSignOff = &own
 		}
 	}
-	return nil
-}
-
-// explainGate is explainGates for one deliverable's gate.
-func explainGate(q queryer, g *model.PublishGate) error {
-	var projectID string
-	if err := q.QueryRowContext(context.Background(), `SELECT project_id FROM deliverables WHERE id = $1`,
-		g.Deliverable).Scan(&projectID); err != nil {
-		return fmt.Errorf("look up deliverable %s: %w", g.Deliverable, err)
-	}
-	gates := []model.PublishGate{*g}
-	if err := explainGates(q, projectID, gates); err != nil {
-		return err
-	}
-	*g = gates[0]
 	return nil
 }
 
