@@ -115,3 +115,5 @@ configMapGenerator:
       - migrations/0147_version-accepted.down.sql
       - migrations/0148_rule-version-authors.up.sql
       - migrations/0148_rule-version-authors.down.sql
+      - migrations/0149_event-type-index.up.sql
+      - migrations/0149_event-type-index.down.sql
