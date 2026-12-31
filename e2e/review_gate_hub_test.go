@@ -17,7 +17,8 @@ import (
 
 // gateHub is a GitHub for the review gate: it holds pull requests, commit statuses
 // and a merge queue, sends the deliveries GitHub sends, and merges by GitHub's
-// rules. Every main branch requires the statuses ci and worklode/review.
+// rules. Every main branch requires the statuses ci and worklode/review, and that of
+// repoLoose ci alone.
 type gateHub struct {
 	mu      sync.Mutex
 	prs     []*hubPR
@@ -62,6 +63,8 @@ const (
 	repoQueue = "gate/queue"
 	repoAdv   = "gate/advisory"
 	repoOff   = "gate/off"
+	repoNight = "gate/night"
+	repoLoose = "gate/loose"
 )
 
 func newGateHub() *gateHub {
@@ -89,7 +92,7 @@ func (h *gateHub) state(p *hubPR) string {
 		return "draft"
 	case p.conflicts:
 		return "dirty"
-	case p.ci && last == "success":
+	case p.ci && (last == "success" || p.repo == repoLoose):
 		return "clean"
 	}
 	return "blocked"
@@ -307,8 +310,11 @@ func (h *gateHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case at(0) == "rules":
 		rules := []map[string]any{}
 		if at(2) == "main" {
-			rules = append(rules, map[string]any{"type": "required_status_checks", "parameters": map[string]any{
-				"required_status_checks": []map[string]any{{"context": "ci"}, {"context": "worklode/review"}}}})
+			checks := []map[string]any{{"context": "ci"}}
+			if repo != repoLoose {
+				checks = append(checks, map[string]any{"context": "worklode/review"})
+			}
+			rules = append(rules, map[string]any{"type": "required_status_checks", "parameters": map[string]any{"required_status_checks": checks}})
 			if repo == repoQueue {
 				rules = append(rules, map[string]any{"type": "merge_queue"})
 			}

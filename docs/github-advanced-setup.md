@@ -227,6 +227,23 @@ or within 10 minutes. When somebody turned off auto-merge, or the pull request l
 the merge queue, it says so too, and Worklode does not land that commit again: turn
 auto-merge on or queue it on GitHub, or push a fix.
 
+### Changes of an unattended run
+
+An unattended run merges its own changes, so while a run holds a task Worklode
+lands nothing of it, and `lode review show` says so. Under `enforce` the server
+gives the run leave to merge only when the gate has approved the change at the
+run's commit, also in a repo whose ruleset does not require `worklode/review`.
+
+What the run's own rules leave to a person needs a person at the gate too, so the
+reviewer agent's approval does not land it. The review lists these reasons, each
+with the number of the run. Until the run has said whether its rules leave a commit
+to a person, the gate asks for one.
+
+Once the run has handed the change over, or is over, Worklode lands it like any
+other as soon as it is approved. A finished change that waits only for its review
+can also be merged by a later run. `lode run report` says whose review each
+change waits for.
+
 ### App permissions
 
 The gate needs these repository permissions of the GitHub App. An organization
