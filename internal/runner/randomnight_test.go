@@ -982,25 +982,25 @@ type watchedHub struct {
 	m *machine
 }
 
-func (w watchedHub) PullRequest(ctx context.Context, branch string) (*run.PullRequest, error) {
+func (w watchedHub) PullRequest(ctx context.Context, branch string, number int64) (*run.PullRequest, error) {
 	w.n.about = branch
-	pr, err := w.Hub.PullRequest(ctx, branch)
+	pr, err := w.Hub.PullRequest(ctx, branch, number)
 	if err == nil {
 		w.m.shown[branch] = w.n.call
 	}
 	return pr, err
 }
 
-func (w watchedHub) OpenPullRequest(ctx context.Context, branch, title, body string) (*run.PullRequest, error) {
+func (w watchedHub) OpenPullRequest(ctx context.Context, branch, title, body string, own runner.Own) (*run.PullRequest, error) {
 	if w.m.frozen {
 		w.n.of(branch).late = true
 	}
-	return w.Hub.OpenPullRequest(ctx, branch, title, body)
+	return w.Hub.OpenPullRequest(ctx, branch, title, body, own)
 }
 
-func (w watchedHub) Yes(ctx context.Context, number int64) (runner.Yes, error) {
-	w.n.about = w.n.prs[number-1].Branch
-	return w.Hub.Yes(ctx, number)
+func (w watchedHub) Yes(ctx context.Context, branch string, number int64) (runner.Yes, error) {
+	w.n.about = branch
+	return w.Hub.Yes(ctx, branch, number)
 }
 
 func (w watchedHub) Merge(ctx context.Context, number int64, sha string, until time.Time) error {

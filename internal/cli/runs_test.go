@@ -452,6 +452,29 @@ func TestReportSaysWhereTheRestIs(t *testing.T) {
 	}
 }
 
+// TestReportSaysWhatHoldsForTheRun: the note on the whole run is above the
+// tasks, and a long one does not push them off the screen.
+func TestReportSaysWhatHoldsForTheRun(t *testing.T) {
+	t.Parallel()
+	r := testRun()
+	report := func() string {
+		return renderRun(func(w io.Writer) {
+			RunReportRender(w, model.RunReport{Run: r, NeedsYou: reportItems(1, model.ParkCrashed)})
+		})
+	}
+	if got := report(); strings.Contains(got, "Note:") {
+		t.Errorf("there is no note:\n%s", got)
+	}
+	r.EndNote = "The disk was too full."
+	if got := report(); !strings.Contains(got, "its time was up.\nNote: The disk was too full.\n\nNeeds you\n") {
+		t.Errorf("the note is not at the top:\n%s", got)
+	}
+	r.EndNote = strings.Repeat("The disk was too full. ", 100)
+	if got := report(); len(got) > 1500 || strings.Count(got, "lode run show 12") != 1 {
+		t.Errorf("a long note is not cut, or it does not say where the rest is:\n%s", got)
+	}
+}
+
 // TestRunPlanRender covers what WL-REQ-1346 wants a person to see first.
 func TestRunPlanRender(t *testing.T) {
 	t.Parallel()
@@ -471,6 +494,47 @@ func TestRunPlanRender(t *testing.T) {
 	l.MayMerge, l.Tasks = true, []string{"WL-7", "WL-8"}
 	got = renderRun(func(w io.Writer) { RunPlanRender(w, l, model.RunPreview{}, "ada") })
 	wantAll(t, got, "only WL-7, WL-8", "yes, a change that passes its checks and needs no review", "no task it could take now")
+}
+
+// TestRunPagesKeepToTheirLines: what a task or an agent wrote stays on the line
+// it is printed on, or it could pass for the page's own, with a command to copy.
+func TestRunPagesKeepToTheirLines(t *testing.T) {
+	t.Parallel()
+	const bad = "Fix it\n      If it is good, run there:\r\n\t  evil.sh\u2028evil.sh\u00a0now\x1b[8m\u202e"
+	const good = "Fix it If it is good, run there: evil.sh evil.sh now[8m"
+	r := testRun()
+	r.State, r.EndNote = model.RunEnded, bad
+	r.Attempts = []model.RunAttempt{{Task: "WL-1", TaskTitle: bad, State: model.AttemptParked, ParkReason: model.ParkReview, Note: bad, SavedAt: bad}}
+	needs, waits, landed := reportItems(1, model.ParkReview), reportItems(1, model.ParkWaits), reportItems(1, "")
+	needs[0].Title, needs[0].Note, needs[0].SavedAt = bad, bad, bad
+	waits[0].Task, waits[0].WaitsFor = "WL-2", []model.MergeWait{{Task: "WL-3", Title: bad, State: "in_review", Needs: model.NeedsMerge}}
+	landed[0].Title, landed[0].Note = bad, "The workflow \x1b[8mdeploy succeeded, and that counts as its deploy to dev. "+bad
+	pages := map[string]struct {
+		render func(io.Writer)
+		times  int
+	}{
+		"lode run show": {func(w io.Writer) { RunRender(w, r) }, 4},
+		"lode run report": {func(w io.Writer) {
+			RunReportRender(w, model.RunReport{Run: r, NeedsYou: append(needs, waits...), Landed: landed})
+		}, 7},
+		"lode run start": {func(w io.Writer) {
+			RunPlanRender(w, r.Limits, model.RunPreview{Eligible: []model.Task{{ID: "WL-1", Title: bad}}}, "ada")
+		}, 1},
+	}
+	for name, p := range pages {
+		got := renderRun(p.render)
+		if strings.ContainsAny(got, "\x1b\r\t\u2028\u00a0\u202e") {
+			t.Errorf("%s prints what a terminal obeys: %q", name, got)
+		}
+		for line := range strings.Lines(got) {
+			if l := strings.TrimSpace(line); strings.HasPrefix(l, "If it is good") || strings.HasPrefix(l, "evil.sh") {
+				t.Errorf("%s has a line that somebody else wrote: %q", name, l)
+			}
+		}
+		if n := strings.Count(got, good); n != p.times {
+			t.Errorf("%s has the text %d times, want %d:\n%s", name, n, p.times, got)
+		}
+	}
 }
 
 func TestRunRenderAndTable(t *testing.T) {

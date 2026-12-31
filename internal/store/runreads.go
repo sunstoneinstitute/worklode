@@ -21,7 +21,8 @@ import (
 // A person wrote or published all of these links. An agent of a run must not be
 // able to add one, or it could widen what it may read. So a rule that governs
 // the task only because a Spec: trailer on its branch names it (source 'gate')
-// does not count: the agent writes those commits.
+// does not count: the agent writes those commits. RunNamesOutside keeps most of
+// those links from being made at all.
 
 // runDocCond is true when the document aliased d is open to the agent of a run
 // on task $2 in project $1.
@@ -54,6 +55,23 @@ func (s *Store) RunReadsRule(ctx context.Context, project, taskID string, ruleID
 			            AND i.to_kind = 'rule' AND i.to_id = r.id::text)
 			OR EXISTS (SELECT 1 FROM doc_rules dr JOIN docs d ON d.id = dr.doc_id WHERE dr.rule_id = r.id AND `+runDocCond+`))
 		  FROM near n JOIN rules r ON r.id = n.id HAVING count(*) > 0`, project, taskID, ruleID)
+}
+
+// RunNamesOutside reports whether a Spec: trailer that names the rule is the
+// work of an unattended run on the task, and the rule is another project's. Such
+// a trailer makes no link: it would show the agent the rule's heading, and hold
+// up that project's tasks. The work is a run's when it is on the run's branch or
+// a copy of that, whose name contains the branch's, or when one of the commits
+// is where a run left the task. That stays so after the run has ended.
+func RunNamesOutside(tx *sql.Tx, taskID string, ruleID int64, branch string, commits []string) (outside bool, err error) {
+	err = tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM run_attempts a JOIN tasks t ON t.id = a.task_id JOIN rules r ON r.id = $2
+		WHERE a.task_id = $1 AND r.project_id <> t.project_id
+		  AND (strpos($3, a.branch) > 0 OR ARRAY[a.head_sha, a.merge_sha] && $4::text[]))`,
+		taskID, ruleID, branch, commits).Scan(&outside)
+	if err != nil {
+		return false, fmt.Errorf("whose work on task %s names rule %d: %w", taskID, ruleID, err)
+	}
+	return outside, nil
 }
 
 func (s *Store) runReads(ctx context.Context, what string, id int64, query string, args ...any) (ok bool, err error) {

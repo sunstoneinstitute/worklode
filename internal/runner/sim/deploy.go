@@ -196,6 +196,6 @@ func (t *taskTruth) dependsOn(b *taskTruth) bool {
 		seen[id] = true
 		return slices.ContainsFunc(t.world.tasks[id].BlockedBy, blocked)
 	}
-	return slices.ContainsFunc(t.BlockedBy, blocked) || slices.Contains(t.DeployAfter, b.ID) ||
+	return slices.ContainsFunc(t.BlockedBy, blocked) || slices.Contains(t.world.sc.mergesAfter(t.Task), b.ID) ||
 		slices.ContainsFunc(t.files(), func(f string) bool { return slices.Contains(b.files(), f) })
 }

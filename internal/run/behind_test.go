@@ -68,10 +68,16 @@ func TestDecideBehindMain(t *testing.T) {
 		{"what agents are told landed", []edit{code, landing("CLAUDE.md")}, moves},
 		{"what agents are sent to landed", []edit{code, landing("docs/agent-surfaces.md")}, moves},
 		{"a list of dependencies landed", []edit{code, landing("requirements.txt")}, moves},
+		{"a text file that a build reads landed", []edit{code, landing("CMakeLists.txt")}, moves},
+		{"the limits of a package installer landed", []edit{code, landing("constraints.txt")}, moves},
+		{"the version of the language landed", []edit{code, landing("runtime.txt")}, moves},
+		{"the version of the program landed", []edit{code, landing("version.txt")}, moves},
+		{"a text file among the documents landed", []edit{code, landing("docs/names.txt")}, moves},
+		{"it is only a text file", []edit{changes("version.txt"), landing("internal/a/a.go")}, moves},
+		{"text files that people read landed", []edit{code, landing("LICENSE.txt", "readme.txt", "docs/NOTICE.txt", "LICENSE", "README", "a.rst", "docs/a.adoc")}, merges},
 
 		// It is moved only when it could merge.
 		{"it needs a review", []edit{code, landing("internal/a/a.go"), set(func(a *Attempt) { a.Change.Review = "x" })}, "park review"},
-		{"the run is paused", []edit{code, landing("internal/a/a.go"), paused}, ""},
 		{"the time is up", []edit{code, landing("internal/a/a.go"), expired(1)}, "park stopped"},
 
 		// Others land again and again.

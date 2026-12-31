@@ -327,7 +327,7 @@ func TestCopiesHoldNothingUp(t *testing.T) {
 	play := func(fault string, refuse bool) *night {
 		n := one(t, nil, good)
 		n.remote.PushAs(old, runnertest.Commit{Msg: "Do it", Files: map[string]string{"old.txt": "done"}})
-		if _, err := n.hub.OpenPullRequest(t.Context(), old, "Do it", ""); err != nil {
+		if _, err := n.hub.OpenPullRequest(t.Context(), old, "Do it", "", runner.Own{}); err != nil {
 			t.Fatal(err)
 		}
 		if fault != "" || refuse {
@@ -386,7 +386,7 @@ func TestRefusedCopyIsNamedOnce(t *testing.T) {
 	n.remote.PushAs(own, runnertest.Commit{Msg: "Begin", Files: map[string]string{"first.txt": "1"}})
 	n.remote.PushAs(old, runnertest.Commit{Msg: "Begin", Files: map[string]string{"old.txt": "done"}})
 	n.remote.PushAs(branch, runnertest.Commit{Msg: "Do it", Files: map[string]string{"old.txt": "done"}})
-	if _, err := n.hub.OpenPullRequest(t.Context(), branch, "Do it", ""); err != nil {
+	if _, err := n.hub.OpenPullRequest(t.Context(), branch, "Do it", "", runner.Own{}); err != nil {
 		t.Fatal(err)
 	}
 	n.hub.MergeAs(1)
@@ -413,7 +413,7 @@ func TestCopiesOfTasksAPersonLanded(t *testing.T) {
 		branch := runnertest.Branch(task)
 		n.remote.PushAs(runner.SavedPrefix+branch, runnertest.Commit{Msg: "Begin", Files: map[string]string{task: text}})
 		n.remote.PushAs(branch, runnertest.Commit{Msg: "Do it", Files: map[string]string{task: "done"}})
-		if _, err := n.hub.OpenPullRequest(t.Context(), branch, "Do it", ""); err != nil {
+		if _, err := n.hub.OpenPullRequest(t.Context(), branch, "Do it", "", runner.Own{}); err != nil {
 			t.Fatal(err)
 		}
 		return runner.SavedPrefix + branch

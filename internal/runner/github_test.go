@@ -127,7 +127,7 @@ func (h *hub) asked(prefix string) int {
 
 func (h *hub) pr(g *runner.GitHubREST) *run.PullRequest {
 	h.t.Helper()
-	pr, err := g.PullRequest(h.t.Context(), "b")
+	pr, err := g.PullRequest(h.t.Context(), "b", 0)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -329,7 +329,7 @@ func TestFailedJobLog(t *testing.T) {
 	g := h.client("")
 	// A log nobody can read is no reason to know nothing about the change, and
 	// the next look tries again.
-	if pr, err := g.PullRequest(t.Context(), "b"); err != nil || pr.Checks[0].Log != "" || pr.Checks[0].Conclusion != "failure" || !pr.ChecksDone {
+	if pr, err := g.PullRequest(t.Context(), "b", 0); err != nil || pr.Checks[0].Log != "" || pr.Checks[0].Conclusion != "failure" || !pr.ChecksDone {
 		t.Errorf("with a log nobody can read: %+v, %v", pr, err)
 	}
 	h.extra = func(w http.ResponseWriter, r *http.Request) bool {
@@ -494,23 +494,58 @@ func TestOpenPullRequest(t *testing.T) {
 	h.reply[pulls] = pullBody(`"state":"open"`)
 	h.reply[patch] = pullBody(`"state":"open"`)
 
-	if pr, err := g.OpenPullRequest(t.Context(), "b", "T", "B"); err != nil || pr.Number != 7 {
+	if pr, err := g.OpenPullRequest(t.Context(), "b", "T", "B", runner.Own{}); err != nil || pr.Number != 7 {
 		t.Fatalf("%+v, %v", pr, err)
 	}
 	if h.sent[pulls]+h.sent[patch] != "" {
 		t.Error("it wrote although nothing had to change")
 	}
-	if _, err := g.OpenPullRequest(t.Context(), "b", "New", "B"); err != nil || !strings.Contains(h.sent[patch], `"title":"New"`) {
+	if _, err := g.OpenPullRequest(t.Context(), "b", "New", "B", runner.Own{}); err != nil || !strings.Contains(h.sent[patch], `"title":"New"`) {
 		t.Errorf("update: %v, sent %s", err, h.sent[patch])
 	}
+	sent := h.sent[patch]
 	h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"closed"`)
-	if _, err := g.OpenPullRequest(t.Context(), "b", "T", "B"); err != nil || !strings.Contains(h.sent[pulls], `"head":"b"`) || !strings.Contains(h.sent[pulls], `"base":"main"`) {
+	if _, err := g.OpenPullRequest(t.Context(), "b", "T", "B", runner.Own{}); err != nil || !strings.Contains(h.sent[pulls], `"head":"b"`) || !strings.Contains(h.sent[pulls], `"base":"main"`) {
 		t.Errorf("open after a closed one: %v, sent %s", err, h.sent[pulls])
+	}
+	at := time.Date(2026, 1, 2, 2, 0, 0, 0, time.UTC)
+	h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"closed","merged":true,"created_at":"2026-01-02T02:00:00Z"`)
+	for what, own := range map[string]runner.Own{"its number": {Number: 7}, "its commit": {Heads: []string{headSHA}}, "its time": {Since: at}} {
+		delete(h.sent, pulls)
+		if pr, err := g.OpenPullRequest(t.Context(), "b", "New", "B", own); err != nil || pr.Number != 7 || pr.Open || !pr.Merged || h.sent[pulls]+h.sent[patch] != sent {
+			t.Errorf("known by %s, the attempt's own that merged: %+v, %v, sent %s", what, pr, err, h.sent[pulls])
+		}
+	}
+	if (runner.Own{Number: 8, Since: at, Heads: []string{headSHA}}).Is(7, headSHA, at) || (runner.Own{Since: at.Add(1)}).Is(7, headSHA, at) {
+		t.Error("somebody else's counts as the attempt's own")
 	}
 	h.code[pulls], h.reply[pulls] = 422, `{"message":"Validation Failed","errors":[{"message":"No commits between main and b"}]}`
 	var re *runner.RefusedError
-	if _, err := g.OpenPullRequest(t.Context(), "b", "T", "B"); !errors.As(err, &re) || !strings.Contains(err.Error(), "No commits between") {
+	if _, err := g.OpenPullRequest(t.Context(), "b", "T", "B", runner.Own{}); !errors.As(err, &re) || !strings.Contains(err.Error(), "No commits between") {
 		t.Errorf("refused: %v", err)
+	}
+}
+
+// TestOtherBase is a pull request that a person has pointed at another branch
+// than the default one.
+func TestOtherBase(t *testing.T) {
+	const pull, put = "GET " + repoPath + "/pulls/7", "PUT " + repoPath + "/pulls/7/merge"
+	for what, state := range map[string]string{
+		"open": `"state":"open"`, "closed": `"state":"closed"`, "merged": `"state":"closed","merged":true,"merge_commit_sha":"abc"`,
+	} {
+		h := newHub(t)
+		h.reply[put] = `{}`
+		if pr := h.pr(h.client("")); pr.OtherBase != "" {
+			t.Errorf("one to the default branch goes to %q", pr.OtherBase)
+		}
+		h.reply[pull] = strings.Replace(pullBody(state), `"ref":"main"`, `"ref":"release-1"`, 1)
+		if pr := h.pr(h.client("")); pr.OtherBase != "release-1" {
+			t.Errorf("%s: it goes to %q", what, pr.OtherBase)
+		}
+		err := h.client("").Merge(t.Context(), 7, headSHA, time.Time{})
+		if !isRefused(err) || !strings.Contains(err.Error(), "merge pull request #7: it goes to release-1, which is not the default branch") || h.sent[put] != "" {
+			t.Errorf("%s: the merge says %v, and sent %s", what, err, h.sent[put])
+		}
 	}
 }
 
@@ -604,7 +639,7 @@ func TestRepositoryWithoutRules(t *testing.T) {
 		t.Errorf("got %+v", pr)
 	}
 	h.reply[rules] = `{"message":"Resource not accessible by integration"}`
-	if _, err := h.client("").PullRequest(t.Context(), "b"); err == nil {
+	if _, err := h.client("").PullRequest(t.Context(), "b", 0); err == nil {
 		t.Error("a token that may not read the rules passed for a repository without any")
 	}
 }
@@ -702,14 +737,14 @@ func TestPolite(t *testing.T) {
 	}
 
 	limited = "API rate limit exceeded for " + ghToken
-	_, err := g.PullRequest(t.Context(), "b")
+	_, err := g.PullRequest(t.Context(), "b", 0)
 	if err == nil || isRefused(err) || strings.Contains(err.Error(), ghToken) {
 		t.Errorf("rate limited: %v", err)
 	}
 	limited = ""
 	before = len(h.seen)
 	h.now = h.now.Add(6 * time.Minute)
-	if _, err := g.PullRequest(t.Context(), "b"); err == nil || len(h.seen) != before {
+	if _, err := g.PullRequest(t.Context(), "b", 0); err == nil || len(h.seen) != before {
 		t.Errorf("it asked before the time GitHub named: %v", err)
 	}
 	h.now = h.now.Add(2 * time.Minute)
@@ -720,14 +755,14 @@ func TestWhichErrorsAreFinal(t *testing.T) {
 	for code, final := range map[int]bool{401: false, 403: true, 404: true, 422: true, 500: false, 502: false} {
 		h := newHub(t)
 		h.code["GET "+repoPath+"/pulls"], h.reply["GET "+repoPath+"/pulls"] = code, `{"message":"no `+ghToken+`"}`
-		_, err := h.client("").PullRequest(t.Context(), "b")
+		_, err := h.client("").PullRequest(t.Context(), "b", 0)
 		if err == nil || isRefused(err) != final || strings.Contains(err.Error(), ghToken) {
 			t.Errorf("%d gives %v", code, err)
 		}
 	}
 	h := newHub(t)
 	h.srv.Close()
-	if _, err := h.client("").PullRequest(t.Context(), "b"); err == nil || isRefused(err) {
+	if _, err := h.client("").PullRequest(t.Context(), "b", 0); err == nil || isRefused(err) {
 		t.Errorf("no answer gives %v", err)
 	}
 }

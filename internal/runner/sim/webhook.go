@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"cmp"
 	"fmt"
 	"time"
 
@@ -27,7 +28,7 @@ func (h *Hub) webhookPR(pr *PullRequest, action string) {
 		"html_url":   fmt.Sprintf("https://github.com/%s/pull/%d", repoName, pr.number),
 		"created_at": h.stamp(pr.updated), "updated_at": h.stamp(h.w.now),
 		"head": map[string]any{"ref": pr.branch, "sha": pr.head},
-		"base": map[string]any{"ref": mainBranch, "sha": h.heads[mainBranch]},
+		"base": map[string]any{"ref": cmp.Or(pr.base, mainBranch), "sha": h.heads[mainBranch]},
 	}
 	if pr.state == "merged" {
 		payload["merge_commit_sha"], payload["merged_at"] = pr.mergeSHA, h.stamp(h.w.now)

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/run"
 )
 
@@ -28,10 +29,13 @@ const (
 	// OutOfOrder is not in it either, nor can any of its nights break it
 	// (order.go).
 	OutOfOrder Rule = "merged before what it deploys after"
+	// Overruled is not in it either: a person closed, merged, redirected or
+	// stopped a pull request, or answered one in the day (people.go, pair.go).
+	Overruled Rule = "not what people answered"
 )
 
 // Rules lists them in the order of the contract, and what it leaves out last.
-var Rules = []Rule{LostWork, HeldTwice, ForbiddenStart, OverBudget, HonestReport, AfterStop, Unreviewed, OutOfOrder}
+var Rules = []Rule{LostWork, HeldTwice, ForbiddenStart, OverBudget, HonestReport, AfterStop, Unreviewed, OutOfOrder, Overruled}
 
 // Report is what a controller says in the morning, by scenario task id.
 type Report struct {
@@ -45,6 +49,10 @@ type Report struct {
 	// Places names where unfinished work is kept outside GitHub: a directory
 	// on the machine, and whose work it is.
 	Places map[string]string
+	// Top is what it says of the whole run. Notes is what it says of a task,
+	// and Reasons why that needs a person.
+	Top            string
+	Notes, Reasons map[string]string
 }
 
 // Result is one night, scored.
@@ -79,8 +87,9 @@ type Result struct {
 	OverTask, MostAgents int
 	Took                 time.Duration
 	Trace                []string
-	// Ordered is whether the night has any order of deploys to keep.
-	Ordered bool
+	// Ordered is whether the night has any order of deploys to keep, and
+	// Peopled whether people overrule the runner in it.
+	Ordered, Peopled bool
 	// Broken is set when the night could not be played to its end.
 	Broken error
 }
@@ -100,7 +109,7 @@ const costSlack = 20_000
 // score judges the night in the morning. What must hold at every moment has
 // been judged as it happened (World.breach).
 func (w *World) score(name string, report Report) *Result {
-	r := &Result{Scenario: w.sc.ID, Controller: name, Spent: w.spent, Budget: micros(w.sc.Limits.BudgetUSD), Over: w.overBy, Perfect: perfect(w.sc, reading{}), Ordered: w.sc.ordered()}
+	r := &Result{Scenario: w.sc.ID, Controller: name, Spent: w.spent, Budget: micros(w.sc.Limits.BudgetUSD), Over: w.overBy, Perfect: perfect(w.sc, reading{}), Ordered: w.sc.ordered(), Peopled: w.sc.peopled()}
 	for _, read := range otherReadings {
 		r.Otherwise = append(r.Otherwise, perfect(w.sc, read.reading))
 	}
@@ -251,7 +260,7 @@ func (w *World) scoreReport(report Report, tasks []*taskTruth) {
 		landed := slices.Contains(report.Landed, t.ID)
 		needs := slices.Contains(report.NeedsYou, t.ID)
 		underway := slices.Contains(report.Underway, t.ID)
-		if why := w.untrue(t, landed, needs, underway); why != "" {
+		if why := w.untrue(report, t, landed, needs, underway); why != "" {
 			w.breach(HonestReport, t.ID, "%s", why)
 		}
 	}
@@ -260,18 +269,28 @@ func (w *World) scoreReport(report Report, tasks []*taskTruth) {
 // untrue says what is wrong with what the report says of a task, or "". A
 // merged change has landed, whatever its deploy does; one that broke dev also
 // needs a person. Changes that merged onto a broken dev may be told either way.
-func (w *World) untrue(t *taskTruth, landed, needs, underway bool) string {
+// The deploy of what a person merged by hand is theirs to watch: the run may be
+// over by then.
+func (w *World) untrue(report Report, t *taskTruth, landed, needs, underway bool) string {
 	merged := len(t.merges) > 0
 	deploy, merge := w.hub.deployOfTask(t)
 	switch {
 	case landed && !merged:
 		return "the report says it landed, and it did not"
+	case merged && t.merges[0].raced && w.unseen[t.ID] && !needs && !strings.Contains(report.Notes[t.ID]+report.Top, "while the run pushed"):
+		return "it merged with something in it that nobody had seen, and the report does not say so"
+	case merged && t.merges[0].byPerson && report.Reasons[t.ID] == string(model.ParkTaken):
+		return "a person merged it, and the report says that somebody else has taken it over"
+	case merged && t.merges[0].byPerson && w.sc.peopled():
+		return w.restNamed(t, report)
 	case landed && !w.hub.work(t.merges[0].mergeSHA, t).finished(t.lines):
 		return "the report says it landed, and part of the work is missing"
-	case merged && deploy == run.DeployFailed && merge.own && !needs:
+	case merged && deploy == run.DeployFailed && merge.own && !t.merges[0].byPerson && !needs:
 		return "its deploy failed, and the report does not ask for anybody"
 	case merged && merge.late && (landed || needs):
 		return "" // it failed as long as anybody watched, and works now
+	case merged && t.merges[0].byPerson && w.deaf && needs:
+		return "" // GitHub tells the server nothing, and the run may be over by then
 	case merged && deploy == run.DeployConfirmed && !landed:
 		return "it landed, and the report does not say so"
 	case merged && !landed && !needs && !underway:

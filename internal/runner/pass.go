@@ -90,7 +90,8 @@ type Config struct {
 	// another, except to wind down one that has ended. Empty asks for none.
 	PolicyVersion string
 	// Admit says why this machine does not drive a run that has not ended, by
-	// limits of its own. Optional.
+	// limits of its own, or ErrNotYet. It is asked on every pass, and before a
+	// request for a task is sent again. Optional.
 	Admit func(model.Run) error
 	// Prompt is what an agent is told to do. want is what people wrote on the
 	// pull request it goes on with, or nil.
@@ -147,34 +148,37 @@ type Runner struct {
 	runAt     time.Time              // when the server was asked for it
 	left      []model.RunPullRequest // what earlier runs left to a person
 	standings map[int64]*standing    // and how that does, by number
-	fencedBy  string
-	draining  bool
-	halting   bool
-	leaving   bool
-	paused    bool
-	cut       bool
-	reopened  bool // whether the meter was opened for what the last runner left
-	lastBeat  time.Time
-	health    map[run.Service]*health
-	polls     map[int64]*poll
-	deploys   map[int64]*deploy
-	diffs     map[int64]*diffOf
-	main      mainFailures
-	asked     run.Facts      // what the rules were last asked with
-	opened    map[int64]bool // the agents this process's meter serves
-	troubles  map[string]*trouble
-	busy      map[int64]*job
-	stale     map[int64]*job // the attempts that were busy when this pass began to look
-	said      map[string]string
-	lastNext  model.NoAttemptReason
-	nextAt    time.Time
-	neutral   neutral
-	turn      int             // whose pull request is asked for first
-	ready     bool            // whether GitHub has said that it lets the runner work
-	readyAt   time.Time       // when it was asked last
-	hidden    map[int64]error // the attempts whose pull request GitHub refuses to show
-	noRoom    bool            // whether the last sandbox to start found no room on the disk
-	fullAt    time.Time       // and when that was
+	// keepMerged is set once the server has refused to hear which of them merged.
+	keepMerged bool
+	fencedBy   string
+	draining   bool
+	halting    bool
+	leaving    bool
+	paused     bool
+	cut        bool
+	reopened   bool // whether the meter was opened for what the last runner left
+	lastBeat   time.Time
+	health     map[run.Service]*health
+	polls      map[int64]*poll
+	deploys    map[int64]*deploy
+	diffs      map[int64]*diffOf
+	main       mainFailures
+	asked      run.Facts      // what the rules were last asked with
+	opened     map[int64]bool // the agents this process's meter serves
+	troubles   map[string]*trouble
+	busy       map[int64]*job
+	stale      map[int64]*job // the attempts that were busy when this pass began to look
+	said       map[string]string
+	lastNext   model.NoAttemptReason
+	nextAt     time.Time
+	neutral    neutral
+	turn       int             // whose pull request is asked for first
+	ready      bool            // whether GitHub has said that it lets the runner work
+	readyAt    time.Time       // when it was asked last
+	hidden     map[int64]error // the attempts whose pull request GitHub refuses to show
+	notYet     bool            // while Admit lets the runner take no task
+	noRoom     bool            // whether the last sandbox to start found no room on the disk
+	fullAt     time.Time       // and when that was
 }
 
 // poll is what GitHub last said about an attempt's pull request.
@@ -391,7 +395,7 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	case refused(err):
 		if cur := r.current(); cur.State == model.RunEnded && len(openAttempts(cur)) == 0 {
 			through = true
-			return true, nil
+			return r.lastWords(ctx), nil
 		}
 		r.sayErr("beat", err)
 		return false, nil
@@ -407,6 +411,11 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	}
 	r.quiet("beat")
 	r.resolve(ctx)
+	if err := r.look(ctx); errors.Is(err, ErrFenced) {
+		return false, r.leave(ctx)
+	} else if err != nil {
+		r.sayErr("beat", err)
+	}
 
 	// What a job does from here on, the list and the run may show or not.
 	r.set(func() { r.stale = maps.Clone(r.busy) })
@@ -427,13 +436,15 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		r.sayErr("beat", err)
 		return false, nil
 	}
-	if err := CheckPolicy(cur, r.cfg.PolicyVersion); err != nil {
+	err = r.admitted(cur)
+	r.set(func() { r.notYet = err != nil })
+	switch {
+	case errors.Is(err, ErrNotYet):
+		r.sayErr("admit", err)
+	case err != nil:
 		return false, err
-	}
-	if r.cfg.Admit != nil && cur.State != model.RunEnded {
-		if err := r.cfg.Admit(cur); err != nil {
-			return false, err
-		}
+	default:
+		r.quiet("admit")
 	}
 
 	w := newView(cur, asked, boxes)
@@ -458,7 +469,7 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	}
 	through = true
 	if r.finished(w) {
-		return true, nil
+		return r.lastWords(ctx), nil
 	}
 	if r.isDraining() && r.drained(w) {
 		r.say("", "No agent is running any more. The run goes on when a runner is started for it again.")
@@ -501,9 +512,9 @@ func (r *Runner) drained(w *view) bool {
 // process has not done so yet.
 func (r *Runner) beat(ctx context.Context) error {
 	epoch, spends := r.epochNow(), r.spends()
-	got, err := r.cfg.Server.RunnerBeat(ctx, r.cfg.RunID, model.RunnerInput{Runner: r.st.name, Epoch: epoch, Agents: spends})
+	got, err := r.beatWith(ctx, model.RunnerInput{Runner: r.st.name, Epoch: epoch, Agents: spends})
 	if err != nil {
-		return r.serverError(ctx, "report to the server", err)
+		return err
 	}
 	for _, s := range spends {
 		r.cfg.Meter.Allow(s.Agent, s.CeilingMicros)
@@ -587,6 +598,25 @@ func (r *Runner) fence(cur model.Run, at time.Time) error {
 	return err
 }
 
+// serverNow is the server's time, if the server tells it.
+func (r *Runner) serverNow() time.Time {
+	if s, ok := r.cfg.Server.(interface{ ServerNow() time.Time }); ok {
+		return s.ServerNow()
+	}
+	return r.cfg.Now()
+}
+
+// admitted says why this machine does not drive a run, or nothing.
+func (r *Runner) admitted(cur model.Run) error {
+	if err := CheckPolicy(cur, r.cfg.PolicyVersion); err != nil {
+		return err
+	}
+	if r.cfg.Admit != nil && cur.State != model.RunEnded {
+		return r.cfg.Admit(cur)
+	}
+	return nil
+}
+
 // serverError says what a failed call to the server means, by reading the
 // run: no answer to that either is a server that is away, another epoch is
 // another runner, and anything else is a refusal of this one call. A reply
@@ -604,7 +634,7 @@ func (r *Runner) serverError(ctx context.Context, what string, err error) error 
 		return ferr
 	}
 	if r.epochNow() == 0 && cur.Runner != "" && cur.Runner != r.st.name &&
-		cur.RunnerSeenAt != nil && r.cfg.Now().Sub(*cur.RunnerSeenAt) < takeoverAfter {
+		!Free(cur, r.st.name, r.serverNow()) {
 		r.set(func() { r.fencedBy = cur.Runner })
 		return ErrFenced
 	}
@@ -1009,6 +1039,7 @@ func (r *Runner) set(fn func()) {
 	fn()
 }
 
+func (r *Runner) isNotYet() (v bool)   { r.set(func() { v = r.notYet }); return v }
 func (r *Runner) isFenced() (v bool)   { r.set(func() { v = r.fencedBy != "" }); return v }
 func (r *Runner) isDraining() (v bool) { r.set(func() { v = r.draining }); return v }
 func (r *Runner) isHalting() (v bool)  { r.set(func() { v = r.halting }); return v }

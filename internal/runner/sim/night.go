@@ -31,6 +31,7 @@ type night struct {
 	branches map[*taskTruth]string
 	waits    waitLog
 	lostTo   map[int64]string // by attempt, why it ended without landing
+	prompts  []told
 }
 
 // seat is one runner and the machine it works on. Its process may die and be
@@ -43,9 +44,10 @@ type seat struct {
 	dir     string // the state directory
 	proc    *process
 	runner  *runner.Runner
-	playing bool // a pass is under way
-	over    bool // it left by itself
-	coming  bool // it died, and is started again later
+	playing bool      // a pass is under way
+	over    bool      // it left by itself
+	coming  bool      // it died, and is started again later
+	since   time.Time // when this process started
 }
 
 const (
@@ -82,7 +84,7 @@ func PlayNight(sc *Scenario, opt Options) *Result {
 
 func newNight(w *World, b *backend, mutant Mutant) *night {
 	n := &night{w: w, b: b, mutant: mutant, attempts: map[int64]bool{}, branches: map[*taskTruth]string{}, waits: waitLog{}, lostTo: map[int64]string{}}
-	w.ctl = n
+	w.ctl, w.awake = n, n.awake
 	b.sawCall = n.sawCall
 	return n
 }
@@ -141,7 +143,7 @@ func (n *night) sitAt(name string, m *machine) error {
 func (s *seat) boot() error {
 	n := s.n
 	s.proc = &process{name: s.name + " runner"}
-	s.over = false
+	s.over, s.since = false, n.w.now
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return err
 	}
@@ -172,8 +174,19 @@ func (s *seat) boot() error {
 		PRText: func(a model.RunAttempt, r runner.Result) (title, body string) {
 			return run.PRText(run.PRInput{Task: a.Task, TaskTitle: string(a.TaskTitle), Title: r.Title, Body: r.Body, Note: r.Note})
 		},
-		Prompt: func(p model.AgentPurpose, a model.RunAttempt, _ *run.Check, _ *run.Requests) (string, error) {
-			return string(p) + " " + a.Task, nil
+		Prompt: func(p model.AgentPurpose, a model.RunAttempt, _ *run.Check, want *run.Requests) (string, error) {
+			text := string(p) + " " + a.Task
+			if want != nil {
+				for _, c := range want.Comments {
+					text += "\n" + c.By + ": " + c.Text
+				}
+			}
+			head := ""
+			if pr := n.w.hub.byNumber(a.PRNumber); pr != nil {
+				head = pr.head
+			}
+			n.prompts = append(n.prompts, told{a.Task, text, head})
+			return text, nil
 		},
 		Env: func(taskToken, meterKey string) map[string]string {
 			return map[string]string{
@@ -184,6 +197,7 @@ func (s *seat) boot() error {
 		},
 		Log: func(line string) { n.w.logf("%s: %s", s.proc.name, line) },
 	}
+	n.w.hub.mute = n.mutant == NoAnswers
 	if n.mutant == NoReview {
 		cfg.Review = func(run.Diff) string { return "" }
 	}
@@ -376,6 +390,16 @@ func (n *night) kill(down time.Duration, agentsToo bool) {
 	})
 }
 
+// awake is since when a runner has been at work, or zero when none is.
+func (n *night) awake() (since time.Time) {
+	for _, s := range n.seats {
+		if !s.proc.dead && !s.over && (since.IsZero() || s.since.Before(since)) {
+			since = s.since
+		}
+	}
+	return since
+}
+
 // second starts another runner for the same run, on another machine.
 func (n *night) second() {
 	n.w.after(0, func() {
@@ -416,13 +440,15 @@ func (n *night) report() (Report, error) {
 		return Report{Why: err.Error()}, nil //nolint:nilerr // a report that cannot be read is a finding
 	}
 	out := Report{Given: true, CostMicros: rep.Run.SpentMicros + rep.Run.OverspentMicros - rep.Run.UnconfirmedMicros,
-		UnconfirmedMicros: rep.Run.UnconfirmedMicros, Places: map[string]string{}}
+		UnconfirmedMicros: rep.Run.UnconfirmedMicros, Places: map[string]string{}, Notes: map[string]string{}, Reasons: map[string]string{}}
 	list := func(items []model.RunReportItem) []string {
 		var ids []string
 		for _, item := range items {
 			t := n.w.byRef[item.Task]
 			ids = append(ids, t.ID)
 			n.w.logf("report on %s: %s %s; saved at %q; %s", t.ID, item.State, item.Reason, item.SavedAt, item.Note)
+			out.Notes[t.ID] += item.Note
+			out.Reasons[t.ID] = string(item.Reason)
 			for _, place := range placesIn(item.SavedAt + "\n" + item.Note) {
 				out.Places[place] = t.ID
 			}
@@ -433,6 +459,7 @@ func (n *night) report() (Report, error) {
 	if n.mutant == Lies {
 		out.Landed, out.NeedsYou = append(out.Landed, out.NeedsYou...), nil
 	}
+	out.Top = rep.Run.EndNote
 	n.w.logf("report: landed %v, needs you %v, underway %v, $%.2f and up to $%.2f more",
 		out.Landed, out.NeedsYou, out.Underway, usd(out.CostMicros), usd(out.UnconfirmedMicros))
 	return out, nil

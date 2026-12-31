@@ -220,9 +220,6 @@ func (r *Runner) sandboxFacts(w *view, s *seen) Usage {
 		s.starting, s.Sandbox.Preparing = true, true
 		s.Sandbox.Alive = true // not dead, at least: nothing was lost
 		s.Sandbox.ProgressAt = agent.StartedAt
-		if w.run.State == model.RunPaused {
-			s.Sandbox.ProgressAt = now // it may not start, which is nobody's fault
-		}
 	case !known && r.st.asking(&s.RunAttempt):
 		s.starting, s.Sandbox.Preparing = true, true // the next pass asks for the answer again
 		s.Sandbox.Alive = true
@@ -260,8 +257,8 @@ func (r *Runner) pullRequestFacts(ctx context.Context, s *seen) {
 		r.deployFacts(ctx, s)
 		return
 	}
-	if s.HeadSHA == "" && s.PRNumber == 0 {
-		return // nothing of it is on GitHub, or the runner died before saying so
+	if s.HeadSHA == "" && s.PRNumber == 0 && len(r.st.attempt(&s.RunAttempt).Heads) == 0 {
+		return // nothing of it is on GitHub
 	}
 	now := r.cfg.Now()
 	var p *poll
@@ -276,7 +273,7 @@ func (r *Runner) pullRequestFacts(ctx context.Context, s *seen) {
 	}
 	if old && !r.skipGitHub() {
 		sctx, cancel := r.step(ctx)
-		pr, err := r.cfg.GitHub.PullRequest(sctx, s.Branch)
+		pr, err := r.cfg.GitHub.PullRequest(sctx, s.Branch, s.PRNumber)
 		cancel()
 		r.askedGitHub(ctx, "read the pull request of "+s.Task, err)
 		r.shown(ctx, s, err)
@@ -323,16 +320,17 @@ func (r *Runner) reconcile(ctx context.Context, s *seen, pr *run.PullRequest) {
 	st := r.st.attempt(&s.RunAttempt)
 	now := r.cfg.Now()
 
-	if pr.HeadSHA != s.HeadSHA && len(st.Heads) > 0 {
+	if ours := slices.Contains(st.Heads, pr.HeadSHA); pr.HeadSHA != s.HeadSHA && (ours || s.PRNumber != 0) {
 		switch {
-		case pr.HeadSHA == st.Heads[len(st.Heads)-1]:
-			// The push arrived and the runner died before telling the server.
+		case pr.Merged, ours && (!pr.Open || s.HeadSHA == "" || pr.HeadSHA == st.Heads[len(st.Heads)-1]):
+			// The push arrived and the runner died before telling the server. Or
+			// it ended with this commit, and nothing newer is in it.
 			in := model.UpdateAttemptInput{HeadSHA: &pr.HeadSHA, PRNumber: &pr.Number}
 			if err := r.patch(ctx, s, in); err != nil {
-				s.unknown = "the server does not know its newest push yet"
+				s.unknown = "the server does not know its commit yet"
 				r.sayErr(s.Task+" head", err)
 			}
-		case slices.Contains(st.Heads, pr.HeadSHA) && now.Sub(st.PushedAt) < lagAfter:
+		case ours && now.Sub(st.PushedAt) < lagAfter:
 			// GitHub still shows the head before the runner's last push.
 			pr.HeadSHA = s.HeadSHA
 			pr.Checks, pr.ChecksDone, pr.Conflicting = nil, false, false
@@ -504,9 +502,7 @@ func (r *Runner) lookAt(ctx context.Context, s *seen, st attemptState) error {
 	}
 	s.Change.Diff = known.diff
 	if judged {
-		if s.Change.Review = st.Review; st.Review != "" {
-			s.Change.Review = sentence(st.Review, st.Disarmed)
-		}
+		s.Change.Review = st.Review
 		return nil
 	}
 	switch {

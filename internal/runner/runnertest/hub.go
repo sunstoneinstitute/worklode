@@ -29,6 +29,13 @@ type Hub struct {
 	// Meanwhile is called while GitHub merges without a queue. When it says true,
 	// something else has landed in that moment, and GitHub does not merge.
 	Meanwhile func() bool
+	// TooMany has a pull request have more comments than anybody reads. Blind
+	// is why GitHub does not say, when asked for them, who may write.
+	TooMany bool
+	Blind   string
+	// Lags is whether GitHub does not show yet that the default branch has what
+	// has just merged.
+	Lags func() bool
 	// Checks says what the one check of a head comes to. It passes by default.
 	Checks func(Head) run.Check
 	// Deploys says what comes of the deploy of a merged commit, by how often it
@@ -68,6 +75,7 @@ type Head struct {
 type pull struct {
 	run.PullRequest
 	branch, title, body string
+	openedAt            time.Time
 	heads               []*head
 	queuedAt            time.Time
 	queuedHead          string
@@ -76,7 +84,6 @@ type pull struct {
 	says                []word
 	stranger            bool // somebody else opened it
 	yes                 runner.Yes
-	base                string // empty for the default branch
 	by                  string // who ordered the merge it is queued for
 }
 
@@ -192,7 +199,7 @@ func (h *Hub) armed(p *pull) {
 	}
 	at := h.check(p).FinishedAt
 	p.by = p.yes.Armed
-	if p.yes.Armed = ""; h.Queue && p.base == "" {
+	if p.yes.Armed = ""; h.Queue && p.OtherBase == "" {
 		p.Queued, p.Dequeued, p.queuedAt, p.queuedHead = true, false, at, p.HeadSHA
 		return
 	}
@@ -200,13 +207,14 @@ func (h *Hub) armed(p *pull) {
 }
 
 // Yes is for runner.Yeses.
-func (h *Hub) Yes(_ context.Context, number int64) (out runner.Yes, err error) {
+func (h *Hub) Yes(_ context.Context, branch string, number int64) (out runner.Yes, err error) {
 	err = h.do("github.Yes", func() error {
-		p, err := h.byNumber(number)
-		if err != nil {
+		p, err := h.find(branch, number)
+		if err != nil || p == nil {
 			return err
 		}
-		if out.HeadSHA = p.HeadSHA; p.Open {
+		out = runner.Yes{Number: p.Number, HeadSHA: p.HeadSHA, OpenedAt: p.openedAt, Open: p.Open, Merged: p.Merged}
+		if p.Open {
 			out.Armed, out.Approved, out.Queued = p.yes.Armed, p.yes.Approved, p.Queued
 		}
 		return nil
@@ -236,7 +244,10 @@ func (h *Hub) Standing(_ context.Context, number int64) (out runner.Standing, er
 		if err != nil {
 			return err
 		}
-		out = runner.Standing{Open: p.Open, HeadSHA: p.HeadSHA, Branch: p.branch, Author: "bot", Own: !p.stranger, Body: p.body}
+		out = runner.Standing{Open: p.Open, HeadSHA: p.HeadSHA, Branch: p.branch, Author: "bot", Own: !p.stranger, Body: p.body, Merged: p.Merged, MergeSHA: p.MergeSHA}
+		if h.Lags != nil && h.Lags() {
+			out.MergeSHA = ""
+		}
 		for _, w := range p.says {
 			if w.asks && !slices.Contains(h.Readers, w.By) {
 				out.By, out.At = w.By, w.At
@@ -248,24 +259,29 @@ func (h *Hub) Standing(_ context.Context, number int64) (out runner.Standing, er
 }
 
 // Comments is for runner.Reviews.
-func (h *Hub) Comments(_ context.Context, number int64, since time.Time) (kept []run.Comment, others int, err error) {
+func (h *Hub) Comments(_ context.Context, number int64, since time.Time) (out runner.Heard, err error) {
 	err = h.do("github.Comments", func() error {
 		p, err := h.byNumber(number)
 		if err != nil {
 			return err
 		}
+		if h.TooMany {
+			return &runner.RefusedError{What: fmt.Sprintf("#%d has more comments than this runner reads", number), Err: errors.New("the answer is too long")}
+		}
 		for _, w := range p.says {
 			switch {
 			case !w.At.After(since):
+			case h.Blind != "":
+				out.Blind = h.Blind
 			case slices.Contains(h.Readers, w.By):
-				others++
+				out.Others++
 			default:
-				kept = append(kept, w.Comment)
+				out.Comments = append(out.Comments, w.Comment)
 			}
 		}
 		return nil
 	})
-	return kept, others, err
+	return out, err
 }
 
 // play moves every pull request on to now.
@@ -298,14 +314,14 @@ func (h *Hub) land(p *pull, at time.Time) {
 		p.Dequeues++
 		return
 	}
-	if p.base == "" {
+	if p.OtherBase == "" {
 		p.MergeSHA = h.Origin.Merge(p.HeadSHA, p.title)
 	} else {
-		p.MergeSHA = hash([]any{p.base, p.HeadSHA})
+		p.MergeSHA = hash([]any{p.OtherBase, p.HeadSHA})
 	}
 	p.Merged, p.Open, p.mergedAt, p.UpdatedAt = true, false, at, at
 	h.merges = append(h.merges, fmt.Sprintf("#%d %s", p.Number, p.title))
-	h.landings = append(h.landings, Landing{Number: p.Number, Branch: p.branch, Base: p.base, HeadSHA: p.HeadSHA, By: p.by, At: at})
+	h.landings = append(h.landings, Landing{Number: p.Number, Branch: p.branch, Base: p.OtherBase, HeadSHA: p.HeadSHA, By: p.by, At: at})
 	if h.Deletes && h.Origin.Head(p.branch) == p.HeadSHA {
 		h.Origin.Delete(p.branch)
 	}
@@ -337,6 +353,15 @@ func (h *Hub) do(name string, fn func() error) error {
 	})
 }
 
+// find is the pull request number, or the newest one of branch when that is
+// zero, or nil.
+func (h *Hub) find(branch string, number int64) (*pull, error) {
+	if number != 0 {
+		return h.byNumber(number)
+	}
+	return h.newest(branch), nil
+}
+
 func (h *Hub) newest(branch string) *pull {
 	for i := len(h.prs) - 1; i >= 0; i-- {
 		if h.prs[i].branch == branch {
@@ -354,11 +379,11 @@ func (h *Hub) byNumber(n int64) (*pull, error) {
 }
 
 // PullRequest is for runner.GitHub.
-func (h *Hub) PullRequest(_ context.Context, branch string) (out *run.PullRequest, err error) {
+func (h *Hub) PullRequest(_ context.Context, branch string, number int64) (out *run.PullRequest, err error) {
 	err = h.do("github.PullRequest", func() error {
-		p := h.newest(branch)
-		if p == nil {
-			return nil
+		p, err := h.find(branch, number)
+		if err != nil || p == nil {
+			return err
 		}
 		pr := p.PullRequest
 		if pr.Open {
@@ -379,15 +404,23 @@ func (h *Hub) PullRequest(_ context.Context, branch string) (out *run.PullReques
 }
 
 // OpenPullRequest is for runner.GitHub.
-func (h *Hub) OpenPullRequest(_ context.Context, branch, title, body string) (out *run.PullRequest, err error) {
+func (h *Hub) OpenPullRequest(_ context.Context, branch, title, body string, own runner.Own) (out *run.PullRequest, err error) {
 	err = h.do("github.OpenPullRequest", func() error {
-		p := h.newest(branch)
+		p, err := h.find(branch, own.Number)
+		if err != nil {
+			return err
+		}
+		if p != nil && !p.Open && own.Is(p.Number, p.HeadSHA, p.openedAt) {
+			pr := p.PullRequest
+			out = &pr
+			return nil
+		}
 		if p == nil || !p.Open {
 			sha := h.Origin.Head(branch)
 			if sha == "" {
 				return &runner.RefusedError{What: "open a pull request", Err: errors.New("there is no such branch")}
 			}
-			p = &pull{branch: branch}
+			p = &pull{branch: branch, openedAt: h.Clock.Now()}
 			p.Number, p.HeadSHA, p.Open, p.UpdatedAt = int64(len(h.prs)+1), sha, true, h.Clock.Now()
 			h.prs = append(h.prs, p)
 			h.play()
@@ -436,6 +469,8 @@ func (h *Hub) Merge(_ context.Context, number int64, sha string, until time.Time
 		switch {
 		case err != nil:
 			return err
+		case p.OtherBase != "":
+			return &runner.RefusedError{What: "merge", Err: errors.New("it goes to another branch")}
 		case p.Merged || p.Queued:
 			return nil
 		case !p.Open:
@@ -452,7 +487,7 @@ func (h *Hub) Merge(_ context.Context, number int64, sha string, until time.Time
 			return &runner.RefusedError{What: "merge", Err: errors.New("a required status is pending")}
 		}
 		p.by = TheRun
-		if h.Queue && p.base == "" {
+		if h.Queue && p.OtherBase == "" {
 			p.Queued, p.Dequeued, p.queuedAt, p.queuedHead = true, false, h.Clock.Now(), sha
 			return nil
 		}

@@ -36,7 +36,7 @@ func (h *Hub) Look() (prs []Shown, landings []Landing) {
 	defer h.mu.Unlock()
 	h.play()
 	for _, p := range h.prs {
-		s := Shown{Number: p.Number, Branch: p.branch, Base: p.base, HeadSHA: p.HeadSHA, Open: p.Open, Merged: p.Merged, Queued: p.Queued}
+		s := Shown{Number: p.Number, Branch: p.branch, Base: p.OtherBase, HeadSHA: p.HeadSHA, Open: p.Open, Merged: p.Merged, Queued: p.Queued}
 		if s.Order = p.yes.Armed; p.Queued {
 			s.Order = p.by
 		}
@@ -78,7 +78,7 @@ func (h *Hub) Retarget(number int64, base string) {
 	defer h.mu.Unlock()
 	h.play()
 	p := h.prs[number-1]
-	if p.base, p.UpdatedAt = base, h.Clock.Now(); p.Queued {
+	if p.OtherBase, p.UpdatedAt = base, h.Clock.Now(); p.Queued {
 		p.Queued, p.Dequeued = false, true
 	}
 }

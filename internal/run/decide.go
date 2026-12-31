@@ -101,14 +101,16 @@ var infraWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 //	  failed, and it is over             park "deploy"
 //	GitHub is down                       wait; once the run is over, park
 //	taken, or the head is not ours       park "taken"
+//	it goes to, or merged into, another
+//	  branch than the default one        park "taken"
 //	a person took it out of the queue    park "taken"
 //	pull request closed                  park "closed"
 //	an earlier run finished it, and
 //	  somebody asked for a change since  park "review"
 //	part of its work is lost             park "unsaved"
-//	run over or paused, or held by a
-//	  failed deploy or by the deploy
-//	  order, and queued                  leave the merge queue
+//	run over, a review is open, or held
+//	  by a failed deploy or by the
+//	  deploy order, and queued           leave the merge queue
 //	run over                             park, as "stopped" unless there is a better reason:
 //	                                     a finished change that needs a person parks as "review",
 //	                                     unless a check of it fails
@@ -130,15 +132,20 @@ var infraWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 //	  a check failed, time is up         park "stopped", or "checks" when the repairs are used up
 //	  a check failed                     by Classify: repeat, hold, repair, or park "checks" or "outage";
 //	                                     a repeat waits for the other jobs of the workflow run
-//	  green, needs a person              park "review"
+//	  green, needs a person, or a review
+//	    is open                          park "review"
 //	  green, the run may not merge       park "merge-off"
 //	  green, time is up, and another
 //	    task has to be deployed first    park "waits": a later run merges it
 //	  green, time is up                  park "stopped", ready to merge
-//	  green, paused, or held by a failed
-//	    deploy or by the deploy order    wait
+//	  green, held by a failed deploy or
+//	    by the deploy order              wait
 //	  green, thrown out of the queue     queue again, rebase or repair
 //	  green                              merge
+//
+// Whatever of this keeps a change from its merge also takes it out of the merge
+// queue at once, while an agent works on it or Worklode is down as well: the
+// queue does not wait for the run.
 //
 // Launches share what is left of the money and the agents: a rebase before a
 // repair before a resume, and all of them before a new task. When nothing is
@@ -233,7 +240,6 @@ type pass struct {
 	// expired is whether the run's time is up, late whether nothing may begin
 	// any more: it is, or the run was stopped.
 	expired, late bool
-	paused        bool
 	// deploys are the repositories with a failed deploy.
 	deploys map[string]*deploys
 	// inOrder are the changes that wait for another task, and for nothing else.
@@ -260,7 +266,6 @@ func newPass(f Facts) *pass {
 		Facts:   f,
 		stopped: ended && f.Run.EndReason != model.RunEndExpired,
 		expired: ended && f.Run.EndReason == model.RunEndExpired,
-		paused:  f.Run.State == model.RunPaused,
 		inOrder: map[int64]bool{},
 		depends: map[[2]int64]string{},
 		failing: map[int64]map[string]bool{},
@@ -363,6 +368,40 @@ func withState(a Attempt, s model.AttemptState, then ...Action) []Action {
 // attempt is the table in Decide's comment.
 func (p *pass) attempt(a Attempt) []Action {
 	pr := ownPR(a)
+	acts := p.step(a, pr)
+	leaves := func(act Action) bool { return act.Kind == ActUnqueue || act.Kind == ActPark }
+	if pr == nil || !pr.Queued || pr.Merged || p.Down[ServiceGitHub] || slices.ContainsFunc(acts, leaves) {
+		return acts
+	}
+	// The merge queue goes on whatever else is done for it now.
+	if why := p.objection(a, pr); why != "" {
+		return append([]Action{one(a, ActUnqueue, why)}, acts...)
+	}
+	return acts
+}
+
+const reviewOpen = "a review is open on its pull request"
+
+// objection says why a change must not stay in the merge queue, or nothing. It
+// is not asked whether the change needs a person: one may have queued it.
+func (p *pass) objection(a Attempt, pr *PullRequest) string {
+	_, gone := p.goneFor(a, pr)
+	switch {
+	case p.over:
+		return "the run is over"
+	case gone != "":
+		return gone
+	case pr.ReviewOpen:
+		return reviewOpen
+	case a.HeadSHA != "" && pr.HeadSHA != a.HeadSHA && pr.HeadSHA != a.Change.SHA:
+		return "the merge queue has another commit than the newest of this run" // whose it is shows later
+	}
+	return cmp.Or(p.held(a), p.order(a))
+}
+
+// step decides on one attempt, without a look at the merge queue in the states
+// in which nothing else depends on it.
+func (p *pass) step(a Attempt, pr *PullRequest) []Action {
 	if p.Down[ServiceWorklode] {
 		switch {
 		case !p.over:
@@ -384,7 +423,7 @@ func (p *pass) attempt(a Attempt) []Action {
 		act.Outcome = last.Outcome
 		return []Action{act}
 	}
-	if a.State == model.AttemptMerged || pr != nil && pr.Merged {
+	if a.State == model.AttemptMerged || pr != nil && isMerged(a) {
 		return p.merged(a)
 	}
 	if p.Down[ServiceGitHub] {
@@ -393,22 +432,22 @@ func (p *pass) attempt(a Attempt) []Action {
 	if gone := p.gone(a, pr); gone != nil {
 		return gone
 	}
-	why := ""
+	why := cmp.Or(p.held(a), p.order(a))
+	// Until the queue shows it or has thrown it out, a merge asked for a moment
+	// ago may still come, and nobody would look at it once it is parked.
+	refused := pr != nil && pr.Dequeued && p.Now.Sub(a.UpdatedAt) >= retryMerge
+	coming := p.over && a.State == model.AttemptMerging && !refused
 	switch {
 	case p.over:
 		why = "the run is over"
-	case p.paused:
-		why = "the run is paused"
-	default:
-		why = cmp.Or(p.held(a), p.order(a))
+	case pr != nil && pr.ReviewOpen:
+		why, coming = reviewOpen, a.State == model.AttemptMerging && !pr.Dequeued
 	}
-	refused := pr != nil && pr.Dequeued && p.Now.Sub(a.UpdatedAt) >= retryMerge
 	if held := p.overFor() >= letGoLimit; held && pr != nil && pr.Queued {
 		return park(a, model.ParkStopped, "the run ended, and the merge queue does not let it go: it may still merge")
-	} else if !held && why != "" && (pr != nil && pr.Queued || p.over && a.State == model.AttemptMerging && !refused) {
-		// When the run is over, a merge asked for a moment ago may not show
-		// yet. The next pass parks it, or finds that it merged after all.
-		// Back to waiting, so this does not look like the queue refused it.
+	} else if !held && why != "" && (pr != nil && pr.Queued || coming) {
+		// The next pass parks it, or finds that it merged after all. Back to
+		// waiting, so this does not look like the queue refused it.
 		return append([]Action{one(a, ActUnqueue, why)}, withState(a, model.AttemptWaiting)...)
 	}
 	if pr != nil && a.HeadSHA != "" && pr.HeadSHA != a.HeadSHA && pr.HeadSHA != a.Change.SHA && !p.over {
@@ -558,6 +597,8 @@ func (p *pass) unwanted(a Attempt, pr *PullRequest) string {
 		return ""
 	case pr.Merged:
 		return "its pull request was merged"
+	case pr.OtherBase != "":
+		return "its pull request goes to " + pr.OtherBase
 	case !pr.Open:
 		return "its pull request was closed"
 	case p.foreignHead(a, pr):
@@ -576,33 +617,48 @@ func (p *pass) foreignHead(a Attempt, pr *PullRequest) bool {
 	return pr.UpdatedAt.After(a.UpdatedAt.Add(lagLimit/4)) || p.since(hubNeeds, a.UpdatedAt) >= lagLimit
 }
 
-// gone parks an attempt that cannot go on whatever its checks say: a person has
-// taken it over, closed it or answered it, or part of its work is missing.
+// gone parks an attempt that cannot go on whatever its checks say.
 func (p *pass) gone(a Attempt, pr *PullRequest) []Action {
-	reason, note := model.ParkReason(""), ""
+	reason, note := p.goneFor(a, pr)
+	if reason == "" {
+		return nil
+	}
+	if pr != nil && pr.Open && p.overFor() < letGoLimit {
+		// A merge asked for a moment ago may not show yet.
+		coming := a.State == model.AttemptMerging && !pr.Dequeued && p.Now.Sub(a.UpdatedAt) < retryMerge
+		if pr.Queued || coming {
+			return []Action{one(a, ActUnqueue, note)}
+		}
+	}
+	return park(a, reason, note)
+}
+
+// goneFor says why an attempt cannot go on whatever its checks say, or
+// nothing: a person has taken it over, closed it or answered it, or part of its
+// work is missing.
+func (p *pass) goneFor(a Attempt, pr *PullRequest) (model.ParkReason, string) {
 	switch {
 	case a.Taken:
-		reason, note = model.ParkTaken, "somebody else holds the task, or its lease was ended"
+		return model.ParkTaken, "somebody else holds the task, or its lease was ended"
+	case pr != nil && pr.OtherBase != "" && pr.Merged:
+		return model.ParkTaken, fmt.Sprintf("pull request #%d was merged into %s, which is not the default branch", pr.Number, pr.OtherBase)
+	case pr != nil && pr.OtherBase != "":
+		return model.ParkTaken, fmt.Sprintf("pull request #%d goes to %s, which is not the default branch, and a run merges nothing there", pr.Number, pr.OtherBase)
 	case pr != nil && !pr.Open:
-		reason, note = model.ParkClosed, fmt.Sprintf("pull request #%d was closed without merging", pr.Number)
+		return model.ParkClosed, fmt.Sprintf("pull request #%d was closed without merging", pr.Number)
 	case pr != nil && p.foreignHead(a, pr):
-		reason, note = model.ParkTaken, "somebody else pushed to "+a.Branch
+		return model.ParkTaken, "somebody else pushed to " + a.Branch
 	case pr != nil && pr.TakenOut && !pr.Queued:
-		reason, note = model.ParkTaken, fmt.Sprintf("somebody took pull request #%d out of the merge queue", pr.Number)
+		return model.ParkTaken, fmt.Sprintf("somebody took pull request #%d out of the merge queue", pr.Number)
 	case pr != nil && broughtBack(a) && pr.Asked != nil && *pr.Asked != "":
 		// Also after a repair: the agents of this run are not told of it.
-		reason, note = model.ParkReview, because("an earlier run finished it, and somebody has asked for a change since", *pr.Asked)
+		return model.ParkReview, because("an earlier run finished it, and somebody has asked for a change since", *pr.Asked)
 	case a.Change.Lost != "":
 		// Whatever came of it so far is only part of the work, and it may pass
 		// every check.
-		reason, note = model.ParkUnsaved, sentences("the newest work of its agent is not in it, so do not merge it as it is", a.Change.Lost)
-	default:
-		return nil
+		return model.ParkUnsaved, sentences("the newest work of its agent is not in it, so do not merge it as it is", a.Change.Lost)
 	}
-	if pr != nil && pr.Queued && p.overFor() < letGoLimit {
-		return []Action{one(a, ActUnqueue, note)}
-	}
-	return park(a, reason, note)
+	return "", ""
 }
 
 // windDown turns what an attempt would do next into its end. The reason a
@@ -730,7 +786,7 @@ func (p *pass) relaunch(a Attempt, why model.AgentPurpose, note string, check *C
 			fmt.Sprintf("the $%.2f left of what one task may cost do not pay for another agent", float64(max(left, 0))/1e6), "it still needs one: "+note))
 	}
 	if last := lastAgent(a); why == model.AgentResume && a.Restarts >= max(1, p.Run.Limits.MaxRestarts) &&
-		last.EndedAt != nil && p.since(launchNeeds, *last.EndedAt) >= refusedLimit && !p.paused && p.slots > 0 {
+		last.EndedAt != nil && p.since(launchNeeds, *last.EndedAt) >= refusedLimit && p.slots > 0 {
 		// It has restarts left by the count here, and none by the server's,
 		// which has refused this launch on every pass.
 		return park(a, model.ParkOutage, sentences("Worklode starts no more agents on it", "it still needs one: "+note))
@@ -771,7 +827,7 @@ func (p *pass) start(launches [][]Action) (now [][]Action, waiting int) {
 		l := g[len(g)-1]
 		a := p.open[slices.IndexFunc(p.open, func(a Attempt) bool { return a.ID == l.AttemptID })]
 		switch {
-		case p.paused || p.Down[ServiceModel]:
+		case p.Down[ServiceModel]:
 			waiting++
 			continue
 		case p.money < p.needs(a) && p.Run.ReservedMicros <= 0 && !paid:
@@ -939,12 +995,12 @@ func (p *pass) rebase(a Attempt, note, signature string) []Action {
 // green decides for a change whose required checks all passed.
 func (p *pass) green(a Attempt, pr *PullRequest, doneAt time.Time) []Action {
 	held, order := p.held(a), p.order(a)
-	mayNot := p.paused || held != "" || order != ""
+	mayNot := held != "" || order != ""
 	switch {
 	case a.Change.Review != "":
 		return park(a, model.ParkReview, a.Change.Review)
 	case pr.ReviewOpen:
-		return park(a, model.ParkReview, "a review is open on its pull request")
+		return park(a, model.ParkReview, reviewOpen)
 	case broughtBack(a) && pr.Asked == nil:
 		return park(a, model.ParkReview, "an earlier run finished it, and it is not known whether somebody has asked for a change since")
 	case !p.Run.Limits.MayMerge:
@@ -1039,9 +1095,6 @@ func (p *pass) next(waiting int) []Action {
 		if idle {
 			return end(model.RunEndExpired, "its time is up")
 		}
-		return nil
-	}
-	if p.paused {
 		return nil
 	}
 	changed := p.changedAt()

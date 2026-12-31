@@ -191,6 +191,40 @@ result {"outcome": "done", "title": "Say hello", "body": "It greets the world."}
 	}
 }
 
+// TestRunHearsOfAMergeByHand has a person merge what one run left to them. No
+// webhook tells the server. The next run sees it on GitHub, and merges the task
+// that a deployDependsOn edge held until then (WL-REQ-1901).
+func TestRunHearsOfAMergeByHand(t *testing.T) {
+	n := newNightStory(t)
+	script := func(file string) string {
+		return "write docs/" + file + ` hello\n
+commit Add a file
+call 200 1000
+result {"outcome": "done", "title": "Add ` + file + `", "body": "It adds a file."}`
+	}
+	first := n.task("Say hello", "Greet the world.", script("hello.txt"))
+	run := n.run(false)
+	n.must(n.serve(run.ID).Wait())
+	n.hub.mergeByHand()
+
+	second := n.task("Say more", "Greet the world again.", script("more.txt"))
+	_, err := n.admin.Block(n.ctx, second.ID, first.ID, "deployDependsOn")
+	n.must(err)
+	run = n.run(true)
+	n.must(n.serve(run.ID).Wait())
+	report, _, err := n.person.RunReport(n.ctx, run.ID)
+	n.must(err)
+	if len(report.Landed) != 1 || report.Landed[0].Task != second.ID || report.Landed[0].PRNumber != 2 {
+		t.Fatalf("the report of the second run says %+v", report)
+	}
+	if got := n.hub.git("show", "main:docs/hello.txt") + n.hub.git("show", "main:docs/more.txt"); got != "hellohello" {
+		t.Errorf("main has %q", got)
+	}
+	if detail, _, err := n.admin.GetTask(n.ctx, first.ID); err != nil || detail.State != "merged" {
+		t.Errorf("the task that a person merged is %s, %v", detail.State, err)
+	}
+}
+
 // nightStory is a server, a project with one repository, and what a runner on a
 // machine needs to work for it.
 type nightStory struct {
@@ -393,7 +427,8 @@ type nightHub struct {
 	url, dir string
 
 	mu     sync.Mutex
-	pull   map[string]any // nil until it is opened
+	pull   map[string]any   // nil until it is opened
+	past   []map[string]any // those before it, all merged
 	branch string
 	looks  int // at the checks of the pull request's head
 
@@ -440,6 +475,22 @@ func (h *nightHub) git(args ...string) string {
 // longAgo is when everything happened, so that nobody waits for a late check.
 const longAgo = "2020-01-02T03:04:05Z"
 
+// merge puts the pull request on main as one commit, and returns that.
+func (h *nightHub) merge(sha string) string {
+	tree := h.git("merge-tree", "--write-tree", "main", sha)
+	merged := h.git("commit-tree", tree, "-p", "main", "-m", fmt.Sprint(h.pull["title"]))
+	h.git("update-ref", "refs/heads/main", merged)
+	h.pull["state"], h.pull["merged"], h.pull["merge_commit_sha"] = "closed", true, merged
+	return merged
+}
+
+// mergeByHand is a person pressing the button.
+func (h *nightHub) mergeByHand() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.merge(h.git("rev-parse", "refs/heads/"+h.branch))
+}
+
 func (h *nightHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -485,12 +536,15 @@ func (h *nightHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply(http.StatusOK, append(list{}, h.reviews...))
 		case strings.HasSuffix(rest, "/comments"):
 			reply(http.StatusOK, list{})
+		case rest != "" && rest != fmt.Sprint(len(h.past)+1):
+			n, _ := strconv.Atoi(rest)
+			reply(http.StatusOK, h.past[n-1])
 		case rest != "":
 			if h.pull["merged"] != true {
 				h.pull["head"] = obj{"sha": head(), "ref": h.branch, "repo": obj{"id": 1}}
 			}
 			reply(http.StatusOK, h.pull)
-		case h.pull == nil:
+		case h.pull == nil || !strings.HasSuffix(r.URL.Query().Get("head"), ":"+h.branch):
 			reply(http.StatusOK, list{})
 		default:
 			reply(http.StatusOK, list{h.pull})
@@ -511,8 +565,11 @@ func (h *nightHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.pull["title"], h.pull["body"] = body["title"], body["body"]
 		reply(http.StatusOK, h.pull)
 	case "POST pulls":
+		if h.pull != nil {
+			h.past = append(h.past, h.pull)
+		}
 		h.branch = fmt.Sprint(body["head"])
-		h.pull = obj{"number": 1, "state": "open", "title": body["title"], "body": body["body"], "head": obj{"sha": head()},
+		h.pull = obj{"number": len(h.past) + 1, "state": "open", "title": body["title"], "body": body["body"], "head": obj{"sha": head()},
 			"user": obj{"login": "night[bot]", "type": "Bot"}, "base": obj{"ref": "main", "repo": obj{"id": 1}}, "mergeable": true, "updated_at": longAgo}
 		reply(http.StatusCreated, h.pull)
 	case "PUT pulls":
@@ -524,11 +581,7 @@ func (h *nightHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply(http.StatusConflict, obj{"message": "Head branch was modified."})
 			return
 		}
-		tree := h.git("merge-tree", "--write-tree", "main", sha)
-		merged := h.git("commit-tree", tree, "-p", "main", "-m", fmt.Sprint(h.pull["title"]))
-		h.git("update-ref", "refs/heads/main", merged)
-		h.pull["state"], h.pull["merged"], h.pull["merge_commit_sha"] = "closed", true, merged
-		reply(http.StatusOK, obj{"merged": true, "sha": merged})
+		reply(http.StatusOK, obj{"merged": true, "sha": h.merge(sha)})
 	case "GET commits":
 		sha, kind, _ := strings.Cut(rest, "/")
 		mine := h.pull != nil && sha == head()

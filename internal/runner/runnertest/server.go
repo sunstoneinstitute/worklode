@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +27,10 @@ type Server struct {
 	// Left are pull requests that earlier runs left to a person, with why. The
 	// run goes on with one that the runner says was sent back.
 	Left map[string]model.RunPullRequest
+	// NoGoingOn is a run that may not go on with any of them.
+	NoGoingOn bool
+	// OldServer does not know that people merge them by hand.
+	OldServer bool
 
 	mu       sync.Mutex
 	run      model.Run
@@ -35,6 +40,7 @@ type Server struct {
 	ceilings map[int64]int64  // agent: the most it can have spent
 	lastID   int64
 	tokens   int
+	byHand   []model.MergedPullRequest
 }
 
 // Task is one that is ready.
@@ -99,6 +105,22 @@ func (s *Server) Hold(task string, others ...string) {
 			}
 		}
 	})
+}
+
+// release lets go of what waits for a task's merge.
+func (s *Server) release(task string) {
+	for i := range s.run.Attempts {
+		if o := s.run.Attempts[i].MergeOrder; o != nil {
+			o.WaitsFor = slices.DeleteFunc(o.WaitsFor, func(w model.MergeWait) bool { return w.Task == task })
+		}
+	}
+}
+
+// ByHand is what the runner has said people merged.
+func (s *Server) ByHand() []model.MergedPullRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.byHand)
 }
 
 // Stop ends the run as a person does. It counts also when the run's time was
@@ -194,9 +216,25 @@ func (s *Server) RunnerBeat(_ context.Context, id int64, in model.RunnerInput) (
 				s.ceilings[g.ID] = max(s.ceilings[g.ID], min(c.CeilingMicros, g.ReservedMicros))
 			}
 		}
+		for _, m := range in.Merged {
+			if s.OldServer || in.Epoch == 0 {
+				return s.run, errConflict
+			}
+			for why, p := range s.Left {
+				if p.Repo == m.Repo && p.Number == m.Number {
+					delete(s.Left, why)
+					s.byHand = append(s.byHand, m)
+					s.release(p.Task)
+				}
+			}
+		}
 		out := s.run
 		for _, why := range slices.Sorted(maps.Keys(s.Left)) {
-			out.PullRequests = append(out.PullRequests, s.Left[why])
+			p := s.Left[why]
+			p.GoOn = !s.NoGoingOn
+			if s.run.State == model.RunActive {
+				out.PullRequests = append(out.PullRequests, p)
+			}
 		}
 		return out, s.known(id)
 	})
@@ -485,7 +523,15 @@ func (s *Server) UpdateAttempt(_ context.Context, _, attemptID int64, in model.U
 // EndRun is for runner.Server.
 func (s *Server) EndRun(_ context.Context, _ int64, in model.EndRunInput) (model.Run, error) {
 	return call(s, "server.EndRun", in.Epoch, func() (model.Run, error) {
-		s.end(in.Reason, in.Note)
+		switch {
+		case s.run.State != model.RunEnded:
+			s.end(in.Reason, in.Note)
+		case in.Note == "" || strings.Contains(s.run.EndNote, in.Note):
+		case s.OldServer || s.Clock.Now().Sub(*s.run.EndedAt) > time.Hour:
+			return s.run, errConflict
+		default:
+			s.run.EndNote = strings.TrimSpace(s.run.EndNote + " " + in.Note)
+		}
 		return s.run, nil
 	})
 }

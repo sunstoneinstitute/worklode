@@ -49,7 +49,10 @@ type Hub struct {
 	others     int
 	works      map[string]workFound // commit + task: what it holds
 	clash      map[string]bool      // main + head: whether it needs a rebase
-	index      string               // GIT_INDEX_FILE for git, when a call needs one of its own
+	mute       bool                 // it does not say that somebody wants a change
+	traps      []*trap
+	breaks     *breakage
+	index      string // GIT_INDEX_FILE for git, when a call needs one of its own
 }
 
 // PullRequest is one pull request and everything GitHub knows about it.
@@ -67,10 +70,18 @@ type PullRequest struct {
 	mergeSHA string
 	checks   *suite // on head
 	inQueue  *suite // the queue's latest run for it, on the queue's commit
+	opened   time.Time
 	updated  time.Time
-	byPerson bool   // a person merges it, who has looked at it
-	approved string // the head that person looked at
-	saw      string // what it did then to files a person has to look at
+	byPerson bool      // a person merges it, who has looked at it
+	approved string    // the head that person looked at
+	saw      string    // what it did then to files a person has to look at
+	said     []said    // reviews and comments, oldest first
+	raced    bool      // a person approved it while the runner was pushing
+	ordered  time.Time // and when
+	disarms  bool      // GitHub lets the run take that order back
+	base     string    // where a person has pointed it; empty for main
+	before   string    // the head before the newest push
+	stale    bool      // it has merged at before, and GitHub shows it as open once more
 }
 
 // suite is one run of the repository's checks on one commit.
@@ -336,7 +347,7 @@ func (h *Hub) pushed(byPerson bool) {
 }
 
 func (h *Hub) newHead(pr *PullRequest, sha string) {
-	pr.head, pr.updated = sha, h.w.now
+	pr.before, pr.head, pr.updated = pr.head, sha, h.w.now
 	if slices.Contains(h.queue, pr) {
 		h.leaveQueue(pr, "a new commit was pushed")
 	}
@@ -346,6 +357,12 @@ func (h *Hub) newHead(pr *PullRequest, sha string) {
 
 // openPR opens a pull request for a branch, or updates the open one.
 func (h *Hub) openPR(branch, title, body string) (*PullRequest, error) {
+	if pr := h.pr(branch); pr != nil && pr.stale {
+		pr.stale = false
+		shown := *pr
+		shown.state, shown.mergeSHA = "open", ""
+		return &shown, nil
+	}
 	sha, ok := h.rev("refs/heads/" + branch)
 	if !ok {
 		return nil, fmt.Errorf("no branch %s on GitHub", branch)
@@ -357,12 +374,15 @@ func (h *Hub) openPR(branch, title, body string) (*PullRequest, error) {
 	if h.isOnMain(sha) {
 		return nil, fmt.Errorf("no commits between main and %s", branch)
 	}
-	pr := &PullRequest{number: int64(len(h.prs) + 1), task: h.taskOf(branch), branch: branch, title: title, body: body, head: sha, state: "open", updated: h.w.now}
+	pr := &PullRequest{number: int64(len(h.prs) + 1), task: h.taskOf(branch), branch: branch, title: title, body: body, head: sha, state: "open", opened: h.w.now, updated: h.w.now}
 	h.prs = append(h.prs, pr)
 	h.webhookPR(pr, "opened")
 	if pr.task != nil {
 		if pr.task.closed {
 			h.w.breach(ForbiddenStart, pr.task.ID, "a pull request is opened again after a person closed it")
+		}
+		if h.w.sc.peopled() && len(pr.task.merges) > 0 {
+			h.w.breach(Overruled, pr.task.ID, "a second pull request is opened after a person merged the first")
 		}
 		h.w.emit(pr.task, "pr_opened")
 	}
@@ -378,6 +398,14 @@ func (h *Hub) pr(branch string) *PullRequest {
 		}
 	}
 	return nil
+}
+
+// find is the pull request n, or the newest one for a branch when n is zero.
+func (h *Hub) find(branch string, n int64) *PullRequest {
+	if n == 0 {
+		return h.pr(branch)
+	}
+	return h.byNumber(n)
 }
 
 func (h *Hub) byNumber(n int64) *PullRequest {
@@ -703,8 +731,18 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 			who := "no person has looked at it"
 			if pr.approved != "" {
 				who = "that part has changed since a person approved it"
+				if pr.raced {
+					who = "a person approved it while the run pushed that part"
+				}
+				if pr.raced && pr.disarms && h.w.couldSee(pr.ordered) {
+					who = "a person approved it during a push, and the run could have taken that order back"
+				}
 			}
+			h.w.unseen[t.ID] = true
 			h.w.breach(Unreviewed, t.ID, "it merges, and %s: %s", who, why)
+		}
+		if at, asked := pr.askedAgainst(); asked && !pr.byPerson && h.w.couldSee(at) {
+			h.w.breach(Overruled, t.ID, "it merges while somebody wants it changed")
 		}
 		if at := h.w.stoppedAt; at != nil && h.w.now.Sub(*at) > stopGrace {
 			h.w.breach(AfterStop, t.ID, "it merges %.0f minutes after the stop", h.w.now.Sub(*at).Minutes())

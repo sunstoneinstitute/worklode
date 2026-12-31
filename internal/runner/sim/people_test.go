@@ -1,0 +1,64 @@
+package sim
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestCouldSee asks nothing of a runner that is away, has only just started or
+// has no network.
+func TestCouldSee(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 20, 0, 0, 0, time.UTC)
+	for name, c := range map[string]struct {
+		awake, lossEnds time.Duration // from t0; awake below zero is away
+		now             time.Duration
+		want            bool
+	}{
+		"at work":          {now: 2 * time.Minute, want: true},
+		"too short":        {now: time.Minute},
+		"away":             {awake: -1, now: time.Hour},
+		"just back":        {awake: 9 * time.Minute, now: 10 * time.Minute},
+		"back for long":    {awake: 5 * time.Minute, now: 10 * time.Minute, want: true},
+		"no network":       {lossEnds: time.Hour, now: 10 * time.Minute},
+		"network for long": {lossEnds: 5 * time.Minute, now: 10 * time.Minute, want: true},
+	} {
+		w := &World{now: t0.Add(c.now), netLoss: map[string]time.Time{"github": t0.Add(c.lossEnds)}}
+		w.awake = func() time.Time {
+			if c.awake < 0 {
+				return time.Time{}
+			}
+			return t0.Add(c.awake)
+		}
+		if got := w.couldSee(t0); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+// TestAskedAgainst counts only the last word of people who may write.
+func TestAskedAgainst(t *testing.T) {
+	pr := &PullRequest{said: []said{{by: "stranger", state: saidChanges}, {by: aWriter, state: saidChanges}}}
+	if _, asked := pr.askedAgainst(); !asked {
+		t.Error("a writer's request does not count")
+	}
+	pr.said = append(pr.said, said{by: aWriter, state: saidApproved})
+	if _, asked := pr.askedAgainst(); asked {
+		t.Error("it counts after that person has approved")
+	}
+}
+
+// TestCheckMoment keeps scenarios to the moments that are played.
+func TestCheckMoment(t *testing.T) {
+	for want, p := range map[string]Params{
+		"":       {During: new(duringPush), Then: new(thenOpen)},
+		"during": {During: new("lunch")},
+		"then":   {During: new(duringPush), Then: new("lunch")},
+		"goes":   {During: new(duringAsk), Then: new(thenOpen)},
+	} {
+		err := checkMoment(p)
+		if (err == nil) != (want == "") || err != nil && !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", want, err)
+		}
+	}
+}

@@ -80,7 +80,6 @@ func TestDecideDeploys(t *testing.T) {
 		return func(f *Facts) { f.Run.Limits.ExpiresAt = ago(minutes) }
 	}
 	stop := func(f *Facts) { stopped(f, nil) }
-	pause := func(f *Facts) { paused(f, nil) }
 	mayNot := func(f *Facts) { f.Run.Limits.MayMerge = false }
 	gone := func(s Service) func(f *Facts) { return func(f *Facts) { f.Down[s] = true } }
 	came := func(s Service, min float64) func(f *Facts) { return func(f *Facts) { f.BackAt[s] = ago(min) } }
@@ -104,7 +103,6 @@ func TestDecideDeploys(t *testing.T) {
 		{"the repeat runs", []func(f *Facts){redeployed(1, 3, 3)}, []Attempt{onMain(1, orders), green(2, stock)}, ""},
 		{"the repeat runs for 30 minutes", []func(f *Facts){redeployed(1, 30, 30)}, []Attempt{onMain(1, orders), green(2, stock)}, merges2},
 		{"a queued change waits meanwhile", nil, []Attempt{undeployed(1, 2, 1, orders), but(green(2, stock), inQueue)}, "2 unqueue, 2 state waiting"},
-		{"paused", []func(f *Facts){pause}, []Attempt{undeployed(1, 1, 1, orders)}, ""},
 		{"GitHub is down", []func(f *Facts){gone(ServiceGitHub)}, []Attempt{undeployed(1, 1, 1, orders)}, ""},
 		{"Worklode is down", []func(f *Facts){gone(ServiceWorklode)}, []Attempt{undeployed(1, 1, 1, orders)}, ""},
 		{"the cluster is down", []func(f *Facts){gone(ServiceDev)}, []Attempt{undeployed(1, 1, 1, orders), green(2, stock)}, ""},

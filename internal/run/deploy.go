@@ -51,7 +51,7 @@ type deploys struct {
 }
 
 func isMerged(a Attempt) bool {
-	return a.State == model.AttemptMerged || a.PR != nil && a.PR.Merged
+	return a.State == model.AttemptMerged || a.PR != nil && a.PR.Merged && a.PR.OtherBase == ""
 }
 
 // readDeploys finds out what the deploys allow.
@@ -102,7 +102,7 @@ func (p *pass) readDeploys() {
 			}
 		}
 		// What goes to dev now carries the failed change along.
-		if id := due[repo]; id != 0 && d.turn == 0 && !p.paused && !p.Down[ServiceGitHub] && !p.Down[ServiceWorklode] && !p.Down[ServiceDev] {
+		if id := due[repo]; id != 0 && d.turn == 0 && !p.Down[ServiceGitHub] && !p.Down[ServiceWorklode] && !p.Down[ServiceDev] {
 			d.redeploy, d.trying = id, true
 		}
 	}

@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/ns"
@@ -590,7 +591,8 @@ func beatRun(tx *sql.Tx, now time.Time, runID int64, spends []model.AgentSpend) 
 // Ending an ended run changes nothing: the first reason stands. The exception
 // is a person's stop while attempts are still open. A run that ended by itself
 // may land what was already merging; a stopped one may not, so the stop
-// becomes the reason and the time, and its event names the earlier reason.
+// becomes the reason and the time, and its event names the earlier reason. The
+// other exception is a note of the runner, see addEndNote.
 func (s *Store) EndRun(ctx context.Context, runID int64, actorID string, in model.EndRunInput) (run *model.Run, err error) {
 	defer func() { s.metrics.runOp("end", err) }()
 	reason := in.Reason
@@ -610,6 +612,7 @@ func (s *Store) EndRun(ctx context.Context, runID int64, actorID string, in mode
 	default:
 		return nil, &FieldError{"reason", fmt.Sprintf("unknown reason %q", reason)}
 	}
+	note := strings.TrimSpace(in.Note)
 	err = s.recordRunEvent(ctx, "cli", "run.ended", runID, map[string]any{"by": actorID},
 		func(tx *sql.Tx, eventID int64) error {
 			lock := lockRun
@@ -627,14 +630,63 @@ func (s *Store) EndRun(ctx context.Context, runID int64, actorID string, in mode
 				if err := MergeEventPayload(tx, eventID, map[string]any{"was": r.EndReason}); err != nil {
 					return err
 				}
-				r.State = model.RunActive
+				r.State, note = model.RunActive, joinNotes(note, r.EndNote)
 			}
-			return endRun(tx, s.nowFn(), r, reason, strings.TrimSpace(in.Note), eventID)
+			return endRun(tx, s.nowFn(), r, reason, note, eventID)
 		})
+	if err == nil && in.Epoch != 0 && note != "" {
+		err = s.addEndNote(ctx, runID, actorID, in.Epoch, note)
+	}
 	if err != nil {
 		return nil, err
 	}
 	return s.GetRun(ctx, runID)
+}
+
+const (
+	// endNoteWithin is how long after its end a run takes a note of its runner,
+	// and maxEndNote how many characters its notes can then have together.
+	endNoteWithin = time.Hour
+	maxEndNote    = 4000
+)
+
+// addEndNote adds what the runner has to say of the whole run to an ended run,
+// if it is not there yet. The runner says it with its end of the run, which
+// comes too late where a person or the time has ended the run before. Why and
+// when the run ended stays as it is.
+func (s *Store) addEndNote(ctx context.Context, runID int64, actorID string, epoch int64, note string) error {
+	return s.recordRunEvent(ctx, "cli", "run.end_note_added", runID, map[string]any{"by": actorID, "note": note},
+		func(tx *sql.Tx, eventID int64) error {
+			r, err := lockRunFor(tx, runID, epoch)
+			if err != nil {
+				return err
+			}
+			if r.State != model.RunEnded || strings.Contains(r.EndNote, note) {
+				return errRunUnchanged
+			}
+			if s.nowFn().Sub(*r.EndedAt) > endNoteWithin {
+				return fmt.Errorf("run %d ended at %s, too long ago to add a note: %w", runID, r.EndedAt.Format(time.RFC3339), ErrRunConflict)
+			}
+			all := joinNotes(r.EndNote, note)
+			if n := utf8.RuneCountInString(all); n > maxEndNote {
+				return fmt.Errorf("the notes on the end of run %d would have %d characters, and %d are allowed: %w", runID, n, maxEndNote, ErrRunConflict)
+			}
+			if _, err := tx.Exec(`UPDATE runs SET end_note = $2 WHERE id = $1`, runID, all); err != nil {
+				return fmt.Errorf("add to the end note of run %d: %w", runID, err)
+			}
+			return MergeEventPayload(tx, eventID, runEventProjects(r.Limits.Projects))
+		})
+}
+
+// joinNotes puts one note behind the other, each as a sentence of its own.
+func joinNotes(a, b string) string {
+	if a == "" || b == "" {
+		return a + b
+	}
+	if !strings.ContainsAny(a[len(a)-1:], ".!?") {
+		a += "."
+	}
+	return a + " " + b
 }
 
 // mayStopEnded returns errRunUnchanged when a person's stop has nothing left to

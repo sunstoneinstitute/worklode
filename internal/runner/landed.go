@@ -390,7 +390,7 @@ func (r *Runner) oldCopies(ctx context.Context, w *view) {
 func (r *Runner) oldCopy(ctx context.Context, repo LandedCopies, branch string) error {
 	sctx, cancel := r.step(ctx)
 	defer cancel()
-	pr, err := r.cfg.GitHub.PullRequest(sctx, branch)
+	pr, err := r.cfg.GitHub.PullRequest(sctx, branch, 0)
 	if err != nil {
 		return fmt.Errorf("read the pull request of %s: %w", branch, err)
 	}

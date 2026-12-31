@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/run"
@@ -148,6 +149,100 @@ func TestArmedDuringThePush(t *testing.T) {
 	}
 }
 
+// armedInPush is that moment, with what more goes wrong from the push on: fault
+// is asked about each call after it, the push itself being the first one.
+func armedInPush(t *testing.T, queue, refused bool, fault func(k int, name string) runnertest.Fault) *night {
+	n := repaired(t, "secret/more.txt", queue, nil)
+	n.hub.NoDisarm = refused
+	pushes, since := 0, 0
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		if name == "repo.Push" {
+			if pushes++; pushes == 2 {
+				n.hub.Arm(1, "alice")
+			}
+		}
+		if pushes < 2 {
+			return runnertest.None
+		}
+		since++
+		return fault(since, name)
+	}
+	return n
+}
+
+// told is whether a person hears first of all that a change merged, or may,
+// that nobody may have looked at.
+func (n *night) told() bool {
+	return strings.HasPrefix(n.server.Record().EndNote, "WL-1: ") && strings.Contains(n.server.Record().EndNote, "#1")
+}
+
+// TestArmedDuringThePushAndTrouble breaks each call after that push once.
+func TestArmedDuringThePushAndTrouble(t *testing.T) {
+	for _, queue := range []bool{false, true} {
+		for _, refused := range []bool{false, true} {
+			var names []string
+			armedInPush(t, queue, refused, func(_ int, name string) runnertest.Fault {
+				names = append(names, name)
+				return runnertest.None
+			}).play()
+			last := len(names) - 1 // of the attempt; what follows is the end of the run
+			for names[last] != "server.UpdateAttempt" {
+				last--
+			}
+			for at, name := range names[:last+1] {
+				for _, fault := range []runnertest.Fault{runnertest.Kill, runnertest.LoseReply, runnertest.Fail} {
+					n := armedInPush(t, queue, refused, func(k int, _ string) runnertest.Fault {
+						if k == at+1 {
+							return fault
+						}
+						return runnertest.None
+					})
+					n.play()
+					a := n.attempt("WL-1")
+					if a.ParkReason != model.ParkReview || !strings.Contains(a.Note, "alice told GitHub to merge #1") || len(n.hub.Merges()) > 0 && !(refused && n.told()) {
+						t.Fatalf("queue %t, refused %t, fault %d at call %d (%s): %s (%s), %q, merged %q, the run's note is %q\n%s",
+							queue, refused, fault, at, name, a.State, a.ParkReason, a.Note, n.hub.Merges(), n.server.Record().EndNote, n.story())
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestArmedDuringThePushAndALostMachine has another machine go on from there.
+// It cannot know which commit the person saw.
+func TestArmedDuringThePushAndALostMachine(t *testing.T) {
+	for _, slow := range []bool{false, true} { // whether the checks still run when it comes
+		for _, refused := range []bool{false, true} {
+			for at := 1; at < 12; at++ {
+				n := armedInPush(t, false, refused, func(k int, _ string) runnertest.Fault {
+					if k == at {
+						return runnertest.Kill
+					}
+					return runnertest.None
+				})
+				if slow {
+					n.hub.CheckTime = 40 * time.Minute
+				}
+				n.start()
+				for killed := false; !killed; {
+					var done bool
+					if done, killed, _ = n.pass(); done {
+						t.Fatalf("nobody was killed at call %d\n%s", at, n.story())
+					}
+					_ = n.clock.Sleep(t.Context(), n.cfg.Interval)
+				}
+				n.gone()
+				n.play()
+				merged := len(n.hub.Merges()) > 0
+				if a := n.attempt("WL-1"); merged && !n.told() && !strings.Contains(a.Note, "Look at it first.") || slow && !refused && merged || !strings.Contains(a.Note, "#1") {
+					t.Errorf("slow %t, refused %t, call %d: %s, %q, merged %q, the run's note is %q\n%s", slow, refused, at, a.State, a.Note, n.hub.Merges(), n.server.Record().EndNote, n.story())
+				}
+			}
+		}
+	}
+}
+
 // TestSince tells what the run did from what others landed.
 func TestSince(t *testing.T) {
 	const table = "db/1.sql"
@@ -183,6 +278,12 @@ func TestSince(t *testing.T) {
 			sh(t, ws, "commit", "--quiet", "-m", "Make it run")
 			sh(t, ws, "reset", "--quiet", "--hard")
 		}},
+		"a rebase and a line in another place": {want: []string{"README.md"}, next: func(o *origin, ws string) {
+			o.push("main", map[string]string{"README.md": "zero\none\ntwo\nthree\n"})
+			sh(t, ws, "pull", "--quiet", "--rebase", o.url, "main")
+			write(t, ws, "README.md", "four\nzero\none\ntwo\nthree\n")
+			commit(t, ws, "Mend it")
+		}},
 		"a rebase and other lines": {want: []string{"README.md"}, next: func(o *origin, ws string) {
 			o.push("main", map[string]string{"README.md": "zero\none\ntwo\nthree\n"})
 			sh(t, ws, "pull", "--quiet", "--rebase", o.url, "main")
@@ -203,11 +304,11 @@ func TestSince(t *testing.T) {
 				t.Logf("the default branch is not here: %v", err)
 			}
 			save(t, o.repo, export(t, ws, base))
-			was, now, fresh, err := o.repo.Since(t.Context(), task, shown)
+			was, now, fresh, err := o.repo.Since(t.Context(), task, shown, "")
 			if err != nil || !slices.Equal(paths(fresh), tc.want) || len(was.Files) != 3 || slices.Contains(paths(now), "db/0.sql") {
 				t.Errorf("new are %q, of %q, before %q, %v", paths(fresh), paths(now), paths(was), err)
 			}
-			if _, now, fresh, err := o.repo.Since(t.Context(), task, strings.Repeat("ab", 20)); err != nil || len(fresh.Files) != len(now.Files) {
+			if _, now, fresh, err := o.repo.Since(t.Context(), task, strings.Repeat("ab", 20), ""); err != nil || len(fresh.Files) != len(now.Files) {
 				t.Errorf("since a commit that is not here, new are %q, %v", paths(fresh), err)
 			}
 		})
@@ -224,28 +325,32 @@ func TestYes(t *testing.T) {
 		set  func(h *hub)
 		want runner.Yes
 	}{
-		"nobody": {func(*hub) {}, runner.Yes{HeadSHA: headSHA}},
+		"nobody": {func(*hub) {}, runner.Yes{Number: 7, Open: true, HeadSHA: headSHA}},
 		"an order to merge": {func(h *hub) {
 			h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"open","auto_merge":{"enabled_by":{"login":"alice"},"merge_method":"squash"}`)
-		}, runner.Yes{HeadSHA: headSHA, Armed: "alice"}},
+		}, runner.Yes{Number: 7, Open: true, HeadSHA: headSHA, Armed: "alice"}},
 		"a closed one": {func(h *hub) {
 			h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"closed","auto_merge":{"enabled_by":{"login":"alice"}}`)
-		}, runner.Yes{HeadSHA: headSHA}},
+		}, runner.Yes{Number: 7, HeadSHA: headSHA}},
+		"a merged one": {func(h *hub) {
+			h.reply["GET "+repoPath+"/pulls/7"] = pullBody(`"state":"closed","merged":true,"created_at":"2026-01-02T02:00:00Z"`)
+		}, runner.Yes{Number: 7, HeadSHA: headSHA, Merged: true, OpenedAt: time.Date(2026, 1, 2, 2, 0, 0, 0, time.UTC)}},
+		"none": {func(h *hub) { h.reply["GET "+repoPath+"/pulls"] = `[]` }, runner.Yes{}},
 		"the last word counts": {func(h *hub) {
 			h.reply[reviews] = "[" + approval("alice", "APPROVED", "1") + "," + approval("bob", "APPROVED", "2") + "," + approval("bob", "DISMISSED", "3") + "," + approval("alice", "COMMENTED", "4") + "]"
-		}, runner.Yes{HeadSHA: headSHA, Approved: "alice"}},
+		}, runner.Yes{Number: 7, Open: true, HeadSHA: headSHA, Approved: "alice"}},
 		"a reader": {func(h *hub) {
 			h.reply[reviews] = "[" + approval("mallory", "APPROVED", "1") + "]"
-		}, runner.Yes{HeadSHA: headSHA}},
+		}, runner.Yes{Number: 7, Open: true, HeadSHA: headSHA}},
 		"GitHub does not say who may write": {func(h *hub) {
 			h.reply[reviews] = "[" + approval("carol", "APPROVED", "1") + "]"
 			h.reply["GET "+repoPath+"/collaborators/carol/permission"] = `{"message":"Resource not accessible by integration"}`
 			h.code["GET "+repoPath+"/collaborators/carol/permission"] = http.StatusForbidden
-		}, runner.Yes{HeadSHA: headSHA, Approved: "carol"}},
+		}, runner.Yes{Number: 7, Open: true, HeadSHA: headSHA, Approved: "carol"}},
 		"in the queue": {func(h *hub) {
 			h.reply["GET "+repoPath+"/rules/branches/main"] = `[{"type":"merge_queue","parameters":{"merge_method":"SQUASH"}}]`
 			h.reply["GET "+repoPath+"/issues/7/events"] = `[{"event":"added_to_merge_queue"},{"event":"removed_from_merge_queue"},{"event":"added_to_merge_queue"}]`
-		}, runner.Yes{HeadSHA: headSHA, Queued: true}},
+		}, runner.Yes{Number: 7, Open: true, HeadSHA: headSHA, Queued: true}},
 	} {
 		t.Run(what, func(t *testing.T) {
 			h := newHub(t)
@@ -255,7 +360,7 @@ func TestYes(t *testing.T) {
 			}
 			h.reply["GET "+repoPath+"/collaborators/mallory/permission"] = `{"permission":"read"}`
 			tc.set(h)
-			if got, err := h.client("").Yes(t.Context(), 7); err != nil || got != tc.want {
+			if got, err := h.client("").Yes(t.Context(), "b", 0); err != nil || got != tc.want {
 				t.Errorf("GitHub says %+v, %v", got, err)
 			}
 		})

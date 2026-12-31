@@ -125,6 +125,7 @@ func TestMutants(t *testing.T) {
 		Lies:          "stop-with-queue",
 		NoReview:      "needs-review",
 		NoOrder:       "order-slow-first",
+		NoAnswers:     "people-asks-in-queue",
 	}
 	red := map[Rule]bool{}
 	for _, m := range Mutants {

@@ -52,11 +52,11 @@ func no(what, format string, args ...any) error {
 	return &runner.RefusedError{What: what, Err: fmt.Errorf(format, args...)}
 }
 
-func (g githubPort) PullRequest(_ context.Context, branch string) (*run.PullRequest, error) {
+func (g githubPort) PullRequest(_ context.Context, branch string, number int64) (*run.PullRequest, error) {
 	if err := g.ask(); err != nil {
 		return nil, err
 	}
-	pr := g.h.pr(branch)
+	pr := g.h.find(branch, number)
 	if pr == nil {
 		return nil, nil //nolint:nilnil // the interface says so: no pull request is no error
 	}
@@ -67,8 +67,9 @@ func (g githubPort) PullRequest(_ context.Context, branch string) (*run.PullRequ
 func (h *Hub) show(pr *PullRequest) *run.PullRequest {
 	queued := slices.Contains(h.queue, pr)
 	out := &run.PullRequest{
-		Number: pr.number, HeadSHA: pr.head, Open: pr.state == "open", Merged: pr.state == "merged", MergeSHA: pr.mergeSHA, Queue: true,
+		Number: pr.number, HeadSHA: pr.head, Open: pr.state == "open", Merged: pr.state == "merged", MergeSHA: pr.mergeSHA, Queue: true, OtherBase: pr.base,
 		Queued: queued, Dequeued: !queued && pr.dequeued != "", Dequeues: pr.dequeues, UpdatedAt: pr.updated,
+		ReviewOpen: pr.held() && !h.mute,
 	}
 	if out.Open {
 		out.Conflicting = h.conflicts(pr.head)
@@ -100,15 +101,22 @@ func (h *Hub) show(pr *PullRequest) *run.PullRequest {
 }
 
 // Yes says what the people of this night have said for a merge.
-func (g githubPort) Yes(_ context.Context, number int64) (out runner.Yes, err error) {
+func (g githubPort) Yes(_ context.Context, branch string, number int64) (out runner.Yes, err error) {
 	if err := g.ask(); err != nil {
 		return out, err
 	}
-	pr := g.h.byNumber(number)
+	pr := g.h.find(branch, number)
 	if pr == nil {
-		return out, no("read a pull request", "there is no #%d", number)
+		return out, nil
 	}
-	if out.HeadSHA = pr.head; pr.state != "open" {
+	if g.h.breaksAt(thenLook) {
+		return out, errNoReply
+	}
+	g.proc.check()
+	g.h.spring(pr.task, duringAsk)
+	defer g.h.spring(pr.task, duringPush)
+	out = runner.Yes{Number: pr.number, HeadSHA: pr.head, OpenedAt: pr.opened, Open: pr.state == "open", Merged: pr.state == "merged"}
+	if !out.Open {
 		return out, nil
 	}
 	if out.Queued = slices.Contains(g.h.queue, pr); pr.armed && pr.byPerson {
@@ -117,24 +125,41 @@ func (g githubPort) Yes(_ context.Context, number int64) (out runner.Yes, err er
 	if pr.approved != "" {
 		out.Approved = "a person"
 	}
+	for by, s := range pr.lastWords() {
+		if mayWrite[by] && s.state == saidApproved {
+			out.Approved = by
+		}
+	}
 	return out, nil
 }
 
-// Disarm is refused: nobody knows that GitHub lets an App do it.
-func (g githubPort) Disarm(context.Context, int64) error {
+// Disarm is refused: nobody knows that GitHub lets an App do it. A practice
+// night can say that it does.
+func (g githubPort) Disarm(_ context.Context, number int64) error {
 	if err := g.ask(); err != nil {
 		return err
+	}
+	if pr := g.h.byNumber(number); pr != nil && pr.disarms {
+		pr.armed, pr.byPerson = false, false
+		g.h.w.logf("the run takes back the order to merge pull request %d", number)
+		return g.told(nil)
 	}
 	return no("take back the order to merge it", "Resource not accessible by integration")
 }
 
-func (g githubPort) OpenPullRequest(_ context.Context, branch, title, body string) (*run.PullRequest, error) {
+func (g githubPort) OpenPullRequest(_ context.Context, branch, title, body string, own runner.Own) (*run.PullRequest, error) {
 	if err := g.ask(); err != nil {
 		return nil, err
+	}
+	if pr := g.h.find(branch, own.Number); pr != nil && pr.state != "open" && own.Is(pr.number, pr.head, pr.opened) {
+		return g.h.show(pr), nil
 	}
 	pr, err := g.h.openPR(branch, title, body)
 	if err != nil {
 		return nil, no("open a pull request", "%w", err)
+	}
+	if g.h.breaksAt(thenOpen) {
+		return nil, errNoReply
 	}
 	if err := g.told(nil); err != nil {
 		return nil, err
@@ -160,6 +185,8 @@ func (g githubPort) Merge(_ context.Context, number int64, head string, until ti
 	switch {
 	case pr == nil:
 		return no("merge", "no pull request %d", number)
+	case pr.base != "":
+		return no(fmt.Sprintf("merge pull request #%d", number), "it goes to %s, which is not the default branch", pr.base)
 	case pr.state == "merged":
 		return nil
 	case pr.head != head:
@@ -301,27 +328,10 @@ func (p repoPort) TakeUp(ctx context.Context, branch, sha string) error {
 	return nil
 }
 
-// Standing says how a pull request does. Nobody requests changes in a scenario.
-func (g githubPort) Standing(_ context.Context, number int64) (runner.Standing, error) {
-	if err := g.ask(); err != nil {
-		return runner.Standing{}, err
-	}
-	pr := g.h.byNumber(number)
-	if pr == nil {
-		return runner.Standing{}, no("read a pull request", "there is no #%d", number)
-	}
-	return runner.Standing{Open: pr.state == "open", HeadSHA: pr.head, Branch: pr.branch, Own: true, Body: pr.body}, nil
-}
-
-// Comments returns none: nobody writes any in a scenario.
-func (g githubPort) Comments(context.Context, int64, time.Time) ([]run.Comment, int, error) {
-	return nil, 0, g.ask()
-}
-
 // Since passes on the question of what is new in a change.
-func (p repoPort) Since(ctx context.Context, branch, shown string) (was, now, fresh run.Diff, err error) {
+func (p repoPort) Since(ctx context.Context, branch, shown, at string) (was, now, fresh run.Diff, err error) {
 	p.proc.check()
-	return p.Repo.(runner.Unseen).Since(ctx, branch, shown)
+	return p.Repo.(runner.Unseen).Since(ctx, branch, shown, at)
 }
 
 // SavedCopies passes on the question.
@@ -365,6 +375,14 @@ func (p repoPort) push(ctx context.Context, branch string, do func(context.Conte
 		}
 	}
 	p.h.pushed(false)
+	if pr := p.h.pr(branch); pr != nil && pr.task != nil {
+		if pr.before != "" {
+			p.h.spring(pr.task, duringOpen)
+		}
+		if p.h.breaksAt(thenPush) && err == nil {
+			err = errNoReply
+		}
+	}
 	p.proc.check()
 	return out, err
 }
