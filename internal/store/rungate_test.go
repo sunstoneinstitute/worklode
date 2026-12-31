@@ -960,3 +960,86 @@ func TestWaitsForItsReview(t *testing.T) {
 	f.round("approved", headA, theBot())
 	f.update(r, n.Attempt.ID, merging)
 }
+
+// TestReportOfWhatMergedSince: what a run wrote as it left a change is about one that
+// has not merged. And the server knows who had asked for changes to it, whether the
+// runner was there to see that or not.
+func TestReportOfWhatMergedSince(t *testing.T) {
+	t.Parallel()
+	report := func(f *runFixture, r *model.Run, a *model.RunAttempt) model.RunReportItem {
+		f.Helper()
+		putPR(f.T, f.s, a.Task, prHead(runRepo, 7, headA), func(p *PullRequest) { p.State, p.MergeSHA = "merged", new(headB) })
+		gateReviews(f.T, f.s)
+		f.finish(a.Task, "in_review", "merged")
+		rep, err := f.s.RunReport(f.Context(), r.ID)
+		if err != nil {
+			f.Fatal(err)
+		}
+		if len(rep.Landed) != 1 {
+			f.Fatalf("report = %+v, want it landed", rep)
+		}
+		return rep.Landed[0]
+	}
+	for name, tc := range map[string]struct {
+		mode string
+		do   func(f *runFixture)
+		by   string // who asked for changes
+	}{
+		"a verdict": {mode: "advisory", by: "bot", do: func(f *runFixture) { f.round("changes_requested", headA, theBot()) }},
+		"a thread": {mode: "advisory", by: "bot", do: func(f *runFixture) {
+			rev := openReviews(f.T, f.s)[0].ID
+			if err := gateTx(f.T, f.s, func(tx *sql.Tx, eventID int64) error {
+				_, err := OpenThread(tx, *f.now, rev, changeRequest(runRepo), "bot", "", "", eventID)
+				return err
+			}); err != nil {
+				f.Fatal(err)
+			}
+		}},
+		"approved since": {mode: "advisory", do: func(f *runFixture) {
+			f.round("changes_requested", headA, theBot())
+			*f.now = f.now.Add(time.Minute)
+			f.round("approved", headA, theBot())
+		}},
+		"nobody asked": {mode: "advisory", do: func(*runFixture) {}},
+		"no gate":      {mode: "off", do: func(*runFixture) {}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRunGateFixture(t, tc.mode)
+			f.task()
+			r := f.start(nil)
+			a := f.built(r, new([]string{}))
+			f.update(r, a.ID, model.UpdateAttemptInput{State: new(model.AttemptMerging)})
+			tc.do(f)
+			*f.now = f.now.Add(26 * time.Hour)
+			if n, err := f.s.SweepRuns(t.Context(), *f.now); err != nil || n != 1 {
+				t.Fatalf("swept %d, %v, want the attempt whose runner is gone", n, err)
+			}
+			got, by := report(f, r, a), ""
+			if g := got.Gate; g != nil && g.State == "rejected" && g.Mode == "advisory" && g.Review != 0 {
+				by = g.Asked[0].By
+			}
+			if by != tc.by {
+				t.Errorf("gate = %+v, want %q to have asked for changes", got.Gate, tc.by)
+			}
+			if got.Note != "" {
+				t.Errorf("it has merged, and the note is %q", got.Note)
+			}
+		})
+	}
+	t.Run("the gate landed it", func(t *testing.T) {
+		t.Parallel()
+		for saved, want := range map[string]string{"": "", "branch saved/x": "Work that may not have landed is in branch saved/x."} {
+			f := newRunGateFixture(t, "enforce")
+			f.task()
+			r := f.start(nil)
+			a := f.built(r, new([]string{}))
+			f.update(r, a.ID, model.UpdateAttemptInput{SavedAt: &saved, Note: new("it waits for its review. Once it is approved, Worklode merges it")})
+			f.park(r, a.ID, model.ParkWaits)
+			f.round("approved", headA, theBot())
+			if got := report(f, r, a); got.Note != want || got.Gate != nil && got.Gate.State == "rejected" {
+				t.Errorf("saved at %q: note = %q, gate = %+v", saved, got.Note, got.Gate)
+			}
+		}
+	})
+}

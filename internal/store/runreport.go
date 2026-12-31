@@ -48,6 +48,15 @@ func (s *Store) RunReport(ctx context.Context, runID int64) (*model.RunReport, e
 		states[t.id] = t.state
 	}
 
+	pulls := make([]string, len(run.Attempts))
+	for i, a := range run.Attempts {
+		pulls[i] = prKey{a.Repo, a.PRNumber}.String()
+	}
+	anyway, err := mergedAnyway(ctx, s.db, pulls)
+	if err != nil {
+		return nil, err
+	}
+
 	rep := &model.RunReport{NeedsYou: []model.RunReportItem{}, Landed: []model.RunReportItem{}, Underway: []model.RunReportItem{}}
 	for _, a := range run.Attempts {
 		item := model.RunReportItem{
@@ -55,8 +64,17 @@ func (s *Store) RunReport(ctx context.Context, runID int64) (*model.RunReport, e
 			PRNumber: a.PRNumber, Repo: a.Repo, Branch: a.Branch, SavedAt: a.SavedAt, SpentMicros: a.SpentMicros,
 			UnconfirmedMicros: a.UnconfirmedMicros, WaitsFor: a.MergeOrder.WaitsFor, Gate: a.Gate,
 		}
+		if g := anyway[prKey{a.Repo, a.PRNumber}]; g != nil {
+			item.Gate = g
+		}
 		switch where := reportList(a, states[a.Task]); where {
 		case "landed":
+			if a.State == model.AttemptParked && a.ParkReason != model.ParkDeploy {
+				item.Note = "" // it says what to do about a change that has not merged
+				if a.SavedAt != "" {
+					item.Note = "Work that may not have landed is in " + a.SavedAt + "."
+				}
+			}
 			item.State, item.Reason = model.AttemptLanded, ""
 			rep.Landed = append(rep.Landed, item)
 		case "needs-you":

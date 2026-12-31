@@ -50,15 +50,6 @@ func (r *Runner) gateFacts(ctx context.Context, s *seen) {
 	if s.Gate == nil || s.PR == nil || s.PR.Merged || s.State == model.AttemptMerged || s.foreign {
 		return
 	}
-	if s.HeadSHA != "" && s.Gate.HeadSHA == s.HeadSHA {
-		rejected := ""
-		if s.Gate.State == "rejected" {
-			rejected = s.HeadSHA
-		}
-		if r.st.attempt(&s.RunAttempt).Rejected != rejected {
-			r.sayErr("state", r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Rejected = rejected }))
-		}
-	}
 	if s.Sandbox.Agent != nil || s.unknown != "" {
 		return
 	}
@@ -313,35 +304,6 @@ func both(hub, gate *run.Requests) *run.Requests {
 	out.SetComments(append(slices.Clone(hub.Comments), gate.Comments...))
 	out.Left += hub.Left + gate.Left
 	return &out
-}
-
-// overrule writes down that a commit merged which a reviewer had wanted changed.
-func (r *Runner) overrule(s *seen) error {
-	if st := r.st.attempt(&s.RunAttempt); s.Gate == nil || s.Gate.Mode != "advisory" || st.Overruled || st.Rejected == "" || st.Rejected != s.HeadSHA {
-		return nil
-	}
-	return r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Overruled = true })
-}
-
-// overruled names the tasks that merged under an advisory gate although a reviewer
-// asked for changes, for the note on the run: whoever wants to enforce the gate
-// reads there what it would have held.
-func overruled(s *state) string {
-	var ids []int64
-	for id, st := range s.Attempts {
-		if st.Overruled {
-			ids = append(ids, id)
-		}
-	}
-	if len(ids) == 0 {
-		return ""
-	}
-	slices.Sort(ids)
-	var tasks []string
-	for _, id := range ids {
-		tasks = append(tasks, s.Attempts[id].Task)
-	}
-	return fmt.Sprintf("The reviewer asked for changes to %s, which merged all the same: the review gate is only advisory.", strings.Join(tasks, ", "))
 }
 
 // askedAgain names a pull request of an earlier run that somebody wants changed in

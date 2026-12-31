@@ -978,9 +978,6 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 		}
 		note = sentence(r.st.attempt(&s.RunAttempt).mergedNote(s.PRNumber, s.HeadSHA), note)
 		in.Note = &note
-		if err := r.overrule(s); err != nil {
-			return err
-		}
 	}
 	if to == model.AttemptLanded {
 		// Files the agent left uncommitted are not in what merged.
@@ -1352,7 +1349,7 @@ func (r *Runner) words(why string) (out string) {
 			full = fmt.Sprintf("The disk of %s was too full to start an agent, first at %s and last at %s.",
 				hostname(), s.Full.From.UTC().Format("15:04"), s.Full.To.UTC().Format("15:04 UTC"))
 		}
-		out = sentence(append(slices.Clone(s.First), why, full, overruled(s), stuckNote(s.Stuck))...)
+		out = sentence(append(slices.Clone(s.First), why, full, stuckNote(s.Stuck))...)
 	})
 	return out
 }

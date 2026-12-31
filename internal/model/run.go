@@ -614,7 +614,8 @@ type RunReportItem struct {
 	// WaitsFor is what holds its merge now.
 	WaitsFor []MergeWait `json:"waits_for"`
 	// Gate is what the review gate says of its pull request now, or nil when its
-	// project has none.
+	// project has none. Of one that merged although somebody asked for changes, it is
+	// what the gate said of the commit that merged.
 	Gate        *RunGate `json:"gate,omitempty"`
 	SpentMicros int64    `json:"spent_micros"`
 	// UnconfirmedMicros is this task's part of Run.UnconfirmedMicros.

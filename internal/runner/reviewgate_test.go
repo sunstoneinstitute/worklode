@@ -602,16 +602,15 @@ func TestWordsNobodyMayRead(t *testing.T) {
 	}
 }
 
-// TestAdvisoryGateOverruled tells the owner what an advisory gate would have held.
-func TestAdvisoryGateOverruled(t *testing.T) {
+// TestAdvisoryGateHoldsNothing: the server's report says what it would have held.
+func TestAdvisoryGateHoldsNothing(t *testing.T) {
 	n := gateNight(t, "advisory", nil)
 	n.hub.Queue = true
 	n.until(func() bool { return n.attempt("WL-1").State == model.AttemptMerging })
 	n.server.Ask(1, runnertest.Checker, "Rename it.")
 	n.play2()
-	r := n.server.Record()
-	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || a.Repairs != 0 || !strings.Contains(r.EndNote, "The reviewer asked for changes to WL-1, which merged all the same") {
-		t.Errorf("the run says %q, and it came to\n%s", r.EndNote, n.story())
+	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || a.Repairs != 0 {
+		t.Errorf("it came to\n%s", n.story())
 	}
 }
 

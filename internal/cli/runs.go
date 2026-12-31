@@ -565,6 +565,10 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 		if how := deployNotes(rep.Landed); how != "" {
 			fmt.Fprintf(w, "  %s\n", wrapAt(w, "Deploys: "+how+".", 2))
 		}
+		if ids := changesAsked(rep.Landed, func(g *model.RunGate) bool { return g.Mode == "advisory" }); len(ids) > 0 {
+			fmt.Fprintf(w, "  %s\n", wrapAt(w, "The reviewer asked for changes to "+someIDs(ids, 6)+
+				", which merged all the same: the review gate is only advisory.", 2))
+		}
 	}
 
 	var rest []string
@@ -574,6 +578,14 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 	if len(goesOn) > 0 {
 		rest = append(rest, fmt.Sprintf("The next run goes on by itself with %s: %s.",
 			count(len(goesOn), "task"), reportIDs(goesOn)))
+	}
+	// Of what is in review, inReview has said it.
+	open := slices.Concat(goesOn, held)
+	if ids := changesAsked(open, func(g *model.RunGate) bool { return !leftToYou(g) }); len(ids) > 0 {
+		rest = append(rest, "The reviewer asked for changes to "+someIDs(ids, 6)+": the next run makes them.")
+	}
+	if ids := changesAsked(open, leftToYou); len(ids) > 0 {
+		rest = append(rest, "The reviewer asked for changes to "+someIDs(ids, 6)+", and no run makes them until a person asks as well.")
 	}
 	// Of a run that is narrowed to named tasks, NotTaken has said it already.
 	if rep.LeftOver > 0 && (len(r.Limits.Tasks) == 0 || r.State != model.RunEnded) {
@@ -611,6 +623,17 @@ func gateSays(g *model.RunGate) string {
 func leftToYou(g *model.RunGate) bool {
 	return g.State == "rejected" && len(g.NeedsPerson) > 0 &&
 		!slices.ContainsFunc(g.Asked, func(q model.GateRequest) bool { return q.Person })
+}
+
+// changesAsked names the tasks whose review asks for changes and that match is for,
+// with the review that has the words.
+func changesAsked(items []model.RunReportItem, match func(*model.RunGate) bool) (tasks []string) {
+	for _, i := range items {
+		if g := i.Gate; g != nil && g.HeadSHA != "" && g.State == "rejected" && match(g) {
+			tasks = append(tasks, fmt.Sprintf("%s (review %d)", i.Task, g.Review))
+		}
+	}
+	return tasks
 }
 
 // waitsForReview reports whether a finished change waits for nothing but its

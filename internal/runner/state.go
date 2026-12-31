@@ -130,13 +130,9 @@ type attemptState struct {
 	ReviewedSHA string `json:"reviewed_sha,omitempty"`
 	// Reasons are the same, one by one. Told is what the review gate was told, and
 	// Asked the newest request there that an agent began on (reviewgate.go).
-	// Rejected is the commit that a reviewer wants changed, and Overruled is set
-	// once it has merged like that.
-	Reasons   []string `json:"reasons,omitempty"`
-	Told      *told    `json:"told,omitempty"`
-	Asked     *asked   `json:"asked,omitempty"`
-	Rejected  string   `json:"rejected,omitempty"`
-	Overruled bool     `json:"overruled,omitempty"`
+	Reasons []string `json:"reasons,omitempty"`
+	Told    *told    `json:"told,omitempty"`
+	Asked   *asked   `json:"asked,omitempty"`
 	// Stopped is what the meter said when it cut off the last agent.
 	Stopped *stopped `json:"stopped,omitempty"`
 	// Place is where work that is not on the pull request is kept, and PlaceOf

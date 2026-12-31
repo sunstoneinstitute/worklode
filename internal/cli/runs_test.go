@@ -490,6 +490,29 @@ func TestReportSaysWhoseReview(t *testing.T) {
 	wantAll(t, renderRun(func(w io.Writer) { RunRender(w, r) }), "\nWL-1: Review: Waits for a review by bot (lode review show 31).\n")
 }
 
+// TestReportSaysWhatWasAskedFor: a request for changes that nothing waits for is in
+// the report as well.
+func TestReportSaysWhatWasAskedFor(t *testing.T) {
+	t.Parallel()
+	gate := func(mode string, needs ...string) *model.RunGate {
+		g := &model.RunGate{ReviewGate: model.ReviewGate{Mode: mode, State: "rejected", Summary: "bot asks for changes", NeedsPerson: needs}, HeadSHA: "abc", Review: 31}
+		g.Asked = []model.GateRequest{{By: "bot"}}
+		return g
+	}
+	landed, open := reportItems(3, model.ParkWaits), reportItems(7, model.ParkWaits)[3:]
+	landed[0].Gate, landed[1].Gate = gate("advisory", "it changes the CI settings"), gate("enforce")
+	open[0].Gate, open[1].Gate = gate("advisory"), gate("advisory", "it changes the CI settings")
+	open[2].Gate, open[2].WaitsFor = gate("enforce"), []model.MergeWait{{Task: "WL-90", State: "ready", Needs: model.NeedsMerge}}
+	got := renderRun(func(w io.Writer) {
+		RunReportRender(w, model.RunReport{Run: testRun(), Landed: landed, NeedsYou: open})
+	})
+	wantAll(t, got,
+		"\n  The reviewer asked for changes to WL-1 (review 31), which merged all the same: the review gate is only advisory.\n",
+		"The next run goes on by itself with 3 tasks: WL-4, WL-5, WL-7.\n"+
+			"The reviewer asked for changes to WL-4 (review 31), WL-6 (review 31): the next run makes them.\n"+
+			"The reviewer asked for changes to WL-5 (review 31), and no run makes them until a person asks as well.\n")
+}
+
 // TestReportSaysWhereTheRestIs: a note that was cut is still to be found.
 func TestReportSaysWhereTheRestIs(t *testing.T) {
 	t.Parallel()

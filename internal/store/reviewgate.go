@@ -164,6 +164,11 @@ const gatePullColumns = `pr.repo, pr.number, coalesce(pr.head_sha, ''), coalesce
 // project has. A repository no project has any more sends no deliveries, so its
 // rows say nothing about now.
 func gatePulls(ctx context.Context, db rowsQueryer, where string, args ...any) ([]GatePull, error) {
+	return pullsIn(ctx, db, "open", where, args...)
+}
+
+// pullsIn reads those in another state.
+func pullsIn(ctx context.Context, db rowsQueryer, state, where string, args ...any) ([]GatePull, error) {
 	rows, err := db.QueryContext(ctx,
 		`SELECT `+gatePullColumns+`
 		   FROM github_pull_requests pr
@@ -171,11 +176,11 @@ func gatePulls(ctx context.Context, db rowsQueryer, where string, args ...any) (
 		   LEFT JOIN review_landings l ON l.repo = pr.repo AND l.pr_number = pr.number
 		        AND l.head_sha = pr.head_sha AND l.base_ref = pr.base_ref
 		   LEFT JOIN LATERAL (`+holdingAttempt+`) h ON true
-		  WHERE pr.state = 'open' AND (`+where+`) ORDER BY pr.repo, pr.number`, args...)
+		  WHERE pr.state = '`+state+`' AND (`+where+`) ORDER BY pr.repo, pr.number`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("read open pull requests: %w", err)
+		return nil, fmt.Errorf("read %s pull requests: %w", state, err)
 	}
-	return collectRows(rows, "read open pull requests", func(r rowScanner) (GatePull, error) {
+	return collectRows(rows, "read "+state+" pull requests", func(r rowScanner) (GatePull, error) {
 		var p GatePull
 		var updated, queued sql.NullTime
 		err := r.Scan(&p.Repo, &p.Number, &p.HeadSHA, &p.BaseRef, &p.Title, &p.URL, &p.Author, &p.Draft, &p.Task,

@@ -212,6 +212,42 @@ func (s *Store) runGates(ctx context.Context, pulls []runPull) (map[runPull]*mod
 	})
 }
 
+// mergedAnyway returns the gate, as it was, of the pull requests that merged although
+// somebody asked for changes to that commit. Their review is closed by now.
+func mergedAnyway(ctx context.Context, db rowsQueryer, pulls []string) (map[prKey]*model.RunGate, error) {
+	merged, err := pullsIn(ctx, db, "merged", `pr.repo || '#' || pr.number = ANY($1)`, pulls)
+	if err != nil || len(merged) == 0 {
+		return nil, err
+	}
+	var changes []*GateChange
+	for _, p := range merged {
+		c := &GateChange{Task: p.Task, PR: model.ReviewHead{Repo: p.Repo, Number: p.Number}}
+		if c.setPulls([]GatePull{p}); !c.Gated() {
+			continue
+		}
+		c.Review, err = scanReviewRow(db.QueryRowContext(ctx, `SELECT `+reviewColumns+` FROM reviews r
+			  WHERE r.subject = 'change' AND (r.task_id = $1 OR (r.pr_repo = $2 AND r.pr_number = $3))
+			  ORDER BY r.id DESC LIMIT 1`, p.Task, p.Repo, p.Number))
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read the last review of %s: %w", c.Subject(), err)
+		}
+		changes = append(changes, c)
+	}
+	if err := loadVerdicts(ctx, db, changes); err != nil {
+		return nil, err
+	}
+	out := map[prKey]*model.RunGate{}
+	for _, c := range changes {
+		if g := c.runGate(c.Open[0]); g.State == "rejected" {
+			out[c.Open[0].key()] = g
+		}
+	}
+	return out, nil
+}
+
 // agentsStarted returns when the newest agent of any run on each task was started.
 // It got the requests for changes that were there: the runner reads them once it
 // has reported the start. One that was cut short by money, a stop or an outage
