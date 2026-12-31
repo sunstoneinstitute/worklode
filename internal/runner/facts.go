@@ -156,7 +156,7 @@ func (r *Runner) attemptFacts(ctx context.Context, w *view, s *seen) {
 	}
 	r.keepAlive(ctx)
 	if s.box != nil && s.box.Alive && w.run.State != model.RunEnded && r.saveDue(s.RunAttempt, *s.box) {
-		r.do(ctx, s.ID, func(ctx context.Context) { r.saveLive(ctx, s.RunAttempt, *s.box) })
+		r.copyLive(ctx, s.RunAttempt, *s.box)
 	}
 	r.pullRequestFacts(ctx, s)
 	r.changeFacts(ctx, s, s.Sandbox.Agent == nil && !s.foreign)
@@ -583,6 +583,7 @@ func (r *Runner) allowed(w *view, actions []run.Action) []run.Action {
 		byID[s.ID] = s
 	}
 	draining := r.isDraining()
+	ended := map[int64]bool{}
 	var out []run.Action
 	for _, act := range actions {
 		switch act.Kind {
@@ -593,7 +594,19 @@ func (r *Runner) allowed(w *view, actions []run.Action) []run.Action {
 		case run.ActEnd:
 		default:
 			s := byID[act.AttemptID]
-			if s == nil || r.isBusy(s.ID) || s.foreign {
+			if s == nil || s.foreign {
+				continue
+			}
+			if r.isBusy(s.ID) {
+				// The copy of a living agent's work holds no end of it up. What
+				// the rules want right after that goes with it.
+				ends := act.Kind == run.ActKill || act.Kind == run.ActSettle
+				if ends && !s.starting && r.onlyCopying(s.ID) {
+					ended[s.ID] = true
+				}
+				if ended[s.ID] {
+					out = append(out, act)
+				}
 				continue
 			}
 			if act.Kind == run.ActLaunch && draining {

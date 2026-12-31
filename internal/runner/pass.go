@@ -147,8 +147,8 @@ type Runner struct {
 	asked    run.Facts      // what the rules were last asked with
 	opened   map[int64]bool // the agents this process's meter serves
 	troubles map[string]*trouble
-	busy     map[int64]context.CancelFunc
-	stale    []int64 // the attempts that were busy when this pass began to look
+	busy     map[int64]*job
+	stale    map[int64]*job // the attempts that were busy when this pass began to look
 	said     map[string]string
 	lastNext model.NoAttemptReason
 	nextAt   time.Time
@@ -251,7 +251,7 @@ func New(cfg Config) (*Runner, error) {
 			run.ServiceGitHub: {}, run.ServiceWorklode: {}, run.ServiceModel: {},
 		},
 		polls: map[int64]*poll{}, deploys: map[int64]*deploy{}, diffs: map[int64]*diffOf{},
-		troubles: map[string]*trouble{}, busy: map[int64]context.CancelFunc{}, said: map[string]string{}, opened: map[int64]bool{}, hidden: map[int64]error{},
+		troubles: map[string]*trouble{}, busy: map[int64]*job{}, said: map[string]string{}, opened: map[int64]bool{}, hidden: map[int64]error{},
 	}
 	r.starts, r.stopStarts = context.WithCancel(context.Background())
 	if r.cfg.Sleep == nil {
@@ -391,7 +391,7 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	r.resolve(ctx)
 
 	// What a job does from here on, the list and the run may show or not.
-	r.set(func() { r.stale = slices.Collect(maps.Keys(r.busy)) })
+	r.set(func() { r.stale = maps.Clone(r.busy) })
 	sctx, cancel := r.step(ctx)
 	boxes, err := r.cfg.Launcher.List(sctx, r.cfg.RunID)
 	cancel()
@@ -661,7 +661,7 @@ func (r *Runner) alone(ctx context.Context) {
 		if box.Alive && !cut {
 			r.reopen(box.AgentID, l)
 			// A copy that takes long must not put off the end of the agents.
-			r.do(ctx, a.ID, func(ctx context.Context) { r.saveLive(ctx, a, box) })
+			r.copyLive(ctx, a, box)
 			continue
 		}
 		if err := r.saveDead(ctx, a, box); err != nil {
@@ -829,6 +829,23 @@ func (r *Runner) halt(ctx context.Context, w *view) bool {
 // do runs fn for one attempt: right away, or beside the pass when the runner
 // works in parallel. Until fn returns, the attempt is left alone.
 func (r *Runner) do(ctx context.Context, attempt int64, fn func(context.Context)) {
+	r.work(ctx, attempt, false, fn)
+}
+
+// copyLive takes a copy of a living agent's work, as do does.
+func (r *Runner) copyLive(ctx context.Context, a model.RunAttempt, box Status) {
+	r.work(ctx, a.ID, true, func(ctx context.Context) { r.saveLive(ctx, a, box) })
+}
+
+// job is what works on one attempt beside the pass.
+type job struct {
+	cancel  context.CancelFunc
+	live    bool          // it copies the work of a living agent, and nothing depends on it
+	dropped bool          // the next job need not wait for a pass without it
+	done    chan struct{} // closed when it is over
+}
+
+func (r *Runner) work(ctx context.Context, attempt int64, live bool, fn func(context.Context)) {
 	if r.isLeaving() {
 		return
 	}
@@ -845,21 +862,30 @@ func (r *Runner) do(ctx context.Context, attempt int64, fn func(context.Context)
 		return
 	}
 	jctx, cancel := context.WithCancel(ctx)
-	var taken bool
+	mine := &job{cancel: cancel, live: live, done: make(chan struct{})}
+	var last *job
 	r.set(func() {
-		if _, taken = r.busy[attempt]; !taken {
-			r.busy[attempt] = cancel
+		if last = r.busy[attempt]; last == nil || last.dropped {
+			r.busy[attempt] = mine
 		}
 	})
-	if taken {
+	if last != nil && !last.dropped {
 		cancel()
 		return
 	}
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
-		defer r.set(func() { delete(r.busy, attempt) })
+		defer close(mine.done)
+		defer r.set(func() {
+			if r.busy[attempt] == mine {
+				delete(r.busy, attempt)
+			}
+		})
 		defer cancel()
+		if last != nil {
+			<-last.done // both write the same files
+		}
 		r.sem <- struct{}{}
 		defer func() { <-r.sem }()
 		if jctx.Err() == nil && !r.isFenced() {
@@ -873,9 +899,33 @@ func (r *Runner) do(ctx context.Context, attempt int64, fn func(context.Context)
 func (r *Runner) isBusy(attempt int64) (busy bool) {
 	r.set(func() {
 		_, busy = r.busy[attempt]
-		busy = busy || slices.Contains(r.stale, attempt)
+		busy = busy || r.stale[attempt] != nil
 	})
 	return busy
+}
+
+// onlyCopying reports whether what makes the attempt busy is a copy of its
+// living agent's work.
+func (r *Runner) onlyCopying(attempt int64) (yes bool) {
+	r.set(func() {
+		j := r.busy[attempt]
+		if j == nil {
+			j = r.stale[attempt]
+		}
+		yes = j != nil && j.live
+	})
+	return yes
+}
+
+// dropCopy cuts such a copy off. The next job on the attempt takes its place,
+// and begins once it is over.
+func (r *Runner) dropCopy(attempt int64) {
+	r.set(func() {
+		if j := r.busy[attempt]; j != nil && j.live {
+			j.dropped = true
+			j.cancel()
+		}
+	})
 }
 
 func (r *Runner) anyBusy() (busy bool) {
@@ -885,8 +935,8 @@ func (r *Runner) anyBusy() (busy bool) {
 
 func (r *Runner) cancelJobs() {
 	r.set(func() {
-		for _, cancel := range r.busy {
-			cancel()
+		for _, j := range r.busy {
+			j.cancel()
 		}
 	})
 }

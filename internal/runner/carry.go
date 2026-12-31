@@ -64,8 +64,12 @@ func (r *Runner) carryOut(ctx context.Context, w *view, actions []run.Action) {
 	for _, s := range w.attempts {
 		byID[s.ID] = s
 	}
-	// What must stop, stops first. Saving its work can wait.
+	// What must stop, stops first. Saving its work can wait, and a copy of it
+	// that is under way is worth nothing any more.
 	for _, act := range actions {
+		if act.Kind == run.ActKill || act.Kind == run.ActSettle {
+			r.dropCopy(act.AttemptID)
+		}
 		if s := byID[act.AttemptID]; act.Kind == run.ActKill && s != nil && s.box != nil && s.box.Alive {
 			if r.kill(ctx, s.box.AgentID) {
 				s.box.Alive = false
