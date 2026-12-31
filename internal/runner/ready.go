@@ -76,7 +76,7 @@ func (g *GitHubREST) Ready(ctx context.Context) error {
 			return err
 		},
 	}
-	if g.cfg.Environment != "" {
+	if g.cfg.Environment != "" && g.cfg.DeployWorkflow == "" {
 		needs = append(needs, needDeployments)
 		reads[needDeployments] = func() error {
 			return g.get(ctx, g.path+"/deployments?environment="+url.QueryEscape(g.cfg.Environment)+"&per_page=1", nil)
@@ -107,12 +107,26 @@ func (g *GitHubREST) Ready(ctx context.Context) error {
 		}
 	}
 	if len(missing) == 0 {
-		return nil
+		return g.deployWorkflowThere(ctx)
 	}
 	return &RefusedError{
 		What: "GitHub does not let the runner do what a night needs on " + g.cfg.Repository,
 		Err:  errors.New("missing are the permissions " + strings.Join(missing, "; ")),
 	}
+}
+
+// deployWorkflowThere finds a mistake in the name before the first merge waits
+// for a deploy that nobody will see.
+func (g *GitHubREST) deployWorkflowThere(ctx context.Context) error {
+	name := g.cfg.DeployWorkflow
+	if name == "" {
+		return nil
+	}
+	err := g.get(ctx, g.path+"/actions/workflows/"+url.PathEscape(name)+"/runs?per_page=1", nil)
+	if status(err) == http.StatusNotFound {
+		return &RefusedError{What: "read the deploys of " + g.cfg.Repository, Err: fmt.Errorf("it has no workflow %s: %w", name, err)}
+	}
+	return err
 }
 
 // accepted is what GitHub says would have been enough for a call that it

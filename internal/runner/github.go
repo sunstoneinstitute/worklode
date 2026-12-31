@@ -27,6 +27,10 @@ type GitHubConfig struct {
 	// Environment is the GitHub environment of the deploy to dev. Empty means
 	// the repository does not deploy, so a merged change has landed.
 	Environment string
+	// DeployWorkflow is the file name of the workflow that deploys to dev, like
+	// "deploy.yml". Its success then stands for the deploy, and no deployment is
+	// asked for: Environment does not count.
+	DeployWorkflow string
 	// Granted returns the permissions a GitHub App has on the repository, by
 	// GitHub's own keys ("contents": "write"). Without it Ready can only tell
 	// what the runner may read.

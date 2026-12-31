@@ -44,7 +44,9 @@ digest=$(files | xargs -0 sha256sum | sha256sum)
 image=worklode-$target:${digest:0:16}
 
 if [ -z "$print" ] && ! docker image inspect "$image" >/dev/null 2>&1; then
-  files | tar --create --null --files-from=- |
+  # Modes as git knows them: with those of a checkout made under a strict umask
+  # the agent's user could read none of its scripts.
+  files | tar --create --null --files-from=- --mode=a=rX,u+w |
     docker build --file .worklode/Dockerfile --target "$target" --tag "$image" \
       --label "worklode.image=$target" "$@" - >&2
 fi

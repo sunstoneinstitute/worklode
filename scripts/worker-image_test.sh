@@ -30,7 +30,9 @@ case \$1 in
 image) grep -qxF "\$3" "$tmp/images" ;;
 build)
   echo "\$*" >>"$tmp/builds"
-  tar --list >"$tmp/context"
+  cat >"$tmp/context.tar"
+  tar --list --file "$tmp/context.tar" >"$tmp/context"
+  tar --list --verbose --file "$tmp/context.tar" >"$tmp/modes"
   while [ "\$1" != --tag ]; do shift; done
   echo "\$2" >>"$tmp/images"
   ;;
@@ -51,11 +53,13 @@ echo built >cmd/a.out
 [ "$(image --print)" = "$first" ] || fail "a file that is no input changed the name"
 git add . && [ "$(image --print)" = "$first" ] || fail "staging changed the name"
 
+chmod 600 go.mod && chmod 700 docker/worker/worker.sh
 [ "$(image -- --network host)" = "$first" ] || fail "the options changed the name"
 [ "$(image)" = "$first" ] || fail "the second call gave another name"
 [ "$(wc -l <"$tmp/builds")" = 1 ] || fail "built more than once: $(cat "$tmp/builds")"
 grep -q -- "--file .worklode/Dockerfile --target worker .*--network host" "$tmp/builds" || fail "called: $(cat "$tmp/builds")"
 grep -qx "internal/with space.go" "$tmp/context" || fail "a file is missing: $(cat "$tmp/context")"
+grep -q "^-rw-r--r-- .* go.mod$" "$tmp/modes" && grep -q "^-rwxr-xr-x .*worker.sh$" "$tmp/modes" || fail "modes of the checkout: $(cat "$tmp/modes")"
 ! grep -q "docs\|a.out\|config.toml" "$tmp/context" || fail "a file is not in the name: $(cat "$tmp/context")"
 
 standin=$(image --target standin)
