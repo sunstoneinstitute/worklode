@@ -65,7 +65,7 @@ func buildInvestigation(t *testing.T, st *store.Store, h, admin http.Handler, al
 		if err := store.SetProjectMetadata(tx, "proj", map[string]string{"kind": "sunstone-story"}, "bounded"); err != nil {
 			return err
 		}
-		// Only a promotion may write this edge, so the store has no way to
+		// Only a promotion may write this edge, so the store has no function for it
 		_, err := tx.Exec(`INSERT INTO entity_edges (from_kind, from_id, to_kind, to_id, rel, created_at)
 			VALUES ('project', 'proj', 'task', 'IN-1', 'seeded_by', now())`)
 		return err

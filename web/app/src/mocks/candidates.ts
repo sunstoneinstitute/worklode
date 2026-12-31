@@ -553,4 +553,3 @@ export function seedCandidates() {
   pose(bikes, "gate2")
   Object.assign(bikes.gates[1], answered("stop", "liv", "2026-09-22T10:00:00Z", "The trip data has no way to tell which trips replaced a car."))
 }
-

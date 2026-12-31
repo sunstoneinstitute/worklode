@@ -16,7 +16,7 @@ import { ask, el, leave } from "./dialog.js"
 import { guide } from "./guide.js"
 import "./page.css"
 
-const { personas, version, worker: starting, failed } = window.TRYPAGE // loader.js
+const { personas, version, notes, worker: starting, failed } = window.TRYPAGE // loader.js
 const $ = (id) => document.getElementById(id)
 
 /**
@@ -145,6 +145,7 @@ async function main() {
   const sheet = guide($("guide"), {
     personas,
     version,
+    notes,
     keeps,
     start: (what) => void start(what).catch((err) => failed(String(err))),
     close: () => show(false),

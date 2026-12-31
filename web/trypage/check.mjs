@@ -122,8 +122,9 @@ try {
     await page.locator("#bar-guide:focus").waitFor()
     await page.locator("#bar-guide").press("Enter")
   })
-  const answer = page.getByLabel("Who is Science Lead?")
-  await step("an answer is kept, or the visitor is told it is not", async () => {
+  // Only a page built with --notes asks something
+  const answer = page.locator("#guide textarea").first()
+  if (await answer.count()) await step("an answer is kept, or the visitor is told it is not", async () => {
     await answer.fill("Sofia")
     if (flags.opaque) {
       await page.getByText("Copy your answers before you reload or start over.").waitFor()

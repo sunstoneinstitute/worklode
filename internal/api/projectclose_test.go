@@ -403,15 +403,6 @@ func (f *furnished) try(route string, p probe) *httptest.ResponseRecorder {
 	return doReq(f.t, f.h, method, p.path, who, p.body)
 }
 
-func (f *furnished) json(body any) string {
-	f.t.Helper()
-	raw, err := json.Marshal(body)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	return string(raw)
-}
-
 // click sends an API request from mia's browser.
 func (f *furnished) click(method, path string, body any) *httptest.ResponseRecorder {
 	f.t.Helper()

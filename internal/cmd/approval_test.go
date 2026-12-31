@@ -45,9 +45,6 @@ func TestApprovalDecide(t *testing.T) {
 	if !strings.Contains(out, "changes_requested") || !strings.Contains(out, "alice") || !strings.Contains(out, "needs tests") {
 		t.Errorf("approval decide output = %q, want changes_requested by alice with the note", out)
 	}
-	if !strings.Contains(out, "needs tests") {
-		t.Errorf("approval decide output = %q, want the reason", out)
-	}
 
 	task := addTask(t, "--project", "proj", "--title", "My own work")
 	out, err = runLode(t, "approval", "add", "task", task.ID, "--revision", "abc", "--json")

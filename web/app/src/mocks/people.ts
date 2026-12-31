@@ -1,7 +1,7 @@
 import { db } from "./db"
 
 // The people of the example investigation, with the groups the story flow's
-// sign-offs ask for. `pnpm dev` can switch between them (persona.ts), which is
+// sign-offs ask for. `pnpm dev` can switch between them (Persona.tsx), which is
 // how one person walks an idea all the way to a closed project.
 
 export interface Person {

@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 // build.mjs builds the "try Worklode" page into a folder:
 //
-//   node web/trypage/build.mjs <folder>
+//   node web/trypage/build.mjs <folder> [--notes <file>]
+//
+// The notes are a JSON file for one reader: {"asks": [{"id", "ask", "why",
+// "list"}], "open": ["..."]}, the questions the guide asks them and what is not
+// proven yet. Without the file the guide shows the stages alone.
 //
 // The page is this checkout's React app (web/app), this checkout's server
 // (internal/api over internal/store) compiled to WebAssembly by
@@ -13,17 +17,20 @@ import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
+import { parseArgs } from "node:util"
 import zlib from "node:zlib"
 
 const here = import.meta.dirname
 const repo = path.resolve(here, "../..")
 const app = path.join(repo, "web/app")
-const out = path.resolve(process.argv[2] ?? usage())
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { notes: { type: "string" } } })
+const out = path.resolve(positionals[0] ?? usage())
+const notes = values.notes ? JSON.parse(fs.readFileSync(values.notes, "utf8")) : { asks: [], open: [] }
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "trypage-"))
 process.on("exit", () => fs.rmSync(work, { recursive: true, force: true }))
 
 function usage() {
-  console.error("usage: build.mjs <folder>")
+  console.error("usage: build.mjs <folder> [--notes <file>]")
   process.exit(2)
 }
 
@@ -221,7 +228,7 @@ for (const name of ["app.css", "app.js", "worker.js", "server.bin", "postgres.bi
 const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim()
 const changed = git("status", "--porcelain") ? " with changes" : ""
 const version = `Version ${git("rev-parse", "--short", "HEAD")}${changed}, built ${new Date().toISOString().slice(0, 10)}.`
-const config = JSON.stringify({ files, layout, intakeProject: INTAKE_PROJECT, personas, version }).replaceAll("<", "\\u003c")
+const config = JSON.stringify({ files, layout, intakeProject: INTAKE_PROJECT, personas, version, notes }).replaceAll("<", "\\u003c")
 const index = fs
   .readFileSync(path.join(here, "index.html"), "utf8")
   .replace("window.TRYPAGE = {}", () => `window.TRYPAGE = ${config}`)
