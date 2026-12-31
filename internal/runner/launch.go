@@ -174,7 +174,7 @@ func (r *Runner) resolve(ctx context.Context) {
 			}
 		}
 	})
-	if next {
+	if next && r.mayTake(ctx) {
 		// The server may have answered already, so this does not wait for GitHub.
 		back, _ := r.sentBack(ctx)
 		_, _, _, err := r.askNext(ctx, back)
@@ -205,6 +205,20 @@ func (r *Runner) resolve(ctx context.Context) {
 		}
 		r.sayErr(a.Task+" launch", err)
 	}
+}
+
+// mayTake reports whether this machine may take a task of the run now. The
+// server may never have got the last question for one, and other runs may have
+// begun since.
+func (r *Runner) mayTake(ctx context.Context) bool {
+	cur, err := r.readRun(ctx)
+	if err == nil {
+		err = r.admitted(cur)
+	}
+	if err != nil && !errors.Is(err, ErrFenced) {
+		r.sayErr("admit", err)
+	}
+	return err == nil
 }
 
 // goOn starts the launches that are paid for and have no sandbox yet.
@@ -298,6 +312,11 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 	var want *run.Requests
 	if l.Purpose == model.AgentBuild || l.Purpose == model.AgentResume {
 		if ok, err := r.readRequests(ctx, s, l.First); err != nil || !ok {
+			var no *RefusedError
+			if errors.As(err, &no) && r.failed(fmt.Sprintf("%d requests", s.ID), refusals, refusedAfter) {
+				// Another agent would not hear more.
+				return false, r.park(ctx, s, model.ParkBlocked, "it could not be told what people want: "+no.Error())
+			}
 			return refused(err), err
 		}
 		want = r.st.attempt(&s.RunAttempt).Requests

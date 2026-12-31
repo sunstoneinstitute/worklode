@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/swaggest/form/v5"
@@ -588,6 +589,9 @@ type Client struct {
 	baseURL string
 	token   string
 	http    *http.Client
+	// ahead is how far the server's clock is ahead of this machine's, in
+	// nanoseconds, by its last answer.
+	ahead *atomic.Int64
 }
 
 // NewClient builds a Client from cfg. It does not validate cfg.ServerURL —
@@ -598,6 +602,7 @@ func NewClient(cfg Config) *Client {
 		baseURL: strings.TrimRight(cfg.ServerURL, "/"),
 		token:   cfg.Token,
 		http:    &http.Client{Timeout: 30 * time.Second},
+		ahead:   new(atomic.Int64),
 	}
 }
 
@@ -612,6 +617,11 @@ func NewClientWithTransport(cfg Config, rt http.RoundTripper) *Client {
 // ServerURL returns the base URL this client talks to. Callers key
 // server-specific local state (such as the remote cache) by it.
 func (c *Client) ServerURL() string { return c.baseURL }
+
+// ServerNow is the time by the server's clock, to the second, or by this
+// machine's before the server's first answer. Compare the server's records with
+// it: a machine's clock may be wrong.
+func (c *Client) ServerNow() time.Time { return time.Now().Add(time.Duration(c.ahead.Load())) }
 
 // do sends one request and returns the raw response body. body, if non-nil,
 // is JSON-encoded as the request body. A non-2xx response is returned as a
@@ -641,6 +651,9 @@ func (c *Client) do(ctx context.Context, method, path string, body any) ([]byte,
 		return nil, &UnreachableError{fmt.Errorf("%s %s: %w", method, path, err)}
 	}
 	defer resp.Body.Close()
+	if at, err := http.ParseTime(resp.Header.Get("Date")); err == nil {
+		c.ahead.Store(int64(time.Until(at)))
+	}
 
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {

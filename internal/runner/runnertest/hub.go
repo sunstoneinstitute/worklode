@@ -29,6 +29,10 @@ type Hub struct {
 	// Meanwhile is called while GitHub merges without a queue. When it says true,
 	// something else has landed in that moment, and GitHub does not merge.
 	Meanwhile func() bool
+	// TooMany has a pull request have more comments than anybody reads. Blind
+	// is why GitHub does not say, when asked for them, who may write.
+	TooMany bool
+	Blind   string
 	// Lags is whether GitHub does not show yet that the default branch has what
 	// has just merged.
 	Lags func() bool
@@ -244,24 +248,29 @@ func (h *Hub) Standing(_ context.Context, number int64) (out runner.Standing, er
 }
 
 // Comments is for runner.Reviews.
-func (h *Hub) Comments(_ context.Context, number int64, since time.Time) (kept []run.Comment, others int, err error) {
+func (h *Hub) Comments(_ context.Context, number int64, since time.Time) (out runner.Heard, err error) {
 	err = h.do("github.Comments", func() error {
 		p, err := h.byNumber(number)
 		if err != nil {
 			return err
 		}
+		if h.TooMany {
+			return &runner.RefusedError{What: fmt.Sprintf("#%d has more comments than this runner reads", number), Err: errors.New("the answer is too long")}
+		}
 		for _, w := range p.says {
 			switch {
 			case !w.At.After(since):
+			case h.Blind != "":
+				out.Blind = h.Blind
 			case slices.Contains(h.Readers, w.By):
-				others++
+				out.Others++
 			default:
-				kept = append(kept, w.Comment)
+				out.Comments = append(out.Comments, w.Comment)
 			}
 		}
 		return nil
 	})
-	return kept, others, err
+	return out, err
 }
 
 // play moves every pull request on to now.

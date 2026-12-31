@@ -225,3 +225,38 @@ func TestReviewsCannotBeRead(t *testing.T) {
 		t.Errorf("after %d tries, the night came to\n%s", tries, n.story())
 	}
 }
+
+// TestSentBackWithTooManyComments gives the task to a person when nobody can
+// read what was written on it, and goes on with the others.
+func TestSentBackWithTooManyComments(t *testing.T) {
+	n := leftBefore(t, "it adds a migration", good)
+	n.server.Change(func(r *model.Run) { r.Limits.MaxAgents = 1 })
+	n.hub.Say(1, "ann", "rename a.txt", true)
+	n.hub.TooMany = true
+	n.play()
+	a := n.attempt("WL-7")
+	if len(n.startedFor("WL-7")) != 0 || a.State != model.AttemptParked || a.SpentMicros != 0 || n.server.Record().ReservedMicros != 0 || !strings.Contains(a.Note, "#1 has more comments than this runner reads") {
+		t.Errorf("it came to %+v", a)
+	}
+	if n.attempt("WL-1").State != model.AttemptLanded {
+		t.Error("the other task was held up")
+	}
+	if took := a.EndedAt.Sub(a.StartedAt); took > 10*time.Minute {
+		t.Errorf("it held its money for %s\n%s", took, n.story())
+	}
+	if err := n.clean(); err != nil {
+		t.Error(err)
+	}
+}
+
+// TestSentBackWhileNobodyMayBeKnown says that GitHub does not tell who may
+// write, and not that somebody may not.
+func TestSentBackWhileNobodyMayBeKnown(t *testing.T) {
+	n := leftBefore(t, "it adds a migration", good)
+	n.hub.Say(1, "ann", "rename a.txt", true)
+	n.hub.Blind = "403 Resource not accessible by integration"
+	n.play()
+	if !n.said("WL-7: left out comments on #1, because GitHub does not say who may write to the repository: 403 Resource") || n.said("may not write") {
+		t.Errorf("the night came to\n%s", n.story())
+	}
+}

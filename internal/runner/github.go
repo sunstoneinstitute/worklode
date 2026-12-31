@@ -173,7 +173,10 @@ func (g *GitHubREST) send(ctx context.Context, method, target string, in any) (b
 		return nil, "", fail(err)
 	}
 	if len(body) > maxReply {
-		return nil, "", fail(errors.New("the answer is too long"))
+		if method == http.MethodGet { // it will not get shorter
+			return nil, "", &RefusedError{What: what, Err: errTooMuch}
+		}
+		return nil, "", fail(errTooMuch)
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		next = nextPage(resp.Header.Get("Link"))
@@ -271,7 +274,12 @@ func (g *GitHubREST) get(ctx context.Context, path string, out any) error {
 	return g.call(ctx, http.MethodGet, path, nil, out)
 }
 
-// pages reads a list to its end, or to a length no list here should have.
+// errTooMuch means that GitHub has more to say than this runner reads.
+var errTooMuch = errorString("the answer is too long")
+
+// pages reads a list to its end. One of a length that no list here should have
+// is a refusal, like an answer that is too long: others can write in some of
+// them, and to ask again gives no other answer.
 func pages[P any](ctx context.Context, g *GitHubREST, path string, each func(P)) error {
 	target := g.cfg.BaseURL + path
 	for range 20 {
@@ -289,7 +297,8 @@ func pages[P any](ctx context.Context, g *GitHubREST, path string, each func(P))
 		}
 		target = next
 	}
-	return fmt.Errorf("GitHub: GET %s: the list does not end", path)
+	what, _, _ := strings.Cut(path, "?")
+	return &RefusedError{What: "GET " + what, Err: errTooMuch}
 }
 
 // status returns the HTTP status behind an error, or 0.

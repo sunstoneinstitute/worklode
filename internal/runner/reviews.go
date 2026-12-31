@@ -20,9 +20,15 @@ type Reviews interface {
 	// Standing says how a pull request does, and whether somebody's last word
 	// on it is that it must change.
 	Standing(ctx context.Context, number int64) (Standing, error)
-	// Comments returns what they wrote on it after since, and how many others
-	// were left out because of who wrote them.
-	Comments(ctx context.Context, number int64, since time.Time) (kept []run.Comment, others int, err error)
+	// Comments returns what they wrote on it after since.
+	Comments(ctx context.Context, number int64, since time.Time) (Heard, error)
+}
+
+// Heard is what people wrote on a pull request.
+type Heard struct {
+	Comments []run.Comment
+	Others   int    // how many were left out because of who wrote them
+	Blind    string // see Standing; those are left out as well, and not in Others
 }
 
 // Standing is a pull request as whoever may go on with it needs to know it.
@@ -65,13 +71,8 @@ type person struct {
 // prompt.
 var personLogin = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$`)
 
-// mayWrite reports whether p is a person who may write to the repository. When
+// writer says whether p is a person who may write to the repository. When
 // GitHub does not say so, the answer is no.
-func (g *GitHubREST) mayWrite(ctx context.Context, p person) (bool, error) {
-	w, err := g.writer(ctx, p)
-	return w.yes, err
-}
-
 func (g *GitHubREST) writer(ctx context.Context, p person) (writer, error) {
 	if p.Type != "User" || !personLogin.MatchString(p.Login) {
 		return writer{}, nil
@@ -216,28 +217,35 @@ func (g *GitHubREST) onDefaultBranch(ctx context.Context, base, sha string) (boo
 }
 
 // Comments returns what people wrote on a pull request. See Reviews.
-func (g *GitHubREST) Comments(ctx context.Context, number int64, since time.Time) (kept []run.Comment, others int, err error) {
+func (g *GitHubREST) Comments(ctx context.Context, number int64, since time.Time) (out Heard, err error) {
+	defer func() {
+		if errors.Is(err, errTooMuch) {
+			err = &RefusedError{What: fmt.Sprintf("#%d has more comments than this runner reads", number), Err: err}
+		}
+	}()
 	if since.IsZero() {
-		return nil, 0, errors.New("nobody knows which comments are answered already")
+		return Heard{}, errors.New("nobody knows which comments are answered already")
 	}
 	add := func(who person, at time.Time, where, text string) error {
 		if text == "" || !at.After(since) {
 			return nil
 		}
-		may, err := g.mayWrite(ctx, who)
+		w, err := g.writer(ctx, who)
 		switch {
 		case err != nil:
 			return err
-		case may:
-			kept = append(kept, run.Comment{By: who.Login, At: at, Where: where, Text: text})
+		case w.yes:
+			out.Comments = append(out.Comments, run.Comment{By: who.Login, At: at, Where: where, Text: text})
+		case w.blind != "":
+			out.Blind = w.blind
 		case who.Type == "User":
-			others++
+			out.Others++
 		}
 		return nil
 	}
 	reviews, err := g.reviews(ctx, number)
 	if err != nil {
-		return nil, 0, err
+		return Heard{}, err
 	}
 	byID := map[int64]review{}
 	for _, r := range reviews {
@@ -246,7 +254,7 @@ func (g *GitHubREST) Comments(ctx context.Context, number int64, since time.Time
 			continue // somebody has taken it back
 		}
 		if err := add(r.User, r.At, "", r.Body); err != nil {
-			return nil, 0, err
+			return Heard{}, err
 		}
 	}
 
@@ -263,7 +271,7 @@ func (g *GitHubREST) Comments(ctx context.Context, number int64, since time.Time
 	}
 	var lines []lineComment
 	if err := pages(ctx, g, g.pullPath(number)+"/comments?per_page=100", func(page []lineComment) { lines = append(lines, page...) }); err != nil {
-		return nil, 0, err
+		return Heard{}, err
 	}
 	for _, c := range lines {
 		// Nobody saw it before its review was sent, however long ago it was
@@ -284,7 +292,7 @@ func (g *GitHubREST) Comments(ctx context.Context, number int64, since time.Time
 			where += fmt.Sprintf(", line %d of commit %s, which has changed since", c.Was, short(c.Commit))
 		}
 		if err := add(c.User, c.At, where, c.Body); err != nil {
-			return nil, 0, err
+			return Heard{}, err
 		}
 	}
 
@@ -297,12 +305,12 @@ func (g *GitHubREST) Comments(ctx context.Context, number int64, since time.Time
 	// GitHub's since goes by the last change, so it leaves out none that is new.
 	after := url.QueryEscape(since.UTC().Format(time.RFC3339))
 	if err := pages(ctx, g, fmt.Sprintf("%s/issues/%d/comments?since=%s&per_page=100", g.path, number, after), func(page []talk) { talks = append(talks, page...) }); err != nil {
-		return nil, 0, err
+		return Heard{}, err
 	}
 	for _, c := range talks {
 		if err := add(c.User, c.At, "", c.Body); err != nil {
-			return nil, 0, err
+			return Heard{}, err
 		}
 	}
-	return kept, others, nil
+	return out, nil
 }

@@ -838,13 +838,15 @@ func moving(now, there, next, sha string) []string {
 
 // push sets one branch on GitHub from the commit expected there to sha.
 func (g *GitRepo) push(ctx context.Context, sha, branch, expected string) error {
+	// The credential first: it must not leave this machine by a person's hand
+	// either, and a change of a workflow may.
+	if err := g.secretFree(ctx, sha); err != nil {
+		return err
+	}
 	if touched, err := g.touchesWorkflows(ctx, sha); err != nil {
 		return err
 	} else if touched {
 		return ErrWorkflowChange
-	}
-	if err := g.secretFree(ctx, sha); err != nil {
-		return err
 	}
 	ref := "refs/heads/" + branch
 	out, err := g.remoteGit(ctx, "push", "--porcelain", "--no-verify", "--no-signed",
@@ -1059,7 +1061,7 @@ func (g *GitRepo) Pack(ctx context.Context, branch, base string) error {
 			return fmt.Errorf("keep the work of %s: %w", branch, err)
 		}
 	}
-	return nil
+	return g.secretFree(ctx, sha)
 }
 
 // addBeside puts the commits that are kept beside the branch at the end of a

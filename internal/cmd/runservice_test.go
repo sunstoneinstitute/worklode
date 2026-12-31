@@ -36,6 +36,9 @@ type serveRuns struct {
 	token string // what it lets in
 	asked int    // how often for the list
 
+	wanted int           // how often a runner wanted a task
+	behind time.Duration // how far its clock is behind this machine's
+
 	metrics runMetrics // what a service that is started next records into
 }
 
@@ -65,6 +68,9 @@ func (n *serveRuns) state(id int64) model.RunState {
 func (n *serveRuns) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.behind != 0 {
+		w.Header().Set("Date", time.Now().Add(-n.behind).UTC().Format(http.TimeFormat))
+	}
 	switch {
 	case n.down, n.mute != "" && n.mute == r.URL.Path:
 		w.WriteHeader(http.StatusBadGateway)
@@ -130,6 +136,7 @@ func (n *serveRuns) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		answer(s.RunnerBeat(r.Context(), id, in))
 	case "attempts":
+		n.wanted++
 		if n.busy {
 			answer(nil, errors.New("not now"))
 			return

@@ -1,6 +1,8 @@
 package runner_test
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -101,6 +103,9 @@ func TestWritersUnknown(t *testing.T) {
 	if got, err := h.client("").Standing(t.Context(), 7); err != nil || got.By != "" || got.Blind == "" {
 		t.Errorf("refused: got %+v, %v", got, err)
 	}
+	if got, err := h.client("").Comments(t.Context(), 7, clock("00:30")); err != nil || len(got.Comments) != 0 || got.Others != 0 || got.Blind == "" {
+		t.Errorf("refused: got the comments %+v, %v", got, err)
+	}
 	h.code[key] = http.StatusBadGateway
 	if _, err := h.client("").Standing(t.Context(), 7); err == nil {
 		t.Error("nobody hears that GitHub was away")
@@ -131,12 +136,12 @@ func TestComments(t *testing.T) {
 		line("bob", "And the docs?", "06:00", `"id":2`),
 		`{"user":{"login":"ci[bot]","type":"Bot"},"body":"coverage 80%","created_at":"2026-01-02T06:00:00Z"}`,
 	)
-	got, others, err := h.client("").Comments(t.Context(), 7, clock("04:00"))
+	got, err := h.client("").Comments(t.Context(), 7, clock("04:00"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var texts []string
-	for _, c := range got {
+	for _, c := range got.Comments {
 		texts = append(texts, c.At.Format("15:04 ")+c.By+" ["+c.Where+"] "+c.Text)
 	}
 	want := []string{
@@ -146,8 +151,8 @@ func TestComments(t *testing.T) {
 		`05:20 bob ["b.go", line 9 of commit 2222222222, which has changed since] on an old commit`,
 		"06:00 bob [] And the docs?",
 	}
-	if !slices.Equal(texts, want) || others != 1 {
-		t.Errorf("left out %d, and got\n%s", others, strings.Join(texts, "\n"))
+	if !slices.Equal(texts, want) || got.Others != 1 || got.Blind != "" {
+		t.Errorf("left out %d, blind %q, and got\n%s", got.Others, got.Blind, strings.Join(texts, "\n"))
 	}
 	if h.asked("GET "+repoPath+"/issues/7/comments?since=2026-01-02T04%3A00%3A00Z") != 1 {
 		t.Errorf("asked %q", h.seen)
@@ -155,7 +160,40 @@ func TestComments(t *testing.T) {
 	if n := h.asked("GET " + repoPath + "/collaborators/ann/"); n != 1 {
 		t.Errorf("asked %d times whether ann may write", n)
 	}
-	if _, _, err := h.client("").Comments(t.Context(), 7, time.Time{}); err == nil {
+	if _, err := h.client("").Comments(t.Context(), 7, time.Time{}); err == nil {
 		t.Error("it gives comments although nobody knows which are answered")
+	}
+}
+
+// TestTooManyComments refuses a list that does not end and an answer that is
+// too long. Anybody can write on a public pull request, and nothing that waits
+// for GitHub to answer better would ever go on.
+func TestTooManyComments(t *testing.T) {
+	for name, extra := range map[string]func(w http.ResponseWriter, r *http.Request) bool{
+		"no end": func(w http.ResponseWriter, r *http.Request) bool {
+			w.Header().Set("Link", fmt.Sprintf(`<http://%s%s?per_page=100&page=9>; rel="next"`, r.Host, r.URL.Path))
+			_, _ = w.Write([]byte("[]"))
+			return true
+		},
+		"too long": func(w http.ResponseWriter, _ *http.Request) bool {
+			for range 33 {
+				_, _ = w.Write(bytes.Repeat([]byte(" "), 1<<20))
+			}
+			return true
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := reviewed(t)
+			h.reply["GET "+repoPath+"/pulls/7/reviews"] = "[]"
+			h.reply["GET "+repoPath+"/pulls/7/comments"] = "[]"
+			h.extra = func(w http.ResponseWriter, r *http.Request) bool {
+				return strings.HasSuffix(r.URL.Path, "/issues/7/comments") && extra(w, r)
+			}
+			_, err := h.client("").Comments(t.Context(), 7, clock("04:00"))
+			var no *runner.RefusedError
+			if !errors.As(err, &no) || !strings.Contains(err.Error(), "#7 has more comments than this runner reads") {
+				t.Errorf("got %v", err)
+			}
+		})
 	}
 }

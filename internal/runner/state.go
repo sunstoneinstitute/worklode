@@ -135,6 +135,8 @@ type attemptState struct {
 	Place   string   `json:"place,omitempty"`
 	PlaceOf string   `json:"place_of,omitempty"`
 	Held    []string `json:"held,omitempty"`
+	// Secret is the credential that the files at Place hold, if any.
+	Secret string `json:"secret,omitempty"`
 	// Requests are what people want of the change, on the pull request that the
 	// attempt goes on with. It is nil until somebody has looked.
 	// EarlierDoubt is what the agent of an earlier run was not sure of: the next
@@ -165,6 +167,15 @@ type attemptState struct {
 	// Left is what the last agent's save left behind. The change is whole
 	// without it, as far as anybody knows.
 	Left *lost `json:"left,omitempty"`
+}
+
+// secretNote says what a person does about a credential in the files that hold
+// the work, unless the note does.
+func (s attemptState) secretNote(note string) string {
+	if s.Secret == "" || strings.Contains(note, s.Secret) {
+		return ""
+	}
+	return s.Secret + ", so no machine may push it. Revoke that if it is real, and take it out of every commit before you push."
 }
 
 // lost says why the work of an agent was given up, and where it is.
@@ -391,7 +402,7 @@ func Name(root string) string {
 }
 
 // Free reports whether the server would give the run to the runner of this name:
-// nobody else drives it.
+// nobody else drives it. now is the server's time.
 func Free(r model.Run, name string, now time.Time) bool {
 	return r.Runner == "" || r.Runner == name || r.RunnerSeenAt == nil || now.Sub(*r.RunnerSeenAt) > takeoverAfter
 }

@@ -21,6 +21,10 @@ import (
 // longOutage is how long the server may be away before the service says so.
 const longOutage = 10 * time.Minute
 
+// rivalPasses is how many passes another machine has to see that this one has
+// taken a run, or to begin its own: two minutes, as a rule.
+const rivalPasses = 8
+
 // service drives one run after another for one repository.
 type service struct {
 	cmd    *cobra.Command
@@ -35,6 +39,7 @@ type service struct {
 	told  map[string]string // what was said last, by subject
 	night nightCap
 	since time.Time // since when the server does not answer
+	took  time.Time // when it began to drive the run that it drives
 }
 
 // serveAll drives runs until a signal comes. It says at once what is wrong with
@@ -120,7 +125,7 @@ func (s *service) serve(ctx context.Context, id int64) (left bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	s.o.runID = id
+	s.o.runID, s.took = id, time.Now()
 	d, err := newServed(ctx, s.o, creds, c, cfg, s.say)
 	if err != nil {
 		return false, err
@@ -148,12 +153,13 @@ func (s *service) look(ctx context.Context) (found []int64, left bool) {
 	type answer struct {
 		runs   []model.Run
 		recent []nightRun
+		now    time.Time
 		err    error
 	}
 	got := make(chan answer, 1)
 	go func() {
-		runs, recent, err := s.ask(ctx)
-		got <- answer{runs, recent, err}
+		runs, recent, now, err := s.ask(ctx)
+		got <- answer{runs, recent, now, err}
 	}()
 	select {
 	case <-s.sigs:
@@ -163,7 +169,7 @@ func (s *service) look(ctx context.Context) (found []int64, left bool) {
 		if s.reached(a.err); a.err != nil {
 			return nil, false
 		}
-		found := s.pick(a.runs, a.recent, runner.Name(s.o.stateDir), time.Now())
+		found := s.pick(a.runs, a.recent, runner.Name(s.o.stateDir), a.now)
 		if len(found) == 0 {
 			return nil, false
 		}
@@ -202,35 +208,36 @@ func (s *service) permitted(ctx context.Context) error {
 }
 
 // ask returns the server's runs in the repository that are not over, oldest
-// first, and what counts for the cap of the night.
-func (s *service) ask(ctx context.Context) ([]model.Run, []nightRun, error) {
+// first, and what counts for the cap of the night. now is the server's time.
+func (s *service) ask(ctx context.Context) (runs []model.Run, recent []nightRun, now time.Time, err error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	_, c, _, err := s.connect()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, now, err
 	}
 	list, _, err := c.ListRuns(ctx, model.RunListParams{Limit: maxListedRuns})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, now, err
 	}
 	list.Runs = slices.DeleteFunc(list.Runs, func(r model.Run) bool { return r.State != model.RunActive && r.OpenAttempts == 0 })
 	if len(list.Runs) == 0 {
-		return nil, nil, nil
+		return nil, nil, now, nil
 	}
 	here, err := s.projects(ctx, c)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, now, err
 	}
 	list.Runs = slices.DeleteFunc(list.Runs, func(r model.Run) bool {
 		return len(r.Limits.Projects) == 0 || slices.ContainsFunc(r.Limits.Projects, func(p string) bool { return !slices.Contains(here, p) })
 	})
 	if len(list.Runs) == 0 {
-		return nil, nil, nil
+		return nil, nil, now, nil
 	}
 	slices.SortFunc(list.Runs, func(a, b model.Run) int { return int(a.ID - b.ID) })
-	recent, err := s.night.recent(ctx, c, here, time.Now())
-	return list.Runs, recent, err
+	now = c.ServerNow()
+	recent, err = s.night.recent(ctx, c, here, now)
+	return list.Runs, recent, now, err
 }
 
 // projects returns those that work in the repository.
@@ -244,22 +251,38 @@ func (s *service) projects(ctx context.Context, c *cli.Client) (here []string, e
 	return here, err
 }
 
-// room asks again whether a run fits into the night, once this runner drives it
-// and before it takes its first task. Two machines that take a run each at the
-// same moment see each other's here.
+// room asks whether a run that this runner drives still fits into the night. It
+// is asked until the run has a task: until then another machine may think that
+// nobody drives it, and begin another run.
+//
+// Two machines may take a run each at the same moment, and the one with the
+// smaller number goes on. The other may have been let in just before, so this
+// one waits until that has seen it, or has begun.
 func (s *service) room(ctx context.Context, c *cli.Client, r model.Run) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	now := time.Now()
+	notYet := func(err error) error {
+		return fmt.Errorf("%w: what the last runs spent is not known: %w", runner.ErrNotYet, err)
+	}
 	here, err := s.projects(ctx, c)
 	if err != nil {
-		return fmt.Errorf("what the last runs spent is not known: %w", err)
+		return notYet(err)
 	}
+	now := c.ServerNow()
 	recent, err := s.night.recent(ctx, c, here, now)
 	if err != nil {
-		return fmt.Errorf("what the last runs spent is not known: %w", err)
+		return notYet(err)
 	}
-	return s.night.refuse(r, recent, runner.Name(s.o.stateDir), now)
+	name := runner.Name(s.o.stateDir)
+	if err := s.night.refuse(r, recent, name, now, false); err != nil {
+		return err
+	}
+	if time.Since(s.took) < rivalPasses*s.o.interval {
+		if err := s.night.refuse(r, recent, name, now, true); err != nil {
+			return fmt.Errorf("%w: another machine takes a run at this moment. %w", runner.ErrNotYet, err)
+		}
+	}
+	return nil
 }
 
 // pick leaves out what another runner drives and what this one must refuse. The
@@ -270,7 +293,7 @@ func (s *service) pick(runs []model.Run, recent []nightRun, name string, now tim
 		no := runner.CheckPolicy(r, rules.PolicyVersion)
 		if no == nil && r.State != model.RunEnded {
 			if no = s.o.admit(r); no == nil {
-				no = s.night.refuse(r, recent, name, now)
+				no = s.night.refuse(r, recent, name, now, false)
 			}
 		}
 		switch {
