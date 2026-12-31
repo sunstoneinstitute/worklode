@@ -20,7 +20,7 @@ import (
 const specReconcilerSubscriber = "spec-reconciler"
 
 // reconcilerOutcomes is the bounded label set of worklode_spec_reconciler_total.
-var reconcilerOutcomes = []string{"linked", "no_task", "no_trailer", "malformed", "section", "none", "planned", "unknown_target", "already"}
+var reconcilerOutcomes = []string{"linked", "no_task", "no_trailer", "malformed", "section", "none", "planned", "unknown_target", "already", "run_outside"}
 
 // reconcilerMetrics counts what the subscriber did with each event. Nil-safe.
 type reconcilerMetrics struct {
@@ -55,7 +55,8 @@ var errReconcileSkip = errors.New("spec-reconciler: skip")
 // section value names no rule and is counted and logged. The task.governed
 // event's external id identifies the link the trailer asks for, so every
 // later delivery carrying the same trailer for the same task collides with
-// it and is counted as already governed.
+// it and is counted as already governed. A trailer from an unattended run's work
+// that names a rule of another project links nothing (store.RunNamesOutside).
 func (s *server) handleSpecReconcile(ctx context.Context, ev store.Event) (eventbus.Outcome, error) {
 	if ev.Source != "github" {
 		return eventbus.OutcomeSuppressed, nil
@@ -77,22 +78,25 @@ func (s *server) handleSpecReconcile(ctx context.Context, ev store.Event) (event
 	if err := json.Unmarshal(ev.Payload, &payload); err != nil {
 		return eventbus.OutcomeApplied, fmt.Errorf("spec-reconciler: event %d payload: %w", ev.ID, err)
 	}
-	var taskID string
-	var texts []string
+	var taskID, branch string
+	var texts, commitIDs []string
 	switch {
 	case strings.HasPrefix(ev.Type, "pull_request."):
 		pr, _ := payload["pull_request"].(map[string]any)
 		body, _ := pr["body"].(string)
 		head, _ := pr["head"].(map[string]any)
-		ref, _ := head["ref"].(string)
-		taskID = store.TaskIDFromRef(ref)
+		branch, _ = head["ref"].(string)
+		sha, _ := head["sha"].(string)
+		commitIDs = append(commitIDs, sha)
+		taskID = store.TaskIDFromRef(branch)
 		if taskID == "" {
 			taskID = store.TaskIDFromBody(body)
 		}
 		texts = []string{body}
 	case ev.Type == "push":
 		ref, _ := payload["ref"].(string)
-		taskID = store.TaskIDFromRef(strings.TrimPrefix(ref, "refs/heads/"))
+		branch = strings.TrimPrefix(ref, "refs/heads/")
+		taskID = store.TaskIDFromRef(branch)
 		commits, _ := payload["commits"].([]any)
 		// Newest first: the final commit's trailer wins (WL-REQ-7).
 		for i := len(commits) - 1; i >= 0; i-- {
@@ -102,6 +106,8 @@ func (s *server) handleSpecReconcile(ctx context.Context, ev store.Event) (event
 			}
 			msg, _ := c["message"].(string)
 			texts = append(texts, msg)
+			id, _ := c["id"].(string)
+			commitIDs = append(commitIDs, id)
 		}
 	default:
 		return eventbus.OutcomeSuppressed, nil
@@ -157,6 +163,14 @@ func (s *server) handleSpecReconcile(ctx context.Context, ev store.Event) (event
 					outcome = "planned"
 					return errReconcileSkip
 				}
+				outside, err := store.RunNamesOutside(tx, taskID, ruleID, branch, commitIDs)
+				if err != nil {
+					return err
+				}
+				if outside {
+					outcome = "run_outside"
+					return errReconcileSkip
+				}
 				return store.Govern(tx, taskID, ruleID, "gate", false, eventID)
 			})
 		if err == nil && !inserted {
@@ -165,6 +179,9 @@ func (s *server) handleSpecReconcile(ctx context.Context, ev store.Event) (event
 	}
 	switch {
 	case errors.Is(err, errReconcileSkip):
+		if outcome == "run_outside" {
+			s.log.Warn("spec-reconciler: an unattended run's trailer names a rule of another project", "event", ev.ID, "task", taskID, "spec", decl.String())
+		}
 	case errors.Is(err, store.ErrNotFound):
 		s.log.Warn("spec-reconciler: trailer names nothing", "event", ev.ID, "task", taskID, "spec", decl.String(), "err", err)
 		outcome = "unknown_target"

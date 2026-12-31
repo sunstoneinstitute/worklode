@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -404,6 +405,11 @@ func TestMergeOrderNamesAllWork(t *testing.T) {
 // it is free.
 func TestRunHearsOfAMergeByHand(t *testing.T) {
 	t.Parallel()
+	t.Run("GitHub tells the server nothing", func(t *testing.T) { t.Parallel(); hearOfAMergeByHand(t, false) })
+	t.Run("GitHub tells it too", func(t *testing.T) { t.Parallel(); hearOfAMergeByHand(t, true) })
+}
+
+func hearOfAMergeByHand(t *testing.T, merged bool) {
 	const sha = "0123456789abcdef0123456789abcdef01234567"
 	f := newRunFixture(t)
 	f.s.metrics = newStoreMetrics(prometheus.NewRegistry())
@@ -436,7 +442,29 @@ func TestRunHearsOfAMergeByHand(t *testing.T) {
 			t.Fatalf("%s: the runner looks at %+v, and %s waits for %q", name, got.PullRequests, dep.ID, f.waiting(r, n.Attempt.ID))
 		}
 	}
+	// What GitHub has told the server itself counts for more than the runner.
+	f.exec(`INSERT INTO github_pull_requests (repo, number, title, state, head_ref, head_sha, url)
+	        VALUES ($1, 7, 'Fix it', 'open', $2, 'abc', '')`, left.Repo, left.Branch)
+	for _, state := range []string{"open", "closed"} {
+		f.exec(`UPDATE github_pull_requests SET state = $1`, state)
+		if beat(1, ok); f.waiting(r, n.Attempt.ID) != pre.ID+" merged" {
+			t.Fatalf("GitHub said %s, and %s waits for %q", state, dep.ID, f.waiting(r, n.Attempt.ID))
+		}
+	}
 	mustState(t, f.s, pre.ID, "in_review")
+	if merged {
+		f.exec(`UPDATE github_pull_requests SET state = 'merged', merge_sha = $1`, sha)
+		if err := f.s.Tx(t.Context(), func(tx *sql.Tx) error { // as its push does
+			if _, err := AppendMainCommit(tx, left.Repo, sha, *f.now); err != nil {
+				return err
+			}
+			return InsertTaskCommit(tx, TaskCommit{TaskID: pre.ID, Repo: left.Repo, SHA: sha, Source: "local_merge", SeenAt: *f.now})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		f.exec(`DELETE FROM github_pull_requests`)
+	}
 
 	got := beat(1, ok)
 	if len(got.PullRequests) != 0 {
@@ -452,7 +480,7 @@ func TestRunHearsOfAMergeByHand(t *testing.T) {
 	                    AND payload->>'merge_sha' = $2`, pre.ID, sha); c != 1 {
 		t.Errorf("%d events for one merge", c)
 	}
-	for outcome, want := range map[string]float64{"ok": 1, "refused": 6} {
+	for outcome, want := range map[string]float64{"ok": 1, "refused": 8} {
 		if c := testutil.ToFloat64(f.s.metrics.runs.ops.WithLabelValues("merged_by_hand", outcome)); c != want {
 			t.Errorf("counted %v as %s, want %v", c, outcome, want)
 		}

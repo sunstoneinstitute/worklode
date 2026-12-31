@@ -385,6 +385,31 @@ func TestGovernGateLeavesExistingLinkUntouched(t *testing.T) {
 	}
 }
 
+// TestGovernTakesOverATrailersLink: whoever links a rule that a Spec: trailer
+// named first is the source from then on, and later trailers and plans change
+// nothing about that.
+func TestGovernTakesOverATrailersLink(t *testing.T) {
+	s := openDocStore(t)
+	d := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "t", Body: ruleDocV1, CreatedBy: "stig"})
+	if _, _, err := acceptDoc(t, s, d.ID, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	task := createTask(t, s, s.Now(), TaskInput{ProjectID: "p1", Title: "t", Kind: "feature", Priority: "medium", CreatedBy: "stig"})
+	id := ruleID(t, s, "P1", 3)
+	for _, step := range []struct{ source, want string }{{"gate", "gate"}, {"manual", "manual"}, {"gate", "manual"}, {"plan", "manual"}} {
+		if err := s.Tx(t.Context(), func(tx *sql.Tx) error { return Govern(tx, task.ID, id, step.source, false, txEventID(t, tx)) }); err != nil {
+			t.Fatal(err)
+		}
+		g, err := s.GovernedBy(t.Context(), task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(g) != 1 || g[0].Source != step.want {
+			t.Errorf("after a link of source %s: %+v, want source %s", step.source, g, step.want)
+		}
+	}
+}
+
 // TestHasPlanGovernance: only a link with source = 'plan' counts, which is
 // what tells the gate whether a task already has plan governance (S51).
 func TestHasPlanGovernance(t *testing.T) {
