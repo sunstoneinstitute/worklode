@@ -124,7 +124,8 @@ export const handlers = [
       return refuseChanged("recorded", found.entity_ref!, `${own ? "you already" : found.resolving_actor_name} ${DID[found.state!]} ${found.entity_ref}${own ? "" : " after you read it"}${said}`)
     }
     if (!isOpen(found)) return refuse("this approval has already been decided", 409)
-    if (revision !== found.subject_revision) return refuseChanged("decided", found.entity_ref!, `${found.entity_ref} got new commits after you read it`)
+    if (!revision) return refuse("say which version you are deciding on", 422)
+    if (revision !== found.subject_revision) return refuseChanged("decided", found.entity_ref!, found.entity_kind === "pr" ? `${found.entity_ref} got new commits after you read it` : "the version under review changed after you read it")
     if (text_sha256 !== found.text_sha256) return refuseChanged("decided", found.entity_ref!)
     if (verdict !== "approve" && !note?.trim()) return refuse("say why in a note: the author needs it to know what to do next", 422)
     found.state = state
@@ -144,7 +145,7 @@ export const handlers = [
     if (!found) return refuse("not found", 404)
     if (!note?.trim()) return refuse("an impact note needs text", 422)
     found.note = note
-    const body: Ok<"/api/v1/approvals/{id}/note", "post"> = { ...found, note }
+    const body: Ok<"/api/v1/approvals/{id}/note", "post"> = found
     return HttpResponse.json(body)
   }),
 ]

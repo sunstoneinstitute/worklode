@@ -257,9 +257,20 @@ What a person types stays on its page until the server has it:
   `ProjectLayout` does this for the project.
 - A form sends with `useSend` (`src/hooks/use-send.ts`), so that two clicks send
   once, and empties itself only when `send` says that the write went through.
-- A form that can leave the page while someone writes in it, such as one in a row
-  that somebody else may decide, gives its text to `useRefusal`
-  (`src/hooks/use-refusal.ts`). The text then stays in the corner, to copy.
+- A form that somebody else's act can take away or fill in stays mounted in one
+  place. Its box follows the stored text only until something is typed. Put it
+  outside a `QueryPart` whose read may fail.
+- An act that is not possible all the time stands in a `More`
+  (`src/components/investigation/More.tsx`). Say why it cannot be taken now in
+  `gone`: its form then leaves only while nothing is written in it. Otherwise it
+  stays, with the reason and a button that discards the text. `More` closes and
+  empties its form after the act, and `plain` shows it open, without its line.
+- When a form leaves the page all the same, what was written in it goes to the
+  `KeepWritten` (`src/components/view/keep-written.tsx`) around it, to copy or
+  discard. `Page` and `KeepRefusals` have one. `ActForm`, `ReasonForm` and
+  `AnswerForm` hand it over by themselves; any other form uses `useWritten`
+  (`src/hooks/use-written.ts`). A form that its reader can close passes
+  `onCancel` to `ActForm`, so that a cancelled text is not kept.
 
 A write that failed is one of three things, and the page never says one for
 another. `src/api/client.ts` words them, `isUnanswered` and `isSignedOut` in
@@ -275,15 +286,44 @@ another. `src/api/client.ts` words them, `isUnanswered` and `isSignedOut` in
   the session-only ones too.
 
 A form that stays on the page after its write, such as the one on an approval, has
-to close when the write was recorded and only its answer was lost. The hooks in
-`src/api/approvals.ts` read the approval to find out (`sendSurely`). When it
-cannot be read yet they throw a `LostAnswer`, whose `recorded` settles once a later
-read shows the write. `useRefusal` then takes back what it said about it.
+to close when the write was recorded and only its answer was lost. Every write in
+`src/api/approvals.ts` reads the approval to find out (`sendSurely`). When it
+cannot be read yet it throws a `LostAnswer`, whose `recorded` settles once a later
+read shows the write. Whatever shows the failure or keeps the words then takes
+them back by itself: `useRefusal`, `KeepRefusals`, the corner and `KeepWritten`.
+Run what follows a write, its toast or its closing form, in `whenThrough`
+(`src/api/queries.ts`), which waits for either.
 
-Show the error where the write was made, with `Why` (`components/view/why.tsx`),
-which adds the way to sign in. A write from a list, or one whose own place may
-be gone, says it in the corner (`src/lib/corner.tsx`): a mutation does so when its
-`meta.act` names what it does ("create the task").
+Show the error where the write was made, and leave it there until the reader acts
+again or closes it:
+
+- `useRefusal` (`src/hooks/use-refusal.ts`) holds it and `Refusal`
+  (`src/components/view/refusal.tsx`) shows it. `ActForm`, `ReasonForm`,
+  `AnswerForm` and `TwoStepButton` do both by themselves. `Refusal` words it with
+  `Why` (`src/components/view/why.tsx`), which adds the way to sign in. Use `Why`
+  alone where the error stands in the page's own text.
+- When the act leaves the page before its answer, the error goes to the
+  `KeepRefusals` (`src/components/view/kept-refusal.tsx`) around it, and the
+  focus moves there. Without one it goes to the corner of the window
+  (`src/lib/corner.tsx`). Put `KeepRefusals` around acts that somebody else's act
+  can take off the page.
+- A write from a list, or any other without a place for its error, says it in the
+  corner: a mutation does so when its `meta.act` names what it does ("create the
+  task"). Give a mutation one or the other, so that no failure is said twice.
+
+A click and the focus belong to what the reader was doing:
+
+- A click counts only for an act that has stood on the page for a moment
+  (`useAimed`, `src/hooks/use-aimed.ts`), so the second half of a double click
+  never takes the next act. An act that was disabled until now counts as new.
+  `ActForm`, `ReasonForm`, `AnswerForm`, `TwoStepButton` and `ConfirmDialog` do
+  this by themselves. Name the act in an `ActForm`'s `label`, and give the next
+  act another label. Say in `paused` why an act has to wait. Tests set the wait
+  to 0 (`src/test/setup.ts`); a script that drives a browser has to wait for it.
+- A focus move that comes later than its act asks `watchFocus`
+  (`src/lib/focus.ts`) first. An act is over only once the pages it changes are
+  read again. By then the reader may be writing in the next field, and stays
+  there.
 
 An act by which someone agrees to what they read, such as an accept, an
 approval, an answer or a publish, sends back what the page showed: the version,
@@ -297,12 +337,20 @@ and the page names them where it asks. A page that shows the text sets
 text a reader accepts is the one they read. The document and rule pages also render
 `ChangeNotice` (`src/components/ChangeNotice.tsx`), which reads the same thing again
 every 30 seconds under a key of its own and offers Reload when it has changed
-(WL-REQ-1997). The `mark` of `docPageRead` and `ruleRead` says what counts as a change. A row about a text that is read elsewhere sends what it first
-showed, which `src/hooks/use-as-read.ts` keeps. A decision on a review also sends
-the hash of the decision the page showed (`decision_sha256`), so it replaces
-another reviewer's only when its writer saw that one. The task form sends a
-changed title with the one its writer read (`asRead` of `SchemaForm`). The mocks
-refuse an act that does not say what it is about (`src/mocks/as-read.ts`).
+(WL-REQ-1997). The `mark` of `docPageRead` and `ruleRead` says what counts as a
+change. A row about a text that is read elsewhere sends what it first showed, which
+`src/hooks/use-as-read.ts` keeps.
+
+Every decision on an approval goes through `decideApproval`
+(`src/api/approvals.ts`), whatever it is about. It takes the approval as the page
+showed it and sends the hash of the decision that stood on it (`decision_sha256`).
+So nobody's decision is replaced unless its next writer saw it, and a refusal says
+who decided what, and why. Give a `TwoStepButton` that decides that hash in its
+`subject` too, or hold the decision until the reader has read the other one.
+
+The task form sends a changed title with the one its writer read (`asRead` of
+`SchemaForm`). The mocks refuse an act that does not say what it is about
+(`src/mocks/as-read.ts`).
 
 Show a missing fact as missing. A panel with no data is left out or says so in
 one line ("None."), and a page never makes up a count, a state or a record that
