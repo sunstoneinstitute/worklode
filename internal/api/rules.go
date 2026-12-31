@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"net/http"
@@ -83,11 +84,21 @@ func (s *server) ruleAccept(ctx context.Context, c *model.Rule, actor string) (*
 	case owner == "":
 		a.Reason = "This rule has no owner, and no spec that arranges it has one, so nobody can accept it."
 	case owner != actor:
-		a.Reason = "Only " + owner + ", who owns it, can accept this draft."
+		a.Reason = "Only " + s.actorName(ctx, owner) + ", who owns it, can accept this draft."
 	default:
 		a.Allowed = true
 	}
 	return a, nil
+}
+
+// actorName is what a sentence calls the actor id: their display name, or the
+// id when they have none or the names are unreadable.
+func (s *server) actorName(ctx context.Context, id string) string {
+	names, err := s.st.ActorDisplayNames(ctx, []string{id})
+	if err != nil {
+		s.log.Warn("naming an actor by id: display names unreadable", "actor", id, "err", err)
+	}
+	return cmp.Or(names[id], id)
 }
 
 // editRule handles PUT /api/v1/rules/{id}: the rule's next draft text
