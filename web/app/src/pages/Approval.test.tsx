@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { HttpResponse, http } from "msw"
 import { describe, expect, it } from "vitest"
 import { server } from "@/mocks/node"
 import { approvals } from "@/mocks/pages/approvals"
@@ -49,6 +50,24 @@ describe("/approvals/$approvalId", () => {
     expect(within(known).getByRole("link", { name: "Launch plan" })).toHaveAttribute("href", "/projects/p1/spec/3")
     expect(gone).toHaveTextContent("pull request acme/gone#1 at version abc")
     expect(within(gone).queryByRole("link")).toBeNull()
+  })
+
+  it("tells the sign-off somebody added by hand from the pull request's own review", async () => {
+    const user = userEvent.setup()
+    const pr = approvals.rows[1]
+    approvals.rows.push({ ...pr, id: 20, state: "approved" })
+    Object.assign(pr, { lane: "by-hand", created_by: "ada", created_by_name: "Ada Lovelace", withdraw: { allowed: true } })
+    server.use(http.post("*/api/v1/approvals/2/withdraw", () => HttpResponse.json({ approval: 2 })))
+    await renderApp("/approvals/2")
+    const [own, added] = within(await section("Decision history")).getAllByRole("listitem")
+    expect(own).not.toHaveTextContent("Added by hand")
+    expect(added).toHaveTextContent("Added by hand")
+    expect(document.body).not.toHaveTextContent("by-hand")
+
+    await user.click(screen.getByRole("button", { name: "Withdraw this sign-off" }))
+    await user.type(screen.getByRole("textbox", { name: "Why is this sign-off no longer needed?" }), "Asked twice.")
+    await user.click(screen.getByRole("button", { name: "Withdraw it" }))
+    expect(await screen.findByText("Withdrew the sign-off of Let the legend wrap")).toBeInTheDocument()
   })
 
   it("offers the author's own decision where the flow permits it", async () => {

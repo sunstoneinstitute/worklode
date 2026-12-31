@@ -6,8 +6,9 @@ import { Fact } from "@/components/view/page"
 import { Row } from "@/components/view/row-list"
 import { Time } from "@/components/view/time"
 import { ApprovalDecision } from "./ApprovalDecision"
+import { Lane } from "./Lane"
 import { Version } from "./Version"
-import { hasLane, isMoment, kindName, subjectName, versionName, waitsFor } from "./words"
+import { isMoment, kindName, subjectName, versionName, waitsFor } from "./words"
 
 /** One approval that waits for a decision: what it is about, who it waits for, and the decision itself (WL-REQ-1765). `loading` is whether its list is still being read. */
 export function ApprovalRow({ approval, inProject = false, loading, onDecided }: { approval: Approval; inProject?: boolean; loading: boolean; onDecided?: () => void }) {
@@ -30,11 +31,7 @@ export function ApprovalRow({ approval, inProject = false, loading, onDecided }:
             <Version value={approval.entity_kind === "pr" ? version.slice(0, 7) : versionName(approval)} />
           </Fact>
         ) : null}
-        {hasLane(approval) ? (
-          <Fact label="Lane">
-            <span className="font-mono">{approval.lane}</span>
-          </Fact>
-        ) : null}
+        <Lane approval={approval} />
         <Fact label="Waiting for">{waitsFor(approval)}</Fact>
         <Fact label="Asked">
           <Time value={approval.created_at} age />

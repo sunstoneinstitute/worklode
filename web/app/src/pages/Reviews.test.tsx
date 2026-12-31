@@ -35,6 +35,21 @@ describe("/reviews", () => {
     expect(within(impact).getAllByRole("button").map((b) => b.textContent)).toEqual(["Confirm decision holds", "Reopen"])
   })
 
+  it("says in words that somebody asked for a pull request's sign-off by hand", async () => {
+    const own = approvals.rows.find((a) => a.entity_id === "acme/site#7")
+    const asked = { ...own, created_by: "ada", required_role: "editors" }
+    // Such a row had no lane of its own once
+    approvals.rows = [{ ...asked, lane: "by-hand" }, { ...asked, lane: "" }, { ...asked, lane: "prod" }, { ...own }].map((a, i) => ({ ...a, id: 101 + i }))
+    await renderApp("/reviews")
+    const [first, second, named, unasked] = await rows("Assigned to nobody")
+    for (const row of [first, second]) {
+      expect(row).toHaveTextContent("Added by hand")
+      expect(row).not.toHaveTextContent(/Lane|by-hand/)
+    }
+    expect(named).toHaveTextContent("Lane prod")
+    expect(unasked).not.toHaveTextContent(/Lane|Added by hand/)
+  })
+
   it("says the moment a task's version stands for as a time, with the exact one on hover", async () => {
     const moment = "2026-12-13T10:15:30.12472Z"
     Object.assign(approvals.rows[0], { entity_kind: "task", entity_id: "WL-1", entity_ref: "WL-1", title: "Draw the legend", url: "/tasks/WL-1", subject_revision: moment })

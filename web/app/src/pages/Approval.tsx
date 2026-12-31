@@ -4,9 +4,10 @@ import { HttpError } from "@/api/queries"
 import { ApprovalDecision } from "@/components/approval/ApprovalDecision"
 import { EntityLink } from "@/components/approval/ApprovalRow"
 import { ApprovalWithdrawal } from "@/components/approval/WithdrawSignOff"
+import { Lane } from "@/components/approval/Lane"
 import { ReasonForm } from "@/components/approval/ReasonForm"
 import { Version } from "@/components/approval/Version"
-import { hasLane, isMoment, kindName, sourceName, versionName, waitsFor } from "@/components/approval/words"
+import { isMoment, kindName, sourceName, versionName, waitsFor } from "@/components/approval/words"
 import { asSentence } from "@/lib/sentence"
 import { AppLink } from "@/components/view/app-link"
 import { Chip, StateChip } from "@/components/view/chip"
@@ -61,11 +62,7 @@ function ApprovalBody({ detail, loading }: { detail: ApprovalDetail; loading: bo
               <AppLink href={`/tasks/${detail.task}`}>{detail.task}</AppLink>
             </Fact>
           ) : null}
-          {hasLane(detail) ? (
-            <Fact label="Lane">
-              <span className="font-mono wrap-anywhere">{detail.lane}</span>
-            </Fact>
-          ) : null}
+          <Lane approval={detail} />
           {/* On anything but a pull request the server's author is whoever asked, named next */}
           <Fact label="Author">{detail.entity_kind === "pr" ? detail.author : null}</Fact>
           <Fact label="Role needed">{detail.required_role ? roleLabel(detail.required_role) : null}</Fact>
@@ -221,11 +218,7 @@ function HistoryRow({ entry, current }: { entry: ApprovalHistoryEntry; current: 
         {current ? <span className="text-13 text-text-primary/75">this approval</span> : null}
       </div>
       <p className="flex flex-wrap gap-x-4 gap-y-1 text-13 text-text-primary/75">
-        {hasLane(entry) ? (
-          <Fact label="Lane">
-            <span className="font-mono wrap-anywhere">{entry.lane}</span>
-          </Fact>
-        ) : null}
+        <Lane approval={entry} />
         {by || entry.resolved_at ? (
           <span>
             Decided{by ? ` by ${by}` : ""} <Time value={entry.resolved_at} />

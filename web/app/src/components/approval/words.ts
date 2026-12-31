@@ -14,6 +14,11 @@ export function hasLane(approval: { lane?: string; required_actor?: string | nul
   return !!approval.lane && approval.lane !== approval.required_actor
 }
 
+/** Whether somebody asked for this sign-off of a pull request without naming it. Such a row had no lane of its own once. */
+export function isUnnamed(approval: Approval) {
+  return approval.entity_kind === "pr" && (approval.lane === "by-hand" || (!approval.lane && !!approval.created_by))
+}
+
 /** A task has no version of its own, so a decision on one is about how it stood at a moment */
 export function isMoment(version = "") {
   return /^\d{4}-\d\d-\d\dT/.test(version)

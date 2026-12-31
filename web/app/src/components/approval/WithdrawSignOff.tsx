@@ -7,6 +7,7 @@ import { Section } from "@/components/view/page"
 import { type FreeFocus, watchFocus } from "@/lib/focus"
 import { asSentence } from "@/lib/sentence"
 import { ReasonForm } from "./ReasonForm"
+import { isUnnamed } from "./words"
 
 /**
  * Takes back a sign-off that somebody asked for by hand (WL-REQ-1607), in two
@@ -16,7 +17,7 @@ import { ReasonForm } from "./ReasonForm"
 export function WithdrawSignOff({ approval, onWithdrawn }: { approval: Approval; onWithdrawn?: (free: FreeFocus) => unknown }) {
   const free = useRef<FreeFocus>(() => true)
   const withdraw = useWithdrawApproval(() => {
-    toast.success(`Withdrew the sign-off ${approval.lane ? `“${approval.lane}” ` : ""}of ${approval.title || approval.entity_ref}`)
+    toast.success(`Withdrew the sign-off ${approval.lane && !isUnnamed(approval) ? `“${approval.lane}” ` : ""}of ${approval.title || approval.entity_ref}`)
     return onWithdrawn?.(free.current)
   })
   const [step, setStep] = useState<"idle" | "asking" | "cancelled">("idle")
