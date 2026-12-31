@@ -2,7 +2,7 @@
 
 // cockpit_test.go proves the Part 1 project cockpit (docs/specs/032-project-cockpit.md)
 // end to end, through public surfaces only: the bearer-token API, a signed
-// GitHub webhook delivery, and the read-only web UI. It never calls a
+// GitHub webhook delivery, and the web app's address. It never calls a
 // store writer directly — every fact in the scenario (project, repo mapping,
 // actors, tokens, task, assignment, claim, in-review transition, blocker
 // edge) is produced the same way a real caller would produce it.
@@ -68,6 +68,10 @@ type cockpitSecondaryConcernJSON struct {
 	Title    string              `json:"title"`
 	URL      string              `json:"url"`
 	Evidence cockpitEvidenceJSON `json:"evidence"`
+	Holds    []struct {
+		ID       string `json:"id"`
+		Priority string `json:"priority"`
+	} `json:"holds"`
 }
 
 type cockpitRepositoryJSON struct {
@@ -111,8 +115,8 @@ func findWorkItem(t *testing.T, items []cockpitWorkItemJSON, id string) cockpitW
 // TestProjectCockpitPublicSurface is Part 1's durable acceptance test: it
 // builds a project's whole cockpit-relevant state through public writes only
 // (HTTP API calls plus one signed GitHub webhook delivery — never a direct
-// store write), then asserts the JSON cockpit contract and the
-// placeholder/asset surfaces the web UI serves.
+// store write), then asserts the JSON cockpit contract and that the Overview
+// is the web app's.
 func TestProjectCockpitPublicSurface(t *testing.T) {
 	ctx := context.Background()
 
@@ -266,13 +270,14 @@ func TestProjectCockpitPublicSurface(t *testing.T) {
 	}
 
 	// The Overview's owner/delegate copy and its exception card, which the
-	// templ page used to render, rest on these JSON facts (WL-REQ-1804).
+	// page shows, rest on these JSON facts (WL-REQ-1804).
 	if item.Owner.Name != "Dana" || item.Delegate.Name != "Agent One" {
 		t.Fatalf("owner/delegate names = %q/%q, want Dana/Agent One", item.Owner.Name, item.Delegate.Name)
 	}
-	if ev := got.SecondaryConcerns[0].Evidence.Summary; !strings.Contains(ev, blocker.ID+" (ready, unclaimed) has held 1 task for") ||
-		!strings.Contains(ev, "— "+dependent.ID+" (medium).") {
-		t.Fatalf("highest-signal concern evidence = %q, want %s holding %s", ev, blocker.ID, dependent.ID)
+	concern := got.SecondaryConcerns[0]
+	if ev := concern.Evidence.Summary; !strings.Contains(ev, blocker.ID+" is ready and not claimed. It has held up 1 task for") ||
+		len(concern.Holds) != 1 || concern.Holds[0].ID != dependent.ID || concern.Holds[0].Priority != "medium" {
+		t.Fatalf("highest-signal concern = %+v, want %s holding %s", concern, blocker.ID, dependent.ID)
 	}
 
 	// --- Step 3: the Overview is the SPA's page (WL-REQ-1804) ----------------
@@ -281,21 +286,8 @@ func TestProjectCockpitPublicSurface(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("GET /projects/proj: status = %d, want 200", code)
 	}
-	if strings.Contains(body, `<nav aria-label="Primary"`) {
-		t.Fatalf("GET /projects/proj rendered the templ cockpit, want the SPA shell:\n%s", body)
-	}
-
-	// --- Step 4: a page without data, and embedded assets --------------------
-
-	for _, path := range []string{
-		"/assets/app.css",
-		"/assets/fonts/dm-sans-variable.ttf",
-		"/assets/fonts/source-serif-4-variable.ttf",
-	} {
-		code, _ := getPage(t, srv.URL+path)
-		if code != http.StatusOK {
-			t.Fatalf("GET %s: status = %d, want 200 (no auth redirect)", path, code)
-		}
+	if !isAppShell(body) {
+		t.Fatalf("GET /projects/proj is not the SPA shell:\n%s", body)
 	}
 }
 

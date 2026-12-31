@@ -1,6 +1,7 @@
 import { type FormEvent, type ReactNode, useId, useState } from "react"
 import type { Decision, DecisionAnswer } from "@/api/decisions"
-import { asSentence } from "@/components/approval/words"
+import { ActProblem } from "@/components/view/act-problem"
+import { asSentence } from "@/lib/sentence"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { YES_NO, picksHint } from "./words"
@@ -18,7 +19,7 @@ export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decisio
   const [own, setOwn] = useState(false)
   const [text, setText] = useState("")
   const [sending, setSending] = useState(false)
-  const [error, setError] = useState("")
+  const [error, setError] = useState<ReactNode>("")
 
   const type = decision.response_type
   const options = decision.options ?? []
@@ -53,7 +54,7 @@ export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decisio
     try {
       await onSubmit(answer())
     } catch (e) {
-      setError(e instanceof Error && e.message ? asSentence(e.message) : "The request was refused.")
+      setError(<ActProblem error={e instanceof Error ? e : new Error()} words={asSentence} />)
     }
     setSending(false)
   }

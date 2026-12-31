@@ -245,7 +245,7 @@ func edgesToJSON(out, in []store.Edge) ([]model.TaskEdgeOut, []model.TaskEdgeIn)
 func (s *server) getTask(w http.ResponseWriter, r *http.Request) {
 	var p model.BodyParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	if _, ok := asBlocks(w, p); !ok {
@@ -358,7 +358,7 @@ func (s *server) getTaskCost(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var p model.TaskCostParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	from, err := parseDay("from", p.From)
@@ -400,7 +400,7 @@ func (s *server) getTaskCost(w http.ResponseWriter, r *http.Request) {
 func (s *server) listTasks(w http.ResponseWriter, r *http.Request) {
 	var p model.TaskListParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	// Normalised so `lode task list --kind spec` keeps returning the rows
@@ -1032,7 +1032,7 @@ func (s *server) setTaskReviewers(w http.ResponseWriter, r *http.Request) {
 }
 
 // publishTasksInProject handles POST /api/v1/projects/{id}/tasks/publish: the
-// same act from the web app's task and plan pages. Session-only, because it
+// Publish button of the web app's task and plan pages. Session-only, because it
 // records the event a page's button does; a token publishes with
 // PATCH /api/v1/tasks/{id}.
 func (s *server) publishTasksInProject(w http.ResponseWriter, r *http.Request) {

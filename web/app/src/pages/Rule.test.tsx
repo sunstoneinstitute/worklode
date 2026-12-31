@@ -148,8 +148,8 @@ test("someone who may not accept sees who can, and no button", async () => {
 test("a viewer who is not signed in sees the buttons disabled and cannot comment", async () => {
   db.me = { ...db.me, id: "" }
   await renderApp(RULE)
-  expect(await screen.findByRole("button", { name: "Accept (sign in to accept)" })).toBeDisabled()
-  expect(screen.getByRole("button", { name: "Accept as substantive (sign in to accept)" })).toBeDisabled()
+  expect(await screen.findByRole("button", { name: "Accept", description: "Sign in to accept." })).toHaveAttribute("aria-disabled", "true")
+  expect(screen.getByRole("button", { name: "Accept as substantive", description: "Sign in to accept." })).toHaveAttribute("aria-disabled", "true")
   expect(await part("Comments")).toHaveTextContent("Sign in to comment.")
 })
 

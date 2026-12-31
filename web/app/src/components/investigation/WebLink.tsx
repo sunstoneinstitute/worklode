@@ -1,13 +1,15 @@
 import type { ReactNode } from "react"
+import { cn } from "cn"
 import { linkClass } from "@/components/view/app-link"
 
-/** Text that links to a web address someone typed in, or just the text when the address is not one */
-export function WebLink({ href, children }: { href: string | undefined; children: ReactNode }) {
-  if (!/^https?:\/\//.test(href ?? "")) return children
-  return (
-    <a href={href} className={`wrap-anywhere ${linkClass}`}>
+/** Text that links to a web address someone typed in, or just the text when the address is not one. It opens in a new tab: the reader may be writing here. */
+export function WebLink({ href, className, children }: { href: string | undefined; className?: string; children: ReactNode }) {
+  return /^https?:\/\//.test(href ?? "") ? (
+    <a href={href} target="_blank" rel="noreferrer" className={cn("wrap-anywhere", linkClass, className)}>
       {children}
     </a>
+  ) : (
+    children
   )
 }
 

@@ -1,7 +1,7 @@
 import { queryOptions, useQueries, useQuery } from "@tanstack/react-query"
 import { api } from "./client"
 import { decideApproval, useAct } from "./intake"
-import { failure, queryKeys, useProject } from "./queries"
+import { failure, olderVersionOf, queryKeys, useProject } from "./queries"
 import type { components } from "./schema"
 import { isInvestigation } from "@/lib/signoffs"
 
@@ -12,8 +12,7 @@ type Schemas = components["schemas"]
 
 export const stageKeys = {
   stage: (project: string) => [...queryKeys.projects.all, "stage", project] as const,
-  deliverables: (project: string) => ["deliverables", { project }] as const,
-  versions: (deliverable: string) => ["deliverables", "versions", deliverable] as const,
+  versions: (deliverable: string, version: string) => ["deliverables", "versions", deliverable, version] as const,
   gate: (deliverable: string, version: string) => ["deliverables", "gate", deliverable, version] as const,
 }
 
@@ -38,22 +37,15 @@ export function useProjectClosed(project: string) {
   return !!useProjectStage(project, staged).data?.closed_at
 }
 
-/** A project's deliverables with what was reported about them */
-export function useDeliverables(project: string) {
-  return useQuery({
-    queryKey: stageKeys.deliverables(project),
-    queryFn: async () => {
-      const { data, error, response } = await api.GET("/api/v1/projects/{id}/deliverables", { params: { path: { id: project } } })
-      if (error) throw failure(error, response)
-      return data.deliverables ?? []
-    },
-  })
-}
-
-const versionsQuery = (deliverable: string) =>
+/**
+ * Every version of a deliverable, read again whenever `version`, one the page
+ * has to show, is new to it. A version never changes, so what was read stays true.
+ */
+const versionsQuery = (deliverable: string, version: string) =>
   queryOptions({
-    queryKey: stageKeys.versions(deliverable),
-    enabled: deliverable !== "",
+    queryKey: stageKeys.versions(deliverable, version),
+    enabled: deliverable !== "" && version !== "",
+    placeholderData: olderVersionOf(deliverable),
     queryFn: async () => {
       const { data, error, response } = await api.GET("/api/v1/deliverables/{id}/versions", { params: { path: { id: deliverable } } })
       if (error) throw failure(error, response)
@@ -61,14 +53,14 @@ const versionsQuery = (deliverable: string) =>
     },
   })
 
-/** Every version of a deliverable, newest first */
-export function useDeliverableVersions(deliverable: string) {
-  return useQuery(versionsQuery(deliverable))
+/** Every version of a deliverable, newest first, once `version` is among them; older ones while it loads */
+export function useDeliverableVersions(deliverable: string, version: string) {
+  return useQuery(versionsQuery(deliverable, version))
 }
 
 /** Who submitted the current version of each deliverable; undefined while unknown */
 export function useSubmitters(gates: Schemas["PublishGate"][]): (string | undefined)[] {
-  return useQueries({ queries: gates.map((g) => versionsQuery(g.deliverable ?? "")) }).map((q, i) => q.data?.find((v) => v.revision === gates[i].version)?.created_by)
+  return useQueries({ queries: gates.map((g) => versionsQuery(g.deliverable ?? "", g.version ?? "")) }).map((q, i) => q.data?.find((v) => v.revision === gates[i].version)?.created_by)
 }
 
 /** The sign-offs one version had */
@@ -127,10 +119,10 @@ export function useDecideVersion() {
   return useAct(decideApproval, REFRESH)
 }
 
-/** What an upstream change means for the deliverable, for whoever has to answer the question */
+/** What an upstream change means for the deliverable, for whoever has to answer the question. `revision` is the change the writer read about. */
 export function useExplainImpact() {
-  return useAct(async ({ id, note }: { id: number; note: string }) => {
-    const { data, error, response } = await api.POST("/api/v1/approvals/{id}/note", { params: { path: { id: String(id) } }, body: { note } })
+  return useAct(async ({ id, ...body }: { id: number; note: string; revision?: string }) => {
+    const { data, error, response } = await api.POST("/api/v1/approvals/{id}/note", { params: { path: { id: String(id) } }, body })
     if (error) throw failure(error, response)
     return data
   }, REFRESH)

@@ -1,14 +1,17 @@
-import { type ReactNode, type Ref, useRef, useState } from "react"
+import { type ReactNode, type Ref, useId, useRef, useState } from "react"
 import { Link } from "@tanstack/react-router"
-import { useCandidate } from "@/api/intake"
-import { useCloseProject, useDeliverables, useEnterStage, useProjectStage, useSubmitters } from "@/api/stage"
+import { perform, useCandidate } from "@/api/intake"
+import { useDeliverables } from "@/api/planning"
+import { useCloseProject, useEnterStage, useProjectStage, useSubmitters } from "@/api/stage"
 import { useMe, useProjectCrew } from "@/api/queries"
+import { problemOf } from "@/components/view/act-problem"
 import { RefLink, linkClass } from "@/components/view/app-link"
 import { Disclosure, Empty, QueryPart, Section } from "@/components/view/page"
 import { TwoStepButton } from "@/components/view/two-step-button"
+import { useHashTarget } from "@/hooks/use-hash-target"
 import { type WayStage, stageLabel } from "@/lib/investigation"
-import { PROJECT_STAGES, type ProjectStage, opensIn, waitsForMe } from "@/lib/signoffs"
-import { DeliverablePath, type Live } from "./DeliverablePath"
+import { PROJECT_STAGES, type ProjectStage, liveOf, opensIn, waitsForMe } from "@/lib/signoffs"
+import { DeliverablePath } from "./DeliverablePath"
 import { Quote } from "./DossierSignOffs"
 import { Moment } from "./Moment"
 import { More } from "./More"
@@ -46,10 +49,8 @@ function Standing({ projectId, stage }: { projectId: string; stage: ProjectStage
   const gates = stage.deliverables ?? []
   const closed = !!stage.closed_at
   const onCrew = !!crew.data?.some((m) => m.actor === me)
-  const live = (id: string | undefined): Live | undefined => {
-    const d = reported.data?.find((x) => x.id === id)
-    return d && ["published", "updated"].includes(d.reported_state ?? "") ? { version: d.reported_version ?? "", at: d.reported_at ?? "" } : undefined
-  }
+  // The Deliverables page links to a card by its id
+  useHashTarget(reported.isFetched)
   return (
     <div className="flex min-w-0 flex-col gap-6 text-sm text-text-primary">
       <StageNext ref={next} projectId={projectId} stage={stage} onDone={() => next.current?.focus()} />
@@ -70,7 +71,7 @@ function Standing({ projectId, stage }: { projectId: string; stage: ProjectStage
                 key={gate.deliverable}
                 gate={gate}
                 gates={gates}
-                live={live(gate.deliverable)}
+                live={liveOf(reported.data?.deliverables.find((d) => d.id === gate.deliverable))}
                 opens={opensIn(gate, stage)}
                 onCrew={onCrew}
                 closed={closed}
@@ -138,7 +139,7 @@ function StageNext({ projectId, stage, onDone, ref }: StageProps & { ref: Ref<Ne
       </>
     )
   } else if (stage.close_blocked) {
-    title = "Publish everything, then close the project"
+    title = stage.published ? "Answer what is still open, then close the project" : "Publish everything, then close the project"
     body = <p>{stage.close_blocked}</p>
   } else {
     title = leads ? "Everything is published: close the project" : `Everything is published: ${lead ? name(lead) : "the lead"} can close the project`
@@ -147,8 +148,15 @@ function StageNext({ projectId, stage, onDone, ref }: StageProps & { ref: Ref<Ne
 
   return (
     <NextStep ref={ref} title={title} mine={leads && ((!!next && !unfinished.length && !stage.next_blocked) || (!!here && !next && !stage.close_blocked))}>
-      {enter.isError && enter.variables.stage === here ? <p role="alert">Someone else moved the project to {stageLabel(here)} while you had this open.</p> : null}
+      {enter.isError && enter.variables.stage === here ? (
+        <p role="alert">
+          {problemOf(enter.error) === "unknown"
+            ? `The connection failed for a moment, but it was saved: the project is in ${stageLabel(here)} now.`
+            : `Someone else moved the project to ${stageLabel(here)} while you had this open.`}
+        </p>
+      ) : null}
       {body}
+      <CarriedOver stage={stage} />
       <WaitingForYou stage={stage} />
       {lead ? null : (
         <p>
@@ -161,8 +169,9 @@ function StageNext({ projectId, stage, onDone, ref }: StageProps & { ref: Ref<Ne
       )}
       {leads ? (
         <>
-          {next ? stage.next_blocked ? null : <MoveOn {...props} /> : stage.close_blocked ? null : <Close {...props} />}
-          {PROJECT_STAGES.indexOf(here) > 0 ? <GoBack {...props} /> : null}
+          {/* Keyed: what was typed for one stage says nothing about the next */}
+          {next ? stage.next_blocked ? null : <MoveOn key={`on ${next}`} {...props} /> : stage.close_blocked ? null : <Close {...props} />}
+          {PROJECT_STAGES.indexOf(here) > 0 ? <GoBack key={`back ${here}`} {...props} /> : null}
         </>
       ) : (
         lead && (
@@ -189,7 +198,43 @@ function Unfinished({ items }: { items: string[] }) {
   )
 }
 
-/** The reader's own open sign-offs and questions, by deliverable */
+/** Deliverables and tasks that an earlier stage left unfinished */
+function CarriedOver({ stage }: { stage: ProjectStage }) {
+  const id = useId()
+  // An open task is named above already, with its title
+  const named = (ref: string) => stage.unfinished?.some((u) => u.split(/[\s:]/).includes(ref))
+  const carried = (stage.carryover ?? []).filter((ref) => !named(ref))
+  if (!carried.length) return null
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p id={id}>Still open from an earlier stage:</p>
+      <ul aria-labelledby={id} className="flex list-disc flex-col gap-1 pl-5">
+        {carried.map((ref) => {
+          const deliverable = stage.deliverables?.find((g) => g.deliverable === ref)
+          return (
+            <li key={ref}>
+              {deliverable ? (
+                <a href={`#deliverable-${ref}`} className={linkClass}>
+                  {deliverable.name}
+                </a>
+              ) : (
+                <RefLink refId={ref} />
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
+const ACT_WORDS: Record<string, (deliverable: string) => string> = {
+  question: (d) => `Say whether the approval of the ${d} still holds`,
+  note: (d) => `Say what a change means for the ${d}`,
+  "sign-off": (d) => `Sign off the ${d}`,
+}
+
+/** The reader's own open sign-offs, notes and questions, by deliverable */
 function WaitingForYou({ stage }: { stage: ProjectStage }) {
   const me = useMe()
   const gates = stage.deliverables ?? []
@@ -204,7 +249,7 @@ function WaitingForYou({ stage }: { stage: ProjectStage }) {
         {mine.map(({ gate, act }) => (
           <li key={gate.deliverable}>
             <a href={`#deliverable-${gate.deliverable}`} className={linkClass}>
-              {act === "question" ? `Say whether your approval of the ${gate.name?.toLowerCase()} still holds` : `Sign off the ${gate.name?.toLowerCase()}`}
+              {ACT_WORDS[act]?.(gate.name?.toLowerCase() ?? "")}
             </a>
           </li>
         ))}
@@ -223,7 +268,7 @@ function MoveOn({ stage, onDone, enter }: MoveProps) {
     const label = stage.stage ? `Move on to ${stageLabel(next)}` : `Start ${stageLabel(next)}`
     return (
       <div>
-        <TwoStepButton confirm={label} onConfirm={() => enter.mutateAsync({ stage: next }).then(onDone)}>
+        <TwoStepButton confirm={label} onConfirm={() => perform(enter, { stage: next }, onDone)}>
           {label}
         </TwoStepButton>
       </div>
@@ -238,7 +283,7 @@ function MoveOn({ stage, onDone, enter }: MoveProps) {
         error={enter.variables?.stage === next ? enter.error : null}
         onSubmit={() => {
           setChecked(true)
-          if (reason.trim()) enter.mutate({ stage: next, notes: reason.trim() }, { onSuccess: onDone })
+          return reason.trim() ? perform(enter, { stage: next, notes: reason.trim() }, onDone) : undefined
         }}
       >
         <TextArea
@@ -268,7 +313,7 @@ function GoBack({ stage, onDone, enter }: MoveProps) {
         error={enter.variables?.stage === to ? enter.error : null}
         onSubmit={() => {
           setChecked(true)
-          if (reason.trim()) enter.mutate({ stage: to, notes: reason.trim() }, { onSuccess: onDone })
+          return reason.trim() ? perform(enter, { stage: to, notes: reason.trim() }, onDone) : undefined
         }}
       >
         <SelectField label="Stage" value={to} onChange={setTo} options={earlier.map((s) => ({ value: s, label: stageLabel(s) }))} />
@@ -296,7 +341,7 @@ function Close({ projectId, stage, onDone }: StageProps) {
       <>
         {explain}
         <div>
-          <TwoStepButton confirm="Close this project for good" onConfirm={() => close.mutateAsync("").then(onDone)}>
+          <TwoStepButton confirm="Close this project for good" onConfirm={() => perform(close, "", onDone)}>
             Close the project
           </TwoStepButton>
         </div>
@@ -311,7 +356,7 @@ function Close({ projectId, stage, onDone }: StageProps) {
       error={close.error}
       onSubmit={() => {
         setChecked(true)
-        if (notes.trim()) close.mutate(notes.trim(), { onSuccess: onDone })
+        return notes.trim() ? perform(close, notes.trim(), onDone) : undefined
       }}
     >
       {explain}
@@ -331,7 +376,6 @@ function Close({ projectId, stage, onDone }: StageProps) {
 function Story({ stage }: { stage: ProjectStage }) {
   const dossier = useCandidate(stage.seeded_by ?? "")
   const history = [...(stage.history ?? [])].reverse()
-  const carried = stage.carryover ?? []
   return (
     <div>
       <Disclosure title="Stages so far" count={history.length}>
@@ -349,14 +393,6 @@ function Story({ stage }: { stage: ProjectStage }) {
         ) : (
           <Empty>No stage has started yet.</Empty>
         )}
-        {carried.length ? (
-          <p className="flex flex-wrap gap-x-2">
-            Still open from an earlier stage:
-            {carried.map((ref) => (
-              <RefLink key={ref} refId={ref} />
-            ))}
-          </p>
-        ) : null}
         {dossier.data?.idea?.id ? (
           <p>
             <Link to="/ideas/$ideaId/intake" params={{ ideaId: dossier.data.idea.id }} className={linkClass}>

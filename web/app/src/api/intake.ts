@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { type UseMutationResult, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "./client"
 import { HttpError, failure, queryKeys } from "./queries"
 import type { components } from "./schema"
@@ -44,14 +44,35 @@ export function useCandidate(task: string) {
 
 /**
  * A write that resolves, or fails, only after the pages it changes have been
- * read again: a refusal then shows beside what the server now says.
+ * read again: a refusal then shows beside what the server now says. Without an
+ * answer it shows at once, because reading again may take long to fail too.
  */
 export function useAct<V, R>(write: (vars: V) => Promise<R>, refresh: readonly (readonly unknown[])[]) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: write,
-    onSettled: () => Promise.all(refresh.map((queryKey) => queryClient.invalidateQueries({ queryKey }))),
+    onSettled: (_data, error) => {
+      const read = Promise.all(refresh.map((queryKey) => queryClient.invalidateQueries({ queryKey })))
+      if (!error || error instanceof HttpError) return read
+    },
   })
+}
+
+/**
+ * Takes an act, then runs `done`, which moves the focus to the new state, once
+ * the page shows that state. The act often takes its own form off the page, and
+ * mutate's onSuccess does not run after that. When a refusal does so (somebody
+ * else was faster) and leaves the focus nowhere, `done` runs too.
+ */
+export async function perform<R, V>(act: UseMutationResult<R, Error, V>, vars: V, done: () => void) {
+  const from = document.activeElement
+  try {
+    await act.mutateAsync(vars)
+  } catch (error) {
+    requestAnimationFrame(() => from && !from.isConnected && document.activeElement === document.body && done())
+    throw error
+  }
+  requestAnimationFrame(done)
 }
 
 const REFRESH = [queryKeys.ideas.all, queryKeys.projects.all, queryKeys.tasks.all]
@@ -96,6 +117,18 @@ export function useSavePreResearch(ideaId: string) {
     if (error) throw failure(error, response)
     return data
   }, REFRESH)
+}
+
+/** Adds a source to a shared idea, which makes a new version of its dossier; the server sets its category */
+export function useAddIdeaSource(ideaId: string) {
+  return useAct(
+    async (body: Schemas["CreateProjectDocumentInput"]) => {
+      const { data, error, response } = await api.POST("/api/v1/ideas/{id}/sources", { params: { path: { id: ideaId } }, body })
+      if (error) throw failure(error, response)
+      return data
+    },
+    [...REFRESH, queryKeys.documents.all],
+  )
 }
 
 export function useAnswerGate2(task: string) {

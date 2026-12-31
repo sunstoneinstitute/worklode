@@ -41,7 +41,7 @@ func (s *server) failedOverviewRead(w http.ResponseWriter, read string, err erro
 func (s *server) getDrift(w http.ResponseWriter, r *http.Request) {
 	var p model.DriftParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	d, err := s.overview.DriftReport(r.Context(), p.Acknowledged)

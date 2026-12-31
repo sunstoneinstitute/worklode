@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
+import { ActProblem } from "@/components/view/act-problem"
 import { sentence } from "@/lib/investigation"
 
 // The form parts of an investigation's acts: each field says what it is for,
@@ -189,20 +190,25 @@ export function Choices({
   )
 }
 
-/** Why an act was refused, in the server's own words */
-export function Refused({ error, nothingRecorded = true }: { error: Error | null | undefined; nothingRecorded?: boolean }) {
+/** Why an act was refused, in the server's own words, or that nobody knows whether it was recorded */
+export function Refused({ error }: { error: Error | null | undefined }) {
   if (!error) return null
   return (
     <p role="alert" className={PROBLEM_TEXT}>
-      {sentence(error.message || "The request was refused")}
-      {nothingRecorded ? " Nothing was recorded." : null}
+      <ActProblem error={error} words={(reason) => `${sentence(reason)} Nothing was recorded.`} />
     </p>
   )
+}
+
+/** Waits for an act whose refusal shows from its `error`, so nothing is left to catch */
+export async function sent(act: unknown) {
+  await Promise.resolve(act).catch(() => {})
 }
 
 /**
  * One act as a form: its fields, its button, and the refusal beside it.
  * `onSubmit` checks the fields first; the first invalid field takes the focus.
+ * It returns the act's promise (`perform`), whose refusal comes in as `error`.
  */
 export function ActForm({
   label,
@@ -212,18 +218,21 @@ export function ActForm({
   error,
   onSubmit,
   extra,
+  act,
   children,
   ref,
 }: {
   /** Names the form for screen readers */
   label: string
-  submit: string
+  submit?: string
   pending: boolean
   disabled?: boolean
   error?: Error | null
-  onSubmit: () => void
+  onSubmit: () => unknown
   /** More buttons beside the main one */
   extra?: ReactNode
+  /** Replaces the main button, for an act that asks before it is taken */
+  act?: ReactNode
   children: ReactNode
   ref?: Ref<{ focusProblem: () => void }>
 }) {
@@ -241,7 +250,7 @@ export function ActForm({
       onSubmit={(event: FormEvent) => {
         event.preventDefault()
         if (pending || disabled) return
-        onSubmit()
+        void sent(onSubmit())
         focusProblem()
       }}
       className="flex min-w-0 flex-col gap-4"
@@ -249,9 +258,12 @@ export function ActForm({
       {children}
       <Refused error={error} />
       <div className="flex flex-wrap items-center gap-2.5">
-        <Button type="submit" disabled={pending || disabled} className="px-4">
-          {pending ? "Working…" : submit}
-        </Button>
+        {act ?? (
+          // A disabled button loses the focus, and a refusal would leave it nowhere
+          <Button type="submit" disabled={disabled} aria-disabled={pending || undefined} className="px-4 aria-disabled:opacity-50">
+            {pending ? "Working…" : submit}
+          </Button>
+        )}
         {extra}
       </div>
     </form>

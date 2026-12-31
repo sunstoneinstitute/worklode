@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests scripts/require-approval.sh against a local stand-in for Worklode: it
-# passes only on an approval of the revision asked about, and refuses whenever
-# it cannot tell.
+# passes only on an approval of the revision asked about, by the role asked
+# about, that took two people, and refuses whenever it cannot tell.
 set -euo pipefail
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/require-approval.sh"
@@ -44,9 +44,9 @@ for _ in $(seq 100); do [ -s "$WORK/port" ] && break; sleep 0.1; done
 [ -s "$WORK/port" ] || { echo "FAIL: the stand-in server did not start"; exit 1; }
 URL="http://127.0.0.1:$(cat "$WORK/port")"
 
-row() { # row <revision> <state> [review_kind] [lane] [id]
-    printf '{"entity_kind":"deliverable","entity_id":"%s","subject_revision":"%s","state":"%s","review_kind":"%s","lane":"%s"}' \
-        "${5:-WL-DEL-3}" "$1" "$2" "${3:-review}" "${4:-}"
+row() { # row <revision> <state> [review_kind] [lane] [id] [more fields]
+    printf '{"entity_kind":"deliverable","entity_id":"%s","subject_revision":"%s","state":"%s","review_kind":"%s","lane":"%s"%s}' \
+        "${5:-WL-DEL-3}" "$1" "$2" "${3:-review}" "${4:-}" "${6:-,\"required_role\":\"publishers\",\"created_by\":\"ann\",\"resolving_actor\":\"pat\"}"
 }
 approvals() { local IFS=,; printf '{"approvals":[%s]}' "$*"; }
 
@@ -54,7 +54,7 @@ fails=0
 # check <pass|refuse> <words in the output> <name> <answer> [status]; the
 # variables url, token and args override what the script is called with.
 url="$URL" token=wl_test
-args=(deliverable WL-DEL-3 abc)
+args=(deliverable WL-DEL-3 abc publishers)
 check() {
     local want="$1" words="$2" name="$3" out got=pass
     printf '%s' "$4" > "$WORK/answer"
@@ -83,6 +83,19 @@ check refuse "review is changes requested" "changes requested" "$(approvals "$(r
 check refuse "review is rejected" "rejected" "$(approvals "$(row abc rejected)")"
 check refuse "impact is awaiting" "an open impact question" \
     "$(approvals "$(row abc approved)" "$(row "abc+WL-DEL-1@v2" awaiting impact)")"
+by_role=',"required_role":"publishers","created_by":'
+check pass "is approved at abc" "asked for by the system" \
+    "$(approvals "$(row abc approved review "" "" "$by_role\"worklode\",\"resolving_actor\":\"pat\"")")"
+check pass "is approved at abc" "an extra review without a role" \
+    "$(approvals "$(row abc approved)" "$(row abc approved review extra "" ',"created_by":"pat","resolving_actor":"pat"')")"
+check refuse "asked to approve deliverable WL-DEL-3 at abc as publishers" "a review with no role" \
+    "$(approvals "$(row abc approved review "" "" ',"created_by":"ann","resolving_actor":"pat"')")"
+check refuse "asked to approve deliverable WL-DEL-3 at abc as publishers" "a review of another role" \
+    "$(approvals "$(row abc approved review "" "" ',"required_role":"editors","created_by":"ann","resolving_actor":"pat"')")"
+check refuse "pat asked for this approval and gave it too" "one person did both" \
+    "$(approvals "$(row abc approved review "" "" "$by_role\"pat\",\"resolving_actor\":\"pat\"")")"
+check refuse "extra is awaiting" "an open review beside the right one" \
+    "$(approvals "$(row abc approved)" "$(row abc awaiting review extra "" ',"created_by":"ann"')")"
 check refuse "could not be read" "an answer without approvals" '{}'
 check refuse "could not be read" "a login page" '<!doctype html>'
 check refuse "Nobody was asked" "an empty answer" ''
@@ -98,9 +111,11 @@ check refuse "WORKLODE_URL" "no server address" "$(approvals "$(row abc approved
 url="$URL"
 args=(deliverable WL-DEL-3)
 check refuse "which revision" "no revision" "$(approvals "$(row "" approved)")"
-args=("" "" abc)
+args=("" "" abc publishers)
 check refuse "which Worklode record" "no record" "$(approvals "$(row abc approved)")"
 args=(deliverable WL-DEL-3 abc)
+check refuse "which role" "no role" "$(approvals "$(row abc approved)")"
+args=(deliverable WL-DEL-3 abc publishers)
 kill "$SERVER" && wait "$SERVER" 2>/dev/null || true
 SERVER=
 check refuse "did not answer" "Worklode cannot be reached" "$(approvals "$(row abc approved)")"

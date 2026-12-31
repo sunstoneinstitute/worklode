@@ -5,8 +5,8 @@ import { createElement } from "react"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { server } from "@/mocks/node"
-// The jump box the templ cockpit and the SPA share (WL-REQ-1246)
-import "../../../internal/ui/assets/jump.js"
+// The jump box (WL-REQ-1246)
+import "@/jump.js"
 
 type Entry = { ref: string; state?: string; title: string; fill?: string }
 

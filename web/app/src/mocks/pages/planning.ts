@@ -1,10 +1,11 @@
 import { HttpResponse, http } from "msw"
 import type { components } from "@/api/schema"
 import type { Deliverable, Milestone } from "@/api/planning"
+import { asBlocks } from "../handlers"
 import { investigations } from "../investigation"
 import type { Ok } from "../typed"
 
-const REPORT_STATES = ["published", "updated", "deprecated", "removed", "failed"]
+export const REPORT_STATES = ["published", "updated", "deprecated", "removed", "failed"]
 
 function seed(): { milestones: Milestone[]; tasks: Record<string, components["schemas"]["Task"][]>; references: Record<string, string[]>; deliverables: Deliverable[] } {
   return {
@@ -49,6 +50,12 @@ export function reset() {
 const PROJECTS = ["p1", "p2"]
 
 export const handlers = [
+  http.post("/api/v1/projects/:id/preview", async ({ request }) => {
+    const { body: text } = (await request.clone().json()) as components["schemas"]["PreviewBodyInput"]
+    const body: Ok<"/api/v1/projects/{id}/preview", "post"> = await asBlocks(new Request(`${request.url}?as=blocks`), text ?? "")
+    return HttpResponse.json(body)
+  }),
+
   http.get("/api/v1/projects/:id/deliverables", ({ params }) => {
     if (investigations.has(String(params.id))) return // stage.ts
     if (!PROJECTS.includes(String(params.id))) return HttpResponse.json({ error: "not found" }, { status: 404 })
@@ -60,7 +67,7 @@ export const handlers = [
   }),
 
   http.get("/api/v1/projects/:id/milestones", ({ params, request }) => {
-    if (!PROJECTS.includes(String(params.id))) return HttpResponse.json({ error: "not found" }, { status: 404 })
+    if (!PROJECTS.includes(String(params.id)) && !investigations.has(String(params.id))) return HttpResponse.json({ error: "not found" }, { status: 404 })
     const milestones = planning.milestones.filter((m) => m.project === params.id)
     const full = new URL(request.url).searchParams.get("children") === "true"
     const body: Ok<"/api/v1/projects/{id}/milestones", "get"> = full

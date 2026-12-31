@@ -4,7 +4,7 @@ import { useProjectActivity } from "@/api/projectactivity"
 import type { components } from "@/api/schema"
 import { Button } from "@/components/ui/button"
 import { LoadError, LoadingBlock } from "@/components/ui/load-state"
-import { AppLink } from "@/components/view/app-link"
+import { ActivitySentence } from "@/components/view/activity-sentence"
 import { FilterSelect } from "@/components/view/filters"
 import { Empty, Page, Section } from "@/components/view/page"
 import { Time } from "@/components/view/time"
@@ -99,21 +99,7 @@ function ActivityRow({ entry }: { entry: Entry }) {
       <span className="w-9 shrink-0 text-text-primary/60 tabular-nums">
         <Time value={entry.at} clock />
       </span>
-      <div className="flex min-w-0 flex-col gap-1">
-        <p className="wrap-anywhere">
-          {(entry.sentence ?? []).map((part, i) =>
-            part.url ? (
-              <AppLink key={i} href={part.url}>
-                {part.text}
-              </AppLink>
-            ) : (
-              part.text
-            ),
-          )}
-        </p>
-        {entry.changes?.length ? <p className="wrap-anywhere text-text-primary/75">{entry.changes.join(" · ")}</p> : null}
-        {entry.note ? <p className="wrap-anywhere whitespace-pre-line text-text-primary/75">“{entry.note}”</p> : null}
-      </div>
+      <ActivitySentence entry={entry} />
     </li>
   )
 }

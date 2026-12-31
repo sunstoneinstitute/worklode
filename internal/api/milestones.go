@@ -60,7 +60,7 @@ func (s *server) listProjectMilestones(w http.ResponseWriter, r *http.Request) {
 	projectID := r.PathValue("id")
 	var p model.MilestoneListParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	if _, err := s.st.GetProject(r.Context(), projectID); err != nil {
@@ -193,7 +193,7 @@ func (s *server) recordMilestoneDelete(ctx context.Context, source, id string, c
 func (s *server) deleteMilestone(w http.ResponseWriter, r *http.Request) {
 	var p model.MilestoneDeleteParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	deleted, err := s.recordMilestoneDelete(r.Context(), "cli", r.PathValue("id"), p.Cascade, subjectFrom(r))

@@ -131,7 +131,7 @@ func (s *server) releaseLock(w http.ResponseWriter, r *http.Request) {
 	}
 	var p model.LockReleaseParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	if p.Session == "" {

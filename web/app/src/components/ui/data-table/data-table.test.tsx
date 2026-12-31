@@ -83,6 +83,17 @@ describe("DataTable rendering", () => {
   })
 })
 
+describe("re-rendering", () => {
+  it("keeps the cells of a table without people, so an open picker stays open", () => {
+    const id = (task: Task) => task.id
+    const table = () => <DataTable columns={COLUMNS} data={TASKS} getRowId={id} onUpdateRow={() => {}} />
+    const { rerender } = render(table())
+    const picker = screen.getByRole("button", { name: "Done" })
+    rerender(table())
+    expect(picker).toBeInTheDocument()
+  })
+})
+
 describe("sorting", () => {
   it("sorts ascending on first header click", async () => {
     const user = userEvent.setup()

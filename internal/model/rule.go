@@ -105,6 +105,9 @@ type RuleVersion struct {
 	CreatedAt time.Time `json:"created_at"`
 	// Accepted is whether the version was accepted (WL-REQ-1909).
 	Accepted bool `json:"accepted"`
+	// Authors are the actors who wrote the version while it was a draft, in the
+	// order they first did (WL-REQ-1924).
+	Authors []string `json:"authors,omitempty"`
 }
 
 // RuleTask is one task a rule governs, as the rule detail lists it.

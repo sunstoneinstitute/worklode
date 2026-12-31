@@ -1,7 +1,8 @@
 import { type FormEvent, useId, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { asSentence } from "./words"
+import { ActProblem } from "@/components/view/act-problem"
+import { asSentence } from "@/lib/sentence"
 
 /**
  * A few words that go with an act: why changes are needed, what a change
@@ -27,17 +28,17 @@ export function ReasonForm({
   const id = useId()
   const [text, setText] = useState(initial)
   const [sending, setSending] = useState(false)
-  const [error, setError] = useState("")
+  const [error, setError] = useState<Error>()
 
   async function send(event: FormEvent) {
     event.preventDefault()
     if (sending) return
     setSending(true)
-    setError("")
+    setError(undefined)
     try {
       await onSubmit(text)
     } catch (e) {
-      setError(e instanceof Error && e.message ? asSentence(e.message) : "The request was refused.")
+      setError(e instanceof Error ? e : new Error())
     }
     setSending(false)
   }
@@ -52,7 +53,7 @@ export function ReasonForm({
         value={text}
         rows={3}
         autoFocus={autoFocus}
-        aria-invalid={error !== "" || undefined}
+        aria-invalid={error ? true : undefined}
         aria-describedby={error ? `${id}-error` : undefined}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
@@ -61,7 +62,7 @@ export function ReasonForm({
       />
       {error ? (
         <p id={`${id}-error`} role="alert" className="text-[color-mix(in_srgb,var(--color-accent-warn)_70%,var(--color-text-primary))]">
-          {error}
+          <ActProblem error={error} words={asSentence} />
         </p>
       ) : null}
       <div className="flex flex-wrap gap-2">

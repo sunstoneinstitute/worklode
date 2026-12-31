@@ -1,4 +1,5 @@
 import { type ReactNode, useRef, useState } from "react"
+import { perform } from "@/api/intake"
 import { useDecideVersion, useDeliverableVersions, useExplainImpact, useReportPublished, useVersionGate } from "@/api/stage"
 import { useMe } from "@/api/queries"
 import { Button } from "@/components/ui/button"
@@ -9,6 +10,8 @@ import { type Approval, decisionNote } from "@/lib/intake"
 import { list, oneOfRole, roleLabel, sentence, stageLabel } from "@/lib/investigation"
 import {
   type DeliverableVersion,
+  type ImpactQuestion as Question,
+  type Live,
   type PublishGate,
   type UpstreamChange,
   approversOf,
@@ -16,6 +19,7 @@ import {
   mayDecide,
   openedAgain,
   otherReasons,
+  standing,
   upstreamOf,
   versionBlock,
   versionLabel,
@@ -29,23 +33,6 @@ import { SubmitVersion } from "./SubmitVersion"
 import { WebLink } from "./WebLink"
 import { ActForm, TextArea } from "./fields"
 import { useNames, useWho } from "./people"
-
-/** What was reported about the deliverable: which version is live, since when */
-export interface Live {
-  version: string
-  at: string
-}
-
-/** How far the current version is, in one word or three */
-function standing(gate: PublishGate, live: Live | undefined, opens: string): { tone: Tone; label: string } {
-  if (gate.published) return { tone: "good", label: "Published" }
-  if (live && gate.version && live.version === gate.version) return { tone: "bad", label: "Live without its sign-offs" }
-  if (!gate.version) return { tone: "neutral", label: opens ? `Opens in ${stageLabel(opens)}` : "No version yet" }
-  if (gate.impact?.length) return { tone: "bad", label: "Approval in doubt" }
-  if (gate.allowed) return { tone: "info", label: "Ready to publish" }
-  if (gate.sign_offs?.some((a) => a.state === "changes_requested" || a.state === "rejected")) return { tone: "bad", label: "Changes asked for" }
-  return { tone: "warn", label: "Waiting for sign-off" }
-}
 
 /**
  * One deliverable on the project's path: its current version, who signed it
@@ -73,12 +60,23 @@ export function DeliverablePath({
   const name = gate.name ?? ""
   const heading = useRef<HTMLHeadingElement>(null)
   const submitting = useRef<HTMLDetailsElement>(null)
-  const versions = useDeliverableVersions(id)
+  const versions = useDeliverableVersions(id, gate.version ?? "")
   const current = versions.data?.find((v) => v.revision === gate.version)
+  const version = sentence(versionLabel(gate.version), "")
   const me = useMe()
   // Only someone about to decide has to be told that the version moved under them
   const decides = !!current && mayDecide(gate, current.created_by ?? "", me) !== ""
   const seen = useSeenVersion(gate.version ?? "", () => !!current && !decides)
+  // Nobody decides on a version whose link and note are not on screen
+  const paused = !gate.version
+    ? ""
+    : !current
+      ? versions.isError
+        ? `${version} could not be read, so it cannot be decided now. Reload the page to try again.`
+        : `${version} is loading. You can decide once it is on screen.`
+      : seen.changed
+        ? "Read the new version first, then decide."
+        : ""
   const { tone, label } = standing(gate, live, opens)
   // After an act the card itself is read out, with its new state
   const settle = () => requestAnimationFrame(() => heading.current?.focus())
@@ -95,33 +93,45 @@ export function DeliverablePath({
 
       {gate.version ? <CurrentVersion gate={gate} version={current} /> : <NothingYet gate={gate} opens={opens} />}
 
-      {versions.isError ? <p className="text-text-primary/75">Who submitted this version, and its link, could not be read. Reload the page to try again.</p> : null}
+      {gate.version && !current && versions.isError ? (
+        <p className="text-text-primary/75">Who submitted this version, and its link, could not be read. Reload the page to try again.</p>
+      ) : null}
 
       {/* Whose version it is decides whether it is news to the reader, so this waits for it */}
-      {seen.changed && (current || !versions.isFetching) ? (
+      {seen.changed && current ? (
         <div role="alert" className="flex flex-col items-start gap-2.5 rounded-card border border-divider-line/40 bg-secondary p-4">
-          <p className="font-medium">{sentence(versionLabel(gate.version), "")} came in while you had this open. Read it before you sign it off.</p>
-          <Button type="button" variant="outline" className="px-4" onClick={seen.markSeen}>
+          <p className="font-medium">{version} came in while you had this open. Read it before you sign it off.</p>
+          <Button
+            type="button"
+            variant="outline"
+            className="px-4"
+            onClick={() => {
+              seen.markSeen()
+              settle()
+            }}
+          >
             I have read {versionLabel(gate.version)}
           </Button>
         </div>
       ) : null}
 
       {gate.version && !closed
-        ? gate.impact?.map((a) => <ImpactQuestion key={a.id} question={a} gate={gate} gates={gates} built={current} onCrew={onCrew} paused={seen.changed} onDone={settle} />)
+        ? gate.impact?.map((a) => <ImpactQuestion key={a.id} question={a} gate={gate} gates={gates} built={current} paused={paused} onDone={settle} />)
         : null}
 
       {gate.version && !closed ? <OpenedAgain gate={gate} /> : null}
 
       {gate.version ? (
-        <SignOffs gate={gate} submitter={current?.created_by ?? ""} closed={closed} paused={seen.changed} onDone={settle} />
+        <SignOffs gate={gate} submitter={current?.created_by ?? ""} closed={closed} paused={paused} onDone={settle} />
       ) : null}
 
       <PublishState gate={gate} live={live} closed={closed} onDone={settle} />
 
       {gate.version && opens && !closed ? <p className="text-text-primary/75">New versions can come in once the project is back in {stageLabel(opens)}.</p> : null}
 
-      {onCrew && !closed && !opens ? (
+      {closed || opens ? null : gate.submit_blocked ? (
+        <p>{sentence(gate.submit_blocked)}</p>
+      ) : onCrew ? (
         <More ref={submitting} title={gate.version ? "Submit a new version" : "Submit the first version"}>
           {gate.version && gate.sign_offs?.length ? <p className="pb-3">A new version needs every sign-off again. The ones given so far stay in the history.</p> : null}
           <SubmitVersion
@@ -142,7 +152,8 @@ export function DeliverablePath({
 }
 
 function NothingYet({ gate, opens }: { gate: PublishGate; opens: string }) {
-  const roles = [...new Set((gate.sign_offs ?? []).map((a) => oneOfRole(a.required_role ?? "")))]
+  const name = useNames()
+  const roles = [...new Set((gate.sign_offs ?? []).map((a) => (a.required_role ? oneOfRole(a.required_role) : a.required_actor ? name(a.required_actor) : "one more person")))]
   return (
     <p className="text-text-primary/75">
       {opens ? `The first version can come in once the project is in ${stageLabel(opens)}.` : roles.length ? null : "Someone on the Crew submits the first version."}{" "}
@@ -186,7 +197,7 @@ function ExactId({ id }: { id: string }) {
 }
 
 /** Who has signed this version off, and the act for whoever still has to */
-function SignOffs({ gate, submitter, closed, paused, onDone }: { gate: PublishGate; submitter: string; closed: boolean; paused: boolean; onDone: () => void }) {
+function SignOffs({ gate, submitter, closed, paused, onDone }: { gate: PublishGate; submitter: string; closed: boolean; paused: string; onDone: () => void }) {
   const rows = gate.sign_offs ?? []
   if (rows.length === 0) return otherReasons(gate).length ? null : <p>No sign-off is required for this one.</p>
   return (
@@ -198,7 +209,7 @@ function SignOffs({ gate, submitter, closed, paused, onDone }: { gate: PublishGa
   )
 }
 
-function SignOff({ approval: a, gate, submitter, closed, paused, onDone }: { approval: Approval; gate: PublishGate; submitter: string; closed: boolean; paused: boolean; onDone: () => void }) {
+function SignOff({ approval: a, gate, submitter, closed, paused, onDone }: { approval: Approval; gate: PublishGate; submitter: string; closed: boolean; paused: string; onDone: () => void }) {
   const me = useMe()
   const name = useNames()
   const who = useWho()
@@ -222,11 +233,9 @@ function SignOff({ approval: a, gate, submitter, closed, paused, onDone }: { app
       refuse="Ask for changes"
       refuseHint="Needed when you ask for changes: say what has to be different."
       pending={decide.isPending}
-      paused={paused ? "Read the new version first, then decide." : ""}
+      paused={paused}
       error={decide.error}
-      onDecide={(verdict, text) =>
-        decide.mutate({ id: a.id ?? 0, verdict: verdict === "approve" ? "approve" : "request_changes", note: text, revision: a.subject_revision }, { onSuccess: onDone })
-      }
+      onDecide={(verdict, text) => perform(decide, { id: a.id ?? 0, verdict: verdict === "approve" ? "approve" : "request_changes", note: text, revision: a.subject_revision }, onDone)}
     />
   )
   return (
@@ -271,11 +280,15 @@ function OpenedAgain({ gate }: { gate: PublishGate }) {
   ))
 }
 
+/** The gate names a version that something is built on; its link comes with the version itself */
+function useUpstreamVersion(deliverable = "", revision = "") {
+  return useDeliverableVersions(deliverable, revision).data?.find((v) => v.revision === revision)
+}
+
 /** The version of something this deliverable is built on that put approvals in question */
 function WhatChanged({ change: c, before }: { change: UpstreamChange; before?: string }) {
   const who = useWho()
-  // The gate names the version; its link comes with the version itself
-  const url = useDeliverableVersions(c.deliverable ?? "").data?.find((v) => v.revision === c.revision)?.url
+  const url = useUpstreamVersion(c.deliverable, c.revision)?.url
   return (
     <>
       <p>
@@ -295,41 +308,74 @@ function WhatChanged({ change: c, before }: { change: UpstreamChange; before?: s
 
 /**
  * Something this deliverable is built on changed after people approved it.
- * One of them says whether their approval still holds; anything else opens
- * the sign-offs again.
+ * Whoever submitted it says what the change means here; then one of those who
+ * approved it says whether that still holds, and a no opens the sign-offs again.
  */
 function ImpactQuestion({
   question,
   gate,
   gates,
   built,
-  onCrew,
   paused,
   onDone,
 }: {
-  question: Approval
+  question: Question
   gate: PublishGate
   gates: PublishGate[]
   built: DeliverableVersion | undefined
-  onCrew: boolean
-  paused: boolean
+  /** Why nothing on this version can be decided now */
+  paused: string
   onDone: () => void
 }) {
   const me = useMe()
   const name = useNames()
   const decide = useDecideVersion()
+  const heading = useRef<HTMLHeadingElement>(null)
   const upstream = upstreamOf(question)
   const upstreamName = gates.find((g) => g.deliverable === upstream?.deliverable)?.name ?? "Something it is built on"
   const change = gate.changes?.find((c) => c.approval === question.id)
   const before = built?.built_on?.find((b) => b.deliverable === upstream?.deliverable)?.revision
+  const loaded = useUpstreamVersion(upstream?.deliverable, upstream?.revision)
+  // One question stays open while what it is about moves on to newer versions
+  const seen = useSeenVersion(question.subject_revision ?? "")
   const approvers = approversOf(gate)
   const mine = approvers.includes(me.id ?? "")
+  const mayAnswer = !!question.decide?.allowed
+  const mayExplain = !!question.write_note?.allowed
+  // A newer version takes the explanation away, and with it the right to answer:
+  // an answer being written stays, and waits for the next explanation
+  const [answering, setAnswering] = useState(mayAnswer)
+  if (mayAnswer && !answering) setAnswering(true)
   const title = mine
     ? `${upstreamName} changed after you approved this ${gate.name?.toLowerCase()}. Does your approval still hold?`
     : `${upstreamName} changed after ${list(approvers.map(name)) || "someone"} approved this. Does ${approvers.length > 1 ? "their" : "the"} approval still hold?`
+  const newer = `${sentence(versionLabel(upstream?.revision), "")} of the ${upstreamName.toLowerCase()}`
+  let wait = ""
+  if (!mayAnswer) wait = sentence(question.decide?.reason ?? "")
+  else if (!loaded) wait = `${newer} is loading. You can answer once it is on screen.`
+  else if (seen.changed) wait = "Read what changed first, then answer."
+  const waiting = list(approvers.map(name)) || "someone who approved it"
   return (
     <section aria-label={`Question about ${upstreamName}`} className="flex min-w-0 flex-col gap-3 rounded-card border border-divider-line/40 bg-secondary p-4">
-      <h4 className="font-medium">{title}</h4>
+      <h4 ref={heading} tabIndex={-1} className="font-medium outline-none">
+        {title}
+      </h4>
+      {(mayAnswer || mayExplain) && seen.changed && loaded ? (
+        <div role="alert" className="flex flex-col items-start gap-2.5">
+          <p className="font-medium">{newer} came in while you had this open. Read what changed before you {mayAnswer ? "answer" : "explain it"}.</p>
+          <Button
+            type="button"
+            variant="outline"
+            className="px-4"
+            onClick={() => {
+              seen.markSeen()
+              heading.current?.focus()
+            }}
+          >
+            I have read what changed
+          </Button>
+        </div>
+      ) : null}
       <div className="flex flex-col gap-1.5">
         {change ? <WhatChanged change={change} before={before} /> : <p>{upstreamName} is now at {versionLabel(upstream?.revision)}.</p>}
         {question.note ? (
@@ -339,53 +385,65 @@ function ImpactQuestion({
           </>
         ) : null}
       </div>
-      {mine ? (
+      {question.note ? null : mayExplain ? (
+        <ExplainImpact question={question} revision={seen.seen} onDone={onDone} />
+      ) : mine ? null : (
+        <p>{sentence(question.write_note?.reason ?? "")}</p>
+      )}
+      {answering ? (
         <DecisionForm
           label={`Does the approval of ${gate.name} still hold?`}
           approve="Yes, it still holds"
           refuse="No, look at it again"
           refuseHint="Needed when it does not hold: say what has to be checked. Every sign-off on this version then opens again."
           pending={decide.isPending}
-          paused={paused ? "Read the new version first, then answer." : ""}
+          paused={paused || wait}
           error={decide.error}
-          onDecide={(verdict, note) =>
-            decide.mutate({ id: question.id ?? 0, verdict: verdict === "approve" ? "approve" : "request_changes", note, revision: question.subject_revision }, { onSuccess: onDone })
-          }
+          onDecide={(verdict, note) => perform(decide, { id: question.id ?? 0, verdict: verdict === "approve" ? "approve" : "request_changes", note, revision: question.subject_revision }, onDone)}
         />
+      ) : mine ? (
+        <p>{sentence(question.decide?.reason ?? "")}</p>
+      ) : question.note ? (
+        <p>Waiting for {waiting} to answer.</p>
       ) : (
-        <p>Waiting for {approvers.length ? list(approvers.map(name)) : "someone who approved it"} to answer.</p>
+        <p>
+          After that, {waiting} {approvers.length > 1 ? "say" : "says"} whether it still holds.
+        </p>
       )}
-      {onCrew ? <ExplainImpact question={question} onDone={onDone} /> : null}
+      {question.note && mayExplain ? (
+        <More title="Change the explanation">
+          <ExplainImpact question={question} revision={seen.seen} onDone={onDone} />
+        </More>
+      ) : null}
     </section>
   )
 }
 
-function ExplainImpact({ question, onDone }: { question: Approval; onDone: () => void }) {
+/** `revision` is the change its writer has read; the server refuses a note about an older one */
+function ExplainImpact({ question, revision, onDone }: { question: Question; revision: string; onDone: () => void }) {
   const explain = useExplainImpact()
   const [note, setNote] = useState(question.note ?? "")
   const [checked, setChecked] = useState(false)
   return (
-    <More title="Explain what the change means here">
-      <ActForm
-        label="What the change means here"
-        submit="Save the explanation"
-        pending={explain.isPending}
-        error={explain.error}
-        onSubmit={() => {
-          setChecked(true)
-          if (note.trim()) explain.mutate({ id: question.id ?? 0, note: note.trim() }, { onSuccess: onDone })
-        }}
-      >
-        <TextArea
-          label="Explanation"
-          hint="It helps whoever has to answer. For example: only one number in the table changes."
-          rows={2}
-          value={note}
-          onChange={setNote}
-          error={checked && !note.trim() ? "Write what the change means for this deliverable." : undefined}
-        />
-      </ActForm>
-    </More>
+    <ActForm
+      label="What the change means here"
+      submit="Save the explanation"
+      pending={explain.isPending}
+      error={explain.error}
+      onSubmit={() => {
+        setChecked(true)
+        return note.trim() ? perform(explain, { id: question.id ?? 0, note: note.trim(), revision }, onDone) : undefined
+      }}
+    >
+      <TextArea
+        label="What does the change mean here?"
+        hint="Nobody can answer before this is written. For example: only one number in the table changes."
+        rows={2}
+        value={note}
+        onChange={setNote}
+        error={checked && !note.trim() ? "Write what the change means for this deliverable." : undefined}
+      />
+    </ActForm>
   )
 }
 
@@ -415,7 +473,12 @@ function PublishState({ gate, live, closed, onDone }: { gate: PublishGate; live:
       {gate.allowed && !gate.published && !closed ? (
         <div className="flex flex-col items-start gap-2">
           <p>This version may go out. Publish it where people find it, then say so here.</p>
-          <TwoStepButton confirm={`${sentence(versionLabel(gate.version), "")} of ${gate.name} is live now`} onConfirm={() => report.mutateAsync(gate.version ?? "").then(onDone)}>
+          {/* Keyed, so a question about one version never turns into one about the next */}
+          <TwoStepButton
+            key={gate.version}
+            confirm={`${sentence(versionLabel(gate.version), "")} of ${gate.name} is live now`}
+            onConfirm={() => perform(report, gate.version ?? "", onDone)}
+          >
             Report as published
           </TwoStepButton>
         </div>

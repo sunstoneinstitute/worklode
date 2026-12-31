@@ -10,3 +10,14 @@ export function initials(name: string): string {
       : [Array.from(parts[0])[0], Array.from(parts.at(-1)!)[0]]
   return letters.join("").toUpperCase()
 }
+
+/**
+ * The signed-in person's own avatar: the first letters of the first two words
+ * of their display name, or of their id when they have none, and "?" when
+ * there is neither.
+ */
+export function ownInitials(me: { id?: string; name?: string }): string {
+  const words = (me.name?.trim() || me.id || "").trim().split(/\s+/).filter(Boolean)
+  const letters = words.slice(0, 2).map((word) => Array.from(word)[0])
+  return letters.join("").toUpperCase() || "?"
+}

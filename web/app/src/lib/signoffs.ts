@@ -1,12 +1,14 @@
 import type { components } from "@/api/schema"
 import type { Project, WhoAmI } from "@/api/types"
+import type { Tone } from "@/components/view/chip"
 import type { Approval } from "./intake"
-import { oneOfRole, sentence } from "./investigation"
+import { oneOfRole, sentence, stageLabel } from "./investigation"
 
 export type PublishGate = components["schemas"]["PublishGate"]
 export type DeliverableVersion = components["schemas"]["DeliverableVersion"]
 export type ProjectStage = components["schemas"]["ProjectStage"]
 export type UpstreamChange = components["schemas"]["UpstreamChange"]
+export type ImpactQuestion = components["schemas"]["ImpactQuestion"]
 
 /** A project's own stages, in order */
 export const PROJECT_STAGES = ["research", "report", "story", "distribution"]
@@ -30,6 +32,27 @@ export function isOpen(a: Approval) {
 /** The stage that has to start before a deliverable takes versions; "" when it takes them now */
 export function opensIn(gate: PublishGate, stage: ProjectStage) {
   return PROJECT_STAGES.indexOf(gate.stage ?? "") > PROJECT_STAGES.indexOf(stage.stage ?? "") ? (gate.stage ?? "") : ""
+}
+
+/** What was reported about a deliverable that is live: which version, since when */
+export interface Live {
+  version: string
+  at: string
+}
+
+export function liveOf(d: components["schemas"]["Deliverable"] | undefined): Live | undefined {
+  return d && ["published", "updated"].includes(d.reported_state ?? "") ? { version: d.reported_version ?? "", at: d.reported_at ?? "" } : undefined
+}
+
+/** How far the current version is, in one word or three */
+export function standing(gate: PublishGate, live: Live | undefined, opens: string): { tone: Tone; label: string } {
+  if (gate.published) return { tone: "good", label: "Published" }
+  if (live && gate.version && live.version === gate.version) return { tone: "bad", label: "Live without its sign-offs" }
+  if (!gate.version) return { tone: "neutral", label: opens ? `Opens in ${stageLabel(opens)}` : "No version yet" }
+  if (gate.impact?.length) return { tone: "bad", label: "Approval in doubt" }
+  if (gate.allowed) return { tone: "info", label: "Ready to publish" }
+  if (gate.sign_offs?.some((a) => a.state === "changes_requested" || a.state === "rejected")) return { tone: "bad", label: "Changes asked for" }
+  return { tone: "warn", label: "Waiting for sign-off" }
 }
 
 /** What opened this sign-off again after it had been given, and who had given it */
@@ -59,17 +82,22 @@ export function approversOf(gate: PublishGate) {
   return [...new Set((gate.sign_offs ?? []).filter((a) => a.state === "approved").map((a) => a.resolving_actor ?? ""))].filter(Boolean)
 }
 
-/** What the viewer may decide on one deliverable: whether their earlier approval holds, or a sign-off */
+/** What the viewer may decide on one deliverable: whether an earlier approval holds, or a sign-off */
 export function mayDecide(gate: PublishGate, submitter: string, me: WhoAmI): "question" | "sign-off" | "" {
-  if (gate.impact?.length && approversOf(gate).includes(me.id ?? "")) return "question"
+  if (gate.impact?.some((q) => q.decide?.allowed)) return "question"
   return gate.version && gate.sign_offs?.some((a) => isOpen(a) && versionBlock(a, submitter, me, (x) => x) === "") ? "sign-off" : ""
 }
 
 /** What waits for the viewer. Without their groups nobody can be told that a role waits for them. */
 export function waitsForMe(gate: PublishGate, submitter: string, me: WhoAmI) {
+  // Nobody can answer a question before its note is written
+  if (gate.impact?.some((q) => q.write_note?.allowed && !q.note)) return "note"
   const act = mayDecide(gate, submitter, me)
   return act === "sign-off" && !me.groups ? "" : act
 }
+
+/** The sign-off a reason is about, `analysis/peer`: every such reason closes its first sentence with it */
+const LANE = /^((?:Waiting for|Changes were asked for by|Turned down by) .*?) \((.+)\)\.( Submit a new version\.)?$/
 
 /**
  * What else keeps a version from being published. The card says the rest in
@@ -80,12 +108,17 @@ export function otherReasons(gate: PublishGate) {
   const lanes = (gate.sign_offs ?? []).map((a) => a.lane ?? "")
   return (gate.reasons ?? [])
     .filter((r) => {
-      const lane = /\(([a-z-]+\/[a-z-]+)\)/.exec(r)?.[1]
-      if (lane) return !lanes.includes(lane)
+      const lane = LANE.exec(r)?.[2]
+      if (lane) return !lanes.includes(lane === "added by hand" ? "" : lane)
       if (gate.impact?.length && r.startsWith("It is built on ")) return false
       return !r.startsWith("No version has been submitted yet.") && r !== "This project is closed."
     })
-    .map((r) => sentence(r.replaceAll(/ \([a-z-]+\/[a-z-]+\)/g, "").replaceAll(/\bv(\d+)\b/g, "version $1")))
+    .map(plainReason)
+}
+
+/** A publish gate's reason without the names only the server uses: "Waiting for the editor to sign off." */
+export function plainReason(reason: string) {
+  return sentence(reason.replace(LANE, "$1.$3").replaceAll(/\bv(\d+)\b/g, "version $1"))
 }
 
 const FULL_HASH = /(?:^|[^0-9a-f])([0-9a-f]{40})(?:[^0-9a-f]|$)/i

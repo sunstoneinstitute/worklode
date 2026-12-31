@@ -23,7 +23,7 @@ func (s *server) whoami(w http.ResponseWriter, r *http.Request) {
 	if groups == nil {
 		groups = []string{}
 	}
-	writeJSON(w, http.StatusOK, model.WhoAmI{ID: sub.ActorID, Kind: sub.Kind, Admin: sub.HasRole(RoleAdmin), Groups: groups})
+	writeJSON(w, http.StatusOK, model.WhoAmI{ID: sub.ActorID, Kind: sub.Kind, Name: sub.DisplayName, Admin: sub.HasRole(RoleAdmin), Groups: groups})
 }
 
 // parseSince resolves a --since value against now: an RFC 3339 timestamp is

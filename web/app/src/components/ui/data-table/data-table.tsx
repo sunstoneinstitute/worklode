@@ -20,7 +20,7 @@ import {
 import { buildColumns, displayText } from "./build-columns"
 import { ColumnFilter, DataTableToolbar } from "./toolbar"
 import { EMPTY_VIEW_STATE, resolveUpdater } from "./view-state"
-import type { DataTableColumn, DataTableProps, TableViewState } from "./types"
+import type { DataTableColumn, DataTableProps, DataTableUser, TableViewState } from "./types"
 
 // A stacked table's rows on a phone: each a block of its own, its text on
 // full lines, every other value behind its column's name. The header becomes
@@ -36,11 +36,14 @@ const STACKED = {
   labelled: "max-md:flex max-md:items-center max-md:gap-1.5 max-md:before:text-text-primary/75 max-md:before:content-[attr(data-label)]",
 }
 
+// One array for every render: a new one would rebuild the columns, and so every cell
+const NO_USERS: DataTableUser[] = []
+
 export function DataTable<T>({
   columns,
   data,
   getRowId,
-  users = [],
+  users = NO_USERS,
   pickableUsers,
   title,
   titleIcon,

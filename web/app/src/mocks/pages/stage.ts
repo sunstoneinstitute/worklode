@@ -6,6 +6,7 @@ import {
   closeInvestigation,
   decideVersion,
   enterStage,
+  explainImpact,
   findDeliverable,
   gate,
   investigations,
@@ -16,6 +17,7 @@ import {
   submitVersion,
 } from "../investigation"
 import type { Ok } from "../typed"
+import { REPORT_STATES } from "./planning"
 
 // An investigation's stages, versions, sign-offs and publish state
 // (WL-REQ-1602, WL-REQ-1608). Every handler answers only for the example
@@ -78,7 +80,10 @@ export const handlers = [
     const inv = investigation(params.id)
     if (!inv) return
     await delay(LATENCY_MS)
-    const body: Ok<"/api/v1/projects/{id}/deliverables", "get"> = { deliverables: inv.deliverables.map((d) => listedDeliverable(inv, d)) }
+    const body: Ok<"/api/v1/projects/{id}/deliverables", "get"> = {
+      deliverables: inv.deliverables.map((d) => listedDeliverable(inv, d)),
+      report_states: REPORT_STATES,
+    }
     return HttpResponse.json(body)
   }),
 
@@ -133,10 +138,9 @@ export const handlers = [
     const row = versionApproval(String(params.id))
     if (!row) return
     return act(async () => {
-      if (row.inv.closed) throw new Refusal(409, "this project is closed: only tasks that were still open can be finished or dropped")
       const input = (await request.json()) as Schemas["ApprovalNoteInput"]
-      if (!input.note?.trim()) throw new Refusal(422, "write what the change means first")
-      row.approval.note = input.note
+      if (input.revision && input.revision !== row.approval.subject_revision) throw new Refusal(409, "this changed since you opened it: read what changed now, then write the note")
+      explainImpact(row.inv, row.deliverable, row.approval, input.note ?? "")
       const body: Ok<"/api/v1/approvals/{id}/note", "post"> = row.approval
       return HttpResponse.json(body)
     })

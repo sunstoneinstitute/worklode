@@ -107,7 +107,8 @@ var deliverableFrom = `FROM deliverables
 // rejected input never burns an ordinal. A non-empty MilestoneID is checked
 // the same way UpdateTaskFields checks a task's milestone (WL-REQ-120): it must
 // name a milestone in the same project, or the create is ErrInvalidInput —
-// also checked before the ordinal is allocated.
+// also checked before the ordinal is allocated. A second deliverable with the
+// name of one the project's flow lays out is refused: see flowPieceNamed.
 func CreateDeliverable(tx *sql.Tx, now time.Time, in DeliverableInput) (*model.Deliverable, error) {
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
@@ -135,6 +136,11 @@ func CreateDeliverable(tx *sql.Tx, now time.Time, in DeliverableInput) (*model.D
 			return nil, fmt.Errorf("project %s: %w", in.ProjectID, ErrNotFound)
 		}
 		return nil, fmt.Errorf("look up project %s: %w", in.ProjectID, err)
+	}
+	if piece, other, err := flowPieceNamed(tx, in.ProjectID, name); err != nil {
+		return nil, err
+	} else if other != "" {
+		return nil, &FieldError{Field: "name", Msg: fmt.Sprintf("This project already has its %s, %s. Choose another name.", piece, other)}
 	}
 
 	if milestoneID != "" {

@@ -63,7 +63,7 @@ func (s *server) getPublishGate(w http.ResponseWriter, r *http.Request) {
 	var params model.PublishGateParams
 	if err := readQuery(r, &params); err != nil {
 		s.observePublishGate("error")
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	var gate *model.PublishGate

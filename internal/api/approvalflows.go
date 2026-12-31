@@ -126,6 +126,9 @@ func (s *server) applyApprovalFlow(w http.ResponseWriter, r *http.Request) {
 		if err := store.CheckFlowChange(tx, projectID, flow.Name); err != nil {
 			return err
 		}
+		if err := store.CheckFlowFits(tx, projectID, snap); err != nil {
+			return err
+		}
 		if err := store.SetProjectApprovalFlow(tx, projectID, snap); err != nil {
 			return err
 		}
@@ -178,6 +181,6 @@ var approvalflowRouteDocs = map[string]routeDoc{
 	"POST /api/v1/projects/{id}/approval-flow": {
 		summary:   "Apply an approval flow to a project",
 		request:   model.ApplyApprovalFlowInput{},
-		responses: map[int]any{http.StatusOK: model.ApplyApprovalFlowResponse{}},
+		responses: map[int]any{http.StatusOK: model.ApplyApprovalFlowResponse{}, http.StatusUnprocessableEntity: model.ErrorResponse{}},
 	},
 }

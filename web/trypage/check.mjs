@@ -169,7 +169,7 @@ try {
   })
   await step("the visitor becomes the editor", async () => {
     await page.locator("#bar-who").selectOption({ label: "Emil Hart, editor" })
-    await page.getByText("EM", { exact: true }).waitFor()
+    await page.getByText("EH", { exact: true }).waitFor()
     await list.getByText(title).waitFor()
   })
   await step("the editor opens it", async () => {

@@ -697,7 +697,7 @@ func reopenDependentReview(tx *sql.Tx, now time.Time, impact *Approval) error {
 		return err
 	}
 	inserted, err := InsertAwaitingApproval(tx, now, impact.EntityKind, impact.EntityID,
-		approved.SubjectRevision, "", approved.RequiredRole, approved.RequiredActor, nil)
+		approved.SubjectRevision, "", approved.RequiredRole, approved.RequiredActor, approved.CreatedBy)
 	if err != nil || inserted {
 		return err
 	}
@@ -944,7 +944,9 @@ const approvalProjectID = `coalesce(t.project_id, d.project_id, del.project_id, 
 // whichever entity join matched: the title a reader scans for, and the one
 // address that opens it. A PR jumps out to GitHub and a deliverable to the
 // address of the version under review, or its declared address if it has one;
-// the rest are cockpit pages. A numbered
+// the rest are cockpit pages. An intake task opens the idea it carries,
+// because its approvers sign off the whole dossier and the task shows only the
+// pitch. A numbered
 // document opens at its canonical URL, the same spelling as
 // model.DocCanonicalURL. Every arm
 // resolves to somewhere, because the queue renders the title as a link and
@@ -961,8 +963,18 @@ const (
 		(SELECT nullif(dv.url, '') FROM deliverable_versions dv
 		  WHERE dv.deliverable_id = del.id AND 'v' || dv.n = split_part(a.subject_revision, '+', 1)),
 		nullif(del.url, ''),
-		'/projects/' || del.project_id || '/deliverables', '/tasks/' || tk.id)`
+		'/projects/' || del.project_id || '/deliverables#' || del.id,
+		(SELECT '/ideas/' || i.id || '/intake' FROM ideas i
+		  WHERE i.task = tk.id AND i.shared_at IS NOT NULL AND i.deleted_at IS NULL),
+		'/tasks/' || tk.id)`
 )
+
+// approvalEntityRef is what a person cites the entity by: a numbered
+// document's ref, spelled as model.Doc.FormatRef does, and the entity id for
+// every other row.
+const approvalEntityRef = `coalesce(
+		(SELECT dp.key FROM projects dp WHERE dp.id = d.project_id) || '-' || upper(d.kind) || '-' || nullif(d.number, 0),
+		a.entity_id)`
 
 // approvalPROpen is true for every non-pr approval, every pr-kind approval
 // not yet correlated to a pull_requests row, and every pr-kind approval
@@ -994,7 +1006,7 @@ func scanAwaitingApproval(row rowScanner) (*AwaitingApproval, error) {
 		&aa.Lane, &aa.RequiredRole, &aa.RequiredActor, &aa.ResolvingActor,
 		&aa.State, &aa.ReviewKind, &aa.Note, &aa.ExceptionAuthorizedBy,
 		&aa.CreatedAt, &aa.CreatedBy, &aa.ResolvedAt, &aa.DecisionNote,
-		&title, &url, &author, &taskID, &projectID, &projectName, &actorName)
+		&aa.EntityRef, &title, &url, &author, &taskID, &projectID, &projectName, &actorName)
 	if err != nil {
 		return nil, err
 	}
@@ -1015,7 +1027,7 @@ func scanAwaitingApproval(row rowScanner) (*AwaitingApproval, error) {
 // (approvalEntityTitle/URL); Author is the PR's login where there is one and
 // otherwise the actor that filed the requirement.
 var awaitingApprovalSelect = `SELECT ` + qualifyColumns(approvalColumns, "a") + `,
-	        ` + approvalEntityTitle + `, ` + approvalEntityURL + `,
+	        ` + approvalEntityRef + `, ` + approvalEntityTitle + `, ` + approvalEntityURL + `,
 	        coalesce(pr.author, a.created_by), t.id,
 	        ` + approvalProjectID + `, p.name, ra.display_name
 	 FROM approvals a
@@ -1030,16 +1042,16 @@ func (s *Store) ListAwaitingApprovals(ctx context.Context) ([]AwaitingApproval, 
 
 // ListApprovals returns the approvals in one state, or in every state for
 // model.ApprovalStateAll, with the entity each governs, oldest first, narrowed
-// to one project or one entity. An open row whose PR has closed is left out
-// (approvalPROpen, WL-663); a decided row on a merged PR is still a record of
-// that decision.
+// to one project or one entity. A list of open rows leaves out those whose PR
+// has closed (approvalPROpen, WL-663). The full list keeps them: a release
+// check reads it, and a review nobody finished is no approval.
 func (s *Store) ListApprovals(ctx context.Context, p model.ApprovalListParams) ([]AwaitingApproval, error) {
 	rows, err := s.db.QueryContext(ctx, awaitingApprovalSelect+`
 		 WHERE (a.state = $1 OR $1 = '`+model.ApprovalStateAll+`')
 		   AND ($2 = '' OR `+approvalProjectID+` = $2)
 		   AND ($3 = '' OR a.entity_kind = $3)
 		   AND ($4 = '' OR a.entity_id = $4)
-		   AND (a.state NOT IN ('awaiting', 'changes_requested') OR `+approvalPROpen+`)
+		   AND ($1 NOT IN ('awaiting', 'changes_requested') OR `+approvalPROpen+`)
 		 ORDER BY a.created_at, a.id`, p.State, p.Project, p.EntityKind, p.EntityID)
 	if err != nil {
 		return nil, fmt.Errorf("list %s approvals: %w", p.State, err)
@@ -1318,7 +1330,7 @@ func (s *Store) ListApprovalsForEntityCtx(ctx context.Context, entityKind, entit
 func (s *Store) governedReferences(ctx context.Context, kind, id, revision string) ([]model.GovernedReference, error) {
 	from := RevisionRef(id, revision)
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT a.entity_kind, a.entity_id, a.revision,
+		`SELECT a.entity_kind, a.entity_id, `+approvalEntityRef+`, a.revision,
 		        coalesce(`+approvalEntityTitle+`, ''), coalesce(`+approvalEntityURL+`, '')
 		   FROM (SELECT to_kind AS entity_kind, split_part(to_id, '@', 1) AS entity_id,
 		                split_part(to_id, '@', 2) AS revision,
@@ -1334,7 +1346,7 @@ func (s *Store) governedReferences(ctx context.Context, kind, id, revision strin
 	refs, err := collectRows(rows, fmt.Sprintf("governed references from %s %s", kind, from),
 		func(r rowScanner) (model.GovernedReference, error) {
 			var g model.GovernedReference
-			err := r.Scan(&g.Kind, &g.ID, &g.Revision, &g.Title, &g.URL)
+			err := r.Scan(&g.Kind, &g.ID, &g.Ref, &g.Revision, &g.Title, &g.URL)
 			return g, err
 		})
 	if refs == nil {
@@ -1405,14 +1417,14 @@ func (s *Store) GetApprovalDetail(ctx context.Context, id int64) (*model.Approva
 		revision, upstreamID, upstreamRevision = splitImpactRevision(row.SubjectRevision)
 		d.ReviewedRevision = revision
 		// The pair names no kind: the matching reference below does.
-		d.Upstream = &model.GovernedReference{ID: upstreamID, Revision: upstreamRevision}
+		d.Upstream = &model.GovernedReference{ID: upstreamID, Ref: upstreamID, Revision: upstreamRevision}
 	}
 	if d.Governed, err = s.governedReferences(ctx, row.EntityKind, row.EntityID, revision); err != nil {
 		return nil, err
 	}
 	for _, g := range d.Governed {
 		if d.Upstream != nil && g.ID == d.Upstream.ID {
-			d.Upstream.Kind, d.Upstream.Title, d.Upstream.URL = g.Kind, g.Title, g.URL
+			d.Upstream.Kind, d.Upstream.Ref, d.Upstream.Title, d.Upstream.URL = g.Kind, g.Ref, g.Title, g.URL
 		}
 	}
 	if row.Project != "" {
@@ -1464,8 +1476,8 @@ const designationScope = `lane = '' AND review_kind = 'review'`
 
 // DesignateRevision applies OnNewRevision (approval_rules.go) inside the
 // caller's event transaction (WL-REQ-124): rebinds the open review row's
-// subject_revision, or inserts a candidate row copying required_role/
-// required_actor from the newest decided review row. A designation that moved
+// subject_revision, or inserts a candidate row copying required_role,
+// required_actor and who filed it from the newest decided review row. A designation that moved
 // something (rebind or candidate) then fans the change out to the entities
 // governed by it — see impactFanOut. Returns the outcome and how many impact
 // rows opened, both for the caller's metric.
@@ -1512,7 +1524,7 @@ func DesignateRevision(tx *sql.Tx, now time.Time,
 			return 0, 0, fmt.Errorf("newest decided review for %s %s: %w", entityKind, entityID, err)
 		}
 		if _, err := InsertAwaitingApproval(tx, now, entityKind, entityID, newRevision, "",
-			decided.RequiredRole, decided.RequiredActor, nil); err != nil {
+			decided.RequiredRole, decided.RequiredActor, decided.CreatedBy); err != nil {
 			return 0, 0, err
 		}
 	default:

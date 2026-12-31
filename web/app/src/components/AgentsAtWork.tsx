@@ -42,7 +42,7 @@ export function AgentsAtWork({ projectId }: { projectId: string }) {
             </p>
             {task.delegate ? (
               <p className="wrap-anywhere text-text-primary/75">
-                {task.delegate} · {task.owner ? `on behalf of ${task.owner}` : "no owner"}
+                Claimed by {task.delegate}, {task.owner ? `on behalf of ${task.owner}` : "assigned to nobody"}
               </p>
             ) : null}
             {task.sessions.map((session, i) => (

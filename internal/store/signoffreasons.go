@@ -1,6 +1,7 @@
 // signoffreasons.go adds to a publish gate what a person needs beside its
 // yes or no (WL-REQ-1608): the stage in which the deliverable takes versions,
-// whether a version is a commit, and what put approvals of it in question.
+// whether a version is a commit, what still has to come before one, and what
+// put approvals of it in question.
 
 package store
 
@@ -10,12 +11,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-// explainGates fills in Stage, NeedsCommit and Changes of publish gates that
-// belong to one project.
+// explainGates fills in Stage, NeedsCommit, SubmitBlocked and Changes of
+// publish gates that belong to one project.
 func explainGates(q queryer, projectID string, gates []model.PublishGate) error {
 	for i := range gates {
 		gates[i].Changes = []model.UpstreamChange{}
@@ -28,16 +30,53 @@ func explainGates(q queryer, projectID string, gates []model.PublishGate) error 
 	if err != nil {
 		return err
 	}
+	submitted, err := submittedDeliverables(q, projectID)
+	if err != nil {
+		return err
+	}
 	for i := range gates {
 		g := &gates[i]
 		if fd, _ := flowDeliverable(snap.Flow, g.Name); fd != nil {
 			g.Stage = fd.Stage
+			g.SubmitBlocked = nothingToBuildOn(g.Name, slices.DeleteFunc(slices.Clone(fd.BuiltOn),
+				func(name string) bool { return submitted[strings.ToLower(name)] }))
 		}
 		g.NeedsCommit = slices.ContainsFunc(RequirementsForEntity(snap.Flow, "deliverable", g.Name),
 			func(l model.ApprovalRequirement) bool { return l.Revision == revisionIsCommit })
 		g.Changes = append(g.Changes, changes[g.Deliverable+"@"+g.Version]...)
 	}
 	return nil
+}
+
+// submittedDeliverables is the names in lower case of a project's
+// deliverables that have a version. A name two deliverables share counts once
+// both have one, as in builtOnVersions.
+func submittedDeliverables(q queryer, projectID string) (map[string]bool, error) {
+	what := "submitted deliverables of project " + projectID
+	rows, err := q.QueryContext(context.Background(),
+		`SELECT lower(d.name) FROM deliverables d WHERE d.project_id = $1
+		  GROUP BY 1 HAVING bool_and(EXISTS (SELECT 1 FROM deliverable_versions v WHERE v.deliverable_id = d.id))`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	names, err := collectRows(rows, what, func(r rowScanner) (name string, err error) { return name, r.Scan(&name) })
+	set := make(map[string]bool, len(names))
+	for _, name := range names {
+		set[name] = true
+	}
+	return set, err
+}
+
+// nothingToBuildOn says why no version of a deliverable can be submitted while
+// what it is built on is missing, "" when nothing is.
+func nothingToBuildOn(name string, missing []string) string {
+	if len(missing) == 0 {
+		return ""
+	}
+	if len(missing) > 1 {
+		return fmt.Sprintf("%s is built on %s, which have no version yet; submit those first", name, strings.Join(missing, " and "))
+	}
+	return fmt.Sprintf("%s is built on %s, which has no version yet; submit that first", name, missing[0])
 }
 
 // explainGate is explainGates for one deliverable's gate.

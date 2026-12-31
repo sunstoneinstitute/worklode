@@ -35,7 +35,7 @@ completion. Preview is produced and sanitized by the server. Documents are
 currently read-only in the cockpit; writes go through the whole-body document
 API and the CLI. The API stores the full Markdown body, including frontmatter,
 and derives document fields, sections and relations from it
-([`internal/ui/mdinput.templ`](../../internal/ui/mdinput.templ),
+(`internal/ui/mdinput.templ`, deleted since,
 [`internal/model/doc.go`](../../internal/model/doc.go),
 [`internal/api/docs.go`](../../internal/api/docs.go)).
 

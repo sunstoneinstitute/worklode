@@ -1,6 +1,7 @@
-import { useState } from "react"
+import { type Ref, useState } from "react"
 import { useOpenThread, useReplyThread, useResolveThread } from "@/api/mutations"
 import type { ReviewThread, ThreadSubject } from "@/api/queries"
+import { AppLink } from "@/components/view/app-link"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
@@ -16,10 +17,15 @@ type Intent = keyof typeof INTENTS
  * A subject's threads: each with its quote, intent, replies and resolution.
  * An obsolete thread is listed struck through, never hidden (WL-REQ-1317).
  * `pending` is the selection a new thread would anchor to. `readOnly` is for a
- * viewer who is not signed in: the threads without the forms. `comparing` is
- * for a body that shows its changes, where no text can be selected (WL-REQ-1912).
+ * viewer who is not signed in: the threads without the forms. `comparing` says
+ * the body shows its changes, or drafts in place, where a selection has no place
+ * in the stored text (WL-REQ-1912, WL-REQ-1924).
+ * `sections` names the headings on the page by their anchor, so a comment links
+ * to the one it is about. `reading` says the body is a BodyView, where BodyKeys
+ * selects the text.
  */
 export function CommentPanel({
+  ref,
   subject,
   version,
   threads,
@@ -27,33 +33,43 @@ export function CommentPanel({
   onOpened,
   readOnly = false,
   comparing = false,
+  sections,
+  reading = false,
 }: {
+  ref?: Ref<HTMLElement>
   subject: ThreadSubject
   version: number
   threads: ReviewThread[]
   pending: SelectionAnchor | null
   onOpened: () => void
   readOnly?: boolean
-  comparing?: boolean
+  comparing?: boolean | "drafts"
+  sections?: Record<string, string>
+  reading?: boolean
 }) {
   return (
-    <section aria-label="Comments" className="flex flex-col gap-4 text-sm">
+    <section ref={ref} aria-label="Comments" className="flex flex-col gap-4 text-sm">
       <h2 className="font-medium">Comments</h2>
       {readOnly ? (
         <p>Sign in to comment.</p>
       ) : subject.openOn === undefined ? (
         <p>No document arranges this rule, so it takes no comments yet.</p>
       ) : comparing ? (
-        <p className="text-text-primary/70">To comment on the text, show it without the changes.</p>
+        <p className="text-text-primary/70">To comment on the text, show it without the {comparing === "drafts" ? "drafts" : "changes"}.</p>
       ) : pending ? (
         <Composer subject={subject} openOn={subject.openOn} version={version} pending={pending} onOpened={onOpened} />
       ) : (
-        <p className="text-text-primary/70">Select text in the body to comment on it. A comment anchors to the text as loaded.</p>
+        <p className="text-text-primary/70">
+          Select text in the body to comment on it. A comment anchors to the text as loaded.
+          {reading ? (
+            <span className="pointer-coarse:hidden"> With the keyboard, press Tab until the text has the frame, move with the arrow keys, select with Shift, then press Enter.</span>
+          ) : null}
+        </p>
       )}
       {threads.length === 0 && (readOnly || subject.openOn !== undefined) ? <p className="text-text-primary/70">No comments yet.</p> : null}
       <ul className="flex flex-col gap-3">
         {threads.map((thread) => (
-          <ThreadItem key={thread.id} thread={thread} readOnly={readOnly} />
+          <ThreadItem key={thread.id} thread={thread} readOnly={readOnly} sections={sections} />
         ))}
       </ul>
     </section>
@@ -102,17 +118,20 @@ function Composer({ subject, openOn, version, pending, onOpened }: {
 }
 
 /** One thread. `readOnly` drops the reply and resolve forms (the review page, WL-REQ-1775). */
-export function ThreadItem({ thread, readOnly = false }: { thread: ReviewThread; readOnly?: boolean }) {
+export function ThreadItem({ thread, readOnly = false, sections }: { thread: ReviewThread; readOnly?: boolean; sections?: Record<string, string> }) {
   const [reply, setReply] = useState("")
   const send = useReplyThread()
   const resolve = useResolveThread()
   const id = thread.id ?? 0
-  const quote = thread.anchor?.quote || (thread.anchor?.doc_anchor ? `#${thread.anchor.doc_anchor}` : "")
+  const quote = thread.anchor?.quote
+  const section = thread.anchor?.doc_anchor
   return (
     <li data-thread-id={id} data-status={thread.status} className={cn("flex flex-col gap-2 rounded-lg border p-3", thread.status === "obsolete" && "line-through opacity-70")}>
       {quote ? <blockquote className="border-l-2 pl-2 whitespace-pre-wrap">{quote}</blockquote> : null}
       <div className="flex flex-wrap items-center gap-2">
-        {thread.anchor?.doc_anchor ? <span>Section {thread.anchor.doc_anchor}</span> : null}
+        {section ? (
+          <span className="min-w-0 basis-full wrap-anywhere">{sections?.[section] ? <AppLink href={`#${section}`}>{sections[section]}</AppLink> : `Section ${section}`}</span>
+        ) : null}
         <Badge variant="secondary">{INTENTS[thread.intent as Intent] ?? thread.intent}</Badge>
         <span>{thread.status === "resolved" ? `Resolved${thread.resolved_by ? ` by ${thread.resolved_by}` : ""}` : thread.status}</span>
       </div>

@@ -3,6 +3,7 @@ package api_test
 import (
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -43,6 +44,48 @@ func TestGateSaysWhenItOpens(t *testing.T) {
 	if g := e.gate("Photo essay", ""); g.Stage != "" || g.NeedsCommit || g.Changes == nil {
 		t.Errorf("gate of a deliverable outside the flow = %+v", g)
 	}
+}
+
+// TestGateSaysWhatComesFirst: until everything a deliverable is built on has a
+// version, both answers say so in the words the submit route refuses with.
+func TestGateSaysWhatComesFirst(t *testing.T) {
+	t.Parallel()
+	e := newSignoffEnv(t)
+	blocked := func(name string, ref string, words ...string) {
+		t.Helper()
+		rr := e.want(http.StatusConflict, "POST", e.versionsPath(name), e.crew, model.SubmitVersionInput{Ref: ref}, nil)
+		for from, g := range map[string]model.PublishGate{"publish gate": e.gate(name, ""), "stage": e.gateInStage(name)} {
+			if g.SubmitBlocked == "" || g.SubmitBlocked != errorText(rr) {
+				t.Errorf("%s of %s: submit_blocked = %q, the submit route says %q", from, name, g.SubmitBlocked, errorText(rr))
+			}
+			for _, w := range words {
+				if !strings.Contains(g.SubmitBlocked, w) {
+					t.Errorf("%s of %s: submit_blocked = %q, want %q in it", from, name, g.SubmitBlocked, w)
+				}
+			}
+		}
+	}
+	free := func(names ...string) {
+		t.Helper()
+		for _, name := range names {
+			if g := e.gate(name, ""); g.SubmitBlocked != "" {
+				t.Errorf("submit_blocked of %s = %q, want none", name, g.SubmitBlocked)
+			}
+		}
+	}
+	e.declare("Photo essay")
+	e.enter("research")
+	free(dataset, "Photo essay")
+	blocked(analysis, commit(1), dataset, "submit that first")
+	blocked(methodology, "m1", analysis)
+	e.submit(dataset, "d1")
+	free(analysis)
+	e.enter("report")
+	blocked(report, "r1", analysis+" and "+methodology, "submit those first")
+	e.submit(analysis, commit(1))
+	free(methodology)
+	e.submit(methodology, "m1")
+	free(report)
 }
 
 // TestGateSaysWhyApprovalsAreInQuestion follows one upstream change from the

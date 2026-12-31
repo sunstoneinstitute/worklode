@@ -1,5 +1,5 @@
 import { useId, useState } from "react"
-import { serverErrors } from "@/api/intake"
+import { perform, serverErrors } from "@/api/intake"
 import { useSubmitVersion } from "@/api/stage"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -45,18 +45,13 @@ export function SubmitVersion({ deliverable, name, needsCommit, onDone }: { deli
       onSubmit={() => {
         setChecked(true)
         if (problem || urlProblem) return
-        submit.mutate(
-          { ref: refCommit.hash && needsCommit ? refCommit.hash : ref, url: url.trim(), note: note.trim() },
-          {
-            onSuccess: () => {
-              setUrl("")
-              setTypedRef(undefined)
-              setNote("")
-              setChecked(false)
-              onDone()
-            },
-          },
-        )
+        return perform(submit, { ref: refCommit.hash && needsCommit ? refCommit.hash : ref, url: url.trim(), note: note.trim() }, () => {
+          setUrl("")
+          setTypedRef(undefined)
+          setNote("")
+          setChecked(false)
+          onDone()
+        })
       }}
     >
       <TextField
@@ -78,17 +73,23 @@ export function SubmitVersion({ deliverable, name, needsCommit, onDone }: { deli
         onChange={setTypedRef}
         error={checked && problem ? problem : fromServer.ref}
       />
-      {needsCommit ? null : <Fingerprint onFingerprint={setTypedRef} />}
+      {needsCommit ? null : <Fingerprint typed={ref} onFingerprint={setTypedRef} />}
       <TextArea label="What changed?" hint="For the people who sign it off. One or two sentences." rows={2} value={note} onChange={setNote} error={fromServer.note} />
     </ActForm>
   )
 }
 
 /** Fills in a chosen file's SHA-256. The file is read here and sent nowhere. */
-function Fingerprint({ onFingerprint }: { onFingerprint: (ref: string) => void }) {
+function Fingerprint({ typed, onFingerprint }: { typed: string; onFingerprint: (ref: string) => void }) {
   const id = useId()
-  const [state, setState] = useState("")
-  const [failed, setFailed] = useState(false)
+  const [state, setState] = useState<"" | "reading" | "failed">("")
+  // Said only while its fingerprint is what stands above
+  const [file, setFile] = useState({ name: "", ref: "" })
+  const status = {
+    "": file.ref && file.ref === typed ? `Fingerprint of ${file.name} filled in above.` : "",
+    reading: "Reading the file…",
+    failed: "This file could not be read. Type a version name above instead.",
+  }[state]
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <Label htmlFor={id} className="text-sm font-medium">
@@ -103,21 +104,24 @@ function Fingerprint({ onFingerprint }: { onFingerprint: (ref: string) => void }
         aria-describedby={`${id}-hint`}
         className="h-11 cursor-pointer px-4 py-2.5"
         onChange={async (e) => {
-          const file = e.target.files?.[0]
-          if (!file) return
-          setFailed(false)
-          setState("Reading the file…")
+          const input = e.currentTarget
+          const picked = input.files?.[0]
+          if (!picked) return
+          setState("reading")
           try {
-            onFingerprint(await fingerprint(file))
-            setState(`Fingerprint of ${file.name} filled in above.`)
+            const ref = await fingerprint(picked)
+            onFingerprint(ref)
+            setFile({ name: picked.name, ref })
+            setState("")
           } catch {
-            setFailed(true)
-            setState("This file could not be read. Type a version name above instead.")
+            setState("failed")
           }
+          // Emptied, so the same file counts as picked again after it changed
+          input.value = ""
         }}
       />
-      <p role="status" className={failed ? `text-13 ${PROBLEM_TEXT}` : "text-13 text-text-primary/75"}>
-        {state}
+      <p role="status" className={state === "failed" ? `text-13 ${PROBLEM_TEXT}` : "text-13 text-text-primary/75"}>
+        {status}
       </p>
     </div>
   )
