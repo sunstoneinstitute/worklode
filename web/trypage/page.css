@@ -56,7 +56,7 @@ body {
   height: 2.75rem;
   min-width: 0;
   padding: 0 0.75rem;
-  border: 1px solid #ffffff55;
+  border: 1px solid #ffffff80;
   border-radius: 0.5rem;
   background: #16306b;
   color: #fff;
@@ -173,7 +173,7 @@ body {
   font-size: 0.875rem;
 }
 #guide button.primary {
-  border-color: #fff5;
+  border-color: #fff8;
   background: #2050cd;
   color: #fff;
   font-weight: 600;

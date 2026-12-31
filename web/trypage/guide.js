@@ -77,7 +77,7 @@ const ASKS = [
       "Whoever wrote or adopted an idea cannot approve it. The two approvals come from two different people.",
       "“Yes, with a narrower question” at Gate 2 goes on to Editorial Evaluation.",
       "The story needs four sign-offs on each version.",
-      "A sign-off you add by hand holds publishing up too.",
+      "A sign-off you add by hand holds publishing up too. Once somebody has answered it, it stays for that version.",
       "The deputy may move stages and close, like the lead.",
       "When the sign-off of a live piece is opened again, the piece counts as not published. The project cannot close until somebody signs it off again.",
       "A running project cannot be cancelled halfway.",
