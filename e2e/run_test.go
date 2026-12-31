@@ -48,6 +48,7 @@ const (
 // required checks. In the middle of the agent's work the runner is killed, and
 // a new one goes on.
 func TestRunFromReadyToLanded(t *testing.T) {
+	t.Parallel()
 	n := newNightStory(t)
 	ctx, admin, person, hub, out, state := n.ctx, n.admin, n.person, n.hub, n.out, n.state
 	must := n.must
@@ -131,6 +132,7 @@ result {"outcome": "done", "title": "Say hello", "body": "It greets the world."}
 // the repository, and nothing of anybody else. The person who asked looks at it
 // again before it merges (WL-REQ-31).
 func TestRunGoesOnWithWhatWasSentBack(t *testing.T) {
+	t.Parallel()
 	n := newNightStory(t)
 	task := n.task("Say hello", "Greet the world.", `write docs/hello.txt hello\n
 sh cp ~/.standin docs/prompt.txt
@@ -195,6 +197,7 @@ result {"outcome": "done", "title": "Say hello", "body": "It greets the world."}
 // webhook tells the server. The next run sees it on GitHub, and merges the task
 // that a deployDependsOn edge held until then (WL-REQ-1901).
 func TestRunHearsOfAMergeByHand(t *testing.T) {
+	t.Parallel()
 	n := newNightStory(t)
 	script := func(file string) string {
 		return "write docs/" + file + ` hello\n
@@ -445,7 +448,8 @@ type nightHub struct {
 	pull   map[string]any   // nil until it is opened
 	past   []map[string]any // those before it, all merged
 	branch string
-	looks  int // at the checks of the pull request's head
+	head   string // of the pull request, when GitHub was last asked for something
+	looks  int    // at the checks of the pull request's head
 
 	reviews, comments []any
 }
@@ -492,6 +496,9 @@ const longAgo = "2020-01-02T03:04:05Z"
 
 // merge puts the pull request on main as one commit, and returns that.
 func (h *nightHub) merge(sha string) string {
+	if h.pull["draft"] != false {
+		h.t.Error("a draft was merged")
+	}
 	tree := h.git("merge-tree", "--write-tree", "main", sha)
 	merged := h.git("commit-tree", tree, "-p", "main", "-m", fmt.Sprint(h.pull["title"]))
 	h.git("update-ref", "refs/heads/main", merged)
@@ -506,9 +513,40 @@ func (h *nightHub) mergeByHand() {
 	h.merge(h.git("rev-parse", "refs/heads/"+h.branch))
 }
 
+// graphQL is the three things the runner asks that way: whether there are
+// drafts, and to make the pull request one, or ready.
+func (h *nightHub) graphQL(query string, id any) any {
+	type obj = map[string]any
+	for call, draft := range map[string]bool{"convertPullRequestToDraft": true, "markPullRequestReadyForReview": false} {
+		if !strings.Contains(query, "{"+call+"(") {
+			continue
+		}
+		if h.pull == nil || id != h.pull["node_id"] || h.pull["draft"] == draft {
+			h.t.Errorf("%s of %v, and the pull request is %v", call, id, h.pull)
+		}
+		h.pull["draft"] = draft
+		return obj{"data": obj{call: obj{"clientMutationId": nil}}}
+	}
+	return obj{"data": obj{"viewer": obj{"login": "night[bot]"}, "repository": obj{"planFeatures": obj{"draftPullRequests": true}}}}
+}
+
+// pushed fails the test when the pull request got a commit while a person could
+// have merged it.
+func (h *nightHub) pushed() {
+	if h.pull == nil || h.pull["state"] != "open" {
+		return
+	}
+	now := h.git("rev-parse", "refs/heads/"+h.branch)
+	if now != h.head && h.pull["draft"] != true {
+		h.t.Errorf("%s was pushed to pull request #%v while it was ready to merge", now, h.pull["number"])
+	}
+	h.head = now
+}
+
 func (h *nightHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.pushed()
 	reply := func(code int, v any) {
 		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(v)
@@ -525,7 +563,12 @@ func (h *nightHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"checks": "read", "statuses": "read", "deployments": "read", "metadata": "read"}})
 		return
 	case r.URL.Path == "/graphql":
-		reply(http.StatusOK, obj{"data": obj{"viewer": obj{"login": "night[bot]"}}})
+		var ask struct {
+			Query     string
+			Variables obj
+		}
+		_ = json.NewDecoder(r.Body).Decode(&ask)
+		reply(http.StatusOK, h.graphQL(ask.Query, ask.Variables["id"]))
 		return
 	case !ok || r.Header.Get("Authorization") != "Bearer "+nightHubToken:
 		h.t.Errorf("GitHub was asked for %s %s without the App's token", r.Method, r.URL)
@@ -583,8 +626,12 @@ func (h *nightHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if h.pull != nil {
 			h.past = append(h.past, h.pull)
 		}
+		if body["draft"] != true {
+			h.t.Error("the pull request was not opened as a draft")
+		}
 		h.branch = fmt.Sprint(body["head"])
-		h.pull = obj{"number": len(h.past) + 1, "state": "open", "title": body["title"], "body": body["body"], "head": obj{"sha": head()},
+		h.head = head()
+		h.pull = obj{"number": len(h.past) + 1, "node_id": fmt.Sprintf("PR_%d", len(h.past)+1), "state": "open", "draft": body["draft"], "title": body["title"], "body": body["body"], "head": obj{"sha": head()},
 			"user": obj{"login": "night[bot]", "type": "Bot"}, "base": obj{"ref": "main", "repo": obj{"id": 1}}, "mergeable": true, "updated_at": longAgo}
 		reply(http.StatusCreated, h.pull)
 	case "PUT pulls":
@@ -594,6 +641,10 @@ func (h *nightHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if body["sha"] != sha {
 			reply(http.StatusConflict, obj{"message": "Head branch was modified."})
+			return
+		}
+		if h.pull["draft"] == true {
+			reply(http.StatusMethodNotAllowed, obj{"message": "Pull Request is still a draft"})
 			return
 		}
 		reply(http.StatusOK, obj{"merged": true, "sha": h.merge(sha)})
