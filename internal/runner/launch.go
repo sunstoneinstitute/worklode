@@ -298,6 +298,11 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 	var want *run.Requests
 	if l.Purpose == model.AgentBuild || l.Purpose == model.AgentResume {
 		if ok, err := r.readRequests(ctx, s, l.First); err != nil || !ok {
+			var no *RefusedError
+			if errors.As(err, &no) && r.failed(fmt.Sprintf("%d requests", s.ID), refusals, refusedAfter) {
+				// Another agent would not hear more.
+				return false, r.park(ctx, s, model.ParkBlocked, "it could not be told what people want: "+no.Error())
+			}
 			return refused(err), err
 		}
 		want = r.st.attempt(&s.RunAttempt).Requests
