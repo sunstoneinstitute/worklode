@@ -88,6 +88,36 @@ describe("the sign-offs added by hand, on the Deliverables page", () => {
     expect(row.queryByRole("button")).toBeNull()
   })
 
+  it("tell those without a name apart by whom they ask, and are withdrawn one by one", async () => {
+    asked({ lane: "" })
+    asked({ lane: "by-hand/person:liv", required_role: null, required_actor: "liv" })
+    actAs("tomas")
+    const user = userEvent.setup()
+    await renderApp(page)
+    const list = async () => within(await screen.findByRole("list", { name: TITLE })).getAllByRole("listitem")
+    const [lawyers, liv] = await list()
+    for (const [row, who] of [[lawyers, "anyone in lawyers"], [liv, "Liv Dahl"]] as const) {
+      expect(within(row).getByRole("link")).toHaveTextContent("Dataset / data product: sign-off without a name")
+      expect(row).toHaveTextContent(`Asked of ${who}.`)
+    }
+    await user.click(within(liv).getByRole("button", { name: "Withdraw this sign-off" }))
+    await user.type(within(liv).getByRole("textbox"), "Liv is away")
+    await user.click(within(liv).getByRole("button", { name: "Withdraw it" }))
+    expect(await screen.findByText("Withdrew the sign-off of Dataset / data product")).toBeInTheDocument()
+    await waitFor(async () => expect(await list()).toHaveLength(1))
+    expect(project.deliverables[0].approvals).toMatchObject([{ lane: "", required_role: "lawyers" }])
+    expect(document.body).not.toHaveTextContent("by-hand")
+  })
+
+  it("cannot be withdrawn once somebody asked for changes, and say what helps", async () => {
+    asked({ state: "changes_requested", resolving_actor: "liv" })
+    actAs("tomas")
+    await renderApp(page)
+    const row = within(await (await section()).findByRole("listitem"))
+    expect(row.getByText(/^Changes were asked for, and that stays with this version\. Submit a new version/)).toBeInTheDocument()
+    expect(row.queryByRole("button")).toBeNull()
+  })
+
   it("show nothing to someone who can neither add nor withdraw one", async () => {
     actAs("actor-1")
     const { queryClient } = await renderApp(page)
@@ -182,9 +212,14 @@ describe("adding a sign-off by hand", () => {
     const form = await openForm(user)
     await pick(user, form.getByRole("combobox", { name: "Deliverable" }), "Dataset / data product")
     await user.type(form.getByRole("textbox", { name: "Name" }), "legal")
-    await user.type(form.getByRole("textbox", { name: "Role" }), "editors")
+    await user.type(form.getByRole("textbox", { name: "Role" }), "lawyers")
     await user.click(form.getByRole("button", { name: "Add the sign-off" }))
     expect(await form.findByRole("alert")).toHaveTextContent("already has a sign-off called “legal”: choose another name. Nothing was recorded.")
+
+    await user.clear(form.getByRole("textbox", { name: "Role" }))
+    await user.type(form.getByRole("textbox", { name: "Role" }), "editors")
+    await user.click(form.getByRole("button", { name: "Add the sign-off" }))
+    await waitFor(() => expect(form.getByRole("alert")).toHaveTextContent("called “legal”, asked of the lawyers: choose another name for yours. Nothing was recorded."))
 
     server.use(http.post("/api/v1/approvals", () => HttpResponse.json({ error: "this project is closed" }, { status: 409 })))
     await user.click(form.getByRole("button", { name: "Add the sign-off" }))
@@ -219,25 +254,27 @@ describe("a sign-off added by hand, on its own page", () => {
 })
 
 describe("a deliverable's history", () => {
-  it("keeps a withdrawn sign-off with who withdrew it and why", async () => {
-    const row = asked({ state: "changes_requested", resolving_actor: "liv" })
+  it("keeps the withdrawn sign-offs with who withdrew them and why", async () => {
+    const rows = [asked(), asked({ lane: "by-hand/role:lawyers" })]
     actAs("ingerid")
     const user = userEvent.setup()
-    const { unmount } = await renderApp(`/approvals/${row.id}`)
-    const part = within(await screen.findByRole("region", { name: "Added by hand" }))
-    await user.click(part.getByRole("button", { name: "Withdraw this sign-off" }))
-    await user.type(part.getByRole("textbox"), "The lawyers left the project")
-    await user.click(part.getByRole("button", { name: "Withdraw it" }))
-    await screen.findByRole("heading", { level: 1, name: "Deliverables" })
-    unmount()
+    for (const row of rows) {
+      const { unmount } = await renderApp(`/approvals/${row.id}`)
+      const part = within(await screen.findByRole("region", { name: "Added by hand" }))
+      await user.click(part.getByRole("button", { name: "Withdraw this sign-off" }))
+      await user.type(part.getByRole("textbox"), "The lawyers left the project")
+      await user.click(part.getByRole("button", { name: "Withdraw it" }))
+      await screen.findByRole("heading", { level: 1, name: "Deliverables" })
+      unmount()
+    }
 
     await renderApp("/projects/pfas")
     const card = within((await screen.findByRole("heading", { level: 3, name: "Dataset / data product" })).closest("li")!)
     await user.click(card.getByText("Withdrawn sign-offs"))
-    const [entry] = within(card.getByText("Withdrawn sign-offs").closest("details")!).getAllByRole("listitem")
-    expect(entry).toHaveTextContent("legal, asked of someone in the Lawyers role on version 1.")
-    expect(entry).toHaveTextContent("Liv Dahl had asked for changes.")
-    expect(entry).toHaveTextContent(/You withdrew it, /)
-    expect(entry).toHaveTextContent("The lawyers left the project")
+    const [last, first] = within(card.getByText("Withdrawn sign-offs").closest("details")!).getAllByRole("listitem")
+    expect(last).toHaveTextContent("Sign-off without a name, asked of someone in the Lawyers role on version 1.")
+    expect(first).toHaveTextContent("legal, asked of someone in the Lawyers role on version 1.")
+    expect(first).toHaveTextContent(/You withdrew it, /)
+    expect(first).toHaveTextContent("The lawyers left the project")
   })
 })

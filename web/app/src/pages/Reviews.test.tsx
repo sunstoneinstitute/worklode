@@ -35,14 +35,18 @@ describe("/reviews", () => {
     expect(within(impact).getAllByRole("button").map((b) => b.textContent)).toEqual(["Confirm decision holds", "Reopen"])
   })
 
-  it("says in words that somebody asked for a pull request's sign-off by hand", async () => {
+  it("says in words that somebody asked for a sign-off by hand", async () => {
     const own = approvals.rows.find((a) => a.entity_id === "acme/site#7")
     const asked = { ...own, created_by: "ada", required_role: "editors" }
     // Such a row had no lane of its own once
-    approvals.rows = [{ ...asked, lane: "by-hand" }, { ...asked, lane: "" }, { ...asked, lane: "prod" }, { ...own }].map((a, i) => ({ ...a, id: 101 + i }))
+    const task = { ...asked, entity_kind: "task", entity_id: "WL-1", entity_ref: "WL-1" }
+    const lanes = [{ ...asked, lane: "by-hand" }, { ...asked, lane: "" }, { ...asked, lane: "by-hand/role:editors" }, { ...task, lane: "" }, { ...task, lane: "by-hand/person:bob" }]
+    approvals.rows = [...lanes, { ...asked, lane: "prod" }, { ...own }].map((a, i) => ({ ...a, id: 101 + i }))
     await renderApp("/reviews")
-    const [first, second, named, unasked] = await rows("Assigned to nobody")
-    for (const row of [first, second]) {
+    const all = await rows("Assigned to nobody")
+    const [named, unasked] = all.slice(-2)
+    expect(all).toHaveLength(7)
+    for (const row of all.slice(0, -2)) {
       expect(row).toHaveTextContent("Added by hand")
       expect(row).not.toHaveTextContent(/Lane|by-hand/)
     }
