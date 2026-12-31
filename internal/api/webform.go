@@ -358,7 +358,7 @@ func (s *server) decideApproval(w http.ResponseWriter, r *http.Request) {
 
 	sub := subjectFrom(r)
 	err = s.recordEvent(ctx, "web", "approval.decided", map[string]any{
-		"approval_id": id, "decision": decision, "actor": sub.ActorID,
+		"approval_id": id, "decision": decision, "actor": sub.ActorID, "note": r.PostFormValue("note"),
 	}, func(tx *sql.Tx, _ int64) error {
 		_, err := store.DecideApproval(tx, store.DecideInput{
 			ApprovalID:   id,
@@ -366,6 +366,7 @@ func (s *server) decideApproval(w http.ResponseWriter, r *http.Request) {
 			ActorID:      sub.ActorID,
 			Groups:       sub.Groups,
 			HumanSession: sub.humanSession(),
+			Note:         r.PostFormValue("note"),
 			Now:          s.st.Now(),
 		})
 		return err
@@ -437,24 +438,15 @@ func (s *server) noteApproval(w http.ResponseWriter, r *http.Request) {
 // someone else, ask for the role, look at what the row already says, or
 // designate a revision to review.
 func (s *server) approvalActErr(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, store.ErrApprovalResolved):
-		webErr(w, http.StatusConflict, "this approval has already been decided")
-	case errors.Is(err, store.ErrNoRevision):
-		webErr(w, http.StatusUnprocessableEntity,
-			"nothing has been designated for review yet")
-	case errors.Is(err, store.ErrSelfApproval):
-		webErr(w, http.StatusForbidden, "you authored this change, so you cannot decide it")
-	case errors.Is(err, store.ErrNotQualified):
-		webErr(w, http.StatusForbidden, "deciding this approval needs a role you do not hold")
-	case errors.Is(err, store.ErrNotPriorApprover):
-		webErr(w, http.StatusForbidden,
-			"only someone who approved this entity can say whether that decision still holds")
-	case errors.Is(err, store.ErrInvalidInput):
-		webErr(w, http.StatusUnprocessableEntity, err.Error())
-	default:
-		s.webStoreErr(w, err)
+	if status, msg := approvalRefusal(err); status != 0 {
+		webErr(w, status, msg)
+		return
 	}
+	if errors.Is(err, store.ErrInvalidInput) {
+		webErr(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	s.webStoreErr(w, err)
 }
 
 // --- page-script writes (WL-REQ-1338) -----------------------------------

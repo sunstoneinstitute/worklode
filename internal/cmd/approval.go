@@ -180,8 +180,9 @@ func newApprovalDecideCmd() *cobra.Command {
 		Short:       "Approve, request changes on, or reject an approval",
 		Long: "Approve, request changes on, or reject an approval (WL-REQ-1608).\n\n" +
 			"<id> is the approval id `lode approval list` prints. --verdict is\n" +
-			"approve, request_changes or reject. Deciding a row that needs a group\n" +
-			"requires a login within the last 24 hours: run `lode login` if refused.",
+			"approve, request_changes or reject; the last two need a --note saying\n" +
+			"why. Deciding a row that needs a group requires a login within the last\n" +
+			"24 hours: run `lode login` if refused.",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: awaitingApprovalIDs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -207,7 +208,7 @@ func newApprovalDecideCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&verdict, "verdict", "", "approve, request_changes or reject")
-	cmd.Flags().StringVar(&note, "note", "", "optional note recorded with the decision")
+	cmd.Flags().StringVar(&note, "note", "", "why, recorded with the decision; required to request changes or reject")
 	_ = cmd.MarkFlagRequired("verdict")
 	_ = cmd.RegisterFlagCompletionFunc("verdict", func(_ *cobra.Command, _ []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 		return staticCompletions([]string{"approve", "request_changes", "reject"}, toComplete)

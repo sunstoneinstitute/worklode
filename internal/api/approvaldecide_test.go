@@ -37,7 +37,7 @@ func sessionFor(t *testing.T, h http.Handler, iss *oidctest.Issuer, claims map[s
 func decideForm(t *testing.T, h http.Handler, session string, id int64,
 	decision string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	form := url.Values{"decision": {decision}}
+	form := url.Values{"decision": {decision}, "note": {"looked at it"}}
 	req := httptest.NewRequest("POST", fmt.Sprintf("/approvals/%d/decide", id),
 		strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")

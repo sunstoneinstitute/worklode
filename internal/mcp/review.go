@@ -17,7 +17,7 @@ import (
 )
 
 // approvalInstruction is the WL-REQ-1842 fallback instruction.
-const approvalInstruction = "Ask the user with your question tool (e.g. AskUserQuestion), offering these choices and an optional note. In a voice conversation, read the approval and the choices and wait for the verdict. Then call approval_decide with that verdict and confirmed=true."
+const approvalInstruction = "Ask the user with your question tool (e.g. AskUserQuestion), offering these choices. Ask why when they request changes or reject, and pass the reason as the note; a note is optional when they approve. In a voice conversation, read the approval and the choices and wait for the verdict. Then call approval_decide with that verdict and confirmed=true."
 
 // reconnectAnswer is the WL-REQ-1842 answer to a decide refused for stale
 // group claims.
@@ -79,7 +79,7 @@ func (s *server) addReviewTools() {
 		`{"type":"object","properties":{`+projectProp+`,"entity":{"type":"string","description":"The document or task's ref, as written or spoken."},"approver":{"type":"string","description":"The actor id that decides."}},"required":["entity","approver"]}`,
 		s.approvalAdd)
 	s.addTool("approval_decide", "Record the user's verdict on an approval. The verdict is the user's call: never decide on their behalf. Pass confirmed=true only with the verdict the user gave.",
-		`{"type":"object","properties":{"id":{"type":"integer","description":"The approval's id."},"verdict":{"type":"string","enum":["approve","request changes","reject"]},"note":{"type":"string","description":"The user's note on the verdict."},"confirmed":{"type":"boolean","description":"The user gave this verdict."}},"required":["id"]}`,
+		`{"type":"object","properties":{"id":{"type":"integer","description":"The approval's id."},"verdict":{"type":"string","enum":["approve","request changes","reject"]},"note":{"type":"string","description":"The user's note on the verdict: why. Required with request changes and reject."},"confirmed":{"type":"boolean","description":"The user gave this verdict."}},"required":["id"]}`,
 		s.approvalDecide)
 }
 
@@ -228,7 +228,7 @@ func (s *server) approvalDecide(ctx context.Context, c *cli.Client, req *mcp.Cal
 	if canElicit(req) {
 		schema, _ := json.Marshal(map[string]any{"type": "object", "required": []string{elicitVerdict}, "properties": map[string]any{
 			elicitVerdict: map[string]any{"type": "string", "title": "Your verdict", "enum": approvalChoices},
-			elicitNote:    map[string]any{"type": "string", "title": "Note (optional)"},
+			elicitNote:    map[string]any{"type": "string", "title": "Why (required to request changes or reject)"},
 		}})
 		return &mcp.CallToolResult{InputRequests: mcp.InputRequestMap{elicitVerdict: &mcp.ElicitParams{
 			Mode: "form", Message: facts, RequestedSchema: json.RawMessage(schema),
@@ -270,7 +270,11 @@ func openApproval(ctx context.Context, c *cli.Client, id int64) (model.AwaitingA
 }
 
 func (s *server) decide(ctx context.Context, c *cli.Client, row model.AwaitingApproval, verdict, note string) (*mcp.CallToolResult, error) {
-	got, _, err := c.DecideApproval(ctx, row.ID, model.DecideApprovalInput{Verdict: strings.ReplaceAll(strings.TrimSpace(verdict), " ", "_"), Note: note})
+	verdict = strings.ReplaceAll(strings.TrimSpace(verdict), " ", "_")
+	if strings.TrimSpace(note) == "" && (verdict == "request_changes" || verdict == "reject") {
+		return nil, &toolError{outcome: outcomeInvalid, msg: fmt.Sprintf("Nothing was decided on approval %d. Ask the user why, and call approval_decide again with their reason as the note.", row.ID)}
+	}
+	got, _, err := c.DecideApproval(ctx, row.ID, model.DecideApprovalInput{Verdict: verdict, Note: note})
 	var ce *cli.ClientError
 	if errors.As(err, &ce) && ce.Status == http.StatusForbidden && strings.Contains(ce.Msg, "log in again") {
 		return nil, &toolError{outcome: outcomeRefused, msg: reconnectAnswer}
