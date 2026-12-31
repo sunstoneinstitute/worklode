@@ -149,7 +149,7 @@ func TestContainersOfOthers(t *testing.T) {
 	if err := os.Mkdir(busy, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	d := hostile(t, `echo "$*" | tr '\n' ' ' | head -c 300 >>`+log+`; echo >>`+log+`
+	d := hostile(t, `echo "$(echo "$*" | tr '\n' ' ' | head -c 300)" >>`+log+` # one write, as several run at a time
 case "$1 $2" in
 "container ls") for i in {10..49}; do printf '%064d\n' $i; done ;;
 "container inspect") echo '['; c=
@@ -159,6 +159,7 @@ case "$1 $2" in
 "run "*) touch `+busy+`/$$; ls `+busy+` | wc -l >>`+dir+`/most; sleep 0.3; rm `+busy+`/$$; echo '{"active": 5}' ;;
 esac`)
 	d.statfs = disks(map[string]int64{"": 900}) // all of them
+	d.looking = true                            // and nothing measures them meanwhile
 	for id := int64(10); id < 22; id++ {
 		if err := d.note(id); err != nil {
 			t.Fatal(err)
