@@ -49,7 +49,7 @@ const STAGES = [
   },
   {
     name: "External Distribution",
-    does: "The lead moves the project on once everything is live, then closes it for good.",
+    does: "The lead moves the project on once everything is live, then closes it for good. From then on it can only be read.",
     missing: "Putting data live waits for an access key (question 7).",
     tries: [{ as: "lena", to: "/projects/rent", say: "Move on, then close the project" }],
   },
@@ -77,6 +77,7 @@ const ASKS = [
       "Whoever wrote or adopted an idea cannot approve it. The two approvals come from two different people.",
       "“Yes, with a narrower question” at Gate 2 goes on to Editorial Evaluation.",
       "The story needs four sign-offs on each version.",
+      "A sign-off you add by hand holds publishing up too.",
       "The deputy may move stages and close, like the lead.",
       "A running project cannot be cancelled halfway.",
     ],
@@ -209,7 +210,7 @@ export function guide(host, { personas, version, keeps, start, close }) {
 }
 
 const NOT_YET = [
-  "The hidden tests still find mistakes. In the last run, with 40% of them, 73,153 steps went right and 455 wrong. Most causes are fixed here.",
+  "The hidden tests still found mistakes in the last run, with 40% of them: 69,381 steps went right, 420 wrong, and 3,538 were never reached. That was before the latest fixes. A run on this version has started.",
   "No real past project has been replayed, and no colleague has tried it.",
   "This is not in production. Nothing here is connected to your real Worklode.",
 ]

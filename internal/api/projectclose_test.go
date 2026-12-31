@@ -63,6 +63,7 @@ var staysOpen = map[string]string{
 
 	// Nothing of the project changes.
 	"POST /api/v1/home/reviewed":            "a person's own reading mark",
+	"POST /api/v1/projects/{id}/preview":    "shows a text that nobody has saved",
 	"POST /mcp":                             "calls the routes below",
 	"POST /auth/oidc/token":                 "sign-in",
 	"POST /auth/cli/token":                  "sign-in",
@@ -291,6 +292,7 @@ func (f *furnished) probes() map[string][]probe {
 		"POST /api/v1/docs/{id}/edges":            {{spec + "/edges", docEdge}},
 		"DELETE /api/v1/docs/{id}/edges":          {{spec + "/edges", docEdge}},
 		"POST /api/v1/docs/{id}/rules":            {{spec + "/rules", model.ArrangeRuleInput{Rule: f.rule}}},
+		"POST /api/v1/docs/{id}/rules/accept":     {{spec + "/rules/accept", model.AcceptDocRulesInput{Rules: []model.AcceptDocRule{{Rule: f.rule, Version: 1}}}}},
 		"DELETE /api/v1/docs/{id}/rules/{rule}":   {{spec + "/rules/" + f.rule, nil}},
 		"PATCH /api/v1/docs/{id}":                 {{spec, model.DocColumnsInput{Title: &text}}},
 		"POST /api/v1/docs/{id}/submit":           {{spec + "/submit", nil}},
