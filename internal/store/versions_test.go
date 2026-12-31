@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -210,5 +211,71 @@ func TestBumpDocVersionSnapshotsSpecHeadings(t *testing.T) {
 	if len(v1.Rules) != 2 || v1.Rules[0].Heading != "A" || v1.Rules[0].Rule != "" ||
 		v1.Rules[1].Heading != "" || !strings.HasPrefix(v1.Rules[1].Rule, "P1-REQ-") {
 		t.Errorf("GetDocVersion(1).Rules = %+v, want heading A then a rule", v1.Rules)
+	}
+}
+
+// TestBumpWithoutTextChangeCarriesMarks: accepting a rule moves the accepted
+// spec arranging it on by one version, and linking a plan moves the plan on.
+// Neither changes the document's own text, so its inline references and the
+// open comments on it move along (WL-REQ-1852, WL-REQ-1317).
+func TestBumpWithoutTextChangeCarriesMarks(t *testing.T) {
+	const body = "---\nstatus: draft\n---\n# T\n\nThe intro names P1-7.\n\n## 1. One {#sec-1}\n\nA.\n"
+	for _, tc := range []struct {
+		kind string
+		bump func(t *testing.T, s *Store, id int64) error
+	}{
+		{"spec", func(t *testing.T, s *Store, _ int64) error {
+			setRuleOwner(t, s, "P1", 1, "stig")
+			draftRule(t, s, 1, "Changed.")
+			_, err := s.AcceptRule(t.Context(), "P1", 1, false, "stig")
+			return err
+		}},
+		{"plan", func(t *testing.T, s *Store, id int64) error {
+			other := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "o", Body: ruleDocV1, CreatedBy: "stig"})
+			return linkDocEdge(t, s, id, model.DocEdgeInput{Type: "wasDerivedFrom", To: other.FormatRef()})
+		}},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			s := openDocStore(t)
+			seedDocNoteTask(t, s, "P1-7")
+			id := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: tc.kind, Slug: "t", Body: body, CreatedBy: "stig"}).ID
+			if tc.kind == "spec" {
+				if _, _, err := acceptDoc(t, s, id, "stig"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			d, err := s.GetDoc(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const quote = "intro names"
+			start := strings.Index(string(d.Body), quote)
+			th, err := openThread(t, s, 0, model.OpenThreadInput{Intent: "note", Body: "why?", Anchor: model.ReviewAnchor{
+				Doc: id, Version: d.Version, ByteStart: start, ByteEnd: start + len(quote), Quote: quote}}, "stig")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if err := tc.bump(t, s, id); err != nil {
+				t.Fatal(err)
+			}
+			if got := docVersions(t, s, id); got[0] != d.Version+1 {
+				t.Fatalf("version = %d, want %d", got[0], d.Version+1)
+			}
+			refs, err := s.ListInlineRefs(t.Context(), "doc", strconv.FormatInt(id, 10), "out")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(refs) != 1 || refs[0].ToID != "P1-7" || refs[0].FromVersion == nil || *refs[0].FromVersion != d.Version+1 {
+				t.Errorf("inline refs = %+v, want P1-7 at version %d", refs, d.Version+1)
+			}
+			threads, err := s.ThreadsForSubject(t.Context(), id, 0, d.Version+1, "", "open")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(threads) != 1 || threads[0].ID != th.ID || threads[0].Anchor.Quote != quote {
+				t.Errorf("open threads at version %d = %+v, want thread %d", d.Version+1, threads, th.ID)
+			}
+		})
 	}
 }

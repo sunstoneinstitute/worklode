@@ -77,7 +77,11 @@ func changeDocEdge(tx *sql.Tx, now time.Time, docID int64, in model.DocEdgeInput
 	case d.status == "superseded" || d.status == "withdrawn" || d.status == "executed":
 		return fmt.Errorf("doc %d is %s: its edges no longer change: %w", docID, d.status, ErrInvalidInput)
 	case d.kind == "plan":
-		if _, err := bumpDocVersion(tx, docID, "edit"); err != nil {
+		version, err := bumpDocVersion(tx, docID, "edit")
+		if err != nil {
+			return err
+		}
+		if err := carryDocMarks(tx, docID, version); err != nil {
 			return err
 		}
 		// The text is the same, so the version is as accepted as the one it
