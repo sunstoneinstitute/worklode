@@ -456,6 +456,23 @@ describe("Selection", () => {
     expect(card.getByText("WL is already taken by another project. Pick another key.")).toBeInTheDocument()
   })
 
+  it("shows what only the server knows about the project plan beside the field it is about", async () => {
+    const user = userEvent.setup()
+    const facts = candidates.get("WL-3")!.facts.length
+    await open(GATE2)
+    const card = await next(/^Gate 2/)
+    await user.click(card.getByRole("radio", { name: /^Yes, make it a project/ }))
+    await user.clear(card.getByLabelText("Project key"))
+    await user.type(card.getByLabelText("Project key"), "REQ")
+    await user.click(card.getByLabelText("Lead"))
+    await user.click(screen.getByRole("option", { name: "Ingerid Solheim" }))
+    await user.type(card.getByLabelText("Internal review done by"), "2027-01-15")
+    await user.type(card.getByLabelText("Published by"), "2027-02-01")
+    await user.click(card.getByRole("button", { name: "Send to Editorial Evaluation" }))
+    await waitFor(() => expect(card.getByLabelText("Project key")).toHaveAccessibleDescription(/REQ is reserved\. Choose another key\./))
+    expect(candidates.get("WL-3")!.facts).toHaveLength(facts)
+  })
+
   it("parks an idea, which stays answerable, and stops one, which ends it", async () => {
     const user = userEvent.setup()
     await open(GATE2)

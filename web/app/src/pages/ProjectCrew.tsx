@@ -85,11 +85,15 @@ function Roster({ projectId, crew, closed, staged }: { projectId: string; crew: 
             {nameOf(deputy)} is the deputy, and can do everything {lead ? nameOf(lead) : "the lead"} can: move the project from stage to stage, and close it.
           </p>
         ) : null}
-        {lead && !handoff && !readOnly ? <AskForHandoff projectId={projectId} crew={crew} lead={lead.actor ?? ""} /> : null}
+        <KeepRefusals>{lead && !handoff && !readOnly ? <AskForHandoff projectId={projectId} crew={crew} lead={lead.actor ?? ""} /> : null}</KeepRefusals>
       </Section>
-      {readOnly ? null : <AddMember projectId={projectId} crew={crew} offerDeputy={picksDeputy && !!lead && !deputy} />}
-      <Invitations projectId={projectId} invitations={invitations.filter((i) => i.email)} readOnly={readOnly} />
-      <Outsiders projectId={projectId} people={invitations.filter((i) => !i.email)} readOnly={readOnly} />
+      <KeepRefusals>{readOnly ? null : <AddMember projectId={projectId} crew={crew} offerDeputy={picksDeputy && !!lead && !deputy} />}</KeepRefusals>
+      <KeepRefusals>
+        <Invitations projectId={projectId} invitations={invitations.filter((i) => i.email)} readOnly={readOnly} />
+      </KeepRefusals>
+      <KeepRefusals>
+        <Outsiders projectId={projectId} people={invitations.filter((i) => !i.email)} readOnly={readOnly} />
+      </KeepRefusals>
       <AlsoWorked projectId={projectId} crew={crew} />
     </>
   )

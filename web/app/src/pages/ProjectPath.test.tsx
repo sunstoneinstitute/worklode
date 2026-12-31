@@ -3,7 +3,7 @@ import userEvent, { type UserEvent } from "@testing-library/user-event"
 import { http, HttpResponse } from "msw"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { db } from "@/mocks/db"
-import { type Investigation, enterStage, investigations, submitVersion } from "@/mocks/investigation"
+import { type Investigation, enterStage, investigations, newApproval, submitVersion } from "@/mocks/investigation"
 import { server } from "@/mocks/node"
 import { seedExampleProject } from "@/mocks/pages/stage"
 import { actAs } from "@/mocks/people"
@@ -475,6 +475,41 @@ describe("signing off a version", () => {
     expect(field).toHaveValue("Table 2 mixes two units.")
     await user.click(report.getByRole("button", { name: "Discard what you wrote" }))
     expect(field).not.toBeInTheDocument()
+  })
+
+  /** A sign-off somebody asked for beside the review flow's */
+  function askedOf(fields: Parameters<typeof newApproval>[0]) {
+    const report = project.deliverables[REPORT]
+    const row = newApproval({ entity_kind: "deliverable", entity_id: report.id, lane: "legal", subject_revision: "v1", created_by: "tomas", ...fields })
+    report.approvals.push(row)
+    return row
+  }
+
+  it("lets the person a sign-off was asked of give it, whatever their role, and nobody else", async () => {
+    const user = userEvent.setup()
+    const row = askedOf({ required_actor: "liv" })
+    actAs("jonas")
+    const { queryClient } = await open()
+    const report = await card("Scientific report")
+    expect(await report.findByText("Waiting for Liv Dahl.")).toBeInTheDocument()
+    expect(report.queryByRole("form", { name: /^Reviewer sign-off/ })).not.toBeInTheDocument()
+    actAs("liv")
+    await act(() => queryClient.invalidateQueries())
+    const form = within(await report.findByRole("form", { name: "Reviewer sign-off of Scientific report" }))
+    await user.click(form.getByRole("button", { name: "Approve version 1" }))
+    expect(await report.findByText(/Liv Dahl approved it/)).toBeInTheDocument()
+    expect(row).toMatchObject({ state: "approved", resolving_actor: "liv" })
+  })
+
+  it("asks for a sign-off added by hand again on the next version, given or not", async () => {
+    askedOf({ required_actor: "liv" })
+    askedOf({ lane: "method", required_role: "data-scientists", state: "approved", resolving_actor: "liv", resolved_at: "2026-11-07T10:00:00Z" })
+    submitAs("ingerid", REPORT, "Draft 2")
+    actAs("tomas")
+    await open()
+    const report = await card("Scientific report")
+    expect(await report.findByText("Waiting for Liv Dahl.")).toBeInTheDocument()
+    expect(report.getByText("Waiting for a Data Scientist.")).toBeInTheDocument()
   })
 
   it("empties the note once changes are asked for, and folds the form away", async () => {

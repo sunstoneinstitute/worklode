@@ -68,15 +68,19 @@ function accept(h: Handoff) {
 /** Records that the viewer stands in for the current lead of h, or refuses it */
 function authorize(h: Handoff) {
   const roles = db.participants[h.project ?? ""]?.find((m) => m.actor === me())?.roles ?? []
-  const editor = roles.includes("editor")
-  const science = roles.includes("science-lead")
+  const labelled = { editor: roles.includes("editor"), science: roles.includes("science-lead") }
   if (h.outgoing_accepted_at) throw new Refusal(422, `${nameOf(h.from ?? "")} has accepted, so nobody has to stand in`)
   if (me() === h.from) throw new Refusal(422, "you lead this project, so accept the handoff instead")
   if (me() === h.to) throw new Refusal(422, "you would lead next, so somebody else has to stand in for the current lead")
   if ([h.editor_authorized_by, h.science_lead_authorized_by].includes(me())) {
     throw new Refusal(422, "you already stood in for the current lead; the second person has to be somebody else")
   }
-  if (!editor && !science) throw new Refusal(422, "only an editor and a science lead on this project's Crew can stand in for the current lead")
+  if (!labelled.editor && !labelled.science) throw new Refusal(422, "only an editor and a science lead on this project's Crew can stand in for the current lead")
+  // Anyone on the Crew can give a Crew role; on an investigation the login has to carry the role too
+  const vouched = (group: string) => !investigations.has(h.project ?? "") || (db.me.groups ?? []).includes(group)
+  const editor = labelled.editor && vouched("editors")
+  const science = labelled.science && vouched("science-leads")
+  if (!editor && !science) throw new Refusal(403, "your login does not carry the Editor or Science Lead role, so you cannot stand in for the current lead")
   if (editor && !h.editor_authorized_by) h.editor_authorized_by = me()
   else if (science && !h.science_lead_authorized_by) h.science_lead_authorized_by = me()
   else throw new Refusal(422, "somebody with your role on this project already stood in for the current lead")
@@ -161,10 +165,12 @@ export const handlers = [
   http.post("/api/v1/projects/:id/lead-handoff", ({ params, request }) => {
     const project = String(params.id)
     return act(async () => {
+      mustBeInCharge(project)
       const members = open(project)
       const from = members.find((m) => m.lead)?.actor
       const { to = "" } = (await request.json()) as Schemas["RequestLeadHandoffInput"]
       if (!from) throw new Refusal(422, "this project has no lead to hand off; add someone to the Crew as lead instead")
+      if (to === from) throw new Refusal(422, `${nameOf(to)} already leads this project`)
       if (db.leadHandoffs[project]) throw new Refusal(422, "a handoff of the lead is already under way; finish or cancel it first")
       if (!members.some((m) => m.actor === to)) throw new Refusal(422, `${nameOf(to)} is not on the Crew of this project; add them to the Crew first`)
       const handoff: Schemas["LeadHandoff"] = { id: nextId(), project, from, to, state: "pending", requested_by: me(), requested_at: new Date().toISOString() }

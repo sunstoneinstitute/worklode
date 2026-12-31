@@ -278,12 +278,20 @@ function mustNotBeRefused(c: Candidate) {
   if (back) throw notYourMove(back)
 }
 
+/** The open question of the gate asked for; otherwise what comes first */
+function mustBeOpen(c: Candidate, group: "gate1" | "gate2") {
+  const open = c.gates.find((g) => !g.decided_at)
+  if (!c.gates.length) throw new Refusal(409, "Selection has not started yet. Start it before you record a gate.")
+  if (!open) throw new Refusal(409, "Both gates are recorded. The idea now waits for the Editor and the Science Lead.")
+  if (open.group === group) return open
+  throw new Refusal(409, group === "gate1" ? "Gate 1 is already recorded for this round. Gate 2 comes next." : "Gate 1 comes first. Record a yes there before Gate 2.")
+}
+
 export function answerGate1(c: Candidate, input: Schemas["Gate1Input"]) {
+  if (!["yes", "no", "unsure"].includes(input.value ?? "")) throw new Refusal(422, "Answer Gate 1 with yes, no or unsure.", "value")
   mustNotBeRefused(c)
   mustAdopt(c)
-  const row = openGate(c, "gate1")
-  if (!row || c.stage !== "selection") throw new Refusal(409, "Gate 1 is not open")
-  if (!["yes", "no", "unsure"].includes(input.value ?? "")) throw new Refusal(422, "answer yes, no or unsure")
+  const row = mustBeOpen(c, "gate1")
   if (input.value === "yes" && c.litmusRound !== c.round) throw new Refusal(409, "Record a litmus test for this round before you answer yes at Gate 1.")
   Object.assign(row, { answer: { value: input.value, notes: input.notes ?? "" }, decided_by: me(), decided_at: new Date().toISOString() })
   pose(c, input.value === "yes" ? "gate2" : "gate1")
@@ -300,26 +308,49 @@ export function recordResearch(c: Candidate, findings: string[]) {
   recordFact(c, "idea.finding_recorded")
 }
 
-/** The refusals the launch form shows beside its fields */
-export function checkProposal(p: LaunchProposal | undefined) {
-  if (!p) throw new Refusal(422, "say what the project will be: its key, name, lead and dates")
-  if (!/^[A-Z][A-Z0-9]{1,9}$/.test(p.key ?? "")) throw new Refusal(422, "the project key is 2 to 10 capital letters and digits, starting with a letter")
-  if (!p.name?.trim()) throw new Refusal(422, "give the project a name")
-  if (!p.lead) throw new Refusal(422, "pick who leads the project")
-  if (!p.review_due || !p.publication_due) throw new Refusal(422, "set a date for the internal review and for publication")
-  if (p.publication_due < p.review_due) throw new Refusal(422, "publication cannot come before the internal review")
+/** The words that stand for something else in an id: WL-REQ-5 */
+const RESERVED_KEYS = ["SPEC", "ADR", "PLAN", "REQ", "RULE", "MILE", "DEL", "US"]
+const CREW_ROLES = ["member", "data-scientist", "domain-expert", "editor", "engineer", "reporter", "science-lead"]
+
+/** Refuses a project that could not be created today, as the server words it, and names the field */
+function checkProposal(p: LaunchProposal) {
+  const refuse = (field: string, message: string) => {
+    throw new Refusal(422, message, field)
+  }
+  const person = (field: string, actor = "") => {
+    if (!db.crew.some((c) => c.actor === actor)) refuse(field, `"${nameOf(actor)}" is not a person in Worklode. Name somebody who has logged in.`)
+  }
+  const key = p.key?.trim().toUpperCase() ?? ""
+  if (!/^[A-Z][A-Z0-9]{1,9}$/.test(key)) refuse("key", "Give the project a key of 2 to 10 capital letters and digits that starts with a letter, for example RIVERS.")
+  if (RESERVED_KEYS.includes(key)) refuse("key", `${key} is reserved. Choose another key.`)
+  if (!p.name?.trim()) refuse("name", "Give the project a name.")
+  if (!p.lead) refuse("lead", "Name the person who leads the project.")
+  if (!p.review_due) refuse("review_due", "Give the date of the internal review as YYYY-MM-DD.")
+  if (!p.publication_due) refuse("publication_due", "Give the date of the publication as YYYY-MM-DD.")
+  if (p.publication_due! < p.review_due!) refuse("publication_due", "Publication cannot come before the internal review.")
+  person("lead", p.lead)
+  const named = new Set<string>()
+  for (const { actor = "", role } of p.crew ?? []) {
+    const as = role || CREW_ROLES[0]
+    if (!CREW_ROLES.includes(as)) refuse("crew", `"${as}" is not a Crew role. Choose one of ${CREW_ROLES.join(", ")}.`)
+    person("crew", actor)
+    if (named.has(`${actor} ${as}`)) refuse("crew", `${nameOf(actor)} is named twice as ${as}.`)
+    named.add(`${actor} ${as}`)
+  }
+  if (db.projects.some((x) => x.key === key)) throw new Refusal(409, `Another project already uses the key ${key}. The adopter has to choose another key in the proposal.`)
 }
 
 export function answerGate2(c: Candidate, input: Schemas["Gate2Input"]) {
+  const picked = input.picked ?? ""
+  if (!["accept", "narrow", "park", "stop"].includes(picked)) throw new Refusal(422, "Answer Gate 2 with accept, narrow, park or stop.", "picked")
+  if (picked === "narrow" && !input.notes?.trim()) throw new Refusal(422, "Write down the narrowed question.", "notes")
+  const passes = picked === "accept" || picked === "narrow"
+  if (passes && !input.proposal) throw new Refusal(422, "Describe the project this idea would become: its key, name, lead and dates.", "proposal")
   mustNotBeRefused(c)
   mustAdopt(c)
-  const row = openGate(c, "gate2")
-  if (!row) throw new Refusal(409, "Gate 2 is not open")
-  if (c.researchRound !== c.round) throw new Refusal(409, "record what pre-research found first")
-  const picked = input.picked ?? ""
-  if (!["accept", "narrow", "park", "stop"].includes(picked)) throw new Refusal(422, "pick accept, narrow, park or stop")
-  if (picked === "accept" || picked === "narrow") checkProposal(input.proposal)
-  if (picked === "narrow" && !input.notes?.trim()) throw new Refusal(422, "write the narrower question the project will answer")
+  const row = mustBeOpen(c, "gate2")
+  if (c.researchRound !== c.round) throw new Refusal(409, "Record the pre-research findings of this round before Gate 2.")
+  if (passes) checkProposal(input.proposal!)
   Object.assign(row, { answer: { picked: [picked], notes: input.notes ?? "" }, decided_by: me(), decided_at: new Date().toISOString() })
   const found = db.ideas.find((i) => i.id === c.idea)!
   if (picked === "park") pose(c, "gate2")
@@ -334,7 +365,7 @@ export function answerGate2(c: Candidate, input: Schemas["Gate2Input"]) {
 
 export function changeProposal(c: Candidate, proposal: LaunchProposal) {
   mustAdopt(c)
-  if (c.stage !== "editorial") throw new Refusal(409, "the project plan is set at Gate 2")
+  if (c.stage !== "editorial") throw new Refusal(409, "The proposed project is part of Gate 2. Record Gate 2 with it.")
   checkProposal(proposal)
   db.ideas.find((i) => i.id === c.idea)!.proposal = proposal
   recordFact(c, "intake.proposal_changed")

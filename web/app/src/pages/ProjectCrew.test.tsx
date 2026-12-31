@@ -213,6 +213,31 @@ describe("handing off the lead", () => {
     expect(await screen.findByText(/This handoff is over and another one is under way/)).toBeInTheDocument()
   })
 
+  it("says why when somebody who is not on the Crew any more asks for it", async () => {
+    const user = userEvent.setup()
+    actAs("tomas")
+    await open()
+    await user.click(await screen.findByText("Hand the lead to someone else"))
+    const form = within(screen.getByRole("form", { name: "Hand off the lead" }))
+    await pick(user, form, "Who takes over the lead?", "Jonas Berg")
+    db.participants.pfas = db.participants.pfas.filter((m) => m.actor !== "tomas")
+    await user.click(form.getByRole("button", { name: "Ask them" }))
+    // The page then shows the Crew to read only; the reason stays
+    await waitFor(() => expect(screen.queryByText("Hand the lead to someone else")).not.toBeInTheDocument())
+    expect(screen.getByText(/Only somebody on this project's Crew can change it; ask one of them to add you\./)).toBeInTheDocument()
+    expect(db.leadHandoffs.pfas).toBeUndefined()
+  })
+
+  it("lets nobody stand in whose login does not carry the role their Crew entry names", async () => {
+    ask()
+    actAs("marit")
+    db.me.groups = []
+    await open()
+    const card = await pending()
+    expect(card.getByText(/an Editor and a Science Lead of this Crew can agree in their place/)).toBeInTheDocument()
+    expect(card.queryByRole("button", { name: "Agree in their place" })).not.toBeInTheDocument()
+  })
+
   it("asks again before it cancels a handoff that took the place of the one read", async () => {
     const user = userEvent.setup()
     ask()
