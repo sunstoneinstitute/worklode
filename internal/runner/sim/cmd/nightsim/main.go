@@ -61,7 +61,7 @@ func main() {
 	flag.BoolVar(&o.held, "held", false, "make the random scenarios small ones around changes that need a person's review")
 	flag.BoolVar(&o.armed, "armed", false, "the same nights as -held, and a person tells GitHub to merge every change before the last push")
 	flag.BoolVar(&o.people, "people", false, "the same nights as -held, and people close, merge, stop or redirect pull requests between two calls of the runner")
-	flag.BoolVar(&o.drafts, "drafts", false, "the same nights as -people, and people also make pull requests drafts, or ready")
+	flag.BoolVar(&o.drafts, "drafts", false, "make the random scenarios small ones in which people make pull requests drafts that the run has made ready")
 	flag.BoolVar(&o.inOrder, "in-order", false, "have some tasks of the random scenarios deploy after others")
 	flag.StringVar(&o.changes, "changes", "", "have the random scenarios change the files of real changes, from this file: one change a line, its paths with tabs between them")
 	flag.BoolVar(&o.deaf, "no-webhooks", false, "have GitHub tell the server nothing, as before the app is installed")

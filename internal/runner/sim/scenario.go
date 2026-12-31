@@ -465,7 +465,7 @@ func (w *When) check(ids map[string]bool) error {
 		return nil
 	case !ids[w.Task]:
 		return unreadable("bad fault", "no task %q to wait for", w.Task)
-	case !slices.Contains(taskEvents, w.Event):
+	case !slices.Contains(taskEvents, w.Event) && w.Event != madeReady:
 		return unreadable("unknown event", "%q", w.Event)
 	case w.Nth < 0 || w.DelayMin < 0:
 		return unreadable("bad value", "nth %d, delay_min %v", w.Nth, w.DelayMin)

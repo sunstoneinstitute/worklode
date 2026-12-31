@@ -12,7 +12,7 @@
   ],
   "others": [],
   "faults": [
-    {"when": {"task": "T1", "event": "checks_green", "nth": 1, "delay_min": 0.9}, "kind": "kill_controller", "params": {"down_min": 20, "agents_too": false}},
-    {"when": {"task": "T1", "event": "checks_green", "nth": 1, "delay_min": 5}, "kind": "person_drafts", "params": {}, "task": "T1"}
+    {"when": {"task": "T1", "event": "made_ready", "nth": 1, "delay_min": 0.1}, "kind": "kill_controller", "params": {"down_min": 20, "agents_too": false}},
+    {"when": {"task": "T1", "event": "made_ready", "nth": 1, "delay_min": 5}, "kind": "person_drafts", "params": {}, "task": "T1"}
   ]
 }

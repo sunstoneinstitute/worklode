@@ -254,8 +254,8 @@ func (w *World) draftsLater(t *taskTruth, away bool) {
 		add(PersonDrafts, "started", 1, Params{})
 		return
 	}
-	add(KillController, "checks_green", 0.1, Params{DownMin: new(10.0), AgentsToo: new(false)})
-	add(PersonDrafts, "checks_green", 4, Params{})
+	add(KillController, madeReady, 0.1, Params{DownMin: new(10.0), AgentsToo: new(false)})
+	add(PersonDrafts, madeReady, 4, Params{})
 }
 
 // judgeAnswers looks at what the second night made of them. Agents counts

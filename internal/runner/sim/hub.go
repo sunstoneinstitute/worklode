@@ -910,6 +910,9 @@ func (h *Hub) setDraft(pr *PullRequest, draft bool, who string) {
 	}
 	h.w.logf("%s makes pull request %d %s", who, pr.number, now)
 	h.webhookPR(pr, action)
+	if who == theRun && !draft && pr.task != nil {
+		h.w.emit(pr.task, madeReady)
+	}
 }
 
 // mergeable is whether something could merge a pull request of the run without

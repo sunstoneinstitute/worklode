@@ -43,6 +43,11 @@ const (
 
 const otherBase = "release"
 
+// madeReady is the moment when the run has made a task's pull request ready.
+// The contract does not have it, and taskEvents leaves it out, so that a seed's
+// night stays what it was.
+const madeReady = "made_ready"
+
 // trap is something a person does at the runner's next call of a kind.
 type trap struct {
 	t      *taskTruth
@@ -279,42 +284,46 @@ func People(seed int64) *Scenario {
 	return s
 }
 
-// Drafts is a night of People in which they also make pull requests drafts that
-// the run has made ready, and drafts ready. People stays as it was.
+// Drafts is a night of Held in which most changes may merge by themselves, and
+// people make pull requests drafts that the run has made ready.
 func Drafts(seed int64) *Scenario {
-	g, s := &generator{rand.New(rand.NewPCG(uint64(seed), 0xd4af))}, People(seed)
+	g, s := &generator{rand.New(rand.NewPCG(uint64(seed), 0xd4af))}, Held(seed)
 	s.ID, s.Source = fmt.Sprintf("drafts-%d", seed), "random, around drafts"
+	s.Faults = slices.DeleteFunc(s.Faults, func(f Fault) bool {
+		return f.Kind == PersonMerges || f.Kind == PRClosed || f.Kind == KillController || g.chance(0.5)
+	})
 	for i := range s.Tasks {
-		id := s.Tasks[i].ID
-		add := func(kind, event string, nth int, delay float64, during *string) {
-			s.Faults = append(s.Faults, Fault{Kind: kind, Task: id, When: When{Task: id, Event: event, Nth: nth, DelayMin: delay}, Params: Params{During: during}})
+		t := &s.Tasks[i]
+		if g.chance(0.8) {
+			t.Touches, t.Work.Repair.Touches = []string{fmt.Sprintf("internal/part%d/part%d.go", i+1, i+1)}, nil
 		}
-		if g.chance(0.6) {
-			switch g.between(0, 5) {
-			case 4, 5: // while the runner is dead, which has made it ready, and queued it or not
-				event, delay, down := "queued", 0.5, g.between(3, 30)
-				if g.chance(0.6) {
-					event, delay = "checks_green", 0.1
-				}
-				kill := Params{DownMin: new(float64(down)), AgentsToo: new(g.chance(0.3))}
-				s.Faults = append(s.Faults, Fault{Kind: KillController, When: When{Task: id, Event: event, Nth: 1, DelayMin: delay}, Params: kill})
-				add(PersonDrafts, event, 1, float64(g.between(1, down-1)), nil)
-			case 0: // ready, and not queued yet
-				add(PersonDrafts, "checks_green", g.between(1, 2), 0.1, nil)
-			case 1:
-				add(PersonDrafts, "queued", 1, float64(g.between(0, int(s.CI.Minutes))), nil)
-			default: // and the queue throws it out just before
-				s.Faults = append(s.Faults, Fault{Kind: QueueReject, Task: id, When: When{Task: id, Event: "queued", Nth: 1}, Params: Params{Cause: new(pick(g, []string{"conflict", "checks"}))}})
-				add(PersonDrafts, "queued", 1, 0.1, nil)
+		add := func(kind, event string, nth int, delay float64, p Params) {
+			f := Fault{Kind: kind, When: When{Task: t.ID, Event: event, Nth: nth, DelayMin: delay}, Params: p}
+			if faultKinds[kind].needsTask {
+				f.Task = t.ID
 			}
+			s.Faults = append(s.Faults, f)
 		}
-		if g.chance(0.4) {
-			switch g.between(0, 2) {
-			case 0:
-				add(PersonReadies, "pr_opened", 1, float64(g.between(0, 5)), nil)
-			default:
-				add(PersonReadies, "started", 2, 0, new(pick(g, []string{duringAsk, duringPush, duringOpen})))
-			}
+		ci := int(s.CI.Minutes)
+		switch g.between(0, 6) {
+		case 0: // before it is queued
+			add(PersonDrafts, madeReady, 1, 0.1, Params{})
+		case 1: // in the queue
+			add(PersonDrafts, "queued", 1, float64(g.between(0, ci-1)), Params{})
+		case 2: // the queue has just thrown it out
+			add(QueueReject, "queued", 1, 0, Params{Cause: new(pick(g, []string{"conflict", "checks"}))})
+			add(PersonDrafts, "queued", 1, 0.1, Params{})
+		case 3, 4: // the runner has died, before or after it asked for the merge
+			event, down := pick(g, []string{madeReady, madeReady, "queued"}), g.between(3, 30)
+			add(KillController, event, 1, 0.1, Params{DownMin: new(float64(down)), AgentsToo: new(g.chance(0.3))})
+			add(PersonDrafts, event, 1, float64(g.between(1, down-1)), Params{})
+		case 5: // the runner has died, and the queue throws it out
+			add(QueueReject, "queued", 1, 1, Params{Cause: new(pick(g, []string{"conflict", "checks"}))})
+			add(KillController, "queued", 1, 0.1, Params{DownMin: new(float64(g.between(5, 30))), AgentsToo: new(false)})
+			add(PersonDrafts, "queued", 1, 2, Params{})
+		default: // ready, which nobody has asked for
+			add(PersonReadies, "pr_opened", 1, float64(g.between(0, 5)), Params{})
+			add(PersonReadies, "started", 2, 0, Params{During: new(pick(g, []string{duringAsk, duringPush, duringOpen}))})
 		}
 	}
 	if err := s.check(); err != nil {

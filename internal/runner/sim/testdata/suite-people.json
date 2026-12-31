@@ -22,6 +22,6 @@
     {"when": {"task": "T3", "event": "queued", "nth": 1, "delay_min": 1}, "kind": "person_asks", "params": {}, "task": "T3"},
     {"when": {"task": "T4", "event": "pr_opened", "nth": 1, "delay_min": 1}, "kind": "base_changed", "params": {}, "task": "T4"},
     {"when": {"task": "T6", "event": "pr_opened", "nth": 1, "delay_min": 1}, "kind": "person_readies", "params": {}, "task": "T6"},
-    {"when": {"task": "T7", "event": "checks_green", "nth": 1, "delay_min": 0.1}, "kind": "person_drafts", "params": {}, "task": "T7"}
+    {"when": {"task": "T7", "event": "made_ready", "nth": 1, "delay_min": 0.1}, "kind": "person_drafts", "params": {}, "task": "T7"}
   ]
 }
