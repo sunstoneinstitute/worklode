@@ -59,6 +59,17 @@ func (s *Store) ProjectProgress(ctx context.Context, projectID, subject string, 
 	if err := s.progressPlanningTasks(ctx, projectID, specDocs); err != nil {
 		return progress.Input{}, err
 	}
+	for _, id := range slices.Sorted(maps.Keys(specDocs)) {
+		in.Specs = append(in.Specs, *specDocs[id])
+	}
+	return s.progressWork(ctx, in, subject, plans)
+}
+
+// progressWork completes in with plans, what each covers and requires, their
+// tasks, and the project's rallies: the part of the read that is the same
+// whatever the rows are.
+func (s *Store) progressWork(ctx context.Context, in progress.Input, subject string, plans map[int64]*progress.Plan) (progress.Input, error) {
+	projectID := in.Project
 	if err := s.progressEdges(ctx, projectID, plans); err != nil {
 		return progress.Input{}, err
 	}
@@ -90,9 +101,6 @@ func (s *Store) ProjectProgress(ctx context.Context, projectID, subject string, 
 	}
 
 	in.Rally, in.Draft = rally, draft
-	for _, id := range slices.Sorted(maps.Keys(specDocs)) {
-		in.Specs = append(in.Specs, *specDocs[id])
-	}
 	for _, id := range slices.Sorted(maps.Keys(plans)) {
 		in.Plans = append(in.Plans, *plans[id])
 	}
@@ -290,8 +298,8 @@ SELECT t.about_doc, t.id
 }
 
 // progressEdges attaches each plan's covers and requires edges. A covers
-// edge is read as the sections it reaches (covered_sections), so an edge
-// resolved to no rule names no section here and is dropped; a requires edge
+// edge is read as the rules it reaches (covered_rules), once per section that
+// arranges the rule, so an edge resolved to no rule is dropped; a requires edge
 // renders as the target's ref, falling back to the raw external reference.
 func (s *Store) progressEdges(ctx context.Context, projectID string, plans map[int64]*progress.Plan) error {
 	planIDs := slices.Collect(maps.Keys(plans))
@@ -300,22 +308,25 @@ func (s *Store) progressEdges(ctx context.Context, projectID string, plans map[i
 	}
 	rows, err := s.db.QueryContext(ctx, `
 WITH e AS (
-  SELECT id, from_doc, type, to_doc, to_anchor, to_external
+  SELECT id, from_doc, type, to_doc, to_anchor, to_external, NULL::bigint AS rule_id
     FROM doc_edges WHERE type = 'requires'
   UNION ALL
-  SELECT DISTINCT edge_id, plan_id, 'covers', doc_id, anchor, NULL
-    FROM covered_sections
+  SELECT DISTINCT c.edge_id, c.plan_id, 'covers', en.doc_id, en.anchor, NULL, c.rule_id
+    FROM covered_rules c LEFT JOIN doc_entries en ON en.rule_id = c.rule_id
 )
 SELECT e.from_doc, e.type, e.to_doc, coalesce(e.to_anchor, ''),
        coalesce(e.to_external, ''),
+       coalesce(`+ruleRefSQL("rp", "r")+`, ''),
        coalesce(t.kind, ''), coalesce(t.number, 0), coalesce(tp.key, '')
   FROM e
   JOIN docs d ON d.id = e.from_doc
   LEFT JOIN docs t ON t.id = e.to_doc
   LEFT JOIN projects tp ON tp.id = t.project_id
+  LEFT JOIN rules r ON r.id = e.rule_id
+  LEFT JOIN projects rp ON rp.id = r.project_id
  WHERE d.project_id = $1 AND d.kind = 'plan' AND d.deleted_at IS NULL
    AND d.id = ANY($2)
- ORDER BY e.from_doc, e.id, e.to_doc, e.to_anchor`, projectID, planIDs)
+ ORDER BY e.from_doc, e.id, r.number, e.to_doc, e.to_anchor`, projectID, planIDs)
 	if err != nil {
 		return fmt.Errorf("progress edges of %s: %w", projectID, err)
 	}
@@ -323,10 +334,10 @@ SELECT e.from_doc, e.type, e.to_doc, coalesce(e.to_anchor, ''),
 
 	for rows.Next() {
 		var fromDoc int64
-		var edgeType, anchor, external string
+		var edgeType, anchor, external, rule string
 		var toDoc sql.NullInt64
 		var target model.Doc
-		if err := rows.Scan(&fromDoc, &edgeType, &toDoc, &anchor, &external,
+		if err := rows.Scan(&fromDoc, &edgeType, &toDoc, &anchor, &external, &rule,
 			&target.Kind, &target.Number, &target.ProjectKey); err != nil {
 			return fmt.Errorf("scan progress edge: %w", err)
 		}
@@ -342,11 +353,8 @@ SELECT e.from_doc, e.type, e.to_doc, coalesce(e.to_anchor, ''),
 			plan.Requires = append(plan.Requires, ref)
 			continue
 		}
-		if !toDoc.Valid {
-			continue
-		}
 		plan.Covers = append(plan.Covers, progress.Cover{
-			Spec: toDoc.Int64, Anchor: anchor,
+			Spec: toDoc.Int64, Anchor: anchor, Rule: rule,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -768,8 +776,9 @@ SELECT count(*) FROM (
 // ProgressPlacement places one attributed task, document or rule on the
 // Progress page (WL-REQ-1339): a task through its plan_doc or about_doc to the
 // specs that plan covers, a plan through its covers edges, a spec to itself, a
-// rule to the page's specs that arrange it. Which project the entity belongs to, and a
-// task's state, are event attribution's answer (WL-REQ-1916), not this read's.
+// rule to the page's specs that arrange it, or to none. Which project the entity
+// belongs to, and a task's state, are event attribution's answer (WL-REQ-1916),
+// not this read's.
 type ProgressPlacement struct {
 	Task  string
 	Rule  string // the ref the placement was asked for by
@@ -854,7 +863,7 @@ func (s *Store) ProgressPlacements(ctx context.Context, projectID string, tasks 
 		return nil, err
 	}
 	for _, ref := range rules {
-		if specs := arrangedIn[ref]; len(specs) > 0 {
+		if specs, ok := arrangedIn[ref]; ok {
 			out = append(out, ProgressPlacement{Rule: ref, Specs: specs})
 		}
 	}
@@ -862,8 +871,9 @@ func (s *Store) ProgressPlacements(ctx context.Context, projectID string, tasks 
 }
 
 // progressRefRules maps each rule ref to projectID's specs that arrange the
-// rule. One that none of them arranges is not on the Progress page, and is left
-// out.
+// rule. A rule of the project itself that none of them arranges maps to no spec:
+// it may be a user story, or a requirement of one (WL-REQ-1844). Another
+// project's rule is not on the Progress page then, and is left out.
 func (s *Store) progressRefRules(ctx context.Context, projectID string, refs []string) (map[string][]int64, error) {
 	out := map[string][]int64{}
 	keys, numbers, asWritten := parseRuleRefs(refs)
@@ -871,13 +881,14 @@ func (s *Store) progressRefRules(ctx context.Context, projectID string, refs []s
 		return out, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT DISTINCT p.key, r.number, dr.doc_id
+SELECT DISTINCT p.key, r.number, d.id
   FROM rules r
   JOIN projects p ON p.id = r.project_id
-  JOIN doc_rules dr ON dr.rule_id = r.id
-  JOIN docs d ON d.id = dr.doc_id AND d.kind = 'spec' AND d.project_id = $3
+  LEFT JOIN (doc_rules dr JOIN docs d ON d.id = dr.doc_id AND d.kind = 'spec' AND d.project_id = $3)
+         ON dr.rule_id = r.id
  WHERE (p.key, r.number) IN (SELECT * FROM unnest($1::text[], $2::bigint[]))
- ORDER BY dr.doc_id`, keys, numbers, projectID)
+   AND (d.id IS NOT NULL OR r.project_id = $3)
+ ORDER BY d.id`, keys, numbers, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("progress ref rules: %w", err)
 	}
@@ -885,12 +896,16 @@ SELECT DISTINCT p.key, r.number, dr.doc_id
 
 	for rows.Next() {
 		var key designdoc.RuleRef
-		var spec int64
+		var spec sql.NullInt64
 		if err := rows.Scan(&key.Key, &key.Number, &spec); err != nil {
 			return nil, fmt.Errorf("scan progress ref rule: %w", err)
 		}
 		for _, ref := range asWritten[key] {
-			out[ref] = append(out[ref], spec)
+			if spec.Valid {
+				out[ref] = append(out[ref], spec.Int64)
+			} else {
+				out[ref] = nil
+			}
 		}
 	}
 	return out, rows.Err()

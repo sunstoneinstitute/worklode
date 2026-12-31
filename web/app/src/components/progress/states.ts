@@ -50,5 +50,5 @@ export const STALL_TONE: Record<string, string> = {
   working: amber,
 }
 
-/** The id of a plan's line under a spec, which `#p-WL-SPEC-3-WL-PLAN-9` links to */
-export const planLineId = (spec: string, plan: string) => `p-${spec}-${plan}`
+/** The id of a plan's line in a row, which `#p-WL-SPEC-3-WL-PLAN-9` links to */
+export const planLineId = (row: string, plan: string) => `p-${row}-${plan}`

@@ -1,5 +1,5 @@
 import { HttpResponse, http } from "msw"
-import type { ProgressPlan, ProgressSpec, ProjectProgress } from "@/api/progress"
+import type { ProgressPlan, ProgressSpec, ProgressUserStory, ProjectProgress } from "@/api/progress"
 import type { Ok } from "../typed"
 
 /** The dummy Progress page. The server derives all of it; here it is written out. */
@@ -129,6 +129,48 @@ export function reset() {
   Object.assign(progressDb, seed())
 }
 
+/** The same requirements by user story: one that is under way, one that nothing builds, and the rest */
+export function mockUserStories(): ProjectProgress {
+  const [icons, launch, fonts] = [2, 1, 3].map((doc) => mockSpecs().find((spec) => spec.doc === doc))
+  const active: ProgressUserStory = {
+    ref: "WL-US-21",
+    title: "Tell icons apart at a glance",
+    url: "/projects/p1/rule/21",
+    group: "active",
+    next: icons?.next,
+    counts: icons?.counts,
+    sections: icons?.sections,
+    plans: icons?.plans,
+  }
+  const empty: ProgressUserStory = {
+    ref: "WL-US-22",
+    title: "Read the page aloud",
+    url: "/projects/p1/rule/22",
+    group: "planning",
+    next: { kind: "unplanned", text: "no requirement builds it" },
+    sections: [],
+    plans: [],
+  }
+  const rest: ProgressUserStory = {
+    title: "Requirements outside every user story",
+    group: "no_user_story",
+    next: { kind: "unplanned", text: "1 requirement unplanned" },
+    sections: [...(launch?.sections ?? []), ...(fonts?.sections ?? [])],
+    plans: fonts?.plans,
+  }
+  return {
+    ...progressDb.progress,
+    counts: { active: 1, planning: 1, no_record: 0, built: 0 },
+    groups: [
+      { key: "active", user_stories: [active] },
+      { key: "planning", user_stories: [empty] },
+      { key: "no_record", user_stories: [] },
+      { key: "built", user_stories: [] },
+      { key: "no_user_story", user_stories: [rest] },
+    ],
+  }
+}
+
 export const mockSpecs = () => (progressDb.progress.groups ?? []).flatMap((group) => group.specs ?? [])
 
 /** The mock spec with this doc id. Changing it is what "someone else did something" is here. */
@@ -161,8 +203,9 @@ const missing = () => HttpResponse.json({ error: "not found" }, { status: 404 })
 const emptyProgress = (project: string): ProjectProgress => ({ project, event_cursor: 0, counts: {}, bar: [], groups: [] })
 
 export const handlers = [
-  http.get(base, ({ params }) => {
-    const body: Ok<"/api/v1/projects/{id}/progress", "get"> = mine(params.id) ? progressDb.progress : emptyProgress(String(params.id))
+  http.get(base, ({ params, request }) => {
+    const byUserStory = new URL(request.url).searchParams.get("by") === "userstory"
+    const body: Ok<"/api/v1/projects/{id}/progress", "get"> = !mine(params.id) ? emptyProgress(String(params.id)) : byUserStory ? mockUserStories() : progressDb.progress
     return HttpResponse.json(body)
   }),
   http.get(`${base}/summary`, ({ params }) => {
