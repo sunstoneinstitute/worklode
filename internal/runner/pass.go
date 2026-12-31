@@ -102,6 +102,8 @@ type Config struct {
 	// Panicked is told of a panic in the runner's own code or its rules, before
 	// it is kept to the task it was about. Optional; a test panics again in it.
 	Panicked func(v any)
+	// Metrics is optional.
+	Metrics *Metrics
 
 	// Interval is the pause between passes, SaveEvery how old the copy of a
 	// live agent's work may get, and PollEvery how old what is known of a pull
@@ -136,6 +138,7 @@ type Runner struct {
 	mu       sync.Mutex // guards what follows
 	epoch    int64
 	run      model.Run
+	runAt    time.Time // when the server was asked for it
 	fencedBy string
 	draining bool
 	halting  bool
@@ -358,11 +361,14 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
+	through := false
+	defer func() { r.cfg.Metrics.pass(ctx, through, r.cfg.Now()) }()
 	if r.isFenced() {
 		return false, r.leave(ctx)
 	}
 	if r.isLeaving() {
 		r.say("", "The agents' sandboxes stay up. They can go on once a runner is started here again.")
+		through = true
 		return true, nil
 	}
 	r.reopenAll()
@@ -374,6 +380,7 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		return false, err
 	case refused(err):
 		if cur := r.current(); cur.State == model.RunEnded && len(openAttempts(cur)) == 0 {
+			through = true
 			return true, nil
 		}
 		r.sayErr("beat", err)
@@ -401,6 +408,7 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		return false, nil
 	}
 	r.quiet("list")
+	asked := r.cfg.Now()
 	cur, err := r.readRun(ctx)
 	if err != nil {
 		if errors.Is(err, ErrFenced) {
@@ -418,12 +426,13 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		}
 	}
 
-	w := newView(cur, boxes)
+	w := newView(cur, asked, boxes)
 	r.sweep(ctx, w)
 	if cur.State == model.RunEnded {
 		r.stopStarts()
 	}
 	if r.isHalting() {
+		through = true
 		return r.halt(ctx, w), nil
 	}
 	r.gather(ctx, w)
@@ -436,6 +445,7 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	if r.isFenced() {
 		return false, r.leave(ctx)
 	}
+	through = true
 	if r.finished(w) {
 		return true, nil
 	}
@@ -540,20 +550,21 @@ func (r *Runner) keepAlive(ctx context.Context) {
 }
 
 func (r *Runner) readRun(ctx context.Context) (model.Run, error) {
+	at := r.cfg.Now()
 	cur, err := r.cfg.Server.Run(ctx, r.cfg.RunID)
 	if err != nil {
 		r.unreached()
 		return cur, fmt.Errorf("read the run: %w", err)
 	}
 	r.reached()
-	return cur, r.fence(cur)
+	return cur, r.fence(cur, at)
 }
 
 // fence compares the run's epoch with the runner's own.
-func (r *Runner) fence(cur model.Run) error {
+func (r *Runner) fence(cur model.Run, at time.Time) error {
 	var err error
 	r.set(func() {
-		r.run = cur
+		r.run, r.runAt = cur, at
 		if r.epoch != 0 && cur.Epoch != r.epoch {
 			r.fencedBy = cur.Runner
 			if r.fencedBy == "" {
@@ -571,13 +582,14 @@ func (r *Runner) fence(cur model.Run) error {
 // that was lost looks like a refusal once, which is why nothing is given up
 // after a single one.
 func (r *Runner) serverError(ctx context.Context, what string, err error) error {
+	at := r.cfg.Now()
 	cur, rerr := r.cfg.Server.Run(ctx, r.cfg.RunID)
 	if rerr != nil {
 		r.unreached()
 		return fmt.Errorf("%s: %w", what, err)
 	}
 	r.reached()
-	if ferr := r.fence(cur); ferr != nil {
+	if ferr := r.fence(cur, at); ferr != nil {
 		return ferr
 	}
 	if r.epochNow() == 0 && cur.Runner != "" && cur.Runner != r.st.name &&
@@ -590,9 +602,9 @@ func (r *Runner) serverError(ctx context.Context, what string, err error) error 
 
 func (r *Runner) reached() {
 	now := r.cfg.Now()
+	r.note(run.ServiceWorklode, true)
 	var resume bool
 	r.set(func() {
-		r.health[run.ServiceWorklode].note(now, true)
 		resume = r.paused && r.fencedBy == "" && r.epoch != 0
 		if resume {
 			r.paused, r.cut = false, false
@@ -611,10 +623,7 @@ func (r *Runner) reached() {
 	}
 }
 
-func (r *Runner) unreached() {
-	now := r.cfg.Now()
-	r.set(func() { r.health[run.ServiceWorklode].note(now, false) })
-}
+func (r *Runner) unreached() { r.note(run.ServiceWorklode, false) }
 
 // away is how long the server has not been reached, 0 when it never was.
 func (r *Runner) away() time.Duration {
@@ -692,7 +701,10 @@ func (r *Runner) alone(ctx context.Context) {
 // any more, going by what the server last said. It is the only thing the
 // rules ask for while the server is away.
 func (r *Runner) stopMerges(ctx context.Context, boxes []Status) {
-	w := newView(r.current(), boxes)
+	var last model.Run
+	var at time.Time
+	r.set(func() { last, at = r.run, r.runAt })
+	w := newView(last, at, boxes)
 	w.attempts = slices.DeleteFunc(w.attempts, func(s *seen) bool { return s.State != model.AttemptMerging })
 	if len(w.attempts) == 0 {
 		return

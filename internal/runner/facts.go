@@ -3,6 +3,7 @@ package runner
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -16,6 +17,7 @@ import (
 // view is one pass's picture of the run.
 type view struct {
 	run      model.Run
+	at       time.Time // when the server was asked for run
 	attempts []*seen
 	left     []Status // sandboxes whose launch the server has closed
 }
@@ -49,8 +51,8 @@ func openAttempts(r model.Run) []model.RunAttempt {
 	return out
 }
 
-func newView(cur model.Run, boxes []Status) *view {
-	w := &view{run: cur}
+func newView(cur model.Run, at time.Time, boxes []Status) *view {
+	w := &view{run: cur, at: at}
 	byAgent := make(map[int64]*Status, len(boxes))
 	for i := range boxes {
 		byAgent[boxes[i].AgentID] = &boxes[i]
@@ -172,7 +174,9 @@ func (r *Runner) isForeign(repo string) bool {
 
 func (r *Runner) note(s run.Service, ok bool) {
 	now := r.cfg.Now()
-	r.set(func() { r.health[s].note(now, ok) })
+	var down bool
+	r.set(func() { r.health[s].note(now, ok); down = r.health[s].down(now) })
+	r.cfg.Metrics.service(s, down)
 }
 
 func lastAgent(a model.RunAttempt) int64 {
@@ -410,6 +414,15 @@ func (r *Runner) changeFacts(ctx context.Context, s *seen, look bool) {
 	if st.Save == nil || !st.Save.Changed {
 		return
 	}
+	if finished(&s.RunAttempt) && !st.TakenUp {
+		if ok, err := r.takeUp(ctx, s, look); !ok {
+			if err != nil {
+				s.unknown = "its change is not here yet"
+				r.sayErr(s.Task+" take up", err)
+			}
+			return
+		}
+	}
 	s.Change.SHA = st.Save.SHA
 	s.Change.Pushed = s.Change.SHA == s.HeadSHA
 	s.Change.Conflict = st.Conflict == s.Change.SHA
@@ -420,6 +433,30 @@ func (r *Runner) changeFacts(ctx context.Context, s *seen, look bool) {
 		s.unknown = "nobody has looked at what it changes yet"
 		r.sayErr(s.Task+" diff", err)
 	}
+}
+
+// takeUp gets the change that an earlier run finished from GitHub. It reports
+// whether that is still what the pull request shows; when it is not, a person
+// has done something with it, which the rules see.
+func (r *Runner) takeUp(ctx context.Context, s *seen, look bool) (ok bool, err error) {
+	t, can := r.cfg.Repo.(TakerUp)
+	if !look || s.unknown != "" || s.PR == nil || !s.PR.Open || s.PR.HeadSHA != s.HeadSHA {
+		return false, nil
+	}
+	if can {
+		sctx, cancel := r.step(ctx)
+		err := t.TakeUp(sctx, s.Branch, s.HeadSHA)
+		cancel()
+		if errors.Is(err, ErrHeadMoved) {
+			r.forget(s.ID)
+			return false, nil
+		}
+		r.githubAway(ctx, err)
+		if err != nil {
+			return false, fmt.Errorf("get the change of %s: %w", s.Task, err)
+		}
+	}
+	return true, r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.TakenUp = true })
 }
 
 // lookAt reads the saved change and asks the rules whether a person must see
@@ -452,6 +489,8 @@ func (r *Runner) lookAt(ctx context.Context, s *seen, st attemptState) error {
 		return nil
 	}
 	switch {
+	case st.Result == nil && finished(&s.RunAttempt):
+		// One with a doubt would have been left for a review.
 	case st.Result == nil:
 		// The runner that heard the agent out is gone, and a doubt may be gone
 		// with it.
@@ -543,7 +582,7 @@ func (r *Runner) mainFacts(ctx context.Context, w *view, f *run.Facts) {
 // facts is what the rules are asked with.
 func (r *Runner) facts(ctx context.Context, w *view) run.Facts {
 	f := run.Facts{
-		Now: r.cfg.Now(), Run: w.run,
+		Now: r.cfg.Now(), Run: w.run, RunAt: w.at,
 		Down: map[run.Service]bool{}, BackAt: map[run.Service]time.Time{},
 		MainChecks: map[string][]run.Check{}, DeployFixed: map[string]bool{},
 		Outages: map[string]run.Outage{},

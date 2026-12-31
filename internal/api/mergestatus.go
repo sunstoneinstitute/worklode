@@ -16,8 +16,6 @@ import (
 )
 
 const (
-	// mergeStatusContext is the name a ruleset requires.
-	mergeStatusContext = "worklode/deploy-order"
 	// mergeStatusEvery is how often the loop looks for statuses to post.
 	mergeStatusEvery = 10 * time.Second
 	// mergeStatusTimeout bounds one pass, so an unresponsive GitHub delays the
@@ -126,7 +124,7 @@ func (p *mergeStatusPoster) failed(m store.MergeStatus, key string, err error) {
 
 // commitStatus renders m for GitHub, within its 140-character description.
 func commitStatus(m store.MergeStatus) githubauth.CommitStatus {
-	st := githubauth.CommitStatus{State: "success", Context: mergeStatusContext, Description: "No task to wait for"}
+	st := githubauth.CommitStatus{State: "success", Context: githubauth.DeployOrderStatus, Description: "No task to wait for"}
 	if m.WaitsFor != "" {
 		st.State, st.Description = "pending", "Waits for "+m.WaitsFor
 		if len(st.Description) > 140 {

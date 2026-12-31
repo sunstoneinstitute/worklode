@@ -127,6 +127,14 @@ type Beginner interface {
 	Begin(ctx context.Context, branch string) error
 }
 
+// TakerUp is implemented by a Repo that can go on with a finished change of an
+// earlier run without a workspace. TakeUp makes sha the work on branch here, and
+// puts what else there is of it aside. It returns ErrHeadMoved when branch is
+// not at sha on GitHub.
+type TakerUp interface {
+	TakeUp(ctx context.Context, branch, sha string) error
+}
+
 // Trailers is implemented by a Repo that ends every commit an agent made with
 // lines the agent need not know about. The runner sets them before it saves.
 type Trailers interface {

@@ -26,11 +26,16 @@ func (r *Runner) next(ctx context.Context) bool {
 	a, agent, token, err := r.askNext(ctx)
 	if err != nil {
 		r.sayErr("next", err)
+		r.cfg.Metrics.action(run.ActNext, err)
 		return false
 	}
 	r.quiet("next")
 	if a == nil {
 		return false
+	}
+	r.cfg.Metrics.action(run.ActNext, nil)
+	if agent == nil {
+		return true // the next pass sees how its pull request does
 	}
 	s := &seen{Attempt: run.Attempt{RunAttempt: *a}}
 	s.Sandbox.Agent = agent
@@ -39,13 +44,22 @@ func (r *Runner) next(ctx context.Context) bool {
 }
 
 // askNext sends the request for a task that the state directory holds, and
-// stores the answer. It returns no attempt when the server hands none out.
+// stores the answer. It returns no attempt when the server hands none out, and
+// no agent for a change that an earlier run finished.
 func (r *Runner) askNext(ctx context.Context) (*model.RunAttempt, *model.RunAgent, string, error) {
 	var id string
 	r.st.read(func(s *state) { id = s.Next })
 	got, err := r.cfg.Server.NextAttempt(ctx, r.cfg.RunID, model.NextAttemptInput{Epoch: r.epochNow(), RequestID: id})
 	if err != nil {
 		return nil, nil, "", r.serverError(ctx, "ask for a task", err)
+	}
+	if a := got.Attempt; a != nil && got.Agent == nil && finished(a) {
+		if err := r.st.update(func(s *state) { s.Next = ""; s.forAttempt(a) }); err != nil {
+			return nil, nil, "", err
+		}
+		r.set(func() { r.lastNext = "" })
+		r.say(a.Task, fmt.Sprintf("took pull request #%d of an earlier run up again. It was finished, and its merge had to wait.", a.PRNumber))
+		return a, nil, "", nil
 	}
 	if got.Attempt == nil || got.Agent == nil {
 		now := r.cfg.Now()
@@ -63,6 +77,12 @@ func (r *Runner) askNext(ctx context.Context) (*model.RunAttempt, *model.RunAgen
 	r.set(func() { r.lastNext = "" })
 	r.say(got.Attempt.Task, fmt.Sprintf("took it. An agent may spend up to %s on it.", usd(got.Agent.ReservedMicros)))
 	return got.Attempt, got.Agent, got.TaskToken, nil
+}
+
+// finished reports whether the attempt still is the change that an earlier run
+// had finished. No agent has touched it since.
+func finished(a *model.RunAttempt) bool {
+	return a.Earlier != nil && a.Earlier.Finished && len(a.Agents) == 0
 }
 
 // launch pays for another agent on an attempt and starts it.
@@ -323,6 +343,7 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 	}
 	r.room(s)
 	r.say(s.Task, fmt.Sprintf("started an agent (%s).", l.Purpose))
+	r.cfg.Metrics.agentStarted(l.Purpose)
 	return false, r.st.updateLaunch(agent.ID, func(l *launch) { l.Started = true })
 }
 

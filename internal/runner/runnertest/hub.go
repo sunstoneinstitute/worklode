@@ -27,6 +27,8 @@ type Hub struct {
 	// Deploys says what comes of the deploy of a merged commit, by how often it
 	// was tried. It works by default.
 	Deploys func(sha string, try int) run.DeployState
+	// NoDeploys is why GitHub shows nobody how a deploy does. Optional.
+	NoDeploys error
 	// How long things take.
 	CheckTime, QueueTime, DeployTime time.Duration
 
@@ -265,6 +267,9 @@ func (h *Hub) Merge(_ context.Context, number int64, sha string, until time.Time
 		case h.check(p).Conclusion != "success":
 			h.problem("asked to merge #%d while its check says %q", number, h.check(p).Conclusion)
 			return &runner.RefusedError{What: "merge", Err: errors.New("the checks have not passed")}
+		case p.DeployOrder == "pending":
+			h.problem("asked to merge #%d while its deploy order is pending", number)
+			return &runner.RefusedError{What: "merge", Err: errors.New("a required status is pending")}
 		}
 		if h.Queue {
 			p.Queued, p.Dequeued, p.queuedAt, p.queuedHead = true, false, h.Clock.Now(), sha
@@ -292,6 +297,9 @@ func (h *Hub) Unqueue(_ context.Context, number int64) error {
 // Deploy is for runner.GitHub.
 func (h *Hub) Deploy(_ context.Context, sha string) (out runner.Deploy, err error) {
 	err = h.do("github.Deploy", func() error {
+		if h.NoDeploys != nil {
+			return &runner.RefusedError{What: "read the deployments", Err: h.NoDeploys}
+		}
 		out.State = run.DeployPending
 		later := false
 		for _, p := range h.prs { // each merged after the one before it

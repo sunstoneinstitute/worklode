@@ -44,7 +44,8 @@ import (
 //	rerun    1. write down which attempt of the check failed
 //	         2. ask GitHub, which does nothing while a repeat runs
 //	         3. tell the server the new count, which is a number and no increment
-//	merge    1. read the run once more: a stopped or paused run merges nothing
+//	merge    1. read the run once more: a stopped or paused run merges nothing,
+//	            nor does one that waits for the deploy of another task
 //	         2. write down the commit, and ask GitHub for that commit only; the
 //	            run's end is looked at right before the request that merges
 //	         3. tell the server
@@ -99,11 +100,14 @@ func (r *Runner) carryOut(ctx context.Context, w *view, actions []run.Action) {
 		r.do(ctx, id, func(ctx context.Context) {
 			for _, act := range acts {
 				err := r.guarded(func() error { return r.carry(ctx, s, act) })
+				if waits := errors.Is(err, errTaken) || errors.Is(err, errHeld) || errors.Is(err, ErrRunBusy); !waits {
+					r.cfg.Metrics.action(act.Kind, err)
+				}
 				switch {
 				case mayNotLeave(err):
 					r.sayErr(s.Task+" park", r.byHand(ctx, s, err))
 					return
-				case errors.Is(err, errTaken), errors.Is(err, ErrRunBusy):
+				case errors.Is(err, errTaken), errors.Is(err, errHeld), errors.Is(err, ErrRunBusy):
 					r.quiet(s.Task + " " + string(act.Kind))
 					return // the next pass sees what there is to do instead
 				case err != nil:
@@ -227,7 +231,11 @@ func (r *Runner) carry(ctx context.Context, s *seen, act run.Action) (err error)
 func (r *Runner) patch(ctx context.Context, s *seen, in model.UpdateAttemptInput) error {
 	in.Epoch = r.epochNow()
 	if _, err := r.cfg.Server.UpdateAttempt(ctx, r.cfg.RunID, s.ID, in); err != nil {
-		return r.attemptError(ctx, s.ID, "tell the server about "+s.Task, err)
+		err = r.attemptError(ctx, s.ID, "tell the server about "+s.Task, err)
+		if refused(err) && in.State != nil && *in.State == model.AttemptMerging && r.held(s.ID) {
+			return errHeld
+		}
+		return err
 	}
 	if in.State != nil {
 		s.State = *in.State
@@ -314,6 +322,7 @@ func (r *Runner) settle(ctx context.Context, s *seen, outcome model.AgentOutcome
 		what = "nobody knows how much"
 	}
 	r.say(s.Task, fmt.Sprintf("its agent is over (%s) after spending %s of %s.", outcome, what, usd(agent.ReservedMicros)))
+	r.cfg.Metrics.agentEnded(outcome)
 	if outcome != model.AgentDone && outcome != model.AgentBlocked {
 		// The attempt may stay open with nobody to go on with it, so its work
 		// goes to GitHub now, when the token of its agent is worth nothing any
@@ -693,6 +702,9 @@ func (r *Runner) merge(ctx context.Context, s *seen, head string) error {
 	if cur := r.current(); !cur.Limits.MayMerge {
 		return errors.New("this run may not merge")
 	}
+	if r.held(s.ID) {
+		return errHeld // since the rules looked
+	}
 	if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) {
 		st.QueuedHead, st.LeftQueueAt = head, s.PR.LeftQueueAt
 	}); err != nil {
@@ -805,6 +817,7 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 		r.say(s.Task, "merged as "+short(s.MergeSHA)+".")
 	case model.AttemptLanded:
 		r.say(s.Task, "landed.")
+		r.cfg.Metrics.attempt("")
 	default:
 		if note != "" {
 			r.say(s.Task, note)
@@ -872,6 +885,7 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 		line = sentence(line, "Its work is kept: "+*place+".")
 	}
 	r.say(s.Task, line)
+	r.cfg.Metrics.attempt(reason)
 	return nil
 }
 
@@ -1054,8 +1068,10 @@ func (r *Runner) end(ctx context.Context, act run.Action) {
 	in := model.EndRunInput{Epoch: r.epochNow(), Reason: act.End, Note: act.Note}
 	if cur, err = r.cfg.Server.EndRun(ctx, r.cfg.RunID, in); err != nil {
 		r.sayErr("end", r.serverError(ctx, "end the run", err))
+		r.cfg.Metrics.action(run.ActEnd, err)
 		return
 	}
+	r.cfg.Metrics.action(run.ActEnd, nil)
 	r.set(func() { r.run = cur })
 	r.say("", fmt.Sprintf("The run is over (%s)%s", act.End, orNote(act.Note)))
 }

@@ -258,6 +258,15 @@ func (p repoPort) Begin(ctx context.Context, branch string) error {
 	return nil
 }
 
+// TakeUp passes on that a finished change is taken up again.
+func (p repoPort) TakeUp(ctx context.Context, branch, sha string) error {
+	p.proc.check()
+	if t, ok := p.Repo.(runner.TakerUp); ok {
+		return t.TakeUp(ctx, branch, sha)
+	}
+	return nil
+}
+
 // push pushes, and loses the answer when a lost reply is due: the hook ends
 // GitHub's side of the connection once the branch has moved.
 func (p repoPort) push(ctx context.Context, branch string, do func(context.Context, string) (string, error)) (string, error) {

@@ -62,6 +62,7 @@ type serveOptions struct {
 	appID        string
 	userToken    bool
 	environment  string
+	deployFlow   string
 	sandbox      string
 	image        string
 	limits       sandbox.Limits
@@ -76,6 +77,8 @@ type serveOptions struct {
 	maxBudget    int64    // in millionths of a USD; 0 is no limit
 	starters     []string // who may start a run here; empty is everybody
 	stop         stopOptions
+	metricsAt    string // where the metrics are served; empty is nowhere
+	metrics      runMetrics
 
 	// Only tests change these.
 	gitURL, githubURL string
@@ -135,6 +138,12 @@ The GitHub App needs these permissions on the repository:
   Commit statuses (read)            the same, for older kinds of checks
   Deployments (read)                see whether a merge arrived (--environment)
 
+Without Deployments, --deploy-workflow names the workflow that deploys a push to
+the default branch. When it succeeds on the merge, or on a later commit, that
+counts as the deploy. The runner takes the workflow's word for it: nobody has
+seen the service run, and a task that waits for this one on dev does not hear of
+it. A workflow that may skip its jobs and still succeed does not fit.
+
 The runner asks for one of each before the first task. When GitHub refuses, it
 says which permission is missing and starts nothing. It never needs Workflows:
 a change to .github/workflows is left to a person.
@@ -163,6 +172,11 @@ it opens.
 A repository that names no required checks gets the careful reading: a change
 merges once every check of its newest commit has passed and none has started
 for a minute. When no check appears within ten minutes, it is left to a person.
+
+With --metrics-listen it serves Prometheus metrics at /metrics: how its agents,
+its tasks and its calls to the model came out, what they cost, and whether a
+service it needs has stopped answering. Nobody has to log in there, so the
+address must be of this machine alone or of its tailnet.
 
 One runner drives a run. It keeps a small state directory, and a runner that is
 started again on the same directory goes on where the last one stopped. The end
@@ -204,6 +218,7 @@ need the model.`,
 	f.StringVar(&o.appID, "github-app", "", "the id of the GitHub App it acts as")
 	f.BoolVar(&o.userToken, "allow-user-token", false, "accept a GitHub token that belongs to a person; CI may then treat the agents' changes as that person's, and give them what it gives that person")
 	f.StringVar(&o.environment, "environment", "dev", "the GitHub environment a merge deploys to; empty when the repository does not deploy")
+	f.StringVar(&o.deployFlow, "deploy-workflow", "", "instead of --environment: the file name of the workflow that deploys, like deploy.yml, whose success counts as the deploy")
 	f.StringVar(&o.sandbox, "sandbox", "docker", "what an agent runs in: docker, or process, which isolates nothing, takes claude and lode from PATH, and is for tests")
 	f.StringVar(&o.image, "image", "", "the worker image for --sandbox docker, as scripts/worker-image.sh prints it")
 	f.StringVar(&o.model, "model", "", "the model the agents use (required)")
@@ -218,6 +233,7 @@ need the model.`,
 	f.DurationVar(&o.interval, "interval", 15*time.Second, "how long it rests between two looks at everything")
 	f.DurationVar(&o.stop.within, "stop-timeout", 10*time.Minute, "how long it may take to leave after SIGTERM; a service manager must wait longer than this")
 	f.BoolVar(&o.stop.leaveAgents, "leave-agents", false, "leave the agents running after SIGTERM, for the next runner on this directory")
+	f.StringVar(&o.metricsAt, "metrics-listen", "", "serve Prometheus metrics on this address of the machine itself or its tailnet, e.g. 127.0.0.1:9464 (default: nowhere)")
 	limits := flag.NewFlagSet("", flag.ContinueOnError)
 	o.limits.AddFlags(limits)
 	f.AddGoFlagSet(limits)
@@ -226,6 +242,7 @@ need the model.`,
 	for _, name := range []string{"github-repo", "model", "author"} {
 		_ = cmd.MarkFlagRequired(name) // only fails for a flag that does not exist
 	}
+	cmd.MarkFlagsMutuallyExclusive("environment", "deploy-workflow")
 	for _, name := range []string{"github-url", "git-url"} {
 		_ = f.MarkHidden(name)
 	}
@@ -239,6 +256,13 @@ func runServe(cmd *cobra.Command, o serveOptions) error {
 	ctx, cancel := context.WithCancel(cmd.Context())
 	defer cancel()
 	say := lines(cmd.OutOrStdout())
+	if o.metricsAt != "" {
+		at, err := metricsAddress(o.metricsAt)
+		if err != nil {
+			return err
+		}
+		o.metrics = serveMetrics(ctx, at, 30*time.Second, say)
+	}
 	sigs := make(chan os.Signal, 4)
 	if o.runID == 0 {
 		signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
@@ -373,7 +397,7 @@ type githubAccess struct {
 
 func (o serveOptions) github(a githubAccess) (*runner.GitHubREST, error) {
 	return runner.NewGitHub(runner.GitHubConfig{
-		Repository: o.githubRepo, Token: a.token, Granted: a.granted, BaseURL: o.githubURL, Environment: o.environment,
+		Repository: o.githubRepo, Token: a.token, Granted: a.granted, BaseURL: o.githubURL, Environment: o.environment, DeployWorkflow: o.deployFlow,
 	})
 }
 
@@ -417,6 +441,9 @@ func (o serveOptions) check(creds map[string]string) (author *mail.Address, gith
 	author, err = mail.ParseAddress(o.author)
 	if err != nil || author.Name == "" {
 		return nil, github, fmt.Errorf("--author must be like %q", "Acme agents <agents@acme.example>")
+	}
+	if strings.Contains(o.deployFlow, "/") {
+		return nil, github, errors.New("--deploy-workflow is only the file's name, like deploy.yml")
 	}
 	if creds[credProviderKey] == "" {
 		return nil, github, fmt.Errorf("the runner needs the model provider's key (%s)", credProviderKey)
@@ -468,6 +495,7 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 		// The runner that knows the agents is made below, and starts none before.
 		Locks:    lockFiles(repo, func(agent int64) string { return s.runner.Branch(agent) }),
 		Packages: filepath.Join(o.stateDir, "packages"),
+		Metrics:  o.metrics.meter,
 		Log:      slog.New(slog.NewTextHandler(sayWriter(say), &slog.HandlerOptions{Level: slog.LevelWarn, ReplaceAttr: noTime})),
 	})
 	if err != nil {
@@ -491,7 +519,7 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 			return prompt.For(prompt.Input{Purpose: p, Task: a.Task, Branch: a.Branch, DefaultBranch: "origin/" + main, Check: check})
 		},
 		Env: agentEnv(o, agentServer, author),
-		Log: say, Parallel: o.parallel, Interval: o.interval,
+		Log: say, Metrics: o.metrics.runner, Parallel: o.parallel, Interval: o.interval,
 	})
 	if err != nil {
 		s.close()

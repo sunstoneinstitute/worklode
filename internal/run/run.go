@@ -33,7 +33,10 @@ type Facts struct {
 	Now time.Time
 	// Run is the server's record. Its Attempts are all of the run's, the final
 	// ones too: a parked attempt whose deploy failed holds later merges.
-	Run      model.Run
+	Run model.Run
+	// RunAt is when the server gave Run, by the runner's clock. An edge that
+	// holds a merge may have been added since.
+	RunAt    time.Time
 	Attempts []Attempt
 	// Down lists the services the runner cannot reach now.
 	Down map[Service]bool
@@ -93,6 +96,11 @@ type Attempt struct {
 	// would put the older commit back.
 	DeployRun   *Check
 	DeployNewer bool
+	// DeployHiddenWhy is what GitHub answers where Deploy is DeployHidden.
+	DeployHiddenWhy string
+	// DeployWorkflow is the workflow whose success counts as the deploy, or
+	// empty when GitHub records deployments. The notes say so.
+	DeployWorkflow string
 	// Taken is whether somebody else holds the task now, or its lease ended.
 	Taken bool
 }
@@ -144,6 +152,10 @@ type PullRequest struct {
 	Checks      []Check
 	// ChecksDone is whether every required check on HeadSHA has a conclusion.
 	ChecksDone bool
+	// DeployOrder is what the commit status worklode/deploy-order says on
+	// HeadSHA: pending while another task has to be deployed first, success, or
+	// empty when there is none. It is not among Checks.
+	DeployOrder string
 	// MergedAt is when it merged; zero before.
 	MergedAt time.Time
 	// ReviewOpen is whether a review holds the merge (WL-REQ-1779).
@@ -180,6 +192,7 @@ type DeployState string
 const (
 	DeployNone      DeployState = ""          // not merged yet
 	DeployPending   DeployState = "pending"   // merged, not confirmed
+	DeployHidden    DeployState = "hidden"    // GitHub does not let the runner see it
 	DeployConfirmed DeployState = "confirmed" // running on dev, or the project does not deploy
 	DeployFailed    DeployState = "failed"
 )

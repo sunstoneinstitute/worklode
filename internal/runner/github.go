@@ -27,6 +27,10 @@ type GitHubConfig struct {
 	// Environment is the GitHub environment of the deploy to dev. Empty means
 	// the repository does not deploy, so a merged change has landed.
 	Environment string
+	// DeployWorkflow is the file name of the workflow that deploys to dev, like
+	// "deploy.yml". Its success then stands for the deploy, and no deployment is
+	// asked for: Environment does not count.
+	DeployWorkflow string
 	// Granted returns the permissions a GitHub App has on the repository, by
 	// GitHub's own keys ("contents": "write"). Without it Ready can only tell
 	// what the runner may read.
@@ -452,10 +456,12 @@ func (g *GitHubREST) PullRequest(ctx context.Context, branch string) (*run.PullR
 	if err != nil {
 		return nil, err
 	}
-	if pr.Checks, pr.ChecksDone, err = g.checks(ctx, pr.HeadSHA, rules.required); err != nil {
+	got, err := g.checks(ctx, pr.HeadSHA, rules.required)
+	if err != nil {
 		return nil, err
 	}
-	if len(rules.required) == 0 && len(pr.Checks) > 0 {
+	pr.Checks, pr.ChecksDone, pr.DeployOrder = got.checks, got.done, got.order
+	if got.free && len(pr.Checks) > 0 {
 		// Nothing says which checks to expect, so one that starts late looks
 		// like none.
 		last := p.UpdatedAt
@@ -562,11 +568,11 @@ func (g *GitHubREST) queueFacts(ctx context.Context, pr *run.PullRequest, base s
 		if !strings.HasPrefix(r.HeadBranch, prefix) {
 			continue
 		}
-		checks, _, err := g.checks(ctx, r.HeadSHA, rules.required)
+		got, err := g.checks(ctx, r.HeadSHA, rules.required)
 		if err != nil {
 			return err
 		}
-		for _, c := range checks {
+		for _, c := range got.checks {
 			if c.Conclusion != "" {
 				c.FromQueue = true
 				pr.Checks = append(pr.Checks, c)
