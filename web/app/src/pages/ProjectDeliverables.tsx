@@ -1,9 +1,10 @@
 import { Link, useParams } from "@tanstack/react-router"
 import { type Deliverable, type Milestone, useDeliverables, useMilestones } from "@/api/planning"
 import { useProject } from "@/api/queries"
-import { useProjectStage } from "@/api/stage"
-import { ClosedNote, DeliverableRow } from "@/components/DeliverableRow"
+import { usePlanLock, useProjectStage } from "@/api/stage"
+import { DeliverableRow } from "@/components/DeliverableRow"
 import { DeliverableStanding } from "@/components/investigation/DeliverableStanding"
+import { PlanNote } from "@/components/investigation/PlanNote"
 import { Button } from "@/components/ui/button"
 import { Empty, Page, QueryPart, Section } from "@/components/view/page"
 import { RowList } from "@/components/view/row-list"
@@ -29,7 +30,9 @@ export function ProjectDeliverables() {
   const milestones = useMilestones(projectId)
   const investigation = isInvestigation(project.data)
   const stage = useProjectStage(projectId, investigation)
-  const closed = !!stage.data?.closed_at
+  const { locked } = usePlanLock(projectId)
+  // The version its row shows, which the stage may know before the list does
+  const versionOf = (d: Deliverable) => stage.data?.deliverables?.find((g) => g.deliverable === d.id)?.version || d.version
   const target = useHashTarget(deliverables.isSuccess && milestones.isSuccess)
 
   return (
@@ -37,7 +40,7 @@ export function ProjectDeliverables() {
       title="Deliverables"
       tabTitle={project.data ? `${project.data.name}: Deliverables` : undefined}
       actions={
-        closed ? null : (
+        locked ? null : (
           <Button asChild>
             <Link to="/projects/$projectId/deliverables/new" params={{ projectId }}>
               Declare a deliverable
@@ -46,7 +49,7 @@ export function ProjectDeliverables() {
         )
       }
     >
-      {closed ? <ClosedNote /> : null}
+      <PlanNote projectId={projectId} />
       {investigation && stage.isError && !stage.data ? <p>The versions and sign-offs could not be read. Reload the page to see them.</p> : null}
       <QueryPart query={deliverables} noun="the deliverables">
         {({ deliverables: rows, reportStates }) =>
@@ -63,7 +66,7 @@ export function ProjectDeliverables() {
                   const items = (
                     <RowList label={group.id ? `Deliverables of ${group.title}` : list.length > 1 ? `Deliverables with no milestone` : "Deliverables"}>
                       {group.rows.map((d) => (
-                        <DeliverableRow key={d.id} deliverable={d} states={reportStates} marked={d.id === target} closed={closed}>
+                        <DeliverableRow key={d.id} deliverable={d} states={reportStates} marked={d.id === target} readOnly={locked} version={versionOf(d)}>
                           {stage.data ? <DeliverableStanding projectId={projectId} deliverable={d} stage={stage.data} /> : null}
                         </DeliverableRow>
                       ))}

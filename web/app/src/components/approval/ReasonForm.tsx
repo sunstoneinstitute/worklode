@@ -26,7 +26,9 @@ export function ReasonForm({
   onCancel?: () => void
 }) {
   const id = useId()
-  const [text, setText] = useState(initial)
+  // Until something is typed the box follows `initial`; what was typed stays
+  const [typed, setTyped] = useState<string>()
+  const text = typed ?? initial
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<Error>()
 
@@ -37,6 +39,7 @@ export function ReasonForm({
     setError(undefined)
     try {
       await onSubmit(text)
+      setTyped(undefined)
     } catch (e) {
       setError(e instanceof Error ? e : new Error())
     }
@@ -55,7 +58,7 @@ export function ReasonForm({
         autoFocus={autoFocus}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? `${id}-error` : undefined}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => setTyped(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Escape") onCancel?.()
         }}

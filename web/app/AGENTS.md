@@ -387,7 +387,12 @@ Rules they share:
 - A project's Deliverables page shows each deliverable's version and sign-offs
   under its name (`DeliverableStanding`), on an investigation only.
 - A closed project offers no act. `useProjectClosed` (`src/api/stage.ts`) says
-  so to a page that is not about the stages, such as the task list.
+  so to a page that is not about the stages, such as the task list. What an
+  investigation delivers is changed by its Crew or an administrator only:
+  `usePlanLock` says whether the viewer may, and `PlanNote` why not.
+- A form that somebody else's act can take away or fill in stays mounted in one
+  place, so what was typed is kept. Its box follows the stored text only until
+  something is typed.
 
 MSW answers `/api/v1/*` with dummy data in `pnpm dev`
 (`src/mocks/browser.ts`) and in tests (`src/mocks/node.ts`). `pnpm dev` shows

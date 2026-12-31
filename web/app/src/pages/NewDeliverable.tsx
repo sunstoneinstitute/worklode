@@ -1,6 +1,8 @@
 import { useNavigate, useParams } from "@tanstack/react-router"
 import { type Milestone, useMilestones } from "@/api/planning"
 import { useProject } from "@/api/queries"
+import { usePlanLock } from "@/api/stage"
+import { PlanNote } from "@/components/investigation/PlanNote"
 import { Page, QueryPage, QueryPart } from "@/components/view/page"
 import { SchemaForm } from "@/forms/SchemaForm"
 import { deliverableForm } from "@/forms/configs"
@@ -29,25 +31,29 @@ export function NewDeliverable() {
   const navigate = useNavigate()
   const project = useProject(projectId)
   const milestones = useMilestones(projectId)
+  const { locked } = usePlanLock(projectId)
   const leave = () => void navigate({ to: "/projects/$projectId/deliverables", params: { projectId } })
 
   return (
     <QueryPage query={project} noun="the project">
       {({ name }) => (
         <Page title={`Declare a deliverable in ${name}`} tabTitle={`${name}: New deliverable`}>
-          <QueryPart query={milestones} noun="the milestones">
-            {(data) => (
-              <SchemaForm
-                config={formFor(projectId, data.milestones)}
-                heading={() => null}
-                intro={<p className="max-w-prose text-sm">A deliverable is a declared, checkable output of this project. Declaring it does not make it done.</p>}
-                noun="the deliverable"
-                invalidates={["projects"]}
-                onDone={leave}
-                onClose={leave}
-              />
-            )}
-          </QueryPart>
+          <PlanNote projectId={projectId} />
+          {locked ? null : (
+            <QueryPart query={milestones} noun="the milestones">
+              {(data) => (
+                <SchemaForm
+                  config={formFor(projectId, data.milestones)}
+                  heading={() => null}
+                  intro={<p className="max-w-prose text-sm">A deliverable is a declared, checkable output of this project. Declaring it does not make it done.</p>}
+                  noun="the deliverable"
+                  invalidates={["projects"]}
+                  onDone={leave}
+                  onClose={leave}
+                />
+              )}
+            </QueryPart>
+          )}
         </Page>
       )}
     </QueryPage>

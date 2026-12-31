@@ -1,7 +1,7 @@
 import { queryOptions, useQueries, useQuery } from "@tanstack/react-query"
 import { api } from "./client"
 import { decideApproval, useAct } from "./intake"
-import { failure, olderVersionOf, queryKeys, useProject } from "./queries"
+import { failure, olderVersionOf, queryKeys, useMe, useProject, useProjectCrew } from "./queries"
 import type { components } from "./schema"
 import { isInvestigation } from "@/lib/signoffs"
 
@@ -35,6 +35,25 @@ export function useProjectStage(project: string, enabled = true) {
 export function useProjectClosed(project: string) {
   const staged = isInvestigation(useProject(project).data)
   return !!useProjectStage(project, staged).data?.closed_at
+}
+
+/**
+ * Whether the viewer may change what a project plans to deliver: its
+ * milestones, deliverables and the states reported by hand. An investigation
+ * leaves that to its Crew and to administrators, until it is closed; any other
+ * project to everybody. An investigation is `locked` until it is known, and
+ * then says `why`. What cannot be read locks nothing: the server decides.
+ */
+export function usePlanLock(id: string): { locked: boolean; why?: "closed" | "crew" } {
+  const me = useMe()
+  const project = useProject(id)
+  const staged = isInvestigation(project.data)
+  const stage = useProjectStage(id, staged)
+  const crew = useProjectCrew(id)
+  if (stage.data?.closed_at) return { locked: true, why: "closed" }
+  if (staged && (stage.isPending || crew.isPending)) return { locked: true }
+  if (!staged || !me.id || me.admin || !crew.data || crew.data.some((m) => m.actor === me.id)) return { locked: false }
+  return { locked: true, why: "crew" }
 }
 
 /**

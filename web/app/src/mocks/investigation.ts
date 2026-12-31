@@ -317,6 +317,12 @@ function mustBeOpen(inv: Investigation) {
   if (inv.closed) throw new Refusal(409, "this project is closed: only tasks that were still open can be finished or dropped")
 }
 
+/** What an investigation delivers is changed by its Crew, or an administrator */
+function mustPlan(inv: Investigation) {
+  if (db.me.admin || db.participants[inv.project]?.some((m) => m.actor === me())) return
+  throw new Refusal(403, "only somebody on this project's Crew can change what it delivers and which sign-offs it needs; ask the project lead to add you")
+}
+
 function mustLead(inv: Investigation, act: string) {
   const lead = leadOf(inv.project)
   if (!lead) throw new Refusal(403, "this project has no lead: add one on the Crew page first")
@@ -432,7 +438,8 @@ export function decideVersion(inv: Investigation, d: MockDeliverable, a: Approva
 
 export function reportDeliverable(inv: Investigation, d: MockDeliverable, input: Schemas["ReportDeliverableInput"]) {
   mustBeOpen(inv)
-  const g = gate(inv, d)
+  mustPlan(inv)
+  const g = gate(inv, d, input.version)
   if (["published", "updated"].includes(input.state ?? "") && !g.allowed) {
     throw new Refusal(409, `${d.name} cannot be reported as published. ${(g.reasons ?? []).join(" ")}`)
   }

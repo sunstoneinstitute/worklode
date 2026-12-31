@@ -1,8 +1,9 @@
-import { type ReactNode, useRef, useState } from "react"
+import { type ReactNode, useId, useRef, useState } from "react"
 import { perform } from "@/api/intake"
 import { useDecideVersion, useDeliverableVersions, useExplainImpact, useReportPublished, useVersionGate } from "@/api/stage"
 import { useMe } from "@/api/queries"
 import { Button } from "@/components/ui/button"
+import { linkClass } from "@/components/view/app-link"
 import { Chip, type Tone } from "@/components/view/chip"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { useSeenVersion } from "@/hooks/use-seen-version"
@@ -385,9 +386,9 @@ function ImpactQuestion({
           </>
         ) : null}
       </div>
-      {question.note ? null : mayExplain ? (
+      {mayExplain ? (
         <ExplainImpact question={question} revision={seen.seen} onDone={onDone} />
-      ) : mine ? null : (
+      ) : question.note || mine ? null : (
         <p>{sentence(question.write_note?.reason ?? "")}</p>
       )}
       {answering ? (
@@ -410,40 +411,69 @@ function ImpactQuestion({
           After that, {waiting} {approvers.length > 1 ? "say" : "says"} whether it still holds.
         </p>
       )}
-      {question.note && mayExplain ? (
-        <More title="Change the explanation">
-          <ExplainImpact question={question} revision={seen.seen} onDone={onDone} />
-        </More>
-      ) : null}
     </section>
   )
 }
 
-/** `revision` is the change its writer has read; the server refuses a note about an older one */
+/**
+ * What a change means here, to write or to correct. Somebody else may write it,
+ * or a newer change take it away, while this one is being written: the form
+ * stays, and with it what was typed. `revision` is the change its writer has
+ * read; the server refuses a note about an older one.
+ */
 function ExplainImpact({ question, revision, onDone }: { question: Question; revision: string; onDone: () => void }) {
   const explain = useExplainImpact()
-  const [note, setNote] = useState(question.note ?? "")
+  const id = useId()
+  const [typed, setTyped] = useState<string>()
   const [checked, setChecked] = useState(false)
+  // Open while there is no explanation, and folded away once the one saved here is on the page
+  const [open, setOpen] = useState(!question.note)
+  const [saved, setSaved] = useState(false)
+  if (!question.note && !open) setOpen(true)
+  if (question.note && saved) {
+    setSaved(false)
+    setTyped(undefined)
+    setChecked(false)
+    setOpen(false)
+  }
+  const note = typed ?? question.note ?? ""
   return (
-    <ActForm
-      label="What the change means here"
-      submit="Save the explanation"
-      pending={explain.isPending}
-      error={explain.error}
-      onSubmit={() => {
-        setChecked(true)
-        return note.trim() ? perform(explain, { id: question.id ?? 0, note: note.trim(), revision }, onDone) : undefined
-      }}
-    >
-      <TextArea
-        label="What does the change mean here?"
-        hint="Nobody can answer before this is written. For example: only one number in the table changes."
-        rows={2}
-        value={note}
-        onChange={setNote}
-        error={checked && !note.trim() ? "Write what the change means for this deliverable." : undefined}
-      />
-    </ActForm>
+    <div className="flex min-w-0 flex-col items-start gap-3">
+      {question.note ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen(!open)}
+          className={`cursor-pointer rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${linkClass}`}
+        >
+          Change the explanation
+        </button>
+      ) : null}
+      <div id={id} hidden={!open} className="w-full max-w-xl">
+        <ActForm
+          label="What the change means here"
+          submit="Save the explanation"
+          pending={explain.isPending}
+          error={explain.error}
+          onSubmit={() => {
+            setChecked(true)
+            return note.trim()
+              ? perform(explain, { id: question.id ?? 0, note: note.trim(), revision }, onDone).then(() => setSaved(true))
+              : undefined
+          }}
+        >
+          <TextArea
+            label="What does the change mean here?"
+            hint={`${question.note ? "" : "Nobody can answer before this is written. "}For example: only one number in the table changes.`}
+            rows={2}
+            value={note}
+            onChange={setTyped}
+            error={checked && !note.trim() ? "Write what the change means for this deliverable." : undefined}
+          />
+        </ActForm>
+      </div>
+    </div>
   )
 }
 

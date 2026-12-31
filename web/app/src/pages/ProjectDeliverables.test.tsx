@@ -2,10 +2,12 @@ import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { HttpResponse, http } from "msw"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { type Investigation, investigations } from "@/mocks/investigation"
+import { db } from "@/mocks/db"
+import { type Investigation, investigations, submitVersion } from "@/mocks/investigation"
 import { server } from "@/mocks/node"
 import { planning } from "@/mocks/pages/planning"
 import { seedExampleProject } from "@/mocks/pages/stage"
+import { actAs } from "@/mocks/people"
 import { renderApp } from "@/test/render"
 
 const path = "/projects/p1/deliverables"
@@ -34,6 +36,13 @@ describe("the deliverables of an investigation", () => {
     project = investigations.get("pfas")!
   })
 
+  /** The example project has no milestone of its own */
+  function withMilestone() {
+    const child = { id: "PFAS-DEL-9", project: "pfas", name: "Map" }
+    const milestones = [{ id: "PFAS-M1", title: "Launch", children: { tasks: [], deliverables: [child] } }]
+    server.use(http.get("/api/v1/projects/pfas/milestones", () => HttpResponse.json({ milestones, report_states: ["published"] })))
+  }
+
   const standingOf = async (name: string) => {
     const link = await screen.findByRole("link", { name: `See versions and sign-offs of ${name}` })
     return { link, row: link.closest("li")! }
@@ -50,10 +59,8 @@ describe("the deliverables of an investigation", () => {
   })
 
   it.each(["deliverables", "milestones"])("offer nothing to do on the %s page once the project is closed", async (page) => {
-    const child = { id: "PFAS-DEL-9", project: "pfas", name: "Map" }
-    if (page === "milestones") {
-      server.use(http.get("/api/v1/projects/pfas/milestones", () => HttpResponse.json({ milestones: [{ id: "PFAS-M1", title: "Launch", children: { tasks: [], deliverables: [child] } }], report_states: ["published"] })))
-    }
+    actAs("ingerid")
+    withMilestone()
     const { queryClient } = await renderApp(`/projects/pfas/${page}`)
     expect((await screen.findAllByRole("button", { name: "Report" })).length).toBeGreaterThan(0)
     project.closed = { at: "2026-12-04T10:00:00Z", by: "ingerid" }
@@ -62,6 +69,57 @@ describe("the deliverables of an investigation", () => {
     expect(screen.queryByRole("link", { name: "Declare a deliverable" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Add reference" })).not.toBeInTheDocument()
     expect(screen.getByText("This project is closed, so nothing here can change any more.")).toBeInTheDocument()
+  })
+
+  it.each(["deliverables", "milestones"])("offer nothing to do on the %s page to people outside the Crew, and say whom to ask", async (page) => {
+    actAs("actor-1") // Sam Vik, on no Crew
+    withMilestone()
+    await renderApp(`/projects/pfas/${page}`)
+    expect(await screen.findByText(/^Only the Crew changes what this project delivers\./)).toHaveTextContent("ask Ingerid Solheim to add you")
+    expect(screen.getByRole("link", { name: "See who is on the Crew" })).toHaveAttribute("href", "/projects/pfas/crew")
+    expect(screen.queryByRole("button", { name: "Report" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Declare a deliverable" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Add reference" })).not.toBeInTheDocument()
+  })
+
+  it.each(["ingerid", "an administrator"])("offer every act to %s", async (who) => {
+    actAs(who === "ingerid" ? who : "actor-1")
+    db.me.admin = who !== "ingerid"
+    withMilestone()
+    await renderApp("/projects/pfas/milestones")
+    expect(await screen.findByRole("button", { name: "Report" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Add reference" })).toBeInTheDocument()
+    expect(screen.queryByText(/^Only the Crew/)).not.toBeInTheDocument()
+  })
+
+  it("say on the form for a new one why the reader cannot declare it", async () => {
+    actAs("actor-1")
+    await renderApp("/projects/pfas/deliverables/new")
+    expect(await screen.findByText(/^Only the Crew changes what this project delivers\./)).toBeInTheDocument()
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument()
+  })
+
+  it("report the version the row shows, and show the newer one when that is refused", async () => {
+    const user = userEvent.setup()
+    actAs("ingerid")
+    const sent: unknown[] = []
+    server.events.on("request:start", ({ request }) => {
+      if (request.url.endsWith("/report")) void request.clone().json().then((body) => sent.push(body))
+    })
+    const dataset = project.deliverables[0]
+    for (const a of dataset.approvals) Object.assign(a, { state: "approved", resolving_actor: "anaya" })
+    const shown = dataset.versions.at(-1)!.revision!
+    const n = Number(shown.slice(1))
+    await renderApp("/projects/pfas/deliverables")
+    const { row: item } = await standingOf(dataset.name)
+    await user.click(within(item).getByRole("button", { name: "Report" }))
+    submitVersion(project, dataset, { ref: "2026-13", url: "https://example.org/13", note: "" })
+    await user.click(within(within(item).getByRole("group", { name: `Report version ${n} of ${dataset.id} as published` })).getByRole("button", { name: "Confirm" }))
+    expect(await within(item).findByRole("alert")).toHaveTextContent(`${shown} is not the current version`)
+    await waitFor(() => expect(item).toHaveTextContent(`Version ${n + 1}`))
+    expect(sent).toEqual([{ state: "published", note: "", version: shown }])
+    expect(dataset.live?.version).not.toBe(`v${n + 1}`)
+    server.events.removeAllListeners()
   })
 
   it("give no reason for one that is published", async () => {
