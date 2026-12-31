@@ -533,6 +533,8 @@ func TestFlagValueCompletion(t *testing.T) {
 		{"actor add --kind", []string{"actor", "add", "--kind", ""}, model.ActorKinds},
 		{"search --kind", []string{"search", "--kind", ""}, searchKinds},
 		{"show --kind", []string{"show", "--kind", "p"}, []string{"plan", "project"}},
+		{"rule add --kind", []string{"rule", "add", "--kind", "u"}, []string{"userstory"}},
+		{"rule set --kind", []string{"rule", "set", "WL-US-1", "--kind", "ca"}, []string{"catalogue"}},
 		{"task list --project", []string{"task", "list", "--project", ""}, []string{"acme", "worklode"}},
 		{"show --project", []string{"show", "--project", ""}, []string{"acme", "worklode"}},
 		{"project show --project", []string{"project", "show", "--project", ""}, []string{"acme", "worklode"}},

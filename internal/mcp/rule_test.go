@@ -32,8 +32,19 @@ func TestRuleTools(t *testing.T) {
 	if res := call(t, cs, "rule_add", map[string]any{"project": h, "heading": "x", "body": "y", "kind": "bug"}); !res.IsError {
 		t.Fatalf("rule_add bug = %+v", res.Content)
 	}
+	// A user story is a rule kind, and capability is none (WL-REQ-1642).
+	res := call(t, cs, "rule_add", map[string]any{"project": h, "heading": "Sign in", "body": "y", "kind": "userstory"})
+	if res.IsError || text(res, 0) != "Added the draft user story WL-US-4: Sign in." {
+		t.Errorf("rule_add userstory = %+v", res.Content)
+	}
+	if res = call(t, cs, "show", map[string]any{"project": h, "ref": "user story four"}); res.IsError || text(res, 0) != "WL-US-4 is the draft user story Sign in." {
+		t.Errorf("show user story four = %+v", res.Content)
+	}
+	if res = call(t, cs, "rule_add", map[string]any{"project": h, "heading": "x", "body": "y", "kind": "capability"}); !res.IsError || !strings.Contains(text(res, 0), "userstory") {
+		t.Errorf("rule_add capability = %+v, want a refusal listing the kinds", res.Content)
+	}
 
-	res := call(t, cs, "rule_list", map[string]any{"project": h})
+	res = call(t, cs, "rule_list", map[string]any{"project": h})
 	if res.IsError || !strings.Contains(text(res, 1), "Second rule") {
 		t.Fatalf("rule_list = %+v", res.Content)
 	}

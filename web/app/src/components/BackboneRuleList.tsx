@@ -4,6 +4,7 @@ import { RefLink } from "@/components/view/app-link"
 import { StateChip } from "@/components/view/chip"
 import { Empty } from "@/components/view/page"
 import { ScrollTable } from "@/components/view/scroll-table"
+import { ruleKindWords } from "@/lib/words"
 
 /** A read-only list of rules; they are written through `lode rule` (WL-REQ-1805) */
 export function BackboneRuleList({ rules, empty }: { rules: Rule[]; empty: string }) {
@@ -16,7 +17,7 @@ export function BackboneRuleList({ rules, empty }: { rules: Rule[]; empty: strin
             <RefLink refId={rule.ref ?? ""} />
           </TableCell>
           <TableCell className="min-w-44 whitespace-normal wrap-anywhere">{rule.heading}</TableCell>
-          <TableCell>{rule.kind}</TableCell>
+          <TableCell>{ruleKindWords(rule.kind)}</TableCell>
           <TableCell>
             <StateChip state={rule.status ?? ""} />
           </TableCell>

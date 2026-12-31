@@ -33,8 +33,8 @@ doc`. `docs/specs.md` is the map of the fifteen specs; `lode show WL-SPEC-75`
 starts you on the execution backbone. `lode search <query>` ranks documents,
 tasks and skills together when you know what you are looking for but not where
 it is (WL-REQ-261).
-A spec arranges rules of five kinds (requirement, catalogue, invariant,
-definition, principle) linked by `refines`, `specDependsOn` and `references`; a rule is
+A spec arranges rules of six kinds (requirement, catalogue, invariant,
+definition, principle, userstory) linked by `refines`, `specDependsOn` and `references`; a rule is
 sized to be applied with its context closure alone (`lode show <rule> --closure`,
 WL-REQ-1367).
 

@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/ns"
 )
 
 // setRuleKind sets rule number n of project P1 to kind.
@@ -24,8 +26,8 @@ func setRuleKind(t *testing.T, s *Store, n int64, kind string) {
 }
 
 // TestRuleKindSetsRefInfix: a rule is minted a requirement and prints as
-// WL-REQ-<n>; set to another kind it prints as WL-RULE-<n>, and an unknown
-// kind is refused (WL-REQ-165).
+// WL-REQ-<n>; set to userstory it prints as WL-US-<n>, set to another kind as
+// WL-RULE-<n>, and an unknown kind is refused (WL-REQ-1642).
 func TestRuleKindSetsRefInfix(t *testing.T) {
 	s := openDocStore(t)
 	ctx := context.Background()
@@ -41,18 +43,40 @@ func TestRuleKindSetsRefInfix(t *testing.T) {
 	if c, _ = s.GetRule(ctx, "P1", 1); c.Kind != "invariant" || c.Ref != "P1-RULE-1" {
 		t.Errorf("after set = %s %s, want invariant P1-RULE-1", c.Kind, c.Ref)
 	}
+	setRuleKind(t, s, 3, "userstory")
+	if c, _ = s.GetRule(ctx, "P1", 3); c.Kind != "userstory" || c.Ref != "P1-US-3" {
+		t.Errorf("after set = %s %s, want userstory P1-US-3", c.Kind, c.Ref)
+	}
 	list, err := s.ListRules(ctx, RuleFilter{Project: "p1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if list[0].Ref != "P1-RULE-1" || list[1].Ref != "P1-REQ-2" {
-		t.Errorf("list refs = %s %s, want P1-RULE-1 P1-REQ-2", list[0].Ref, list[1].Ref)
+	if list[0].Ref != "P1-RULE-1" || list[1].Ref != "P1-REQ-2" || list[2].Ref != "P1-US-3" {
+		t.Errorf("list refs = %s %s %s, want P1-RULE-1 P1-REQ-2 P1-US-3", list[0].Ref, list[1].Ref, list[2].Ref)
 	}
-	bad := "obligation"
-	if err := s.Tx(ctx, func(tx *sql.Tx) error {
-		return SetRuleMeta(tx, ruleID(t, s, "P1", 1), model.RuleMetaInput{Kind: &bad}, txEventID(t, tx))
-	}); !errors.Is(err, ErrInvalidInput) {
-		t.Errorf("unknown kind: %v, want ErrInvalidInput", err)
+	for _, bad := range []string{"obligation", "capability"} {
+		err := s.Tx(ctx, func(tx *sql.Tx) error {
+			return SetRuleMeta(tx, ruleID(t, s, "P1", 1), model.RuleMetaInput{Kind: &bad}, txEventID(t, tx))
+		})
+		if !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "userstory") {
+			t.Errorf("kind %s: %v, want ErrInvalidInput listing the kinds", bad, err)
+		}
+	}
+}
+
+// TestRuleRefSQLMatchesFormat: a ref built in a query is the one
+// designdoc.FormatRuleRef prints, for every kind the table holds.
+func TestRuleRefSQLMatchesFormat(t *testing.T) {
+	s := openDocStore(t)
+	for _, kind := range ns.Schemes["RuleKind"] {
+		var got string
+		if err := s.db.QueryRow(`SELECT `+ruleRefSQL("p", "r")+`
+			FROM (VALUES ('WL')) p (key), (VALUES ($1::text, 7)) r (kind, number)`, kind).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if want := designdoc.FormatRuleRef("WL", 7, kind); got != want {
+			t.Errorf("%s: %s, want %s", kind, got, want)
+		}
 	}
 }
 
@@ -86,6 +110,12 @@ func TestCoversStoresOnlyRequirements(t *testing.T) {
 		Body: coversPlanBody("P1-REQ-2")})
 	if !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "invariant") {
 		t.Errorf("direct ref to an invariant: %v, want ErrInvalidInput naming invariant", err)
+	}
+	setRuleKind(t, s, 3, "userstory")
+	_, err = createDoc(t, s, DocInput{Project: "p1", Kind: "plan", Slug: "direct-us", CreatedBy: "stig",
+		Body: coversPlanBody("P1-US-3")})
+	if !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "P1-US-3 is a user story rule") {
+		t.Errorf("direct ref to a user story: %v, want ErrInvalidInput naming it a user story", err)
 	}
 }
 

@@ -5,6 +5,11 @@ export function asWords(note: string) {
   return words[0].toUpperCase() + words.slice(1)
 }
 
+/** A rule's kind as text says it: "userstory" reads "user story", and any other kind is already a word (WL-REQ-1642) */
+export function ruleKindWords(kind = "") {
+  return kind === "userstory" ? "user story" : kind
+}
+
 /** The stage a dependency is for, as the types name it: `specDependsOn` is for the design */
 const STAGES: Record<string, string> = { spec: "design", build: "build", deploy: "deployment" }
 

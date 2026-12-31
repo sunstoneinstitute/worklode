@@ -17,7 +17,7 @@ those on demand, not up front.
 | Entity | Id | For |
 |---|---|---|
 | Task | `WL-217` | Claimable work |
-| Rule | `WL-REQ-<n>` (requirement, catalogue), `WL-RULE-<n>` (every other kind) | A design rule with its own identity, kind, status and version history |
+| Rule | `WL-REQ-<n>` (requirement, catalogue), `WL-US-<n>` (user story), `WL-RULE-<n>` (every other kind) | A design rule with its own identity, kind, status and version history |
 | Doc | `WL-SPEC-25`, `WL-PLAN-7`, or slug | A spec arranges rules for reading; a plan is governed by the rules its work undertakes |
 | Project | slug | Umbrella over 1..n repos |
 | Milestone | `WL-MILE-2` | An ordered container a project's tasks and deliverables hang off |
@@ -208,10 +208,10 @@ Every rule has one kind (`lode rule set <ref> --kind <kind>`):
 | `invariant` | `WL-RULE-<n>` | binds every task in its project and is never finished |
 | `definition` | `WL-RULE-<n>` | one term, one meaning, in one scope |
 | `principle` | `WL-RULE-<n>` | a stance other rules `refine` |
-| `capability` | `WL-RULE-<n>` | something people can do; the rules refining it build it |
+| `userstory` | `WL-US-<n>` | something a persona can do, and why; the rules refining it build it |
 
-All kinds share one counter, so `WL-REQ-<n>` and `WL-RULE-<n>` with one
-number name the same rule. Output prints the infix of the rule's current
+All kinds share one counter, so `WL-REQ-<n>`, `WL-RULE-<n>` and `WL-US-<n>`
+with one number name the same rule. Output prints the infix of the rule's current
 kind. A task is governed by its `governedBy` links plus every accepted
 invariant in its project.
 

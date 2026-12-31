@@ -315,7 +315,9 @@ func TestParseRuleRef(t *testing.T) {
 		{"WL-RULE-12", "WL", 12, true},
 		{"P1-RULE-3", "P1", 3, true},
 		{"WL-REQ-12", "WL", 12, true},
+		{"WL-US-12", "WL", 12, true},
 		{"WL-SPEC-12", "", 0, false},
+		{"WL-USX-12", "", 0, false},
 		{"wl-rule-12", "", 0, false},
 		{"WL-RULE-", "", 0, false},
 		{"WL-RULE-12#sec-1", "", 0, false},
@@ -349,10 +351,27 @@ func TestSectionByAnchorEditRerendersHeading(t *testing.T) {
 	}
 }
 
-// TestFindRuleRefsAlias: WL-REQ-12 and WL-RULE-12 in prose are one rule, and
-// the two spellings dedupe to one ref.
+// TestFormatRuleRef: a ref's infix follows the rule's kind (WL-REQ-1642).
+func TestFormatRuleRef(t *testing.T) {
+	want := map[string]string{
+		"requirement": "WL-REQ-7", "catalogue": "WL-REQ-7",
+		"invariant": "WL-RULE-7", "definition": "WL-RULE-7", "principle": "WL-RULE-7",
+		"userstory": "WL-US-7",
+	}
+	if len(RuleKinds) != len(want) {
+		t.Errorf("RuleKinds = %v, want the %d kinds this test names", RuleKinds, len(want))
+	}
+	for _, kind := range RuleKinds {
+		if got := FormatRuleRef("WL", 7, kind); got != want[kind] {
+			t.Errorf("FormatRuleRef(%s) = %q, want %q", kind, got, want[kind])
+		}
+	}
+}
+
+// TestFindRuleRefsAlias: WL-REQ-12, WL-RULE-12 and WL-US-12 in prose are one
+// rule, and the spellings dedupe to one ref.
 func TestFindRuleRefsAlias(t *testing.T) {
-	cs := FindRuleRefs("One text cites WL-REQ-12, another WL-RULE-12, and P1-REQ-3.")
+	cs := FindRuleRefs("One text cites WL-REQ-12, another WL-RULE-12, a third WL-US-12, and P1-US-3.")
 	want := []RuleRef{{Key: "WL", Number: 12}, {Key: "P1", Number: 3}}
 	if !reflect.DeepEqual(cs, want) {
 		t.Errorf("FindRuleRefs = %+v, want %+v", cs, want)
