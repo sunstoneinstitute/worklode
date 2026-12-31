@@ -14,6 +14,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/api"
 	"github.com/sunstoneinstitute/worklode/internal/blobstore"
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
 // These tests hold a closed investigation to its rule: everything in it can be
@@ -130,6 +131,7 @@ type furnished struct {
 	document, invitation            string
 	hash                            string
 	approval                        int64
+	question                        int64 // whether an approval still holds, open at the close
 }
 
 func (f *furnished) send(status int, method, path string, body, out any) {
@@ -220,6 +222,11 @@ func furnish(t *testing.T) *furnished {
 	var asked model.ApprovalListResponse
 	f.send(http.StatusOK, "GET", "/api/v1/approvals?state=awaiting&entity_kind=deliverable&entity_id="+f.pieces[pieceAnalysis], nil, &asked)
 	f.approval = asked.Approvals[0].ID
+	f.exec("a-question", func(tx *sql.Tx, _ int64) error {
+		return tx.QueryRow(`INSERT INTO approvals (entity_kind, entity_id, subject_revision, review_kind, state, created_at)
+			VALUES ('deliverable', $1, $2, 'impact', 'awaiting', now()) RETURNING id`,
+			f.pieces[pieceAnalysis], store.ImpactRevision("v1", f.pieces[pieceDataset], "v2")).Scan(&f.question)
+	})
 	f.tokens["peer"] = humanToken(t, st, "peer", "peer", []string{"user", "peer"})
 	f.send(http.StatusCreated, "POST", "/api/v1/tasks/"+f.open+"/edges", model.EdgeInput{To: &f.other, Type: "blocks"}, nil)
 	if rr := f.click("POST", "/api/v1/projects/proj/progress/rally/add", model.ProgressRallyAddInput{Doc: f.spec.ID}); rr.Code != http.StatusOK {
@@ -339,8 +346,8 @@ func (f *furnished) probes() map[string][]probe {
 		"PUT /api/v1/reviews/{id}/guide":                   {{review + "/guide", model.GuideProposal{Overview: "Read it."}}},
 
 		"POST /api/v1/approvals":                   {{"/api/v1/approvals", model.RequireApprovalInput{EntityKind: "deliverable", EntityID: f.deliverable, Actor: "dag", Revision: "v1"}}, {"/api/v1/approvals", model.RequireApprovalInput{EntityKind: "doc", EntityID: fmt.Sprintf("doc:%d", f.spec.ID), Actor: "dag"}}},
-		"POST /api/v1/approvals/{id}/decide":       {{decidePath(f.approval), model.DecideApprovalInput{Verdict: "approve", Revision: "v1"}}},
-		"POST /api/v1/approvals/{id}/note":         {{fmt.Sprintf("/api/v1/approvals/%d/note", f.approval), model.ApprovalNoteInput{Note: "Still fine."}}},
+		"POST /api/v1/approvals/{id}/decide":       {{decidePath(f.approval), model.DecideApprovalInput{Verdict: "approve", Revision: "v1"}}, {decidePath(f.question), model.DecideApprovalInput{Verdict: "approve"}}},
+		"POST /api/v1/approvals/{id}/note":         {{fmt.Sprintf("/api/v1/approvals/%d/note", f.approval), model.ApprovalNoteInput{Note: "Still fine."}}, {fmt.Sprintf("/api/v1/approvals/%d/note", f.question), model.ApprovalNoteInput{Note: "Still fine."}}},
 		"POST /api/v1/approvals/{id}/withdraw":     {{withdrawPath(f.approval), model.WithdrawApprovalInput{Reason: "gone"}}},
 		"POST /api/v1/projects/{id}/deliverables":  {{"/api/v1/projects/proj/deliverables", model.CreateDeliverableInput{Name: "Late piece"}}},
 		"PATCH /api/v1/deliverables/{id}":          {{"/api/v1/deliverables/" + f.deliverable, map[string]any{"milestone": f.milestone}}},

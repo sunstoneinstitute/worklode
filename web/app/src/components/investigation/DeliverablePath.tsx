@@ -116,8 +116,8 @@ export function DeliverablePath({
         </div>
       ) : null}
 
-      {gate.version && !closed
-        ? gate.impact?.map((a) => <ImpactQuestion key={a.id} question={a} gate={gate} gates={gates} built={current} paused={paused} onDone={settle} />)
+      {gate.version
+        ? gate.impact?.map((a) => <ImpactQuestion key={a.id} question={a} gate={gate} gates={gates} built={current} closed={closed} paused={paused} onDone={settle} />)
         : null}
 
       {gate.version && !closed ? <OpenedAgain gate={gate} /> : null}
@@ -312,12 +312,14 @@ function WhatChanged({ change: c, before }: { change: UpstreamChange; before?: s
  * Something this deliverable is built on changed after people approved it.
  * Whoever submitted it says what the change means here; then one of those who
  * approved it says whether that still holds, and a no opens the sign-offs again.
+ * One that was open when the project closed stays to be read.
  */
 function ImpactQuestion({
   question,
   gate,
   gates,
   built,
+  closed,
   paused,
   onDone,
 }: {
@@ -325,6 +327,7 @@ function ImpactQuestion({
   gate: PublishGate
   gates: PublishGate[]
   built: DeliverableVersion | undefined
+  closed: boolean
   /** Why nothing on this version can be decided now */
   paused: string
   onDone: () => void
@@ -387,12 +390,14 @@ function ImpactQuestion({
           </>
         ) : null}
       </div>
-      {question.note ? null : mayExplain ? (
+      {question.note || closed ? null : mayExplain ? (
         <ExplainImpact question={question} revision={seen.seen} onDone={onDone} />
       ) : mine ? null : (
         <p>{sentence(question.write_note?.reason ?? "")}</p>
       )}
-      {answering ? (
+      {closed ? (
+        <p>Nobody had answered this when the project closed.</p>
+      ) : answering ? (
         <DecisionForm
           label={`Does the approval of ${gate.name} still hold?`}
           approve="Yes, it still holds"

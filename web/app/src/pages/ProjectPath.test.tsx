@@ -308,7 +308,8 @@ describe("closing", () => {
     await next("Nothing: this project is closed")
   })
 
-  it("does not offer to close while a question about a sign-off is open", async () => {
+  it("closes with a question about a sign-off open once the lead says why, and keeps it to read", async () => {
+    const user = userEvent.setup()
     signEverythingOff()
     publishEverything()
     db.tasks = db.tasks.filter((t) => t.project !== "pfas")
@@ -319,10 +320,37 @@ describe("closing", () => {
       subject_revision: `${methodology.versions.at(-1)!.revision}+${analysis.id}@v9`, created_at: "2026-12-04T10:00:00Z",
     })
     actAs("ingerid")
+    const sent = sentTo("POST", /\/close$/)
     await open()
-    const step = await next("Answer what is still open, then close the project")
+    const step = await next("Everything is published: close the project")
     expect(step.getByText(/^Methodology has an open question: do its sign-offs still hold now that Reproducible analysis has a new version/)).toBeInTheDocument()
-    expect(step.queryByRole("button", { name: "Close the project" })).not.toBeInTheDocument()
+    const why = step.getByLabelText("What happens to the unfinished work?")
+    expect(why).toHaveAccessibleDescription("Nobody can answer an open question once the project is closed. Say why it may stay open, or have it answered first.")
+    await user.click(step.getByRole("button", { name: "Close this project for good" }))
+    expect(why).toHaveAccessibleDescription(/Write what happens/)
+    await user.type(why, "The change is a typing error.")
+    await user.click(step.getByRole("button", { name: "Close this project for good" }))
+    await next("Nothing: this project is closed")
+    expect(await sent()).toEqual([{ notes: "The change is a typing error." }])
+    const question = within((await card("Methodology")).getByRole("region", { name: "Question about Reproducible analysis" }))
+    expect(question.getByText("Nobody had answered this when the project closed.")).toBeInTheDocument()
+    expect(question.queryByRole("button")).not.toBeInTheDocument()
+    expect(question.queryByRole("textbox")).not.toBeInTheDocument()
+  })
+
+  it("names what the note is for when tasks and questions are open", async () => {
+    signEverythingOff()
+    publishEverything()
+    inStage("research", "report", "story", "distribution")
+    const methodology = project.deliverables[METHODOLOGY]
+    methodology.approvals.push({
+      id: 9901, entity_kind: "deliverable", entity_id: methodology.id, review_kind: "impact", state: "awaiting", lane: "",
+      subject_revision: `v1+${project.deliverables[ANALYSIS].id}@v9`, created_at: "2026-12-04T10:00:00Z",
+    })
+    actAs("ingerid")
+    await open()
+    const why = (await next("Everything is published: close the project")).getByLabelText("What happens to the unfinished work?")
+    expect(why).toHaveAccessibleDescription(/^Closing does not finish these tasks\. .* Nobody can answer an open question once/)
   })
 })
 

@@ -367,6 +367,10 @@ func (p *signOffs) gate(d model.Deliverable, revision string) model.PublishGate 
 	default:
 		g.Reasons = append(g.Reasons, waiting...)
 		for _, a := range g.Impact {
+			if p.closed {
+				block("%s Nobody had said whether the sign-offs of %s still hold when the project closed.", p.upstreamChange(a.Approval), revision)
+				continue
+			}
 			first := ""
 			if a.Note == nil {
 				first = fmt.Sprintf(" First, whoever submitted %s or the project's lead or deputy writes what that means.", revision)

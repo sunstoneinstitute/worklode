@@ -107,12 +107,16 @@ func noted(a *Approval) bool { return a.Note != nil && strings.TrimSpace(string(
 
 // ImpactWaitsOn says whose turn an open impact review is, for the actor f was
 // read for: theirs, or anybody's. Before the note it is the turn of whoever may
-// write it, and then of whoever gave the approval that is in question.
+// write it, and then of whoever gave the approval that is in question. One that
+// was open when its project closed is nobody's any more.
 func ImpactWaitsOn(a *Approval, f DecisionFacts, groups []string) (theirs, anybodys bool) {
-	if !noted(a) {
+	v, governed := f.governed.(*versionRules)
+	switch {
+	case governed && v.closed:
+		return false, true
+	case !noted(a):
 		return f.note.owned(), f.note.anybodys()
-	}
-	if v, ok := f.governed.(*versionRules); ok {
+	case governed:
 		return v.atStake(groups), false
 	}
 	return f.PriorApprover, false
