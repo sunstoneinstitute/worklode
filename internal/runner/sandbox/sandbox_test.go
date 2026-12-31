@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -355,6 +357,52 @@ func (lt launcherTest) testDone(t *testing.T) {
 	}
 	if list, err := l.List(t.Context(), spec.RunID); err != nil || len(list) != 0 {
 		t.Errorf("after Remove, List = %v, %v", list, err)
+	}
+	// Its log is the one thing that stays.
+	kept, err := os.ReadFile(filepath.Join(logsOf(l), fmt.Sprintf("%d.log", spec.Agent.ID)))
+	if err != nil || !strings.Contains(string(kept), "worker: finished") {
+		t.Errorf("the kept log = %q, %v", kept, err)
+	}
+}
+
+func logsOf(l runner.Launcher) string {
+	switch l := l.(type) {
+	case *Docker:
+		return l.cfg.Logs
+	case *Process:
+		return l.cfg.Logs
+	}
+	return ""
+}
+
+// The agent owns its log, so the runner takes only what is safe from it.
+func TestKeepLog(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		make func(file string) error
+		want string // "" for no file
+	}{
+		"plain":      {func(f string) error { return os.WriteFile(f, []byte("a\n\x1b[2J\x1b]0;x\x07b\tc\r\n\xff"), 0o600) }, "a\n[2J]0;xb\tc\n?"},
+		"long":       {func(f string) error { return os.WriteFile(f, []byte(strings.Repeat("x", maxLog)+"the end"), 0o600) }, strings.Repeat("x", maxLog-7) + "the end"},
+		"none":       {func(string) error { return nil }, ""},
+		"a link out": {func(f string) error { return os.Symlink(outside, f) }, ""},
+		"a pipe":     {func(f string) error { return syscall.Mkfifo(f, 0o600) }, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			workspace, dir := t.TempDir(), filepath.Join(t.TempDir(), "logs")
+			file := filepath.Join(workspace, logFile)
+			if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), tc.make(file)); err != nil {
+				t.Fatal(err)
+			}
+			keepLog(workspace, dir, 7)
+			got, err := os.ReadFile(filepath.Join(dir, "7.log"))
+			if string(got) != tc.want || (tc.want == "") != errors.Is(err, os.ErrNotExist) {
+				t.Errorf("kept %d bytes, %v; want %d", len(got), err, len(tc.want))
+			}
+		})
 	}
 }
 

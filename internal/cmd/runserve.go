@@ -155,7 +155,8 @@ merges once every check of its newest commit has passed and none has started
 for a minute. When no check appears within ten minutes, it is left to a person.
 
 One runner drives a run. It keeps a small state directory, and a runner that is
-started again on the same directory goes on where the last one stopped.
+started again on the same directory goes on where the last one stopped. The end
+of each agent's log stays there, in runs/<run>/logs.
 
 An interrupt starts nothing new and leaves once the running agents are done. A
 second one saves their work and kills them. SIGTERM is the first and then, in
@@ -462,7 +463,7 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	if err != nil {
 		return nil, err
 	}
-	launcher, err := newLauncher(o, filepath.Join(runDir, "sandboxes"), s.meter.SocketDir)
+	launcher, err := newLauncher(o, runDir, s.meter.SocketDir)
 	if err != nil {
 		s.close()
 		return nil, err
@@ -489,15 +490,16 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	return s, nil
 }
 
-func newLauncher(o serveOptions, dir string, sockets func(agentID int64) string) (runner.Launcher, error) {
+func newLauncher(o serveOptions, runDir string, sockets func(agentID int64) string) (runner.Launcher, error) {
+	logs := filepath.Join(runDir, "logs") // why an agent died is nowhere else
 	switch o.sandbox {
 	case "docker":
 		if o.image == "" {
 			return nil, errors.New("--sandbox docker needs a worker image (--image); scripts/worker-image.sh builds one and prints its name")
 		}
-		return sandbox.NewDocker(sandbox.DockerConfig{Image: o.image, Sockets: sockets, Limits: o.limits})
+		return sandbox.NewDocker(sandbox.DockerConfig{Image: o.image, Sockets: sockets, Logs: logs, Limits: o.limits})
 	case "process":
-		return sandbox.NewProcess(sandbox.ProcessConfig{Dir: dir, Sockets: sockets, Unsandboxed: true})
+		return sandbox.NewProcess(sandbox.ProcessConfig{Dir: filepath.Join(runDir, "sandboxes"), Sockets: sockets, Logs: logs, Unsandboxed: true})
 	}
 	return nil, fmt.Errorf("--sandbox is docker or process, not %q", o.sandbox)
 }

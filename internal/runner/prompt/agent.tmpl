@@ -1,7 +1,7 @@
 You work alone on Worklode task {{.Task}}. Nobody is there to answer a question or approve a step. Decide yourself, and say what you decided.
 
 {{if eq .Purpose "build" -}}
-Build the task.
+Build the task. An earlier run may have begun it, so look first at what is there: `git log -p {{.DefaultBranch}}..`, `git status`, `git diff`. Keep what is right of it and go on from there. When all three are empty, nobody has.
 {{- else if eq .Purpose "resume" -}}
 An earlier agent began this task and stopped before it was finished. Its commits are on the branch, and what it had not committed may be in the worktree or in the last commit. Read that first (`git log -p {{.DefaultBranch}}..`, `git status`, `git diff`). Keep what is right and finish the task. Do not start over.
 {{- else if eq .Purpose "repair" -}}
