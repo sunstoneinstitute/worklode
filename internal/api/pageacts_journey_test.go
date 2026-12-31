@@ -162,7 +162,7 @@ func TestRulePageAcceptJourney(t *testing.T) {
 	if got := accept(dana); got == nil || !got.Allowed || got.Substantive {
 		t.Fatalf("owner's first draft = %+v, want allowed, not as substantive", got)
 	}
-	if got := accept(erin); got == nil || got.Allowed || got.Reason != "Only dana, who owns it, can accept this draft." {
+	if got := accept(erin); got == nil || got.Allowed || got.Reason != "Only Dana, who owns it, can accept this draft." {
 		t.Fatalf("non-owner's read = %+v", got)
 	}
 	if rr := apiAs(t, h, http.MethodPost, rule+"/accept", erin, `{}`); rr.Code != http.StatusForbidden {
