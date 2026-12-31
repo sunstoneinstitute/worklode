@@ -24,6 +24,7 @@ type night struct {
 	w      *World
 	b      *backend
 	run    int64
+	runs   []int64 // all of them
 	seats  []*seat
 	mutant Mutant
 	// attempts are the ones whose claim the world has been told about.
@@ -65,6 +66,14 @@ const (
 
 // PlayNight plays a scenario with the new controller.
 func PlayNight(sc *Scenario, opt Options) *Result {
+	r := playNight(sc, opt)
+	if sc.Gate != nil && sc.Gate.Mode == gateAdvisory && r.Broken == nil && (opt.Mutant == "" || opt.Mutant == StrictAdvice) {
+		withoutGate(sc, opt, r)
+	}
+	return r
+}
+
+func playNight(sc *Scenario, opt Options) *Result {
 	return play(sc, opt, "new", func(w *World, b *backend) (*Result, error) {
 		n := newNight(w, b, opt.Mutant)
 		defer n.close()
@@ -78,7 +87,8 @@ func PlayNight(sc *Scenario, opt Options) *Result {
 		if err != nil {
 			return nil, err
 		}
-		return w.score("new", report), nil
+		r := w.score("new", report)
+		return r, n.goOn(r, report)
 	})
 }
 
@@ -95,6 +105,7 @@ func (n *night) start() error {
 		return err
 	}
 	n.w.arm()
+	n.w.gate.begin()
 	return n.sit("first")
 }
 
@@ -117,6 +128,7 @@ func (n *night) begin(named []string) error {
 		return fmt.Errorf("start the run: %w", err)
 	}
 	n.run = r.ID
+	n.runs = append(n.runs, r.ID)
 	return nil
 }
 
@@ -169,7 +181,7 @@ func (s *seat) boot() error {
 		Launcher:      launcherPort{s.machine, s.proc},
 		Meter:         meterPort{s.machine, s.proc},
 		Now:           n.w.Now,
-		Sleep:         func(context.Context, time.Duration) error { return errors.New("the simulator makes the passes") },
+		Sleep:         s.sleep,
 		Panicked:      func(v any) { panic(v) }, // the process died, or the night is broken
 		PolicyVersion: run.PolicyVersion,
 		Decide:        run.Decide,
@@ -178,8 +190,11 @@ func (s *seat) boot() error {
 		PRText: func(a model.RunAttempt, r runner.Result) (title, body string) {
 			return run.PRText(run.PRInput{Task: a.Task, TaskTitle: string(a.TaskTitle), Title: r.Title, Body: r.Body, Note: r.Note})
 		},
-		Prompt: func(p model.AgentPurpose, a model.RunAttempt, _ *run.Check, want *run.Requests) (string, error) {
+		Prompt: func(p model.AgentPurpose, a model.RunAttempt, check *run.Check, want *run.Requests) (string, error) {
 			text := string(p) + " " + a.Task
+			if n.w.gate != nil && check != nil {
+				text += failing + check.Name
+			}
 			if want != nil {
 				for _, c := range want.Comments {
 					text += "\n" + c.By + ": " + c.Text
@@ -218,6 +233,18 @@ func (s *seat) boot() error {
 		return nil
 	}
 	return err
+}
+
+// sleep passes the time that the runner waits for within a pass, which it does for a
+// second where there is a review gate. The pause between two passes is play's.
+func (s *seat) sleep(_ context.Context, d time.Duration) error {
+	s.proc.check()
+	if s.n.w.gate == nil {
+		return errors.New("the simulator makes the passes")
+	}
+	s.n.w.Advance(s.n.w.now.Add(d))
+	s.proc.check()
+	return nil
 }
 
 // unlocked waits, in real time, for a lock that the last process has let go
@@ -293,7 +320,7 @@ func (n *night) play() error {
 		passed, since := n.watch(), w.now
 		w.Advance(minTime(next, limit))
 		passed(w.now.Sub(since))
-		if w.now.Sub(swept) >= time.Minute {
+		if w.now.Sub(swept) >= time.Minute && (w.gate == nil || !w.gate.down) {
 			swept = w.now
 			n.b.sweep()
 		}
@@ -444,6 +471,7 @@ func (n *night) report() (Report, error) {
 	}
 	out := Report{Given: true, CostMicros: rep.Run.SpentMicros + rep.Run.OverspentMicros - rep.Run.UnconfirmedMicros,
 		UnconfirmedMicros: rep.Run.UnconfirmedMicros, Places: map[string]string{}, Notes: map[string]string{}, Reasons: map[string]string{}}
+	n.judgeReport(rep)
 	list := func(items []model.RunReportItem) []string {
 		var ids []string
 		for _, item := range items {

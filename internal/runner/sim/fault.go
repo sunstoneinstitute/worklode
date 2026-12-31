@@ -133,6 +133,7 @@ func (w *World) strike(f *firing) bool {
 		if until.After(w.netLoss[*p.To]) {
 			w.netLoss[*p.To] = until
 		}
+		w.gate.away(until)
 		w.reach()
 		w.at(until, w.reach)
 	case LostReply:
@@ -193,6 +194,8 @@ func (w *World) strike(f *firing) bool {
 		w.hub.otherApp = true
 	case EdgeAdded:
 		return w.addOrder(t, *p.After)
+	case ReviewSays, StatusLate, StatusTwice, WebhooksLate, WebhooksLost, ServerRestart:
+		return w.gate.strike(t, f.Kind, p)
 	case StopNight:
 		if w.stoppedAt == nil {
 			now := w.now

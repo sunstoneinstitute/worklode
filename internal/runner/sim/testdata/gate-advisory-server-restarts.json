@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "id": "gate-advisory-server-restarts",
+  "source": "An advisory gate whose status GitHub asks for, while the server is away and deliveries are late.",
+  "starts_at": "2026-12-01T20:00:00Z",
+  "hours": 3,
+  "limits": {"budget_usd": 25, "max_agents": 3, "per_task_usd": 4},
+  "ci": {"minutes": 3, "jobs": ["lint", "test"]},
+  "tasks": [
+    {"id": "T1", "title": "Change number 1", "kind": "bug", "priority": "high", "created_at": "2026-11-20T09:01:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part1/part1.go"], "work": {"minutes": 20, "cost_usd": 1.6, "commits_at": [6, 13, 19], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T2", "title": "Change number 2", "kind": "bug", "priority": "medium", "created_at": "2026-11-20T09:02:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part2/part2.go"], "work": {"minutes": 30, "cost_usd": 2.2, "commits_at": [9, 18, 28], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T3", "title": "Change number 3", "kind": "chore", "priority": "low", "created_at": "2026-11-20T09:03:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part3/part3.go"], "work": {"minutes": 8, "cost_usd": 0.5, "commits_at": [7], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T4", "title": "Change number 4", "kind": "feature", "priority": "medium", "created_at": "2026-11-20T09:04:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part4/part4.go"], "work": {"minutes": 25, "cost_usd": 2.0, "commits_at": [12, 24], "defects": 1, "repair": {"minutes": 6, "cost_usd": 0.4}}}
+  ],
+  "others": [],
+  "faults": [
+    {"when": {"task": "T1", "event": "pr_opened", "nth": 1, "delay_min": 0}, "kind": "server_restart", "params": {"down_min": 6}},
+    {"when": {"minute": 0}, "kind": "webhooks_late", "params": {"minutes": 1}},
+    {"when": {"task": "T2", "event": "pr_opened", "nth": 1, "delay_min": 0}, "kind": "status_late", "params": {"minutes": 8}}
+  ],
+  "gate": {"mode": "advisory", "required": true, "reviewers": [{"by": "agent", "after_min": 1, "asks": 1}], "hours": 1}
+}

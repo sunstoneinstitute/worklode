@@ -51,7 +51,7 @@ func played(t *testing.T, id string, play func(*Scenario, Options) *Result, muta
 	return r
 }
 
-// TestNights plays five short nights with every kind of fault in them: each
+// TestNights plays six short nights with every kind of fault in them: each
 // fault hits something, the new controller breaks no rule, what can land lands,
 // and the table of losses says what the rest was lost to.
 func TestNights(t *testing.T) {
@@ -62,6 +62,7 @@ func TestNights(t *testing.T) {
 		"suite-github": {{Task: "T4", Why: "a person pushed to its branch"}},
 		"suite-order":  nil,
 		"suite-people": {{Task: "T7", Why: "a person made its pull request a draft"}, {Task: "T1", Why: "parked: review, because it changes a database migration or stored data"}},
+		"suite-gate":   nil,
 		"suite-server": {{Task: "T2", Why: "its lease was ended by force"}, {Task: "T5", Why: stoppedByOwner}},
 	} {
 		sc, err := Load(filepath.Join(testdata, id+".json"))
@@ -159,6 +160,13 @@ func TestMutants(t *testing.T) {
 		NoOrder:       "order-slow-first",
 		NoAnswers:     "people-asks-in-queue",
 		NoDraft:       "queue-conflict",
+		NoGate:        "gate-nobody",
+		AgentSigns:    "gate-needs-person",
+		NoWaiting:     "gate-asks-both",
+		StatusChecked: "gate-nobody",
+		NoAnsweredAt:  "gate-keeps-thread",
+		QuietReport:   "gate-keeps-thread",
+		StrictAdvice:  "gate-advisory-silent",
 	}
 	red := map[Rule]bool{}
 	for _, m := range Mutants {

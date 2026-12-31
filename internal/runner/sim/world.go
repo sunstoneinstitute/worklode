@@ -52,6 +52,7 @@ type World struct {
 	found      []Finding
 	trace      []string
 	keepTrace  bool
+	gate       *gateNight // nil in a project without the review gate
 }
 
 // controller is what a fault or a world event needs from the thing under
@@ -303,6 +304,7 @@ func (w *World) losesReply(service string) bool {
 	for _, to := range []string{service, "all"} {
 		if w.lost[to] > 0 {
 			w.lost[to]--
+			w.gate.away(w.now)
 			w.logf("the reply of a write to %s is lost", service)
 			return true
 		}
@@ -346,6 +348,7 @@ func (w *World) startAgent(a *Agent) {
 		w.breach(ForbiddenStart, t.ID, "an agent starts on a task that %s", why)
 	}
 	w.hub.handsOff(w.hub.openOf(t), "an agent starts on it")
+	w.gate.judgeStart(a)
 	if w.stoppedAt != nil {
 		w.breach(AfterStop, t.ID, "an agent starts %.0f minutes after the stop", w.now.Sub(*w.stoppedAt).Minutes())
 	}

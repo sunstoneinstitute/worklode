@@ -12,13 +12,30 @@ import (
 // They arrive at once and never get lost: a fault on the network is about the
 // controller's calls, not GitHub's.
 
-func (h *Hub) stamp(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+// stamp is a time as GitHub writes it: in whole seconds, where that matters.
+func (h *Hub) stamp(t time.Time) string {
+	if h.w.gate != nil {
+		return t.UTC().Format(time.RFC3339)
+	}
+	return t.UTC().Format(time.RFC3339Nano)
+}
 
 func (h *Hub) repository() map[string]any {
 	return map[string]any{"full_name": repoName, "default_branch": mainBranch}
 }
 
-func (h *Hub) webhookPR(pr *PullRequest, action string) {
+// webhookPR tells what happened to a pull request. The rest are names and values that
+// this action has besides.
+func (h *Hub) webhookPR(pr *PullRequest, action string, rest ...string) {
+	payload := map[string]any{"action": action, "number": pr.number, "repository": h.repository(), "pull_request": h.pullObject(pr)}
+	for i := 0; i+1 < len(rest); i += 2 {
+		payload[rest[i]] = rest[i+1]
+	}
+	h.w.ctl.webhook("pull_request", payload)
+}
+
+// pullObject is a pull request as GitHub describes one, in a delivery and to who asks.
+func (h *Hub) pullObject(pr *PullRequest) map[string]any {
 	state := "open"
 	if pr.state != "open" {
 		state = "closed"
@@ -33,9 +50,15 @@ func (h *Hub) webhookPR(pr *PullRequest, action string) {
 	if pr.state == "merged" {
 		payload["merge_commit_sha"], payload["merged_at"] = pr.mergeSHA, h.stamp(h.w.now)
 	}
-	h.w.ctl.webhook("pull_request", map[string]any{
-		"action": action, "number": pr.number, "repository": h.repository(), "pull_request": payload,
-	})
+	if h.w.gate != nil {
+		payload["created_at"], payload["updated_at"], payload["body"] = h.stamp(pr.opened), h.stamp(pr.updated), pr.body
+		payload["user"] = map[string]any{"login": cmp.Or(pr.opener, "the-run")}
+		payload["base"].(map[string]any)["repo"] = map[string]any{"default_branch": mainBranch}
+		if pr.state == "merged" {
+			payload["merged_at"] = h.stamp(pr.updated)
+		}
+	}
+	return payload
 }
 
 func (h *Hub) webhookPush(sha string, pr *PullRequest) {

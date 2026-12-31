@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
+	"slices"
 	"time"
 )
 
@@ -33,7 +34,14 @@ var errTooSlow = errors.New("the night took too long to play")
 type Mutant string
 
 // PlayLoop plays a scenario with today's agent loop.
+//
+// It knows nothing of the review gate, so a night with one is played without it.
 func PlayLoop(sc *Scenario, opt Options) *Result {
+	if sc.Gate != nil {
+		sc = sc.clone()
+		sc.Gate = nil
+		sc.Faults = slices.DeleteFunc(slices.Clone(sc.Faults), func(f Fault) bool { return slices.Contains(gateFaults, f.Kind) })
+	}
 	return play(sc, opt, "today", func(w *World, b *backend) (*Result, error) {
 		l, err := newLoop(w, b)
 		if err != nil {

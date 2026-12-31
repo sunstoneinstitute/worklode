@@ -22,11 +22,16 @@
 //     meter. A real call holds the price of its longest possible answer.
 //   - An agent is always right about what it did, writes no line that conflicts
 //     after a rebase, and never has a doubt to report.
-//   - Every webhook arrives, at once. The merge queue tests each change on the
-//     main of that moment and starts nothing again when another one leaves.
+//   - Every webhook arrives, at once, but in some nights with a review gate. The
+//     merge queue tests each change on the main of that moment and starts
+//     nothing again when another one leaves.
 //   - A second controller sits on another machine with a disk of its own.
 //   - The commit status that holds a merge until what it deploys after is in
-//     place is not played, so nothing but the controller keeps that order.
+//     place stops nothing here, so nothing but the controller keeps that order.
+//   - In a project with a review gate (gate.go) the server's loops and its GitHub
+//     client are the real ones, and who reviews is made up. A pass of the loop
+//     falls between two calls or right after one, and never into the middle of
+//     another request to the server.
 //
 // Nothing here ships. cmd/nightsim is the command for people.
 package sim
@@ -59,6 +64,8 @@ type Scenario struct {
 	Tasks    []Task    `json:"tasks"`
 	Others   []Other   `json:"others"`
 	Faults   []Fault   `json:"faults"`
+	// Gate is for practice nights (gate.go).
+	Gate *Gate `json:"gate,omitempty"`
 }
 
 // Limits are what the owner allows for the night.
@@ -153,6 +160,7 @@ type Params struct {
 	After         *string  `json:"after,omitempty"`
 	During        *string  `json:"during,omitempty"` // see people.go, as for Then
 	Then          *string  `json:"then,omitempty"`
+	By            *string  `json:"by,omitempty"` // see gate.go
 }
 
 // The kinds of fault.
@@ -215,6 +223,12 @@ var faultKinds = map[string]faultKind{
 	OneLogin:         {},
 	OtherApp:         {},
 	EdgeAdded:        {needsTask: true, required: []string{"after"}},
+	ReviewSays:       {needsTask: true, required: []string{"by", "cause"}, optional: []string{"during"}},
+	StatusLate:       {required: []string{"minutes"}},
+	StatusTwice:      {optional: []string{"calls"}},
+	WebhooksLate:     {required: []string{"minutes"}},
+	WebhooksLost:     {required: []string{"minutes"}},
+	ServerRestart:    {optional: []string{"down_min", "cause"}},
 }
 
 // taskEvents are the moments a fault can wait for.
@@ -342,7 +356,7 @@ func (s *Scenario) check() error {
 			return unreadable("bad fault", "%s: %s deploys after %q", f.Kind, f.Task, *after)
 		}
 	}
-	return nil
+	return s.checkGate(ids)
 }
 
 func (t *Task) check(ids map[string]bool) error {
@@ -440,8 +454,13 @@ func (f *Fault) checkValues(jobs []string) error {
 		if f.Kind == QueueReject {
 			causes = []string{"conflict", "checks"}
 		}
-		if f.Kind == PersonOpens {
+		switch f.Kind {
+		case PersonOpens:
 			causes = []string{opensDraft, opensReady}
+		case ReviewSays:
+			causes = reviewActs
+		case ServerRestart:
+			causes = serverDies
 		}
 		if !slices.Contains(causes, *p.Cause) {
 			return unreadable("unknown cause", "%s: cause %q", f.Kind, *p.Cause)
@@ -459,6 +478,9 @@ func (f *Fault) checkValues(jobs []string) error {
 	if p.To != nil && !slices.Contains([]string{"github", "worklode", "model", "all"}, *p.To) {
 		return unreadable("unknown service", "%s: to %q", f.Kind, *p.To)
 	}
+	if p.By != nil && *p.By != byAgent && *p.By != byPerson {
+		return unreadable("bad value", "%s: by %q", f.Kind, *p.By)
+	}
 	return checkMoment(p)
 }
 
@@ -473,7 +495,7 @@ func (w *When) check(ids map[string]bool) error {
 		return nil
 	case !ids[w.Task]:
 		return unreadable("bad fault", "no task %q to wait for", w.Task)
-	case !slices.Contains(taskEvents, w.Event) && w.Event != madeReady:
+	case !slices.Contains(taskEvents, w.Event) && !slices.Contains([]string{madeReady, gateApproved, gateAsked}, w.Event):
 		return unreadable("unknown event", "%q", w.Event)
 	case w.Nth < 0 || w.DelayMin < 0:
 		return unreadable("bad value", "nth %d, delay_min %v", w.Nth, w.DelayMin)
@@ -505,6 +527,7 @@ func (p Params) given() []string {
 	add(p.After != nil, "after")
 	add(p.During != nil, "during")
 	add(p.Then != nil, "then")
+	add(p.By != nil, "by")
 	return out
 }
 
@@ -538,6 +561,9 @@ func (s *Scenario) clone() *Scenario {
 	c.Others = slices.Clone(s.Others)
 	for i := range c.Others {
 		c.Others[i].Touches = slices.Clone(c.Others[i].Touches)
+	}
+	if s.Gate != nil {
+		c.Gate = new(*s.Gate)
 	}
 	return &c
 }

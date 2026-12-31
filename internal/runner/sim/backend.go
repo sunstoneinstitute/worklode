@@ -54,6 +54,7 @@ type backend struct {
 	// drivesFrom since when.
 	driver     *process
 	drivesFrom time.Time
+	gate       *gateNight // nil in a project without the review gate
 }
 
 const (
@@ -73,17 +74,28 @@ func newBackend(w *World, opt Options) (*backend, error) {
 	}
 	b.st, b.drop = st, drop
 	st.SetNowFunc(func() time.Time { return b.clock().UTC() })
-	quiet := slog.Default()
-	slog.SetDefault(slog.New(slog.DiscardHandler))
-	b.handler, _, err = api.NewServer(st, api.Config{BootstrapToken: ownerToken, GitHubWebhookSecret: webhookSecret})
-	slog.SetDefault(quiet)
-	if err != nil {
+	b.gate = newGate(w, b, opt.Mutant)
+	w.gate = b.gate
+	if err := b.boot(); err != nil {
 		return nil, errors.Join(err, drop())
 	}
 	if err := b.setUp(); err != nil {
 		return nil, errors.Join(err, drop())
 	}
 	return b, nil
+}
+
+// boot starts the server's process on the store.
+func (b *backend) boot() (err error) {
+	cfg := api.Config{BootstrapToken: ownerToken, GitHubWebhookSecret: webhookSecret}
+	quiet := slog.Default()
+	slog.SetDefault(slog.New(slog.DiscardHandler))
+	defer slog.SetDefault(quiet)
+	if b.gate != nil {
+		b.gate.configure(&cfg)
+	}
+	b.handler, _, err = api.NewServer(b.st, cfg)
+	return err
 }
 
 // client talks to the server as token's owner, over a network that never
@@ -192,7 +204,10 @@ func (b *backend) setUp() error {
 			}
 		}
 	}
-	return b.orders()
+	if err := b.orders(); err != nil {
+		return err
+	}
+	return b.gate.setUp(ctx)
 }
 
 // project makes a project, with a repository when repo is not empty.
@@ -239,9 +254,14 @@ func (b *backend) plan(ctx context.Context, t *taskTruth) error {
 // webhook delivers one GitHub event. GitHub's own delivery is not subject to
 // the scenario's network faults.
 func (b *backend) webhook(event string, payload any) {
-	if b.deaf {
+	if b.deaf || b.gate.delivers(event, payload) {
 		return
 	}
+	b.deliver(event, payload)
+	b.gate.poke()
+}
+
+func (b *backend) deliver(event string, payload any) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		panic(fmt.Sprintf("simulator: %v", err))
@@ -307,7 +327,10 @@ func (b *backend) personClaims(t *taskTruth) bool {
 	return err == nil
 }
 
-func (b *backend) close() error { return b.drop() }
+func (b *backend) close() error {
+	b.gate.close()
+	return b.drop()
+}
 
 // errNetwork is what a call sees while the network fails, and errNoReply what
 // it sees when its effect happened and the answer never came.
@@ -362,7 +385,11 @@ func (l *link) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp := rec.Result()
 	resp.Request = req
 	body := rec.Body.Bytes()
+	if l.proc != nil && l.b.gate != nil && l.b.gate.mutant == NoAnsweredAt {
+		body = answeredAt.ReplaceAll(body, nil)
+	}
 	resp.Body = io.NopCloser(bytes.NewReader(body))
+	l.b.gate.poke()
 	if l.proc == nil {
 		return resp, nil
 	}

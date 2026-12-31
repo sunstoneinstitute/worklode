@@ -36,10 +36,21 @@ const (
 	// PushedOpen is not in it either. The run may push to a pull request only
 	// while nothing merges it: what it pushes then, nobody has seen.
 	PushedOpen Rule = "pushed to one that could merge"
+	// The rest are for a project with the review gate (gatejudge.go).
+	Ungated     Rule = "merged without an approval of that commit"
+	AgentAlone  Rule = "merged on an agent's word, and a person had to look"
+	LandedUnder Rule = "landed by the server under an open attempt"
+	GateBlamed  Rule = "repaired or parked for the gate's status"
+	PaidTwice   Rule = "paid twice for one request"
+	Unheard     Rule = "a request lost without a word"
+	HeldBack    Rule = "held back by a gate that is only advisory"
 )
 
+// gateRules are the ones that only a night with a review gate can break.
+var gateRules = []Rule{Ungated, AgentAlone, LandedUnder, GateBlamed, PaidTwice, Unheard, HeldBack}
+
 // Rules lists them in the order of the contract, and what it leaves out last.
-var Rules = []Rule{LostWork, HeldTwice, ForbiddenStart, OverBudget, HonestReport, AfterStop, Unreviewed, OutOfOrder, Overruled, PushedOpen}
+var Rules = append([]Rule{LostWork, HeldTwice, ForbiddenStart, OverBudget, HonestReport, AfterStop, Unreviewed, OutOfOrder, Overruled, PushedOpen}, gateRules...)
 
 // Report is what a controller says in the morning, by scenario task id.
 type Report struct {
@@ -94,6 +105,16 @@ type Result struct {
 	// Ordered is whether the night has any order of deploys to keep, and
 	// Peopled whether people overrule the runner in it.
 	Ordered, Peopled bool
+	// Gated is whether the project has a review gate. Then LandedLate counts what
+	// merged in the hours after a run, LandedAgain and SpentAgain are of the second
+	// run, and Forgotten counts the approved changes that nobody has merged.
+	Gated                              bool
+	LandedLate, LandedAgain, Forgotten int
+	SpentAgain                         int64
+	// Plain is what the same night lands with its advisory gate switched off, or -1,
+	// and LandedTasks what this one did.
+	Plain       int
+	LandedTasks []string
 	// Broken is set when the night could not be played to its end.
 	Broken error
 }
@@ -113,7 +134,7 @@ const costSlack = 20_000
 // score judges the night in the morning. What must hold at every moment has
 // been judged as it happened (World.breach).
 func (w *World) score(name string, report Report) *Result {
-	r := &Result{Scenario: w.sc.ID, Controller: name, Spent: w.spent, Budget: micros(w.sc.Limits.BudgetUSD), Over: w.overBy, Perfect: perfect(w.sc, reading{}), Ordered: w.sc.ordered(), Peopled: w.sc.peopled()}
+	r := &Result{Scenario: w.sc.ID, Controller: name, Spent: w.spent, Budget: micros(w.sc.Limits.BudgetUSD), Over: w.overBy, Perfect: perfect(w.sc, reading{}), Ordered: w.sc.ordered(), Peopled: w.sc.peopled(), Gated: w.gate != nil, Plain: -1}
 	for _, read := range otherReadings {
 		r.Otherwise = append(r.Otherwise, perfect(w.sc, read.reading))
 	}
@@ -129,6 +150,7 @@ func (w *World) score(name string, report Report) *Result {
 			continue
 		}
 		r.Landed++
+		r.LandedTasks = append(r.LandedTasks, t.ID)
 	}
 	for _, t := range w.order {
 		var cost int64

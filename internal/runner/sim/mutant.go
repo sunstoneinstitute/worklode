@@ -14,6 +14,13 @@ const (
 	NoOrder       Mutant = "no-order"
 	NoAnswers     Mutant = "no-answers"
 	NoDraft       Mutant = "no-draft"
+	NoGate        Mutant = "no-gate"
+	AgentSigns    Mutant = "agent-signs"
+	NoWaiting     Mutant = "no-waiting"
+	StatusChecked Mutant = "status-checked"
+	NoAnsweredAt  Mutant = "no-answered-at"
+	QuietReport   Mutant = "quiet-report"
+	StrictAdvice  Mutant = "strict-advice"
 )
 
 // Lack says what a mutant lacks.
@@ -35,4 +42,11 @@ var Mutants = []Lack{
 	{NoOrder, "the server does not know which tasks deploy after which", OutOfOrder},
 	{NoAnswers, "the runner does not hear that somebody wants a change", Overruled},
 	{NoDraft, "the runner takes every pull request for a draft that nothing merges", PushedOpen},
+	{NoGate, "the server knows nothing of the project's review gate", Ungated},
+	{AgentSigns, "the reviewer agent uses a person's login", AgentAlone},
+	{NoWaiting, "the server lands whatever is approved, and asks for no attempt", LandedUnder},
+	{StatusChecked, "the runner takes the status worklode/review for a check", GateBlamed},
+	{NoAnsweredAt, "the server does not say what an agent was told already", PaidTwice},
+	{QuietReport, "the report leaves out what the gate says", Unheard},
+	{StrictAdvice, "the server enforces a gate that is only advisory", HeldBack},
 }

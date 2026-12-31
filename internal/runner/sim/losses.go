@@ -278,6 +278,9 @@ func (n *night) whyParked(r *model.Run, a *model.RunAttempt) string {
 		if len(t.waitsFor()) > 0 {
 			return "ready, and held: what it deploys after was not in place"
 		}
+		if w.gate.enforced() {
+			return "ready, and not approved when the run let go of it"
+		}
 		return "ready, and held for something that was in place"
 	case model.ParkOutage:
 		switch {

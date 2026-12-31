@@ -99,6 +99,7 @@ func (h *Hub) show(pr *PullRequest) *run.PullRequest {
 	if pr.inQueue != nil && events.dequeued && out.Open {
 		add(pr.inQueue, true)
 	}
+	h.w.gate.show(pr, out)
 	return out
 }
 
@@ -221,6 +222,9 @@ func (g githubPort) Merge(_ context.Context, number int64, head string, until ti
 		return err
 	}
 	pr := g.h.byNumber(number)
+	if pr != nil && pr.task != nil {
+		g.h.spring(pr.task, duringOrder)
+	}
 	switch {
 	case pr == nil:
 		return no("merge", "no pull request %d", number)
@@ -233,7 +237,10 @@ func (g githubPort) Merge(_ context.Context, number int64, head string, until ti
 	case !until.IsZero() && !g.h.w.now.Before(until):
 		return runner.ErrTooLate
 	}
+	by := pr.orderedBy
+	pr.orderedBy = theRun
 	if err := g.h.enqueue(pr); err != nil {
+		pr.orderedBy = by
 		return no("merge", "%w", err)
 	}
 	g.h.handsOff(pr, "the run merges it")
