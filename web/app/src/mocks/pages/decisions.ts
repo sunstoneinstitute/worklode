@@ -70,7 +70,11 @@ export const handlers = [
   http.post("/api/v1/tasks/:id/decisions/:key/decide", async ({ params, request }) => {
     const decision = decisions.rows.find((d) => d.task === params.id && d.key === params.key)
     if (!decision) return HttpResponse.json({ error: "decision not found" }, { status: 404 })
-    if (decision.answer) return HttpResponse.json({ error: `decision ${decision.task}/${decision.key} is already answered` }, { status: 409 })
+    if (decision.answer) {
+      const { freetext, picked, value } = decision.answer
+      const error = `${decision.decided_by_name} already answered this question, and an answer is final: “${freetext || picked?.join(", ") || value}”. To ask again, add a new question`
+      return HttpResponse.json({ error }, { status: 409 })
+    }
     const { sha256, ...answer } = (await request.json()) as components["schemas"]["AnswerDecisionInput"]
     if (sha256 !== asked(decision)) return refuseChanged("recorded", "the question")
     decision.answer = answer

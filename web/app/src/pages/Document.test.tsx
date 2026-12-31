@@ -500,7 +500,7 @@ test("a reviewer decides an approval where the document is read", async () => {
   await userEvent.click(within(approval).getByRole("button", { name: "Request changes" }))
   expect(await screen.findByText("No approvals open.")).toBeInTheDocument()
   server.events.removeAllListeners()
-  const decision = { verdict: "request_changes", note: "Name the cake.", revision: "1" }
+  const decision = { verdict: "request_changes", note: "Name the cake.", revision: "1", decision_sha256: shaOf("none yet") }
   expect(sent).toEqual([{ ...decision, text_sha256: read }, { ...decision, text_sha256: shaOf(docPages[1].body) }])
 })
 

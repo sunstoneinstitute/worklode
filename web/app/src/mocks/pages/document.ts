@@ -198,7 +198,7 @@ function hashed(page: DocPage): DocPage {
     accept: accept && { drafts, ...accept, sha256: inForce(page) },
     candidate: candidate && { ...candidate, accept: { drafts, ...candidate.accept, sha256: inForce(page, candidateOf(page)) } },
     publish: publish && { ...publish, sha256: shaOf(publish.tasks) },
-    approvals: page.approvals?.map((approval) => ({ ...approval, text_sha256: shaOf(page.body) })),
+    approvals: page.approvals?.map((approval) => ({ ...approval, text_sha256: shaOf(page.body), decision_sha256: shaOf("none yet") })),
   }
 }
 
@@ -324,8 +324,8 @@ export const handlers = [
   http.post("/api/v1/approvals/:id/decide", async ({ params, request }) => {
     const page = docPages.find((p) => p.approvals?.some((a) => a.id === Number(params.id)))
     if (!page) return undefined
-    const { text_sha256 } = (await request.clone().json()) as components["schemas"]["DecideApprovalInput"]
-    if (text_sha256 !== shaOf(page.body)) return refuseChanged("decided", page.ref!)
+    const { text_sha256, decision_sha256 } = (await request.clone().json()) as components["schemas"]["DecideApprovalInput"]
+    if (decision_sha256 !== shaOf("none yet") || text_sha256 !== shaOf(page.body)) return refuseChanged("decided", page.ref!)
     page.approvals = page.approvals?.filter((a) => a.id !== Number(params.id))
     page.reviewers_awaiting = []
     return ok()
