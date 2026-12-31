@@ -83,3 +83,65 @@ func TestAgentOfARunWorksWithLode(t *testing.T) {
 		}
 	}
 }
+
+// TestReportSaysHowToGiveATaskBack does what the report of a run says about a
+// task that it left with a pull request. Such a task is in review, so naming it
+// in the next run is not enough.
+func TestReportSaysHowToGiveATaskBack(t *testing.T) {
+	st, c := lifecycleTestServer(t)
+	setupProject(t, c)
+	ctx := t.Context()
+	fail := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	fail(st.AddRepo(ctx, "proj", "acme/proj"))
+	task, _, err := c.CreateTask(ctx, model.CreateTaskInput{Project: "proj", Title: "Fix the thing", Priority: "high", Kind: "feature"})
+	fail(err)
+	fail(st.CreateActor(ctx, "bot", "agent", "Bot", false))
+	token, err := st.CreateToken(ctx, "bot", "runner", nil)
+	fail(err)
+	bot := cli.NewClient(cli.Config{ServerURL: c.ServerURL(), Token: token})
+	run, _, err := c.StartRun(ctx, model.StartRunInput{PolicyVersion: "1", Limits: model.RunLimits{Projects: []string{"proj"}, MaxAgents: 1,
+		BudgetMicros: 60_000_000, TaskMicros: 10_000_000, ExpiresAt: time.Now().Add(time.Hour)}})
+	fail(err)
+	run, err = bot.RunnerBeat(ctx, run.ID, model.RunnerInput{Runner: "r1"})
+	fail(err)
+	next, err := bot.NextAttempt(ctx, run.ID, model.NextAttemptInput{Epoch: run.Epoch, RequestID: "1"})
+	fail(err)
+	_, err = bot.ReportAgent(ctx, run.ID, next.Agent.ID, model.ReportAgentInput{Epoch: run.Epoch, SpentMicros: 1, Outcome: model.AgentCrashed})
+	fail(err)
+	_, err = bot.UpdateAttempt(ctx, run.ID, next.Attempt.ID, model.UpdateAttemptInput{Epoch: run.Epoch, State: new(model.AttemptParked),
+		ParkReason: new(model.ParkCrashed), HeadSHA: new("abc"), PRNumber: new(int64(2))})
+	fail(err)
+
+	root := initGitRepo(t)
+	gitIn(t, root, "remote", "add", "origin", "https://github.com/acme/proj.git")
+	t.Chdir(root)
+	report, err := runLode(t, "run", "report")
+	fail(err)
+	steps := []string{"task abandon " + task.ID, "task reopen " + task.ID}
+	for _, step := range steps {
+		if want := "lode " + strings.TrimSuffix(step, task.ID) + "<task>"; !strings.Contains(report, want) {
+			t.Errorf("the report does not say %q:\n%s", want, report)
+		}
+	}
+	takes := func() bool {
+		t.Helper()
+		out, err := runLode(t, "run", "start", "--budget", "20", "--for", "2h", "--task", task.ID, "--preview")
+		fail(err)
+		return strings.Contains(out, "It can take 1 task now")
+	}
+	if takes() {
+		t.Error("the next run takes the task without these steps, so the report should not ask for them")
+	}
+	for _, step := range steps {
+		_, err := runLode(t, strings.Fields(step)...)
+		fail(err)
+	}
+	if !takes() {
+		t.Error("the next run does not take the task after what the report says")
+	}
+}

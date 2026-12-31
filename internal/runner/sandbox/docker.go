@@ -53,7 +53,10 @@ type DockerConfig struct {
 	// the socket must be open to everybody (mode 0666). The directory's parent
 	// may be closed: only the daemon has to pass it.
 	Sockets func(agentID int64) string
-	Limits  Limits
+	// Logs is the directory that keeps the end of every agent's log, as
+	// <agent>.log, when its sandbox is removed. Empty keeps none.
+	Logs   string
+	Limits Limits
 	// Command is the docker command, "docker" when empty.
 	Command string
 }
@@ -598,6 +601,7 @@ func (d *Docker) Remove(ctx context.Context, agentID int64) error {
 	if err := d.takeBack(ctx, workspace); err != nil {
 		return fmt.Errorf("take back the workspace of agent %d: %w", agentID, err)
 	}
+	keepLog(workspace, d.cfg.Logs, agentID)
 	if err := removeWorkspace(workspace); err != nil {
 		return fmt.Errorf("remove the workspace of agent %d: %w", agentID, err)
 	}

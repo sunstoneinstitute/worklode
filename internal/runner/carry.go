@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -205,6 +206,8 @@ func (r *Runner) carry(ctx context.Context, s *seen, act run.Action) (err error)
 		return r.rebase(ctx, s)
 	case run.ActRerun:
 		return r.rerun(ctx, s, act)
+	case run.ActRedeploy:
+		return r.redeploy(ctx, s, act)
 	case run.ActMerge:
 		return r.merge(ctx, s, act.HeadSHA)
 	case run.ActUnqueue:
@@ -322,7 +325,7 @@ func (r *Runner) settle(ctx context.Context, s *seen, outcome model.AgentOutcome
 		r.sayErr(fmt.Sprintf("keep %d", s.ID), err)
 	}
 	r.remove(ctx, agent.ID)
-	s.Sandbox, s.box = run.Sandbox{}, nil
+	s.Sandbox, s.box, s.settled = run.Sandbox{}, nil, true
 	r.forget(s.ID)
 	return nil
 }
@@ -492,17 +495,15 @@ func (r *Runner) clear(ctx context.Context, a model.RunAttempt, open bool, box S
 // byHand leaves a change that no machine may push to a person, with the files
 // to do it from.
 func (r *Runner) byHand(ctx context.Context, s *seen, why error) error {
-	fetch := "fetch " + s.Branch + " from the .bundle file with git fetch"
-	note := "It changes files under .github/workflows. GitHub would run them from the branch before anybody has read them, so nothing of it was pushed. " +
-		"Read the .patch file on the runner's machine. If it is good, " + fetch + ", push it and open its pull request yourself."
-	if secret := (*SecretError)(nil); errors.As(why, &secret) {
-		note = sentence("Nothing of it was pushed, because "+secret.Error(), "If that is a real one, revoke it. Then "+fetch+
-			" on the runner's machine, take it out of every commit, push the branch and open its pull request yourself.")
-	}
+	fetch, push := "git fetch "+s.Branch+" from the .bundle file", "push it and open its pull request."
 	if s.PRNumber != 0 {
-		note += fmt.Sprintf(" Pull request #%d holds an older state of it.", s.PRNumber)
+		push = fmt.Sprintf("push it to #%d, which is older.", s.PRNumber)
 	}
-	return r.park(ctx, s, model.ParkReview, note)
+	note := "It changes files under .github/workflows, so no machine may push it. If the .patch file is good, " + fetch + ", " + push
+	if secret := (*SecretError)(nil); errors.As(why, &secret) {
+		note = secret.Error() + ", so no machine may push it. Revoke that if it is real, " + fetch + ", take it out of every commit, and " + push
+	}
+	return r.park(ctx, s, model.ParkReview, sentence(note, r.st.attempt(&s.RunAttempt).doubt()))
 }
 
 // publish pushes the saved change and makes its pull request say what it is.
@@ -515,6 +516,12 @@ func (r *Runner) publish(ctx context.Context, s *seen) error {
 		return err
 	}
 	sha, err := r.push(ctx, s, st.Save.SHA)
+	if refused(err) && !mayNotLeave(err) && !errors.Is(err, ErrHeadMoved) {
+		// It is tried again for a while. Until then the work must not be on
+		// this machine alone.
+		place, kerr := r.keepElsewhere(ctx, &s.RunAttempt)
+		r.sayErr(fmt.Sprintf("keep %d", s.ID), errors.Join(kerr, r.tellPlace(ctx, s, place)))
+	}
 	if errors.Is(err, ErrHeadMoved) {
 		// Nothing on GitHub may be overwritten. The rules see the foreign head
 		// when there is a pull request; without one, only the runner knows.
@@ -785,9 +792,9 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 		if in.SavedAt, err = r.keepRest(ctx, s); err != nil {
 			return err
 		}
-		if left := r.st.attempt(&s.RunAttempt).leftNote(true); left != "" {
-			in.Note = &left
-			r.say(s.Task, left)
+		if note = sentence(r.st.attempt(&s.RunAttempt).leftNote(true), note); note != "" {
+			in.Note = &note
+			r.say(s.Task, note)
 		}
 	}
 	if err := r.patch(ctx, s, in); err != nil {
@@ -817,12 +824,13 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 	if s.PR == nil && s.State == model.AttemptMerging {
 		unqueue = true // GitHub is away, and it may be in the queue
 	}
+	first := "" // what a person must not miss: the report shows one sentence
 	if unqueue {
 		if err := r.unqueue(ctx, s); err != nil {
 			if !r.failed(fmt.Sprintf("unqueue %d", s.ID), 3, giveUpAfter) {
 				return err
 			}
-			note = strings.TrimSpace(note + " It may still be in the merge queue: GitHub could not be asked to take it out.")
+			first = "It may still be in the merge queue: GitHub could not be asked to take it out."
 		}
 	}
 	place, err := r.keepRest(ctx, s)
@@ -840,10 +848,17 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 	}
 	st := r.st.attempt(&s.RunAttempt)
 	if lost := st.Lost.say(); !strings.Contains(note, lost) {
-		note = sentence(note, lost)
+		first = sentence(first, lost)
 	}
+	note = sentence(first, note)
 	note = sentence(note, st.leftNote(false))
 	note = sentence(note, r.hiddenNote(s.ID))
+	if reason == model.ParkCrashed {
+		log := filepath.Join(r.st.dir, "logs", fmt.Sprintf("%d.log", lastAgent(s.RunAttempt)))
+		if _, err := os.Stat(log); err == nil {
+			note = sentence(note, fmt.Sprintf("Why is in the end of its last log, %s on %s.", log, hostname()))
+		}
+	}
 	if r.st.attempt(&s.RunAttempt).NoRoom {
 		note = sentence(note, fmt.Sprintf("The disk of %s was too full to start its agent.", hostname()))
 	}
@@ -966,6 +981,7 @@ func (r *Runner) pushCopy(ctx context.Context, a *model.RunAttempt) (string, err
 	}
 	sctx, cancel := r.step(ctx)
 	defer cancel()
+	r.setTrailers(a)
 	name, err := r.cfg.Repo.PushSaved(sctx, a.Branch)
 	if err != nil {
 		if !mayNotLeave(err) {
@@ -975,6 +991,13 @@ func (r *Runner) pushCopy(ctx context.Context, a *model.RunAttempt) (string, err
 	}
 	return r.keptAt(a, "branch "+name)
 }
+
+// reCopy is the name of a copy on GitHub in what the server knows of a place.
+// No branch the server makes has a comma or a space.
+var reCopy = regexp.MustCompile(regexp.QuoteMeta(SavedPrefix) + `[^\s,;]+`)
+
+// copyIn is the copy on GitHub that a place names, or nothing.
+func copyIn(savedAt string) string { return reCopy.FindString(savedAt) }
 
 // keptAt writes down where the attempt's newest save is kept, and names every
 // place that holds work of it.
@@ -991,6 +1014,7 @@ func (r *Runner) pack(ctx context.Context, a *model.RunAttempt) (string, error) 
 	sctx, cancel := r.step(ctx)
 	defer cancel()
 	base := filepath.Join(r.st.dir, "kept", esc(a.Branch))
+	r.setTrailers(a)
 	if err := r.cfg.Repo.Pack(sctx, a.Branch, base); err != nil {
 		return "", err
 	}
@@ -1150,6 +1174,15 @@ func (r *Runner) giveUpSaving(a model.RunAttempt, box Status, place string, keep
 	})
 }
 
+// setTrailers has every commit made for the attempt name its task and its run,
+// also those the runner makes itself to keep what no agent committed. CI can
+// then tell code of a run from a person's, whoever opens the pull request.
+func (r *Runner) setTrailers(a *model.RunAttempt) {
+	if t, ok := r.cfg.Repo.(Trailers); ok {
+		t.SetTrailers(a.Branch, []string{"Worklode-Task: " + a.Task, fmt.Sprintf("Worklode-Run: %d", r.cfg.RunID)})
+	}
+}
+
 // save copies the sandbox's work into the runner's repository.
 func (r *Runner) save(ctx context.Context, a model.RunAttempt, box Status) error {
 	at := r.cfg.Now()
@@ -1159,9 +1192,7 @@ func (r *Runner) save(ctx context.Context, a model.RunAttempt, box Status) error
 	if err := r.export(sctx, box.AgentID, path); err != nil {
 		return fmt.Errorf("copy the work of agent %d: %w", box.AgentID, err)
 	}
-	if t, ok := r.cfg.Repo.(Trailers); ok {
-		t.SetTrailers(a.Branch, []string{"Worklode-Task: " + a.Task})
-	}
+	r.setTrailers(&a)
 	saved, err := r.cfg.Repo.Save(sctx, a.Branch, path)
 	if err != nil {
 		return fmt.Errorf("save the work of agent %d: %w", box.AgentID, err)

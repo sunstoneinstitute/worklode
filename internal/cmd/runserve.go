@@ -130,7 +130,7 @@ The GitHub App needs these permissions on the repository:
 
   Contents (read and write)         fetch it, and push the agents' branches
   Pull requests (read and write)    open, update and merge theirs
-  Actions (read and write)          read failed logs, and repeat failed jobs
+  Actions (read and write)          read failed logs, repeat failed jobs and deploys
   Checks (read)                     see what passed
   Commit statuses (read)            the same, for older kinds of checks
   Deployments (read)                see whether a merge arrived (--environment)
@@ -138,6 +138,10 @@ The GitHub App needs these permissions on the repository:
 The runner asks for one of each before the first task. When GitHub refuses, it
 says which permission is missing and starts nothing. It never needs Workflows:
 a change to .github/workflows is left to a person.
+
+Not confirmed: whether these are enough for a merge queue. The runner puts pull
+requests in the queue and takes them out. When GitHub refuses that, the change
+is left to a person, and its note has GitHub's answer.
 
 An agent reaches the model and the Worklode server through the runner, and
 nothing else. Its packages come from the runner too: those that the lock files
@@ -150,12 +154,19 @@ that needs a new dependency is left to a person. The runner refuses
 a server that answers without a token: an agent could drop its own there and
 do more than its task allows.
 
+Unfinished work is kept on GitHub, in branches below worklode/saved/. In a
+repository with a workflow that runs on every push, let it leave them out:
+branches-ignore: ['worklode/saved/**']. Every commit that the runner pushes ends
+with the line Worklode-Run and the run's number, and so does every pull request
+it opens.
+
 A repository that names no required checks gets the careful reading: a change
 merges once every check of its newest commit has passed and none has started
 for a minute. When no check appears within ten minutes, it is left to a person.
 
 One runner drives a run. It keeps a small state directory, and a runner that is
-started again on the same directory goes on where the last one stopped.
+started again on the same directory goes on where the last one stopped. The end
+of each agent's log stays there, in runs/<run>/logs.
 
 An interrupt starts nothing new and leaves once the running agents are done. A
 second one saves their work and kills them. SIGTERM is the first and then, in
@@ -462,7 +473,7 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	if err != nil {
 		return nil, err
 	}
-	launcher, err := newLauncher(o, filepath.Join(runDir, "sandboxes"), s.meter.SocketDir)
+	launcher, err := newLauncher(o, runDir, s.meter.SocketDir)
 	if err != nil {
 		s.close()
 		return nil, err
@@ -489,15 +500,16 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	return s, nil
 }
 
-func newLauncher(o serveOptions, dir string, sockets func(agentID int64) string) (runner.Launcher, error) {
+func newLauncher(o serveOptions, runDir string, sockets func(agentID int64) string) (runner.Launcher, error) {
+	logs := filepath.Join(runDir, "logs") // why an agent died is nowhere else
 	switch o.sandbox {
 	case "docker":
 		if o.image == "" {
 			return nil, errors.New("--sandbox docker needs a worker image (--image); scripts/worker-image.sh builds one and prints its name")
 		}
-		return sandbox.NewDocker(sandbox.DockerConfig{Image: o.image, Sockets: sockets, Limits: o.limits})
+		return sandbox.NewDocker(sandbox.DockerConfig{Image: o.image, Sockets: sockets, Logs: logs, Limits: o.limits})
 	case "process":
-		return sandbox.NewProcess(sandbox.ProcessConfig{Dir: dir, Sockets: sockets, Unsandboxed: true})
+		return sandbox.NewProcess(sandbox.ProcessConfig{Dir: filepath.Join(runDir, "sandboxes"), Sockets: sockets, Logs: logs, Unsandboxed: true})
 	}
 	return nil, fmt.Errorf("--sandbox is docker or process, not %q", o.sandbox)
 }
@@ -621,12 +633,6 @@ func agentServer(server string) (string, meter.PlainServer, error) {
 // egressFile lists the hosts a project lets its agents reach (WL-REQ-29).
 const egressFile = ".worklode/egress.txt"
 
-// aheadMicros is what an agent may spend before the server knows of it, $2. Of
-// a machine that never comes back, that much more than is known counts against
-// the task. It is room for the calls between two reports, 15 seconds to a
-// minute apart: one can hold about $0.80 while it runs.
-const aheadMicros = 2_000_000
-
 // lockFiles reads the files that say which packages an agent may fetch: those of
 // the commit its task's branch started from, and the newest ones. Both are the
 // default branch's, so no agent can name a package.
@@ -642,6 +648,12 @@ func lockFiles(repo *runner.GitRepo, branch func(agent int64) string) func(int64
 		return locks, err
 	}
 }
+
+// aheadMicros is what an agent may spend before the server knows of it, $2. Of
+// a machine that never comes back, that much more than is known counts against
+// the task. It is room for the calls between two reports, 15 seconds to a
+// minute apart: one can hold about $0.80 while it runs.
+const aheadMicros = 2_000_000
 
 // allowedHosts is what an agent may reach besides the model and its packages:
 // the hosts of these addresses, and what the project's default branch says.

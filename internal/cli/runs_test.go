@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,9 +68,10 @@ func TestRunReportRender(t *testing.T) {
 	}
 	wantAll(t, got,
 		"its time was up",
-		"The change is done and needs your review. It adds a migration. Read #7 and merge it.",
-		"Its agent could not go on. The task names no colour. Answer in the task, then name it in the next run (--task WL-51).",
-		"The run ended before it was finished. Look at #8.",
+		"It needs your review: It adds a migration. Read #7 and merge it.",
+		"Its agent could not go on: The task names no colour. Write the answer into the task, then name it in the next run (--task WL-51).",
+		"The run ended before it was finished. Read #8 and merge it if its checks passed, or give the task back to a run (see below).",
+		"To give a task back to a run: close its pull request, then",
 		"1 task not finished; the next run goes on with what was saved: WL-52.",
 		"4 tasks ready that the run did not get to.")
 	if a, b := strings.Index(got, "Needs you"), strings.Index(got, "Landed\n"); a < 0 || b < a {
@@ -86,7 +88,7 @@ func TestRunReportRender(t *testing.T) {
 	if n := strings.Count(got, "\n"); n > reportHeight {
 		t.Errorf("%d lines, want at most %d:\n%s", n, reportHeight, got)
 	}
-	if n := strings.Count(got, "Checks still fail"); n != 6 {
+	if n := strings.Count(got, "checks still fail"); n != 6 {
 		t.Errorf("%d of 6 tasks that need the person are listed", n)
 	}
 	wantAll(t, got, "40 landed, 6 need you", "more\n")
@@ -121,24 +123,112 @@ func TestUnconfirmedSpend(t *testing.T) {
 	wantAll(t, renderRun(func(w io.Writer) { RunTable(w, []model.Run{r}) }), "up to $12.00")
 }
 
-// TestParkedAdvice: every reason has words of its own.
+// parkReasons is every reason a run leaves a task for.
+var parkReasons = []model.ParkReason{model.ParkReview, model.ParkMergeOff, model.ParkChecks, model.ParkConflict,
+	model.ParkCrashed, model.ParkUnsaved, model.ParkTaskBudget, model.ParkBudget, model.ParkBlocked, model.ParkClosed, model.ParkTaken,
+	model.ParkDeploy, model.ParkStopped, model.ParkNoChange, model.ParkOutage}
+
+// sentences splits a text the way a reader does.
+func sentences(s string) []string { return strings.SplitAfter(strings.ReplaceAll(s, "? ", ". "), ". ") }
+
+// TestParkedAdvice: whatever is there of a task, its lines in the report are
+// at most three short sentences, name all of it, and send nobody to what does
+// not exist.
 func TestParkedAdvice(t *testing.T) {
 	t.Parallel()
-	seen := map[string]model.ParkReason{}
-	for _, r := range []model.ParkReason{model.ParkReview, model.ParkMergeOff, model.ParkChecks, model.ParkConflict,
-		model.ParkCrashed, model.ParkTaskBudget, model.ParkBudget, model.ParkBlocked, model.ParkClosed, model.ParkTaken,
-		model.ParkDeploy, model.ParkNoChange, model.ParkOutage} {
-		got := parkedAdvice(model.RunReportItem{Task: "WL-1", Reason: r, PRNumber: 3, SavedAt: "saved/x"})
-		if strings.Contains(got, "left it to you") {
-			t.Errorf("%s has no advice", r)
+	const long = "the first thing that happened to it is told here. The second one is less important. The third is not. The fourth neither."
+	for _, there := range []struct {
+		name  string
+		pr    int64
+		saved string
+	}{
+		{"nothing", 0, ""}, {"a copy", 0, "branch saved/x on vm"}, {"a pull request", 3, ""}, {"both", 3, "x.bundle and .patch on vm"},
+	} {
+		seen := map[string]model.ParkReason{}
+		for _, r := range parkReasons {
+			name := string(r) + " with " + there.name
+			item := model.RunReportItem{Task: "WL-1", Reason: r, PRNumber: there.pr, SavedAt: there.saved}
+			got := parkedAdvice(item)
+			if strings.Contains(got, "left it to you") {
+				t.Errorf("%s has no advice", r)
+			}
+			if other, ok := seen[got]; ok {
+				t.Errorf("%s: reads the same as %s", name, other)
+			}
+			seen[got] = r
+
+			item.Note = long
+			for _, got := range []string{got, parkedAdvice(item)} {
+				if all := sentences(got); len(all) > 3 || slices.ContainsFunc(all, func(s string) bool { return len(s) > 170 }) {
+					t.Errorf("%s: too long to read in the morning: %q", name, got)
+				}
+				if there.saved != "" && !strings.Contains(got, there.saved) {
+					t.Errorf("%s: does not say where its work is: %q", name, got)
+				}
+				if has := strings.Contains(got, "#3"); has != (there.pr != 0) {
+					t.Errorf("%s: names #3: %t: %q", name, has, got)
+				}
+				rest := strings.NewReplacer("o not merge", "", "may not merge", "", "open its pull request", "", "It merged", "").Replace(got)
+				if there.pr == 0 && (strings.Contains(rest, "pull request") || strings.Contains(rest, "erge")) {
+					t.Errorf("%s: speaks of a pull request: %q", name, got)
+				}
+				// What is not on the pull request can be the part that matters.
+				if there.saved != "" && strings.Contains(strings.ToLower(rest), "merge") {
+					t.Errorf("%s: has a person merge a part of the change: %q", name, got)
+				}
+			}
+			if got := parkedAdvice(item); !strings.Contains(got, moreToRead) {
+				t.Errorf("%s: hides that there is more to read: %q", name, got)
+			}
 		}
-		if other, ok := seen[got]; ok {
-			t.Errorf("%s and %s read the same", r, other)
-		}
-		seen[got] = r
 	}
-	if got := parkedAdvice(model.RunReportItem{Reason: "new-one"}); !strings.Contains(got, "new-one") {
-		t.Errorf("an unknown reason is hidden: %q", got)
+
+	for _, tc := range []struct {
+		item model.RunReportItem
+		want string
+	}{
+		{model.RunReportItem{Reason: model.ParkReview, SavedAt: "x.bundle and .patch on vm",
+			Note: "It changes files under .github/workflows, so no machine may push it. If the .patch file is good, git fetch it."},
+			"It needs your review: It changes files under .github/workflows, so no machine may push it. […] " +
+				"Read it, then push it and open its pull request yourself. Its work is in x.bundle and .patch on vm."},
+		{model.RunReportItem{Reason: model.ParkReview, PRNumber: 5, Note: "it changes stored data. The agent says: I guessed the size."},
+			"It needs your review: it changes stored data. The agent says: I guessed the size. Read #5 and merge it."},
+		{model.RunReportItem{Reason: model.ParkMergeOff, PRNumber: 5, Note: "it is ready, and this run may not merge"},
+			"It is ready, and this run may not merge. Read #5 and merge it."},
+		{model.RunReportItem{Reason: model.ParkConflict, PRNumber: 5, Note: "it conflicts with main, and an agent could not resolve it"},
+			"It conflicts with main, and an agent could not resolve it. Rebase #5 and settle the conflict."},
+		{model.RunReportItem{Reason: model.ParkBlocked, SavedAt: "branch saved/x", Note: "which colour? Red or blue would both do."},
+			"Its agent could not go on: which colour? Red or blue would both do. " +
+				"Write the answer into the task, then name it in the next run (--task WL-1); its work is in branch saved/x."},
+		{model.RunReportItem{Reason: "new-one", PRNumber: 5}, "The run left it to you (new-one). Look at #5."},
+	} {
+		tc.item.Task = "WL-1"
+		if got := parkedAdvice(tc.item); got != tc.want {
+			t.Errorf("got  %q\nwant %q", got, tc.want)
+		}
+	}
+	// What an agent wrote goes to a terminal.
+	if got := parkedAdvice(model.RunReportItem{Reason: model.ParkBlocked, Note: "a\x1b]52;c;eA==\x07b\u009bc\u202ed"}); strings.ContainsAny(got, "\x1b\x07\u009b\u202e") {
+		t.Errorf("control characters are printed: %q", got)
+	}
+	if got := parkedAdvice(model.RunReportItem{Reason: model.ParkCrashed, Note: strings.Repeat("word ", 90)}); len(got) > 400 || !strings.Contains(got, "… "+moreToRead) {
+		t.Errorf("a sentence without an end: %q", got)
+	}
+}
+
+// TestReportSaysWhereTheRestIs: a note that was cut is still to be found.
+func TestReportSaysWhereTheRestIs(t *testing.T) {
+	t.Parallel()
+	items := reportItems(2, model.ParkCrashed)
+	report := func() string {
+		return renderRun(func(w io.Writer) { RunReportRender(w, model.RunReport{Run: testRun(), NeedsYou: items}) })
+	}
+	if got := report(); strings.Contains(got, "run show") {
+		t.Errorf("nothing was cut:\n%s", got)
+	}
+	items[1].Note = "One. Two. Three. Four."
+	if got := report(); strings.Count(got, "lode run show 12") != 1 {
+		t.Errorf("it does not say where the rest is:\n%s", got)
 	}
 }
 

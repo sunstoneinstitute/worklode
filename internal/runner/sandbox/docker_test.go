@@ -116,7 +116,7 @@ func newDocker(t *testing.T, m *fakeMeter, limits Limits) *Docker {
 	// The defaults want more room than a developer's machine may have.
 	limits.DiskBytes = cmp.Or(limits.DiskBytes, 4*gib)
 	limits.FreeBytes = cmp.Or(limits.FreeBytes, gib)
-	l, err := NewDocker(DockerConfig{Image: testImage(t), Sockets: m.sockets, Limits: limits})
+	l, err := NewDocker(DockerConfig{Image: testImage(t), Sockets: m.sockets, Logs: t.TempDir(), Limits: limits})
 	if err != nil {
 		t.Fatal(err)
 	}

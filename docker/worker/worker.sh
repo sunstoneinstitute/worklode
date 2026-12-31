@@ -129,7 +129,9 @@ git clean --quiet --force -d
 
 next=
 for pause in 5 15 0; do
-  next=$(lode work next "$task" --json) && break
+  # It fetches the default branch when it can. Here it cannot, and the meter
+  # would report every try: git gives up by itself when https is not allowed.
+  next=$(GIT_ALLOW_PROTOCOL=file lode work next "$task" --json) && break
   [ "$pause" != 0 ] || die "could not enter $task"
   sleep "$pause"
 done

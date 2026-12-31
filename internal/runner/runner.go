@@ -50,8 +50,11 @@ type GitHub interface {
 	Merge(ctx context.Context, number int64, headSHA string, until time.Time) error
 	// Unqueue takes it out of the merge queue; not queued is no error.
 	Unqueue(ctx context.Context, number int64) error
-	// Deploy returns the state of the deploy to dev that contains sha.
-	Deploy(ctx context.Context, sha string) (run.DeployState, error)
+	// Deploy says how the deploy to dev of a commit on the default branch does.
+	Deploy(ctx context.Context, sha string) (Deploy, error)
+	// Landed returns when a pull request merged, and the files it changed: only
+	// their names and what happened to them.
+	Landed(ctx context.Context, number int64) (at time.Time, files []run.DiffFile, err error)
 	// DefaultBranchHead returns the newest commit on the default branch.
 	DefaultBranchHead(ctx context.Context) (string, error)
 }
@@ -128,6 +131,15 @@ type Beginner interface {
 // lines the agent need not know about. The runner sets them before it saves.
 type Trailers interface {
 	SetTrailers(branch string, lines []string)
+}
+
+// Copies is implemented by a Repo that can go on from a copy that a lost machine
+// left on GitHub. Before it prepares a workspace the runner says which one the
+// server names, if any, and the commit that earlier attempts pushed last to the
+// branch itself. When there is one and the branch is gone, a person has thrown
+// that work away: then only the named copy counts, and only without that commit.
+type Copies interface {
+	SetCopy(branch, name, pushed string)
 }
 
 // MainChecks is implemented by a GitHub that can say which checks fail on the

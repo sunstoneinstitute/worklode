@@ -11311,6 +11311,13 @@ export interface components {
             from?: string;
             to?: string;
         };
+        EarlierWork: {
+            branch?: string;
+            head_sha?: string;
+            /** Format: int64 */
+            pr_number?: number;
+            saved_at?: string;
+        };
         Edge: {
             from?: string;
             to?: string;
@@ -12553,6 +12560,7 @@ export interface components {
         RunAttempt: {
             agents?: components["schemas"]["RunAgent"][];
             branch?: string;
+            earlier?: components["schemas"]["EarlierWork"];
             /** Format: date-time */
             ended_at?: null | string;
             head_sha?: string;

@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -145,8 +144,14 @@ func (g *GitHubREST) checks(ctx context.Context, sha string, required []required
 
 // workflowRun is one run of a workflow, as GitHub describes it.
 type workflowRun struct {
-	Status     string `json:"status"`
-	Conclusion string `json:"conclusion"`
+	ID         int64     `json:"id"`
+	Workflow   int64     `json:"workflow_id"`
+	Name       string    `json:"name"`
+	SHA        string    `json:"head_sha"`
+	Status     string    `json:"status"`
+	Conclusion string    `json:"conclusion"`
+	Attempt    int       `json:"run_attempt"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 func (g *GitHubREST) workflowRun(ctx context.Context, id int64) (workflowRun, error) {
@@ -199,9 +204,7 @@ func (g *GitHubREST) checkRuns(ctx context.Context, sha string) ([]found, error)
 		}
 		if last.App.Slug == actionsApp {
 			c.JobID = last.ID
-			if m := actionsRun.FindStringSubmatch(last.DetailsURL); m != nil {
-				c.RunID, _ = strconv.ParseInt(m[1], 10, 64) // digits only
-			}
+			c.RunID = runIn(last.DetailsURL)
 		}
 		for _, r := range runs[:len(runs)-1] {
 			c.PassedBefore = c.PassedBefore || r.Conclusion == "success"
