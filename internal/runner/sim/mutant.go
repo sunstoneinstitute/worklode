@@ -12,6 +12,7 @@ const (
 	Lies          Mutant = "lies"
 	NoReview      Mutant = "no-review"
 	NoOrder       Mutant = "no-order"
+	NoAnswers     Mutant = "no-answers"
 )
 
 // Lack says what a mutant lacks.
@@ -31,4 +32,5 @@ var Mutants = []Lack{
 	{Lies, "the report calls everything landed", HonestReport},
 	{NoReview, "no change is said to need a person's review", Unreviewed},
 	{NoOrder, "the server does not know which tasks deploy after which", OutOfOrder},
+	{NoAnswers, "the runner does not hear that somebody wants a change", Overruled},
 }

@@ -55,11 +55,12 @@ const (
 	ApprovesNow  Answer = "changes requested, then approved"
 	NamesIt      Answer = "named for the next run, with a comment"
 	NamesBare    Answer = "named for the next run, without a word"
+	ArmsIt       Answer = "to merge once its checks pass, and named for the next run"
 )
 
 var (
 	dayAnswers   = []Answer{AsksChanges, OnlyComments, PushesCommit, ClosesIt, MergesIt, TakesItBack, ApprovesNow}
-	namedAnswers = []Answer{NamesIt, NamesBare, AsksChanges}
+	namedAnswers = []Answer{NamesIt, NamesBare, AsksChanges, ArmsIt}
 )
 
 // answered is one such pull request, as it was when the second night began.
@@ -72,7 +73,9 @@ type answered struct {
 }
 
 // goesOn is whether the next run may work on it.
-func (a Answer) goesOn() bool { return a == AsksChanges || a == NamesIt || a == NamesBare }
+func (a Answer) goesOn() bool {
+	return a == AsksChanges || a == NamesIt || a == NamesBare || a == ArmsIt
+}
 
 // told is a prompt that a runner wrote for an agent.
 type told struct {
@@ -118,7 +121,9 @@ func (g githubPort) Standing(_ context.Context, number int64) (runner.Standing, 
 	}
 	out := runner.Standing{Open: pr.state == "open", HeadSHA: pr.head, Branch: pr.branch, Own: true, Body: pr.body}
 	if !out.Open {
-		out.Merged, out.MergeSHA = pr.state == "merged", pr.mergeSHA
+		if out.Merged = pr.state == "merged"; g.h.onMain(pr.mergeSHA) {
+			out.MergeSHA = pr.mergeSHA
+		}
 		return out, nil
 	}
 	for by, s := range pr.lastWords() {
@@ -171,6 +176,9 @@ func (n *night) answerAll(day Day) (all []answered, named []string) {
 		if a.answer == MergesIt && (!pr.green() || w.hub.conflicts(pr.head)) {
 			a.answer = AsksChanges
 		}
+		if a.answer == ArmsIt && pr.green() {
+			a.answer = NamesIt // it would merge at once
+		}
 		mark := func(who string) string { return fmt.Sprintf("WANT-%s-%d", strings.Trim(who, "[]"), pr.number) }
 		noise := func(who, state string) {
 			m := mark(strings.TrimSuffix(who, "[bot]"))
@@ -195,6 +203,9 @@ func (n *night) answerAll(day Day) (all []answered, named []string) {
 			w.hub.personPushes(pr.task, pr.branch)
 		case ClosesIt:
 			w.hub.closePR(pr)
+		case ArmsIt:
+			w.hub.approve(pr)
+			w.hub.arm(pr)
 		case MergesIt:
 			w.hub.approve(pr)
 			if err := w.hub.enqueue(pr); err != nil {
@@ -224,7 +235,7 @@ func (n *night) judgeAnswers(all []answered, agents, prs, prompts int) map[strin
 		t, pr := a.pr.task, a.pr
 		out[t.ID] = a.answer
 		bad := func(format string, args ...any) {
-			w.breach(SentBack, t.ID, "pull request %d, %s: %s", pr.number, a.answer, fmt.Sprintf(format, args...))
+			w.breach(Overruled, t.ID, "pull request %d, %s: %s", pr.number, a.answer, fmt.Sprintf(format, args...))
 		}
 		worked := slices.ContainsFunc(w.agents[agents:], func(x *Agent) bool { return x.task == t })
 		if slices.ContainsFunc(w.hub.prs[prs:], func(x *PullRequest) bool { return x.task == t }) {

@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "order-parent",
+  "source": "A parent task deploys after a slow change. So do both of its children, and the work on them begins before that.",
+  "starts_at": "2026-12-01T20:00:00Z",
+  "hours": 4,
+  "limits": {"budget_usd": 25, "max_agents": 3, "per_task_usd": 4},
+  "ci": {"minutes": 6, "jobs": ["lint", "test", "build-image"]},
+  "tasks": [
+    {"deploy_after": ["T1"], "id": "P9", "title": "Change number 9", "kind": "bug", "priority": "medium", "created_at": "2026-11-20T09:09:00Z", "blocked_by": [], "human_only": true, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part9/part9.go"], "work": {"minutes": 8, "cost_usd": 0.6, "commits_at": [4, 7], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T1", "title": "Change number 1", "kind": "bug", "priority": "medium", "created_at": "2026-11-20T09:01:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part1/part1.go"], "work": {"minutes": 20, "cost_usd": 1.6, "commits_at": [6, 13, 19], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T2", "title": "Change number 2", "kind": "bug", "priority": "medium", "created_at": "2026-11-20T09:02:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part2/part2.go"], "work": {"minutes": 8, "cost_usd": 0.6, "commits_at": [4, 7], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}, "parent": "P9"},
+    {"id": "T3", "title": "Change number 3", "kind": "bug", "priority": "medium", "created_at": "2026-11-20T09:03:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part3/part3.go"], "work": {"minutes": 8, "cost_usd": 0.6, "commits_at": [4, 7], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}, "parent": "P9"},
+    {"id": "T4", "title": "Change number 4", "kind": "bug", "priority": "medium", "created_at": "2026-11-20T09:04:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part4/part4.go"], "work": {"minutes": 8, "cost_usd": 0.6, "commits_at": [4, 7], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}}
+  ],
+  "others": [],
+  "faults": []
+}

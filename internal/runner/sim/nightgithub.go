@@ -67,9 +67,9 @@ func (g githubPort) PullRequest(_ context.Context, branch string, number int64) 
 func (h *Hub) show(pr *PullRequest) *run.PullRequest {
 	queued := slices.Contains(h.queue, pr)
 	out := &run.PullRequest{
-		Number: pr.number, HeadSHA: pr.head, Open: pr.state == "open", Merged: pr.state == "merged", MergeSHA: pr.mergeSHA, Queue: true,
+		Number: pr.number, HeadSHA: pr.head, Open: pr.state == "open", Merged: pr.state == "merged", MergeSHA: pr.mergeSHA, Queue: true, OtherBase: pr.base,
 		Queued: queued, Dequeued: !queued && pr.dequeued != "", Dequeues: pr.dequeues, UpdatedAt: pr.updated,
-		ReviewOpen: pr.held(),
+		ReviewOpen: pr.held() && !h.mute,
 	}
 	if out.Open {
 		out.Conflicting = h.conflicts(pr.head)
@@ -109,6 +109,12 @@ func (g githubPort) Yes(_ context.Context, branch string, number int64) (out run
 	if pr == nil {
 		return out, nil
 	}
+	if g.h.breaksAt(thenLook) {
+		return out, errNoReply
+	}
+	g.proc.check()
+	g.h.spring(pr.task, duringAsk)
+	defer g.h.spring(pr.task, duringPush)
 	out = runner.Yes{Number: pr.number, HeadSHA: pr.head, OpenedAt: pr.opened, Open: pr.state == "open", Merged: pr.state == "merged"}
 	if !out.Open {
 		return out, nil
@@ -119,13 +125,24 @@ func (g githubPort) Yes(_ context.Context, branch string, number int64) (out run
 	if pr.approved != "" {
 		out.Approved = "a person"
 	}
+	for by, s := range pr.lastWords() {
+		if mayWrite[by] && s.state == saidApproved {
+			out.Approved = by
+		}
+	}
 	return out, nil
 }
 
-// Disarm is refused: nobody knows that GitHub lets an App do it.
-func (g githubPort) Disarm(context.Context, int64) error {
+// Disarm is refused: nobody knows that GitHub lets an App do it. A practice
+// night can say that it does.
+func (g githubPort) Disarm(_ context.Context, number int64) error {
 	if err := g.ask(); err != nil {
 		return err
+	}
+	if pr := g.h.byNumber(number); pr != nil && pr.disarms {
+		pr.armed, pr.byPerson = false, false
+		g.h.w.logf("the run takes back the order to merge pull request %d", number)
+		return g.told(nil)
 	}
 	return no("take back the order to merge it", "Resource not accessible by integration")
 }
@@ -140,6 +157,9 @@ func (g githubPort) OpenPullRequest(_ context.Context, branch, title, body strin
 	pr, err := g.h.openPR(branch, title, body)
 	if err != nil {
 		return nil, no("open a pull request", "%w", err)
+	}
+	if g.h.breaksAt(thenOpen) {
+		return nil, errNoReply
 	}
 	if err := g.told(nil); err != nil {
 		return nil, err
@@ -165,6 +185,8 @@ func (g githubPort) Merge(_ context.Context, number int64, head string, until ti
 	switch {
 	case pr == nil:
 		return no("merge", "no pull request %d", number)
+	case pr.base != "":
+		return no(fmt.Sprintf("merge pull request #%d", number), "it goes to %s, and not to %s", pr.base, mainBranch)
 	case pr.state == "merged":
 		return nil
 	case pr.head != head:
@@ -353,6 +375,14 @@ func (p repoPort) push(ctx context.Context, branch string, do func(context.Conte
 		}
 	}
 	p.h.pushed(false)
+	if pr := p.h.pr(branch); pr != nil && pr.task != nil {
+		if pr.before != "" {
+			p.h.spring(pr.task, duringOpen)
+		}
+		if p.h.breaksAt(thenPush) && err == nil {
+			err = errNoReply
+		}
+	}
 	p.proc.check()
 	return out, err
 }

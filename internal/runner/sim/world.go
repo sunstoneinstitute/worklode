@@ -35,6 +35,9 @@ type World struct {
 	hub     *Hub
 	agents  []*Agent
 	ctl     controller
+	deaf    bool             // the server has no webhooks
+	awake   func() time.Time // since when a runner is at work, zero for none
+	unseen  map[string]bool  // tasks that merged with something nobody had seen
 	faults  []*firing
 	netLoss map[string]time.Time // service: until when calls to it fail
 	lost    map[string]int       // service: how many replies are still to be lost
@@ -140,7 +143,7 @@ func newWorld(sc *Scenario, root string) (*World, error) {
 	w := &World{
 		sc: sc, root: root, start: sc.StartsAt.UTC(), now: sc.StartsAt.UTC(),
 		tasks: map[string]*taskTruth{}, byRef: map[string]*taskTruth{},
-		netLoss: map[string]time.Time{}, lost: map[string]int{},
+		netLoss: map[string]time.Time{}, lost: map[string]int{}, unseen: map[string]bool{},
 	}
 	w.end = w.start.Add(time.Duration(sc.Hours * float64(time.Hour)))
 	for i := range sc.Tasks {
