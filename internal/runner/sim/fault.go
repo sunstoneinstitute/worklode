@@ -146,8 +146,12 @@ func (w *World) strike(f *firing) bool {
 		return w.hub.breakDeploy(t, p)
 	case PersonMerges:
 		return w.hub.acts(t, p, func(pr *PullRequest) {
-			pr.raced, pr.disarms = p.During != nil, value(p.Disarm, false)
+			seen := value(p.During, "") == duringOpen
+			pr.raced, pr.disarms = p.During != nil && !seen, value(p.Disarm, false)
 			w.hub.personMerges(pr)
+			if seen {
+				pr.ordered = w.now.Add(time.Second) // GitHub's times are whole seconds, and nobody reads faster
+			}
 		})
 	case MergesNow:
 		return w.hub.acts(t, p, func(pr *PullRequest) {

@@ -59,8 +59,8 @@ func checkMoment(p Params) error {
 	if c := value(p.Then, thenPush); !slices.Contains([]string{thenPush, thenOpen, thenServer, thenLook}, c) {
 		return unreadable("bad value", "then %q", c)
 	}
-	if p.Then != nil && value(p.During, "") != duringPush {
-		return unreadable("bad fault", "then %q goes with during %q only", *p.Then, duringPush)
+	if d := value(p.During, ""); p.Then != nil && d != duringPush && d != duringOpen {
+		return unreadable("bad fault", "then %q goes with during %q or %q only", *p.Then, duringPush, duringOpen)
 	}
 	return nil
 }
@@ -221,6 +221,7 @@ func (w *World) restNamed(t *taskTruth, report Report) string {
 // the runner is at it, or while it is away.
 func People(seed int64) *Scenario {
 	g, s := &generator{rand.New(rand.NewPCG(uint64(seed), 0x9e09))}, Held(seed)
+	late := &generator{rand.New(rand.NewPCG(uint64(seed), 0x9e0a))} // so that the rest of a night stays as it was
 	s.ID, s.Source = fmt.Sprintf("people-%d", seed), "random, around what people do meanwhile"
 	s.Faults = slices.DeleteFunc(s.Faults, func(f Fault) bool { return f.Kind == PersonMerges || f.Kind == PRClosed })
 	for i := range s.Tasks {
@@ -246,6 +247,9 @@ func People(seed int64) *Scenario {
 			p := Params{During: new(duringPush), Then: new(pick(g, []string{thenPush, thenOpen, thenServer, thenLook})), Disarm: new(g.chance(0.7))}
 			if g.chance(0.4) {
 				p.DownMin = new(float64(pick(g, []int{0, 1, 5, 20})))
+			}
+			if late.chance(0.35) {
+				p.During = new(duringOpen)
 			}
 			add(PersonMerges, push(), p)
 		case 2:
