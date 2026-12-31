@@ -70,7 +70,8 @@ func TestRunReportRender(t *testing.T) {
 		"its time was up",
 		"It needs your review: It adds a migration. Read #7 and merge it.",
 		"Its agent could not go on: The task names no colour. Write the answer into the task, then name it in the next run (--task WL-51).",
-		"The run ended before it was finished. Read #8 and merge it if its checks passed, or close it and the next run goes on.",
+		"The run ended before it was finished. Read #8 and merge it if its checks passed, or give the task back to a run (see below).",
+		"To give a task back to a run: close its pull request, then",
 		"1 task not finished; the next run goes on with what was saved: WL-52.",
 		"4 tasks ready that the run did not get to.")
 	if a, b := strings.Index(got, "Needs you"), strings.Index(got, "Landed\n"); a < 0 || b < a {

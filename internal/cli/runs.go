@@ -384,12 +384,18 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 	if len(needs) > 0 {
 		fmt.Fprint(w, "\nNeeds you\n")
 		used += 2 + 2*len(needs)
-		cut := false
+		cut, back := false, false
 		for _, i := range needs {
 			advice := parkedAdvice(i)
 			cut = cut || strings.Contains(advice, moreToRead)
+			back = back || strings.Contains(advice, seeBelow)
 			fmt.Fprintf(w, "  %s  %s\n", i.Task, fitTitle(w, i))
 			fmt.Fprintf(w, "      %s\n", wrapAt(w, advice, 6))
+		}
+		if back {
+			used += 2 // it takes two lines on a terminal
+			fmt.Fprintf(w, "  %s\n", wrapAt(w, "To give a task back to a run: close its pull request, then lode task abandon <task>, "+
+				"lode task reopen <task>, and name it in the next run (--task <task>).", 2))
 		}
 		if cut {
 			used++
@@ -463,8 +469,13 @@ func fitTitle(w io.Writer, i model.RunReportItem) string {
 	return string(title) + tail
 }
 
-// moreToRead stands in a task's lines where its note was cut.
-const moreToRead = "[…]"
+// moreToRead stands in a task's lines where its note was cut, and seeBelow
+// where giving it back to a run takes more than naming it: a task with a pull
+// request is in review, and no run takes that.
+const (
+	moreToRead = "[…]"
+	seeBelow   = "(see below)"
+)
 
 // parkedAdvice says in at most three short sentences what happened to a task
 // the run left, what the person does about it, and where its work is. The run's
@@ -482,8 +493,7 @@ func parkedAdvice(i model.RunReportItem) string {
 	case saved != "":
 		where = "Its work is in " + saved + "."
 	}
-	// either picks by whether there is a pull request: no run takes a task that
-	// has an open one.
+	// either picks by whether there is a pull request.
 	either := func(with, without string) string {
 		if pr != "" {
 			return with
@@ -491,7 +501,8 @@ func parkedAdvice(i model.RunReportItem) string {
 		return without
 	}
 	next := "the next run (--task " + i.Task + ")"
-	goOn := either("Finish "+pr+" yourself, or close it and name the task in "+next+".", "Name the task in "+next+".")
+	const giveBack = "give the task back to a run "
+	goOn := either("Finish "+pr+" yourself, or "+giveBack+seeBelow+".", "Name the task in "+next+".")
 	partly := saved != "" && pr != ""
 	const notYet = " yet: it may not be the whole change."
 	publish := "No change of it is there: name the task in " + next + "."
@@ -521,7 +532,7 @@ func parkedAdvice(i model.RunReportItem) string {
 		lead, do = "It is done, and this run may not merge", publish
 	case model.ParkBlocked:
 		lead, note = "Its agent could not go on", goesOn
-		do = "Write the answer into the task, then " + either("finish "+pr+" yourself or close it and name the task", "name it") + " in " + next
+		do = "Write the answer into the task, then " + either("finish "+pr+" yourself or "+giveBack+seeBelow, "name it in "+next)
 		if where != "" { // one sentence, to leave room for what the agent asks
 			do += "; " + strings.ToLower(where[:1]) + strings.TrimSuffix(where[1:], ".")
 		}
@@ -532,7 +543,7 @@ func parkedAdvice(i model.RunReportItem) string {
 		lead, do = "It conflicts with main", either("Rebase "+pr+" and settle the conflict.", goOn)
 	case model.ParkClosed:
 		lead, note = "Somebody closed "+either(pr, "it")+" on GitHub", dropped
-		do = "Write into the task what should be different and name it in " + next + ", or abandon it."
+		do = "Write into the task what should be different and " + either(giveBack+seeBelow, "name it in "+next) + ", or abandon it."
 	case model.ParkTaken:
 		lead, do = "Somebody took it over from the run", "Leave it to them"+either(": what the run did is on "+pr, "")+"."
 	case model.ParkUnsaved:
@@ -541,11 +552,17 @@ func parkedAdvice(i model.RunReportItem) string {
 	case model.ParkCrashed:
 		lead = "Its agent died or hung too often"
 	case model.ParkNoChange:
-		lead, do = "Its agent changed nothing", "Complete the task if "+either(pr+" is all it needs", "it is done already")+", or write into it what is missing."
+		lead, do = "Its agent changed nothing", "Complete the task if it is done already, or write into it what is missing."
+		switch {
+		case partly:
+			do = publish
+		case pr != "":
+			do = "Read " + pr + " and merge it if it is all the task needs, or finish it yourself."
+		}
 	case model.ParkTaskBudget:
 		lead, note = "It used all the money one task may cost", dropped
-		do = either("Finish "+pr+" yourself, or close it and name the task", "Split the task, or name it") +
-			" with a higher --task-budget in " + next + "."
+		do = either("Finish "+pr+" yourself, or "+giveBack+"with a higher --task-budget "+seeBelow+".",
+			"Split the task, or name it with a higher --task-budget in "+next+".")
 	case model.ParkOutage:
 		lead, do = "A service or the checks stayed broken", either("Run the checks of "+pr+" again, then read it and merge it.", "The next run goes on with it.")
 		if partly {
@@ -556,7 +573,7 @@ func parkedAdvice(i model.RunReportItem) string {
 		if i.Reason == model.ParkBudget {
 			lead, note = "The run's money ran out before it was finished", dropped
 		}
-		do = either("Read "+pr+" and merge it if its checks passed, or close it and the next run goes on.", "The next run goes on with it.")
+		do = either("Read "+pr+" and merge it if its checks passed, or "+giveBack+seeBelow+".", "The next run goes on with it.")
 		if partly {
 			do = publish
 		}
