@@ -144,7 +144,7 @@ function Actions({ task }: { task: TaskPage }) {
   const publish = usePublishTask(task)
   return (
     <>
-      {task.state === "draft" ? (
+      {task.state === "draft" && !task.tombstone ? (
         <TwoStepButton confirm={`Publish ${task.id}`} disabledReason={signedIn ? undefined : "sign in to publish"} onConfirm={() => publish.mutateAsync()}>
           Publish
         </TwoStepButton>

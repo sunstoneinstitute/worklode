@@ -373,8 +373,8 @@ func transitionKnown(tx *sql.Tx, now time.Time, taskID, current, from, to string
 			return err
 		}
 		if container {
-			return fmt.Errorf("task %s has children: its state follows them, so it cannot move %s -> %s (close its children instead): %w",
-				taskID, from, to, ErrBadTransition)
+			return fmt.Errorf("task %s has children: its state follows them, so it cannot move from %s to %s (close its children instead): %w",
+				taskID, strings.ReplaceAll(from, "_", " "), strings.ReplaceAll(to, "_", " "), ErrBadTransition)
 		}
 	}
 	if current != from {

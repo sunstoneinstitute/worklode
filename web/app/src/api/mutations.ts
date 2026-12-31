@@ -348,7 +348,8 @@ function useThreadWrite<V>(write: (vars: V) => Promise<unknown>, act: string) {
   return useMutation({
     meta: { act },
     mutationFn: write,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["threads"] }),
+    // Also after a refusal: somebody may have closed the thread meanwhile
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["threads"] }),
   })
 }
 

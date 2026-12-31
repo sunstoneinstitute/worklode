@@ -1,4 +1,4 @@
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { HttpResponse, http } from "msw"
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest"
@@ -204,6 +204,45 @@ describe("the task form (WL-REQ-1892)", () => {
     await waitFor(() => expect(task().title).toBe("Ninth task!"))
     expect(sent[0]).not.toHaveProperty("blocks")
     expect(sent[0]).not.toHaveProperty("lock_session")
+  })
+
+  test("a save sends only what its writer changed, so it puts nothing older back", async () => {
+    const sent = captureSaves()
+    await renderApp("/projects/web/feature/9/edit")
+    fireEvent.change(await screen.findByLabelText("Due"), { target: { value: "2027-01-31" } })
+    Object.assign(task(), { title: "Another title", priority: "critical", due: "" })
+    await userEvent.click(screen.getByRole("button", { name: "Save" }))
+    await waitFor(() => expect(browser.assign).toHaveBeenCalledWith("/projects/web/feature/9"))
+    expect(sent).toEqual([{ due: "2027-01-31" }])
+    expect(task()).toMatchObject({ title: "Another title", priority: "critical", due: "2027-01-31" })
+  })
+
+  test("a save with nothing changed leaves without a write", async () => {
+    const sent = captureSaves()
+    await renderApp("/projects/web/feature/9/edit")
+    await userEvent.click(await screen.findByRole("button", { name: "Save" }))
+    await waitFor(() => expect(browser.assign).toHaveBeenCalledWith("/projects/web/feature/9"))
+    expect(sent).toEqual([])
+  })
+
+  test("a title someone else changed meanwhile is not replaced until its writer has seen it", async () => {
+    await renderApp("/projects/web/feature/9/edit")
+    const title = await screen.findByLabelText("Title")
+    await userEvent.type(title, "!")
+    task().title = "Another title"
+    const save = () => userEvent.click(screen.getByRole("button", { name: "Save" }))
+    await save()
+    expect(
+      await screen.findByText("Nothing was saved, because someone changed the title to “Another title” after you read it. What you typed is still here. Saving it again replaces theirs."),
+    ).toBeInTheDocument()
+    expect(task().title).toBe("Another title")
+    expect(title).toHaveValue("Ninth task!")
+    expect(await screen.findByRole("heading", { name: "WEB-9: Another title" })).toBeInTheDocument()
+    expect(browser.assign).not.toHaveBeenCalled()
+    // The box says what is stored, the first title included
+    await userEvent.type(title, "{Backspace}")
+    await save()
+    await waitFor(() => expect(task().title).toBe("Ninth task"))
   })
 
   test("when someone else holds the lock only the body is read-only, with the holder named", async () => {
