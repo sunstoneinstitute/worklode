@@ -15,7 +15,7 @@ import (
 
 // markParser reads a body as the cockpit does, without linking anything.
 var markParser = goldmark.New(
-	goldmark.WithExtensions(extension.GFM, CalloutFence, Bounded),
+	goldmark.WithExtensions(extension.GFM, CalloutFence),
 	goldmark.WithParserOptions(parser.WithAttribute()),
 ).Parser()
 

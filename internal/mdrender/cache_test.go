@@ -98,7 +98,7 @@ func TestCacheMatchesUncached(t *testing.T) {
 		"- [x] done\n- [ ] not\n",
 		// Both fallback paths: over the parser's nesting limit, and over
 		// maxRendered.
-		strings.Repeat("<div>", 600) + "x",
+		strings.Repeat("> ", 600) + "x",
 		amplifier(400, 4800),
 		// Over maxBody, which the cache refuses to store at all.
 		strings.Repeat("x", (64<<10)+1),
