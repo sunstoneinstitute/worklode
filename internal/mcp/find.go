@@ -129,7 +129,7 @@ func (s *server) show(ctx context.Context, c *cli.Client, req *mcp.CallToolReque
 				}
 				cli.RuleAmendmentsRender(&b, blocks, pending)
 			}
-			return say(fmt.Sprintf("%s is the %s %s %s.", r.Ref, r.Status, r.Kind, r.Heading), b.String()), nil
+			return say(fmt.Sprintf("%s is the %s %s %s.", r.Ref, r.Status, designdoc.RuleKindName(r.Kind), r.Heading), b.String()), nil
 		}
 		if taskRefRe.MatchString(base) {
 			t, _, err := c.GetTask(ctx, base)

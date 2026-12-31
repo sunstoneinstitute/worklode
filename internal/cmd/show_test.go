@@ -785,7 +785,7 @@ func TestShowUnknownTypeErrors(t *testing.T) {
 	if err == nil {
 		t.Fatalf("lode show XX-FOO-3 succeeded\noutput: %s", out)
 	}
-	want := `unknown entity type "FOO" in XX-FOO-3; known types: SPEC, ADR, PLAN, MILE, DEL, REQ, RULE (a task id has no type segment: WL-12)`
+	want := `unknown entity type "FOO" in XX-FOO-3; known types: SPEC, ADR, PLAN, MILE, DEL, REQ, RULE, US (a task id has no type segment: WL-12)`
 	if err.Error() != want {
 		t.Fatalf("err = %q; want %q", err.Error(), want)
 	}
@@ -1120,6 +1120,26 @@ func TestShowRuleVersionDispatch(t *testing.T) {
 	}
 	if !strings.Contains(out, "WL-RULE-2") || !strings.Contains(out, "version:  1") {
 		t.Fatalf("show WL-RULE-2 --version 1 output = %q; want the version-1 render", out)
+	}
+}
+
+// TestShowUserStoryRef: a US ref reads as a rule (WL-REQ-1642).
+func TestShowUserStoryRef(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/rules/WL-US-2" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"ref":"WL-US-2","heading":"Sign in","kind":"userstory","status":"accepted","version":1}`)
+	}))
+	defer srv.Close()
+	t.Setenv("LODE_SERVER", srv.URL)
+	t.Setenv("LODE_TOKEN", "test-token")
+
+	out, err := runLode(t, "show", "WL-US-2")
+	if err != nil || !strings.Contains(out, "WL-US-2") || !strings.Contains(out, "Sign in") {
+		t.Fatalf("lode show WL-US-2 = %q, %v; want the rule", out, err)
 	}
 }
 

@@ -1,9 +1,15 @@
 import { expect, test } from "vitest"
-import { asWords, linkWords } from "./words"
+import { asWords, linkWords, ruleKindWords } from "./words"
 
 test("a note somebody typed as a keyword reads as words, and any other note as it is", () => {
   expect(asWords("needs-input")).toBe("Needs input")
   expect(asWords("Waits for the lab, see mail")).toBe("Waits for the lab, see mail")
+})
+
+test("a rule's kind reads as words", () => {
+  expect(ruleKindWords("userstory")).toBe("user story")
+  expect(ruleKindWords("requirement")).toBe("requirement")
+  expect(ruleKindWords(undefined)).toBe("")
 })
 
 test.each([

@@ -126,7 +126,7 @@ func TestDocVersionTriples(t *testing.T) {
 }
 
 // TestRuleTriples covers the rule projection (WL-REQ-247, WL-REQ-1709): a
-// two-rule spec projects two wl:Rule nodes keyed rule/<project-id>/<number>
+// three-rule spec projects three wl:Rule nodes keyed rule/<project-id>/<number>
 // and no section node.
 func TestRuleTriples(t *testing.T) {
 	d := model.Doc{Slug: "025-backbone", Kind: "spec", Project: "alpha", Number: 25, Status: "accepted"}
@@ -143,12 +143,15 @@ func TestRuleTriples(t *testing.T) {
 				{Type: "supersedes", From: "BE-REQ-7", To: "AL-RULE-13"},
 				{Type: "references", From: "AL-REQ-12", To: "AL-RULE-13"},
 			}},
+		{Project: "alpha", ProjectKey: "AL", Ref: "AL-US-14", Number: 14, Kind: "userstory", Status: "accepted", Heading: "Sign in",
+			Edges: []model.RuleEdge{{Type: "refines", From: "AL-US-14", To: "BE-US-9"}}},
 	}
 	ids := map[string]string{"AL": "alpha", "BE": "beta"}
 	doc := string(Document(RuleTriples(d, rules, map[string]int{"AL-REQ-12": 2}, ids)))
 
 	r12 := "<" + iri.Rule("alpha", 12) + ">"
 	r13 := "<" + iri.Rule("alpha", 13) + ">"
+	r14 := "<" + iri.Rule("alpha", 14) + ">"
 	for _, want := range []string{
 		r12 + " <" + RDFType + "> <" + iri.Term("Rule") + ">",
 		r12 + " <" + DCTIdentifier + "> \"AL-REQ-12\"",
@@ -162,18 +165,21 @@ func TestRuleTriples(t *testing.T) {
 		"<" + iri.Rule("beta", 7) + "> <" + DCTReplaces + "> " + r13,
 		r12 + " <" + iri.Term("needs") + "> <" + iri.Rule("beta", 7) + ">",
 		r12 + " <" + iri.Term("references") + "> " + r13,
+		r14 + " <" + DCTIdentifier + "> \"AL-US-14\"",
+		r14 + " <" + iri.Term("ruleKind") + "> <" + iri.Concept("userstory") + ">",
+		r14 + " <" + iri.Term("refines") + "> <" + iri.Rule("beta", 9) + ">",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("rule projection missing %q\n%s", want, doc)
 		}
 	}
-	if n := strings.Count(doc, " <"+RDFType+"> <"+iri.Term("Rule")+">"); n != 2 {
-		t.Errorf("projected %d rule nodes, want 2:\n%s", n, doc)
+	if n := strings.Count(doc, " <"+RDFType+"> <"+iri.Term("Rule")+">"); n != 3 {
+		t.Errorf("projected %d rule nodes, want 3:\n%s", n, doc)
 	}
 	if strings.Contains(doc, iri.Term("Section")) || strings.Contains(doc, iri.IDNS+"section/") {
 		t.Errorf("rule projection emitted a section node:\n%s", doc)
 	}
-	if strings.Contains(doc, iri.Term("refines")) {
+	if strings.Contains(doc, r12+" <"+iri.Term("refines")+">") {
 		t.Errorf("projected an unresolved or incoming refines edge:\n%s", doc)
 	}
 	if strings.Contains(doc, r13+" <"+iri.Term("lastRevisedIn")+">") {

@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/mdfence"
+	"github.com/sunstoneinstitute/worklode/internal/refkind"
 )
 
 // heading matches an ATX heading, optionally numbered and optionally
@@ -34,7 +35,7 @@ var heading = regexp.MustCompile(
 	`^(?P<hashes>#{2,6})[ \t]+` +
 		`(?:(?P<num>\d+(?:\.\d+)*[a-z]?)\.?[ \t]+)?` +
 		`(?P<text>.*?)` +
-		`(?:[ \t]+\((?P<ref>[A-Z][A-Z0-9]*-(?:REQ|RULE)-\d+)\))?` +
+		`(?:[ \t]+\((?P<ref>[A-Z][A-Z0-9]*-(?:` + refkind.Alternation(refkind.Rule) + `)-\d+)\))?` +
 		`(?:[ \t]*\{#(?P<anchor>[\w.\-]+)(?:[ \t]+rule=(?P<rule>[\w\-]+))?\})?` +
 		`[ \t]*$`)
 

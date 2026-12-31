@@ -42,6 +42,15 @@ func TestDeriveAnchorsRenumbersInsert(t *testing.T) {
 // TestHeadingRuleRef: the rule ref the renderer prints between heading text
 // and anchor (WL-REQ-1299) is not part of the title, and the stored form drops it.
 func TestHeadingRuleRef(t *testing.T) {
+	for _, ref := range []string{"WL-REQ-7", "WL-RULE-7", "WL-US-7"} {
+		d, err := Parse([]byte("## 1. Sign in (" + ref + ") {#sec-signin}\n\nx\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := d.Sections[0]; s.Title != "Sign in" || s.Ref != ref {
+			t.Errorf("heading with %s: title %q ref %q", ref, s.Title, s.Ref)
+		}
+	}
 	src := "## 4. Sections and anchors (WL-REQ-165) {#sec-4}\n\nx\n"
 	d, err := Parse([]byte(src))
 	if err != nil {

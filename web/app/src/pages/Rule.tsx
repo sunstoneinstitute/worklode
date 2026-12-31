@@ -15,7 +15,7 @@ import type { Blocks } from "@/editor/BodyEditor"
 import { BodyView } from "@/editor/BodyView"
 import type { Block } from "@/editor/bytes"
 import { usePersonName } from "@/hooks/use-person-name"
-import { linkWords } from "@/lib/words"
+import { linkWords, ruleKindWords } from "@/lib/words"
 import { useBodyComments } from "@/editor/use-body-comments"
 import { NotFound } from "@/pages/NotFound"
 
@@ -82,7 +82,7 @@ function RulePage({ rule, current, path }: { rule: RuleVersionDetail; current: R
       chips={
         <>
           <StateChip state={rule.status ?? ""} />
-          <Chip>{rule.kind}</Chip>
+          <Chip>{ruleKindWords(rule.kind)}</Chip>
           <Chip>version {rule.version}</Chip>
           {rule.owner ? <Chip title={rule.owner}>{`owner ${personName(rule.owner)}`}</Chip> : null}
           {(rule.tags ?? []).map((tag) => (

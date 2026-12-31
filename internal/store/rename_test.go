@@ -148,6 +148,32 @@ func TestRenameRule(t *testing.T) {
 	}
 }
 
+// TestRenameUserStory: a user story's citations, written with either infix,
+// follow its new number and end up with the US infix (WL-REQ-1642).
+func TestRenameUserStory(t *testing.T) {
+	s := openDocStore(t)
+	ctx := t.Context()
+	a, err := s.AddRule(ctx, model.AddRuleInput{Project: "p1", Heading: "A", Body: "A.", Kind: "userstory"}, "stig")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.AddRule(ctx, model.AddRuleInput{Project: "p1", Heading: "B", Body: model.Markdown(fmt.Sprintf("Needs P1-US-%d and P1-RULE-%d.", a.Number, a.Number))}, "stig")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := renameRef(t, s, model.RefRenameInput{From: fmt.Sprintf("P1-RULE-%d", a.Number), To: "P1-US-100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("P1-US-%d", a.Number); res.Renames[0].From != want || res.Renames[0].To != "P1-US-100" {
+		t.Errorf("renamed %s to %s, want %s to P1-US-100", res.Renames[0].From, res.Renames[0].To, want)
+	}
+	got, err := s.GetRule(ctx, "P1", b.Number)
+	if err != nil || strings.TrimSpace(string(got.Body)) != "Needs P1-US-100 and P1-US-100." {
+		t.Errorf("citing rule = %q, %v", got.Body, err)
+	}
+}
+
 // TestRenameDoc: a spec's number changes, a section citation keeps its
 // fragment, and the old ref resolves to the spec.
 func TestRenameDoc(t *testing.T) {

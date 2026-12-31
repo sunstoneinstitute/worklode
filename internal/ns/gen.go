@@ -21,7 +21,7 @@ var Schemes = map[string][]string{
 	"ModelLayer":       {"execution", "intent", "runtime"},
 	"ReviewIntent":     {"change_request", "note", "question"},
 	"ReviewVerdict":    {"approved", "changes_requested"},
-	"RuleKind":         {"capability", "catalogue", "definition", "informative", "invariant", "principle", "requirement"},
+	"RuleKind":         {"catalogue", "definition", "informative", "invariant", "principle", "requirement", "userstory"},
 	"RuntimeEventKind": {"crashloop", "flux_failure", "flux_recovery", "oom"},
 	"TaskKind":         {"bug", "chore", "decision", "design", "feature", "rally", "review", "spike"},
 }
