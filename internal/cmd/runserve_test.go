@@ -54,7 +54,7 @@ func TestReadCredentials(t *testing.T) {
 	t.Setenv(credGitHubToken+"_FILE", put(t, filepath.Join(t.TempDir(), "x"), "from-a-file\n"))
 	put(t, filepath.Join(dir, "lode-token"), "from-the-directory\n")
 	put(t, filepath.Join(dir, "something-else"), "?")
-	got, err := readCredentials(dir)
+	got, err := readCredentials(dir, os.Getenv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestReadCredentialsRefuses(t *testing.T) {
 			clearCredentials(t)
 			dir := t.TempDir()
 			set(t, dir)
-			_, err := readCredentials(dir)
+			_, err := readCredentials(dir, os.Getenv)
 			if err == nil || strings.Contains(err.Error(), "secret-") {
 				t.Errorf("got %v", err)
 			}
@@ -249,8 +249,8 @@ func TestSignals(t *testing.T) {
 						sigs <- s
 					}
 				}()
-				err := drive(t.Context(), f, sigs, tc.stop, func(string) {})
-				if !slices.Equal(f.told, tc.told) || f.at[len(f.at)-1] != tc.last || time.Since(f.start) != tc.took || (err != nil) != tc.fails {
+				left, err := drive(t.Context(), f, sigs, tc.stop, func(string) {})
+				if !left || !slices.Equal(f.told, tc.told) || f.at[len(f.at)-1] != tc.last || time.Since(f.start) != tc.took || (err != nil) != tc.fails {
 					t.Errorf("told %v at %v, left after %v with %v", f.told, f.at, time.Since(f.start), err)
 				}
 			})

@@ -906,11 +906,11 @@ func hostname() string {
 }
 
 // copyOut puts the newest save of an agent that still works on GitHub, and
-// tells the server where, and where the agent goes on: if this runner never
-// comes back, the report names both and the next one goes on from it. The copy has a name of its own
-// and holds the uncommitted files too. The task's branch stays as it is, because
-// CI and people take what is there for finished. A stop does not wait for a copy,
-// and one that fails is only logged.
+// tells the server where that is and where the agent goes on. If this runner
+// never comes back, the report names both, and the next runner goes on from the
+// copy. It is a branch of its own and holds the uncommitted files too: CI and
+// people take what is on the task's branch for finished. A stop does not wait
+// for a copy, and one that fails is only logged.
 func (r *Runner) copyOut(ctx context.Context, a model.RunAttempt, agent int64) {
 	ctx, over := r.starting(ctx)
 	defer over()

@@ -54,7 +54,7 @@ var credentialFiles = map[string]string{
 }
 
 type serveOptions struct {
-	runID        int64
+	runID        int64 // 0 means one run after another
 	stateDir     string
 	githubRepo   string
 	appID        string
@@ -75,6 +75,7 @@ type serveOptions struct {
 
 	// Only tests change these.
 	gitURL, githubURL string
+	askEvery          time.Duration // how long it rests between two looks for a run
 }
 
 // stopOptions says how the runner goes when it is asked to by a service
@@ -85,12 +86,20 @@ type stopOptions struct {
 }
 
 func newRunServeCmd() *cobra.Command {
-	var o serveOptions
+	o := serveOptions{askEvery: time.Minute}
 	cmd := &cobra.Command{
-		Use:         "serve <run>",
+		Use:         "serve [run]",
 		Annotations: local(),
-		Short:       "Drive a run from this machine: start its agents, push their work, merge what passes",
-		Long: `Drive a run from this machine: start its agents, push their work, merge what passes.
+		Short:       "Drive one run, or each in turn, from this machine: start the agents, push their work, merge what passes",
+		Long: `Drive one run, or each in turn, from this machine: start the agents, push their work, merge what passes.
+
+Without a number it stays up and drives whichever run is meant for its
+repository, one after another, so that a person can start a run from anywhere
+with lode run start. It takes the oldest one whose projects work in
+--github-repo and that no other runner drives, and first the one it drove
+itself before a restart. With nothing to do it asks the server once a minute.
+A run it has to refuse is named once and skipped. It reads its credentials
+again for each run.
 
 The runner holds the credentials that no agent may see. Each one comes from
 one of three places: a variable, a file that the same variable with _FILE after
@@ -102,9 +111,9 @@ puts it.
   LODE_RUNNER_GITHUB_APP_KEY  github-app-key   the private key of the GitHub App named by --github-app
   LODE_RUNNER_GITHUB_TOKEN    github-token     an App's own token (ghs_...) instead of its key
 
-It reads them once and takes them out of its environment, so no program that
-it starts has them. Files are safer: every program of the same user can read
-the environment that a process was started with.
+It takes them out of its environment, so no program that it starts has them.
+Files are safer: every program of the same user can read the environment that a
+process was started with.
 
 An agent reaches the model through the runner, the Worklode server and the
 common package registries, and nothing else. A project names more hosts in
@@ -125,9 +134,14 @@ time for --stop-timeout, the second. With --leave-agents it leaves the agents
 running instead, for a restart: they wait for the next runner whenever they
 need the model.`,
 		Example: `  lode run serve 12 --github-repo acme/shop --github-app 123456 --model <model> \
+    --image <worker image> --author "Acme agents <agents@acme.example>"
+  lode run serve --github-repo acme/shop --github-app 123456 --model <model> \
     --image <worker image> --author "Acme agents <agents@acme.example>"`,
-		Args: cobra.ExactArgs(1),
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return runServe(cmd, o)
+			}
 			var err error
 			if o.runID, err = strconv.ParseInt(args[0], 10, 64); err != nil || o.runID <= 0 {
 				return fmt.Errorf("a run is named by its number, not %q; see `lode run list`", args[0])
@@ -171,19 +185,19 @@ func runServe(cmd *cobra.Command, o serveOptions) error {
 	if o.stop.within <= 0 || o.interval <= 0 {
 		return errors.New("--stop-timeout and --interval must be positive times, like 10m")
 	}
-	creds, err := readCredentials(cmp.Or(o.credentials, os.Getenv(credDirectory)))
-	if err != nil {
-		return err
-	}
-	c, cfg, err := newAPIClientWithConfig(cmd)
-	if err != nil {
-		return err
-	}
-	dropCredentials()
-
 	ctx, cancel := context.WithCancel(cmd.Context())
 	defer cancel()
 	say := lines(cmd.OutOrStdout())
+	sigs := make(chan os.Signal, 4)
+	if o.runID == 0 {
+		signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+		defer signal.Stop(sigs)
+		return serveAll(ctx, cmd, o, credentialVariables(), sigs, say)
+	}
+	creds, c, cfg, err := connect(cmd, o, os.Getenv)
+	if err != nil {
+		return err
+	}
 	s, err := newServed(ctx, o, creds, c, cfg, say)
 	if err != nil {
 		return err
@@ -191,10 +205,31 @@ func runServe(cmd *cobra.Command, o serveOptions) error {
 	defer s.close()
 	go s.prices.keep(ctx, time.Hour)
 
-	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sigs)
-	return drive(ctx, s.runner, sigs, o.stop, say)
+	_, err = drive(ctx, s.runner, sigs, o.stop, say)
+	return err
+}
+
+// connect reads the credentials, and leaves none of them in the environment.
+func connect(cmd *cobra.Command, o serveOptions, getenv func(string) string) (map[string]string, *cli.Client, cli.Config, error) {
+	defer dropCredentials()
+	creds, err := readCredentials(cmp.Or(o.credentials, getenv(credDirectory)), getenv)
+	if err != nil {
+		return nil, nil, cli.Config{}, err
+	}
+	c, cfg, err := newAPIClientWithConfig(cmd)
+	return creds, c, cfg, err
+}
+
+// credentialVariables returns what the environment says about the credentials
+// now. It is taken out of the environment when they are read first.
+func credentialVariables() func(string) string {
+	now := map[string]string{credDirectory: os.Getenv(credDirectory)}
+	for name := range credentialFiles {
+		now[name], now[name+"_FILE"] = os.Getenv(name), os.Getenv(name+"_FILE")
+	}
+	return func(name string) string { return now[name] }
 }
 
 // lines returns a function that prints one line for a thing that happened.
@@ -210,10 +245,10 @@ func lines(out io.Writer) func(string) {
 
 // readCredentials takes the credentials from dir and the environment. The
 // Worklode token goes into the variable that the client's configuration reads.
-func readCredentials(dir string) (map[string]string, error) {
+func readCredentials(dir string, getenv func(string) string) (map[string]string, error) {
 	got := map[string]string{}
 	for name, file := range credentialFiles {
-		value, from := os.Getenv(name), ""
+		value, from := getenv(name), ""
 		if value != "" {
 			from = name
 		}
@@ -231,7 +266,7 @@ func readCredentials(dir string) (map[string]string, error) {
 			from = what
 			return nil
 		}
-		if path := os.Getenv(name + "_FILE"); path != "" {
+		if path := getenv(name + "_FILE"); path != "" {
 			if err := read(path, name+"_FILE"); err != nil {
 				return nil, err
 			}
@@ -298,15 +333,24 @@ type served struct {
 	say    func(string)
 }
 
-func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *cli.Client, cfg cli.Config, say func(string)) (*served, error) {
-	author, err := mail.ParseAddress(o.author)
+// check looks at everything that does not depend on a run.
+func (o serveOptions) check(creds map[string]string) (author *mail.Address, github runner.Credential, err error) {
+	author, err = mail.ParseAddress(o.author)
 	if err != nil || author.Name == "" {
-		return nil, fmt.Errorf("--author must be like %q", "Acme agents <agents@acme.example>")
+		return nil, nil, fmt.Errorf("--author must be like %q", "Acme agents <agents@acme.example>")
 	}
 	if creds[credProviderKey] == "" {
-		return nil, fmt.Errorf("the runner needs the model provider's key (%s)", credProviderKey)
+		return nil, nil, fmt.Errorf("the runner needs the model provider's key (%s)", credProviderKey)
 	}
-	github, err := githubCredential(o, creds)
+	if github, err = githubCredential(o, creds); err != nil {
+		return nil, nil, err
+	}
+	_, err = newLauncher(o, o.stateDir, func(int64) string { return "" })
+	return author, github, err
+}
+
+func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *cli.Client, cfg cli.Config, say func(string)) (*served, error) {
+	author, github, err := o.check(creds)
 	if err != nil {
 		return nil, err
 	}
@@ -629,8 +673,9 @@ type driven interface {
 	Leave()
 }
 
-// drive runs r until it is done, and turns signals into a way to leave.
-func drive(ctx context.Context, r driven, sigs <-chan os.Signal, stop stopOptions, say func(string)) error {
+// drive runs r until it is done, and turns signals into a way to leave. left is
+// whether one came.
+func drive(ctx context.Context, r driven, sigs <-chan os.Signal, stop stopOptions, say func(string)) (left bool, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan error, 1)
@@ -642,10 +687,11 @@ func drive(ctx context.Context, r driven, sigs <-chan os.Signal, stop stopOption
 		select {
 		case err := <-done:
 			if err != nil && ctx.Err() != nil && errors.Is(err, context.Canceled) {
-				return errors.New("the runner was cut off; a runner started again on the same state directory goes on from here")
+				err = errors.New("the runner was cut off; a runner started again on the same state directory goes on from here")
 			}
-			return err
+			return left, err
 		case sig := <-sigs:
+			left = true
 			if sig == syscall.SIGTERM {
 				if cut != nil {
 					continue
@@ -683,7 +729,7 @@ func drive(ctx context.Context, r driven, sigs <-chan os.Signal, stop stopOption
 			cancel()
 			gone = time.After(10 * time.Second)
 		case <-gone:
-			return errors.New("the runner did not stop in time; a runner started again on the same state directory goes on from here")
+			return left, errors.New("the runner did not stop in time; a runner started again on the same state directory goes on from here")
 		}
 	}
 }

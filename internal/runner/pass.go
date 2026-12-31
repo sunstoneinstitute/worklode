@@ -240,6 +240,7 @@ func New(cfg Config) (*Runner, error) {
 	if err != nil {
 		return nil, err
 	}
+	st.state.Repository = cfg.Repository // written with whatever is written first
 	r := &Runner{
 		cfg: cfg, st: st,
 		started: cfg.Now(), sem: make(chan struct{}, max(cfg.Parallel, 1)), wake: make(chan struct{}, 1),
@@ -404,10 +405,8 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		r.sayErr("beat", err)
 		return false, nil
 	}
-	if r.cfg.PolicyVersion != "" && cur.PolicyVersion != r.cfg.PolicyVersion && cur.State != model.RunEnded {
-		return false, fmt.Errorf("run %d was authorized under version %q of the rules, and this runner has version %q: "+
-			"stop it with lode run stop %d and start this runner again to save its work, or start a runner with the older version",
-			r.cfg.RunID, cur.PolicyVersion, r.cfg.PolicyVersion, r.cfg.RunID)
+	if err := CheckPolicy(cur, r.cfg.PolicyVersion); err != nil {
+		return false, err
 	}
 
 	w := newView(cur, boxes)
@@ -433,6 +432,18 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		return true, nil
 	}
 	return false, nil
+}
+
+// CheckPolicy says why a runner whose rules have this version may not drive the
+// run: a person authorized it under others. One that has ended is only cleaned
+// up.
+func CheckPolicy(r model.Run, version string) error {
+	if version == "" || r.PolicyVersion == version || r.State == model.RunEnded {
+		return nil
+	}
+	return fmt.Errorf("run %d was authorized under version %q of the rules, and this runner has version %q: "+
+		"stop it with lode run stop %d, and this runner will save its work once it drives the run again, or use a runner with the older version",
+		r.ID, r.PolicyVersion, version, r.ID)
 }
 
 // finished reports whether the run has ended and nothing of it is left here.

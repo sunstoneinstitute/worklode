@@ -679,6 +679,27 @@ func TestTakenOutOfTheQueueBefore(t *testing.T) {
 	}
 }
 
+// TestUnfinishedRuns tells a runner that starts again whether agents of a run
+// may still be there, without the server.
+func TestUnfinishedRuns(t *testing.T) {
+	n := one(t, nil, good)
+	unfinished := func(repo string, want ...int64) {
+		t.Helper()
+		if got, err := runner.Unfinished(n.dir, repo); err != nil || !slices.Equal(got, want) {
+			t.Errorf("in %s: %v, %v, want %v\n%s", repo, got, err, want, n.story())
+		}
+	}
+	unfinished("o/r")
+	n.minutes(5)
+	unfinished("O/r", 1)
+	unfinished("o/other")
+	n.play2()
+	unfinished("o/r")
+	if name := runner.Name(n.dir); name == "" || name != n.server.Record().Runner {
+		t.Errorf("its name is %q", name)
+	}
+}
+
 // TestMeterThatCannotBeClosed leaves the last word on the cost open.
 func TestMeterThatCannotBeClosed(t *testing.T) {
 	n := one(t, nil, good)
