@@ -169,68 +169,6 @@ func TestLeadHandoffJointAuthorization(t *testing.T) {
 	assertLead(t, s, "bob")
 }
 
-// TestLeadHandoffAuthorizeIsForAnUnavailableLead: two people stand in for an
-// outgoing lead who is unavailable (WL-REQ-1605). One who is there to act
-// accepts instead, editor or not, and once they accepted nobody stands in.
-func TestLeadHandoffAuthorizeIsForAnUnavailableLead(t *testing.T) {
-	t.Parallel()
-	s := handoffFixture(t)
-	hid, err := requestHandoff(t, s, "bob", "ada")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := authorizeHandoff(t, s, hid, "ada"); !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "accept the handoff instead") {
-		t.Fatalf("outgoing lead authorizing as editor: got %v", err)
-	}
-	if _, err := acceptHandoff(t, s, hid, "ada"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := authorizeHandoff(t, s, hid, "carol"); !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "nobody needs to stand in") {
-		t.Fatalf("authorizing after the outgoing lead accepted: got %v", err)
-	}
-}
-
-// TestLeadHandoffAsRead: consent is for the handoff the person read. One that
-// has ended is refused with what became of it, and never answers a newer one.
-func TestLeadHandoffAsRead(t *testing.T) {
-	t.Parallel()
-	s := handoffFixture(t)
-	asRead := func(id int64, want string) {
-		t.Helper()
-		h, err := s.LeadHandoffAsRead(context.Background(), "p1", id)
-		if want == "" {
-			if err != nil || h.ID != id {
-				t.Fatalf("handoff %d: %+v %v, want it back", id, h, err)
-			}
-			return
-		}
-		if !errors.Is(err, ErrHandoffChanged) || !strings.Contains(err.Error(), want) {
-			t.Fatalf("handoff %d: got %v, want a refusal saying %q", id, err, want)
-		}
-	}
-	asRead(999, "no handoff of the lead is under way")
-	first, err := requestHandoff(t, s, "bob", "ada")
-	if err != nil {
-		t.Fatal(err)
-	}
-	asRead(first, "")
-	if err := cancelHandoff(t, s, first, "ada"); err != nil {
-		t.Fatal(err)
-	}
-	asRead(first, "called off")
-	second, err := requestHandoff(t, s, "carol", "ada")
-	if err != nil {
-		t.Fatal(err)
-	}
-	asRead(first, "a newer one is under way")
-	for _, a := range []string{"ada", "carol"} {
-		if _, err := acceptHandoff(t, s, second, a); err != nil {
-			t.Fatal(err)
-		}
-	}
-	asRead(second, "already finished")
-}
-
 func TestLeadHandoffRequestRules(t *testing.T) {
 	t.Parallel()
 	s := handoffFixture(t)

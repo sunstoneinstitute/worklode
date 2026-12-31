@@ -27,7 +27,6 @@ func TestMorningBriefTierOf(t *testing.T) {
 		"approval.decided":     briefTierOutcome,
 		"crew.member_added":    briefTierOutcome,
 		"crew.member_removed":  briefTierOutcome,
-		"crew.lead_changed":    briefTierOutcome,
 		"issue.promoted":       briefTierOutcome,
 		// tier 4: everything else, routine, default
 		"task.created":      briefTierRoutine,

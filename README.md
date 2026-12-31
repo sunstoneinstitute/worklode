@@ -85,10 +85,9 @@ is a free-form label and defaults to `member`; one actor may hold several,
 and `--lead` names the one accountable human (a project has at most one).
 `lode project crew remove <project> <actor>` takes a member off again,
 dropping every role they hold at once — a member who still owns open work on
-the project is refused with each item named, and so is removing the lead.
-`lode project crew transfer <project> <to>` asks for the lead to move to
-another member. It moves once both of them have accepted on the project's Crew
-page in the web app, which shows the same roster with the same affordances.
+the project is refused with each item named, and the lead cannot be removed
+while lead handoff is unimplemented. The same roster, with the same
+affordances, is on the project's Crew page in the web cockpit.
 
 Managing projects, actors, and tokens requires an admin actor; the
 bootstrap actor is admin, and `lode actor add --admin` creates more.

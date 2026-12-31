@@ -3,7 +3,6 @@ import userEvent from "@testing-library/user-event"
 import { http, HttpResponse } from "msw"
 import { describe, expect, it } from "vitest"
 import type { components } from "@/api/schema"
-import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
 import { renderApp } from "@/test/render"
 
@@ -76,7 +75,7 @@ describe("/projects/$projectId/crew", () => {
 
     const banner = await screen.findByRole("region", { name: "Pending lead handoff" })
     expect(banner).toHaveTextContent("Ada Lovelace is to take over as lead from Stig Bakken")
-    expect(banner).toHaveTextContent("Waiting for Stig Bakken and Ada Lovelace to accept.")
+    expect(banner).toHaveTextContent("Neither of them has accepted yet.")
     expect(screen.queryByRole("form", { name: "Hand off lead" })).not.toBeInTheDocument()
 
     await user.click(within(banner).getByRole("button", { name: "Cancel handoff" }))
@@ -109,86 +108,5 @@ describe("/projects/$projectId/crew", () => {
     const banner = await screen.findByRole("region", { name: "Pending lead handoff" })
     expect(banner).toHaveTextContent("Ada Lovelace accepted")
     await waitFor(() => expect(banner).toHaveTextContent("Bob authorised it as editor"))
-    expect(banner).toHaveTextContent("Waiting for Stig Bakken to accept or a science lead to authorise it too.")
-  })
-
-  /** The page as `me` finds it, with a handoff from Stig to Ada waiting */
-  async function openHandoff(me: string, answered: Partial<(typeof db.leadHandoffs)[string]> = {}) {
-    db.me = { ...db.me, id: me }
-    db.leadHandoffs.p1 = { id: 7, project: "p1", from: "stig", to: "ada", state: "pending", requested_at: "2026-10-28T10:00:00Z", ...answered }
-    await renderApp("/projects/p1/crew")
-    return within(await screen.findByRole("region", { name: "Pending lead handoff" }))
-  }
-
-  it("lets the outgoing lead accept, and then waits for the other one", async () => {
-    const user = userEvent.setup()
-    let posted: unknown
-    server.events.on("request:start", async ({ request }) => {
-      if (request.method === "POST") posted = await request.clone().json()
-    })
-    const banner = await openHandoff("stig")
-    await user.click(banner.getByRole("button", { name: "Accept" }))
-    // Nothing is sent before the second step, which names the act
-    const step = banner.getByRole("group", { name: "Accept that Ada Lovelace takes over as lead" })
-    expect(posted).toBeUndefined()
-    await user.click(within(step).getByRole("button", { name: "Confirm" }))
-
-    expect(await banner.findByText("Stig Bakken accepted.")).toBeInTheDocument()
-    expect(banner.getByText("Waiting for Ada Lovelace to accept.")).toBeInTheDocument()
-    expect(posted).toEqual({ handoff: 7 })
-    const button = banner.getByRole("button", { name: "Accept" })
-    expect(button).toHaveAttribute("aria-disabled", "true")
-    expect(button).toHaveAccessibleDescription("You have already accepted this handoff.")
-    await waitFor(() => expect(button).toHaveFocus())
-    expect(within(screen.getByRole("row", { name: /Stig Bakken/ })).getByText("Lead")).toBeInTheDocument()
-    server.events.removeAllListeners()
-  })
-
-  it("moves the lead when the last answer comes, says so, and takes the focus there", async () => {
-    const user = userEvent.setup()
-    const banner = await openHandoff("ada", { outgoing_accepted_at: "2026-10-29T10:00:00Z" })
-    await user.click(banner.getByRole("button", { name: "Accept" }))
-    await user.click(within(banner.getByRole("group", { name: "Accept that Ada Lovelace takes over as lead now" })).getByRole("button", { name: "Confirm" }))
-
-    const outcome = await screen.findByText("Ada Lovelace is the lead now.")
-    await waitFor(() => expect(outcome).toHaveFocus())
-    expect(within(screen.getByRole("row", { name: /Ada Lovelace/ })).getByText("Lead")).toBeInTheDocument()
-    expect(within(screen.getByRole("row", { name: /Stig Bakken/ })).queryByText("Lead")).not.toBeInTheDocument()
-    expect(screen.queryByRole("region", { name: "Pending lead handoff" })).not.toBeInTheDocument()
-  })
-
-  it("lets a science lead authorise for an unavailable lead", async () => {
-    const user = userEvent.setup()
-    db.participants.p1.push({ actor: "bob", display_name: "Bob", roles: ["science-lead"], lead: false })
-    const banner = await openHandoff("bob")
-    expect(banner.getByText(/If Stig Bakken is unavailable, an editor and a science lead can authorise it instead\./)).toBeInTheDocument()
-    expect(banner.getByRole("button", { name: "Accept" })).toHaveAttribute("aria-disabled", "true")
-    await user.click(banner.getByRole("button", { name: "Authorise" }))
-    await user.click(banner.getByRole("button", { name: "Confirm" }))
-
-    expect(await banner.findByText("Bob authorised it as science lead.")).toBeInTheDocument()
-    expect(banner.getByText("Waiting for Ada Lovelace to accept, and for Stig Bakken to accept or an editor to authorise it too.")).toBeInTheDocument()
-  })
-
-  it("tells everybody else whose answer is missing, and why theirs is not wanted", async () => {
-    const banner = await openHandoff("bob")
-    expect(banner.getByText(/Waiting for Stig Bakken and Ada Lovelace to accept\./)).toBeInTheDocument()
-    expect(banner.getByRole("button", { name: "Accept" })).toHaveAccessibleDescription("Only the current lead and the next one can accept this handoff.")
-    expect(banner.getByRole("button", { name: "Authorise" })).toHaveAccessibleDescription(
-      "Only an editor and a science lead on this project's Crew can stand in for the current lead.",
-    )
-  })
-
-  it("shows the refusal when the handoff was replaced after the page was read", async () => {
-    const user = userEvent.setup()
-    const banner = await openHandoff("stig")
-    db.leadHandoffs.p1 = { ...db.leadHandoffs.p1, id: 8 }
-    const message = "this handoff is over and a newer one is under way; read that one before you answer it"
-    server.use(http.post("/api/v1/projects/:id/lead-handoff/accept", () => HttpResponse.json({ error: message }, { status: 409 })))
-    await user.click(banner.getByRole("button", { name: "Accept" }))
-    await user.click(banner.getByRole("button", { name: "Confirm" }))
-
-    expect(await banner.findByRole("alert")).toHaveTextContent("This handoff is over and a newer one is under way; read that one before you answer it.")
-    expect(within(screen.getByRole("row", { name: /Stig Bakken/ })).getByText("Lead")).toBeInTheDocument()
   })
 })

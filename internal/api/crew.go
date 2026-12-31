@@ -1,10 +1,9 @@
 // crew.go serves a project's Crew (WL-REQ-123, WL-REQ-343) through the JSON
 // API: the roster (GET /api/v1/projects/{id}/participants) and its add and
 // remove routes (POST /api/v1/projects/{id}/participants, DELETE
-// /api/v1/projects/{id}/participants/{actor}), plus the steps of a lead
-// handoff (/api/v1/projects/{id}/lead-handoff, WL-REQ-1605). The SPA's Crew
-// page (WL-REQ-1802) and the CLI both call them, except that accepting and
-// authorizing a handoff are the page's alone.
+// /api/v1/projects/{id}/participants/{actor}), plus requesting and
+// cancelling a lead handoff (/api/v1/projects/{id}/lead-handoff,
+// WL-REQ-1605). The SPA's Crew page (WL-REQ-1802) and the CLI both call them.
 //
 // Each membership change has exactly one write function, recordCrewAdd and
 // recordCrewRemove, recorded under event type "crew.member_added" /
@@ -14,7 +13,6 @@ package api
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -91,13 +89,7 @@ func (s *server) listCrewMembers(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	handoff := toLeadHandoff(pending)
-	if pending != nil {
-		sub := subjectFrom(r)
-		accept, authorize := handoffAct(sub, *pending, crew, checkAccept), handoffAct(sub, *pending, crew, checkAuthorize)
-		handoff.Accept, handoff.Authorize = &accept, &authorize
-	}
-	writeJSON(w, http.StatusOK, model.ParticipantListResponse{Participants: members, LeadHandoff: handoff})
+	writeJSON(w, http.StatusOK, model.ParticipantListResponse{Participants: members, LeadHandoff: toLeadHandoff(pending)})
 }
 
 // listCrew handles GET /api/v1/crew: the instance roster of human actors
@@ -236,8 +228,9 @@ func toLeadHandoff(h *store.LeadHandoff) *model.LeadHandoff {
 // re-reads the lead under FOR UPDATE and stays the authority, so a lead that
 // changed between the two leaves at most a payload one lead stale.
 //
-// Asking is not consenting: the lead moves once both leads have accepted, see
-// acceptLeadHandoff.
+// Accepting and authorizing have no API route on purpose: consent to
+// accountability is a web-session act, like deciding an approval in the
+// cockpit (WL-REQ-1605).
 func (s *server) requestLeadHandoff(w http.ResponseWriter, r *http.Request) {
 	var req model.RequestLeadHandoffInput
 	if err := readJSON(w, r, &req); err != nil {
@@ -313,150 +306,6 @@ func (s *server) recordLeadHandoffCancel(ctx context.Context, projectID, by stri
 	})
 }
 
-// handoffCheck is the store's answer to whether actor, holding roles on the
-// project, may take one step of h now, and whether that step completes it.
-type handoffCheck func(h store.LeadHandoff, actor string, roles []string) (completes bool, err error)
-
-func checkAccept(h store.LeadHandoff, actor string, _ []string) (bool, error) {
-	return h.CheckAccept(actor)
-}
-
-func checkAuthorize(h store.LeadHandoff, actor string, roles []string) (bool, error) {
-	return h.CheckAuthorize(actor, roles)
-}
-
-// handoffAct is what a step's route would answer sub about the pending handoff
-// h of the project whose roster is crew.
-func handoffAct(sub Subject, h store.LeadHandoff, crew []store.Participant, check handoffCheck) model.LeadHandoffAct {
-	if sub.Via != authSession {
-		return model.LeadHandoffAct{Reason: "sign in to the web app to answer this handoff"}
-	}
-	completes, err := check(h, sub.ActorID, crewRoles(crew, sub.ActorID))
-	if err == nil && completes && crewRoles(crew, h.ToActor) == nil {
-		err = store.ErrIncomingLeadLeft
-	}
-	if err != nil {
-		return model.LeadHandoffAct{Reason: err.Error()}
-	}
-	return model.LeadHandoffAct{Allowed: true, Completes: completes}
-}
-
-// crewRoles are the roles actor holds on the roster crew, nil when they are
-// not on it.
-func crewRoles(crew []store.Participant, actor string) []string {
-	for _, p := range crew {
-		if p.ActorID == actor {
-			return p.Roles
-		}
-	}
-	return nil
-}
-
-// handoffStep is one act a person takes on a pending lead handoff.
-type handoffStep struct {
-	action string // the worklode_crew_changes_total label
-	event  string // the event type, unless the act completes the handoff
-	check  handoffCheck
-	apply  func(tx *sql.Tx, now time.Time, handoffID int64, actingActor string, eventID int64) (completed bool, err error)
-}
-
-var (
-	acceptStep = handoffStep{"handoff_accept", "crew.lead_handoff_accepted",
-		checkAccept, store.AcceptLeadHandoff}
-	authorizeStep = handoffStep{"handoff_authorize", "crew.lead_handoff_authorized",
-		checkAuthorize, store.AuthorizeLeadHandoff}
-)
-
-// acceptLeadHandoff handles POST /api/v1/projects/{id}/lead-handoff/accept:
-// the outgoing or the incoming lead agrees to the pending handoff. The act
-// that completes it moves the lead. The route takes a live web session and
-// refuses bearer tokens: consent to accountability is a person at a browser,
-// not a token in a script (WL-REQ-1605).
-func (s *server) acceptLeadHandoff(w http.ResponseWriter, r *http.Request) {
-	s.takeHandoffStep(w, r, acceptStep)
-}
-
-// authorizeLeadHandoff handles POST
-// /api/v1/projects/{id}/lead-handoff/authorize: an editor or a science lead
-// of the project stands in for an outgoing lead who is unavailable. It takes
-// both of them, and a live web session as accepting does.
-func (s *server) authorizeLeadHandoff(w http.ResponseWriter, r *http.Request) {
-	s.takeHandoffStep(w, r, authorizeStep)
-}
-
-// takeHandoffStep answers 200 with the handoff as the step left it: state
-// "completed" when the lead has moved, "pending" while others still have to
-// answer. A handoff that is not the one the person read is 409.
-func (s *server) takeHandoffStep(w http.ResponseWriter, r *http.Request, step handoffStep) {
-	var req model.LeadHandoffStepInput
-	if err := readJSON(w, r, &req); err != nil {
-		s.observeCrewChange("api", step.action, "rejected")
-		writeBodyErr(w, err)
-		return
-	}
-	ho, err := s.recordHandoffStep(r.Context(), r.PathValue("id"), req.Handoff, actorIDFrom(r), step)
-	s.observeCrewChange("api", step.action, crewOutcome(err))
-	if err != nil {
-		s.mapStoreErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, toLeadHandoff(ho))
-}
-
-// errHandoffMoved rolls back a step whose event type no longer fits: somebody
-// else took a step between the read and the write.
-var errHandoffMoved = errors.New("lead handoff moved between the read and the write")
-
-// recordHandoffStep takes one step as by, recorded under step.event, or under
-// "crew.lead_changed" when the step completes the handoff. The event type is
-// chosen before the transaction, from the pending handoff as read; the store
-// re-checks under FOR UPDATE and is the authority on what happened. When the
-// two disagree nothing is kept, and the step is taken again from a new read.
-func (s *server) recordHandoffStep(ctx context.Context, projectID string, handoffID int64, by string, step handoffStep) (*store.LeadHandoff, error) {
-	if handoffID == 0 {
-		return nil, &store.FieldError{Field: "handoff", Msg: "required, the id of the handoff you read"}
-	}
-	// Steps are only ever added, so a handoff can move under this one no more
-	// often than it has other steps.
-	for range 4 {
-		// The roster comes first: it is ErrNotFound for an unknown project.
-		crew, err := s.st.ListParticipants(ctx, projectID)
-		if err != nil {
-			return nil, err
-		}
-		ho, err := s.st.LeadHandoffAsRead(ctx, projectID, handoffID)
-		if err != nil {
-			return nil, err
-		}
-		completes, err := step.check(*ho, by, crewRoles(crew, by))
-		if err != nil {
-			return nil, err
-		}
-		eventType := step.event
-		if completes {
-			eventType = "crew.lead_changed"
-		}
-		now := s.st.Now()
-		err = s.recordEvent(ctx, "web", eventType, map[string]any{
-			"project": projectID, "handoff": ho.ID, "from": ho.FromActor, "to": ho.ToActor, "by": by,
-		}, func(tx *sql.Tx, eventID int64) error {
-			completed, err := step.apply(tx, now, ho.ID, by, eventID)
-			if err == nil && completed != completes {
-				return errHandoffMoved
-			}
-			return err
-		})
-		if errors.Is(err, errHandoffMoved) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		return s.st.GetLeadHandoff(ctx, ho.ID)
-	}
-	return nil, errHandoffMoved
-}
-
 // crewRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var crewRouteDocs = map[string]routeDoc{
 	"GET /api/v1/crew": {
@@ -477,30 +326,12 @@ var crewRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusNoContent: nil},
 	},
 	"POST /api/v1/projects/{id}/lead-handoff": {
-		summary:   "Request a lead handoff; the lead moves once both leads have accepted on the Crew page",
+		summary:   "Request a lead handoff; acceptance happens in the cockpit",
 		request:   model.RequestLeadHandoffInput{},
 		responses: map[int]any{http.StatusCreated: model.LeadHandoff{}},
 	},
 	"DELETE /api/v1/projects/{id}/lead-handoff": {
 		summary:   "Cancel the pending lead handoff",
 		responses: map[int]any{http.StatusNoContent: nil},
-	},
-	"POST /api/v1/projects/{id}/lead-handoff/accept": {
-		summary: "Accept the pending lead handoff as its outgoing or incoming lead",
-		request: model.LeadHandoffStepInput{},
-		responses: map[int]any{
-			http.StatusOK:                  model.LeadHandoff{},
-			http.StatusConflict:            model.ErrorResponse{},
-			http.StatusUnprocessableEntity: model.ErrorResponse{},
-		},
-	},
-	"POST /api/v1/projects/{id}/lead-handoff/authorize": {
-		summary: "Stand in for an unavailable outgoing lead, as an editor or a science lead of the project",
-		request: model.LeadHandoffStepInput{},
-		responses: map[int]any{
-			http.StatusOK:                  model.LeadHandoff{},
-			http.StatusConflict:            model.ErrorResponse{},
-			http.StatusUnprocessableEntity: model.ErrorResponse{},
-		},
 	},
 }

@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from "react"
 import { useParams } from "@tanstack/react-router"
-import { useAddCrewMember, useAnswerLeadHandoff, useCancelLeadHandoff, useRemoveCrewMember, useRequestLeadHandoff } from "@/api/mutations"
+import { useAddCrewMember, useCancelLeadHandoff, useRemoveCrewMember, useRequestLeadHandoff } from "@/api/mutations"
 import { useCrew, useLeadHandoff, useProject, useProjectCrew } from "@/api/queries"
 import { TrashIcon } from "@/components/icons"
 import { Badge } from "@/components/ui/badge"
@@ -10,19 +10,12 @@ import { Input } from "@/components/ui/input"
 import { LoadError, LoadingBlock } from "@/components/ui/load-state"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Main } from "@/components/view/main"
-import { TwoStepButton } from "@/components/view/two-step-button"
 import { usePageTitle } from "@/hooks/use-page-title"
-import { listed } from "@/lib/sentence"
 
 type Row = { actor: string; name: string; roles: string; lead: boolean }
 
 function getRowId(row: Row) {
   return row.actor
-}
-
-/** A ref for what takes the focus once, as it appears */
-function takeFocus(element: HTMLElement | null) {
-  element?.focus()
 }
 
 /** A project's Crew roster: who is on it, and adding and removing members (WL-REQ-1802) */
@@ -33,8 +26,6 @@ export function ProjectCrew() {
   const roster = useProjectCrew(projectId)
   const handoff = useLeadHandoff(projectId)
   const remove = useRemoveCrewMember(projectId)
-  // Who the viewer has just made the lead
-  const [moved, setMoved] = useState("")
 
   const columns: DataTableColumn<Row>[] = [
     { key: "name", label: "Name", type: "text", width: "w-70", filterable: false },
@@ -84,14 +75,8 @@ export function ProjectCrew() {
             {remove.error.message}
           </p>
         )}
-        {moved && rows.some((r) => r.lead && r.actor === moved) && !handoff.data && (
-          // The button that had the focus is gone with the handoff
-          <p role="status" tabIndex={-1} ref={takeFocus} className="mb-5 rounded-card bg-surface p-5 text-sm font-medium text-text-primary outline-none">
-            {nameOf(rows, moved)} is the lead now.
-          </p>
-        )}
         {handoff.data ? (
-          <PendingHandoff projectId={projectId} handoff={handoff.data} rows={rows} onMoved={setMoved} />
+          <PendingHandoff projectId={projectId} handoff={handoff.data} rows={rows} />
         ) : (
           rows.some((r) => r.lead) && <RequestHandoff projectId={projectId} rows={rows} />
         )}
@@ -173,49 +158,30 @@ function nameOf(rows: Row[], actor: string) {
 }
 
 /**
- * The pending lead handoff (WL-REQ-1605): who hands over to whom, who has
- * answered and who is still to. Both leads accept it; an editor and a science
- * lead together can authorise it for a lead who is unavailable. The server says
- * which of these the viewer may do, and why not.
+ * The pending lead-handoff ceremony (WL-REQ-1605): from → to, the steps
+ * already recorded, and Cancel. Accepting and authorizing are web-session
+ * acts with no API route, so this page cannot record them.
  */
-function PendingHandoff({ projectId, handoff, rows, onMoved }: { projectId: string; handoff: Handoff; rows: Row[]; onMoved: (lead: string) => void }) {
-  const accept = useAnswerLeadHandoff(projectId, "accept")
-  const authorize = useAnswerLeadHandoff(projectId, "authorize")
+function PendingHandoff({ projectId, handoff, rows }: { projectId: string; handoff: Handoff; rows: Row[] }) {
   const cancel = useCancelLeadHandoff(projectId)
   const crew = useCrew()
-  // Whoever authorises need not be on this project's Crew any more
-  const name = (actor = "") => crew.data?.find((c) => c.actor === actor)?.display_name || nameOf(rows, actor)
-  const from = name(handoff.from)
-  const to = name(handoff.to)
-  const { editor_authorized_by: editor, science_lead_authorized_by: scienceLead } = handoff
+  // Whoever authorises need not be on this project's Crew
+  const name = (actor: string) => crew.data?.find((c) => c.actor === actor)?.display_name || nameOf(rows, actor)
+  const from = nameOf(rows, handoff.from ?? "")
+  const to = nameOf(rows, handoff.to ?? "")
   const done = [
     handoff.outgoing_accepted_at && `${from} accepted`,
     handoff.incoming_accepted_at && `${to} accepted`,
-    editor && `${name(editor)} authorised it as editor`,
-    scienceLead && `${name(scienceLead)} authorised it as science lead`,
-  ].filter((step): step is string => !!step)
-
-  async function answer(step: typeof accept) {
-    const { state } = await step.mutateAsync(handoff.id ?? 0)
-    if (state === "completed") onMoved(handoff.to ?? "")
-  }
-  const act = (verb: string, offer: Handoff["accept"]) => `${verb} that ${to} takes over as lead${offer?.completes ? " now" : ""}`
-
+    handoff.editor_authorized_by && `${name(handoff.editor_authorized_by)} authorised it as editor`,
+    handoff.science_lead_authorized_by && `${name(handoff.science_lead_authorized_by)} authorised it as science lead`,
+  ].filter(Boolean)
   return (
-    <section aria-label="Pending lead handoff" className="mb-5 flex flex-col gap-1.5 rounded-card bg-surface p-5 text-sm text-text-primary">
+    <section aria-label="Pending lead handoff" className="mb-5 rounded-card bg-surface p-5 text-sm text-text-primary">
       <p className="font-medium">
         {to} is to take over as lead from {from}
       </p>
-      {done.length > 0 && <p>{listed(done)}.</p>}
-      <p>{waitsFor(handoff, from, to)}</p>
-      {/* On the right, where the reasons, which open leftwards, have room */}
-      <div className="mt-1 flex flex-wrap items-start gap-2.5 sm:justify-end">
-        <TwoStepButton size="sm" confirm={act("Accept", handoff.accept)} disabledReason={handoff.accept?.reason} onConfirm={() => answer(accept)}>
-          Accept
-        </TwoStepButton>
-        <TwoStepButton size="sm" variant="outline" confirm={act("Authorise", handoff.authorize)} disabledReason={handoff.authorize?.reason} onConfirm={() => answer(authorize)}>
-          Authorise
-        </TwoStepButton>
+      <p className="mt-1.5">{done.length ? done.join(", ") : "Neither of them has accepted yet."}</p>
+      <div className="mt-2.5 flex items-center gap-2.5">
         <Button size="sm" variant="outline" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
           Cancel handoff
         </Button>
@@ -227,18 +193,6 @@ function PendingHandoff({ projectId, handoff, rows, onMoved }: { projectId: stri
       </div>
     </section>
   )
-}
-
-/** Whose answers a pending handoff still needs */
-function waitsFor(handoff: Handoff, from: string, to: string) {
-  const { editor_authorized_by: editor, science_lead_authorized_by: scienceLead } = handoff
-  const next = handoff.incoming_accepted_at ? [] : [to]
-  if (handoff.outgoing_accepted_at || (editor && scienceLead)) return `Waiting for ${listed(next)} to accept.`
-  if (!editor && !scienceLead) {
-    return `Waiting for ${listed([from, ...next])} to accept. If ${from} is unavailable, an editor and a science lead can authorise it instead.`
-  }
-  const standIn = `${from} to accept or ${editor ? "a science lead" : "an editor"} to authorise it too`
-  return `Waiting for ${next.length > 0 ? `${to} to accept, and for ` : ""}${standIn}.`
 }
 
 /** Asks for the lead to move to another Crew member; the move waits for the ceremony */
