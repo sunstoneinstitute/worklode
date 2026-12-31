@@ -199,6 +199,41 @@ func TestLostPushBehindALaterOne(t *testing.T) {
 	e.wantTaken("later", 1)
 }
 
+// TestLostPushAfterALateOne: a push that is heard of late is not newer for it.
+func TestLostPushAfterALateOne(t *testing.T) {
+	e := newLandingEnv(t)
+	older, newer := e.seedTaskNamed(t, "1"), e.seedTaskNamed(t, "2")
+	at := e.now
+	e.merged(1, older, "main")
+	e.now = at.Add(time.Minute)
+	e.merged(2, newer, "main")
+	e.now = at.Add(2 * time.Minute)
+	e.push(shaOf(1))
+	e.look(10 * time.Minute)
+	e.wantTaken("no push came", 1)
+	e.deployed(shaOf(1), "dev", "success", e.now)
+	e.wantState("the older is deployed", older, "deployed_dev")
+	e.wantState("the older is deployed", newer, "merged")
+}
+
+// TestLostPushWithAClockBehind: which merge is newer is for GitHub to say, also when
+// the server's clock is behind and it seems to have heard of the newer one first.
+func TestLostPushWithAClockBehind(t *testing.T) {
+	e := newLandingEnv(t)
+	older, newer := e.seedTaskNamed(t, "1"), e.seedTaskNamed(t, "2")
+	at := e.now
+	e.merged(1, older, "main")
+	e.now = at.Add(time.Second)
+	e.merged(2, newer, "main")
+	e.now = at.Add(-time.Minute)
+	e.push(shaOf(2))
+	e.look(10 * time.Minute)
+	e.wantTaken("no push came", 1)
+	e.deployed(shaOf(2), "dev", "success", e.now)
+	e.wantState("the newer is deployed", older, "deployed_dev")
+	e.wantState("the newer is deployed", newer, "deployed_dev")
+}
+
 // TestLostPushDeployedBefore: a deployment that was heard of before its commit counts
 // as soon as the commit does.
 func TestLostPushDeployedBefore(t *testing.T) {
