@@ -170,6 +170,14 @@ func TestQueueNotListed(t *testing.T) {
 				if minutes%4 == 2 {
 					n.cfg.GitHub = noEvents{n.hub}
 				}
+				failed := false
+				n.calls.Fault = func(_ int, name string) runnertest.Fault {
+					if failed || name != "github.Unqueue" {
+						return runnertest.None
+					}
+					failed = true
+					return runnertest.Fail
+				}
 				n.until(func() bool { return n.attempt("WL-1").State == model.AttemptMerging })
 				n.minutes(minutes)
 				if tc.does(n); gone && n.r != nil {
@@ -185,6 +193,99 @@ func TestQueueNotListed(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestPushesToOneInTheQueue has something land that conflicts with a change in the
+// merge queue, which GitHub does not list there yet. It leaves the queue before the
+// run pushes to it.
+func TestPushesToOneInTheQueue(t *testing.T) {
+	n, landed, late := moves(t), false, true
+	n.hub.Queue, n.hub.QueueTime, n.hub.Late = true, 90*time.Minute, func() bool { return late }
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		prs, _ := n.hub.Look()
+		late = late && !(landed && name == "github.SetDraft")
+		if len(prs) > 0 && prs[0].Queued && !landed {
+			landed = true
+			n.remote.Land(runnertest.Commit{Msg: "Theirs", Files: map[string]string{"same.txt": "theirs"}})
+		} else if landed && prs[0].Queued && (name == "github.SetDraft" || name == "launcher.Start" || name == "repo.Push") {
+			t.Errorf("%s while it is in the merge queue", name)
+		}
+		return runnertest.None
+	}
+	n.play()
+	if a := n.attempt("WL-1"); a.State != model.AttemptLanded {
+		t.Errorf("it came to %s %q\n%s", a.State, a.Note, n.story())
+	}
+}
+
+// TestMergesWhileItIsTakenOut is a draft that GitHub does not list in the merge
+// queue, and merges although it says that the run has taken it out.
+func TestMergesWhileItIsTakenOut(t *testing.T) {
+	n := one(t, nil, good)
+	n.cfg.GitHub, n.hub.Queue, n.hub.QueueTime = noEvents{n.hub}, true, 90*time.Minute
+	n.hub.Late, n.hub.TooLate = func() bool { return true }, func() bool { return true }
+	n.until(func() bool { return n.attempt("WL-1").State == model.AttemptMerging })
+	n.hub.SetDraftAs(1, true)
+	n.play2()
+	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || a.Note != "Somebody"+mergedSo {
+		t.Errorf("%d merges, and it came to %s %q\n%s", len(n.hub.Merges()), a.State, a.Note, n.story())
+	}
+}
+
+// TestPushedBeforeItIsReady has a person push to the pull request right before the
+// run would make it ready.
+func TestPushedBeforeItIsReady(t *testing.T) {
+	n, did := one(t, nil, good), false
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		if !did && name == "github.Yes" && n.clock.Now().Minute() >= 19 { // its checks have passed
+			did = true
+			n.remote.PushAs(runnertest.Branch("WL-1"), runnertest.Commit{Msg: "Hers", Files: map[string]string{"hers.txt": "hers"}})
+		}
+		return runnertest.None
+	}
+	n.play()
+	prs, _ := n.hub.Look()
+	if a := n.attempt("WL-1"); !did || !prs[0].Draft || a.ParkReason != model.ParkTaken || strings.Contains(n.story(), "made #1 ready") {
+		t.Errorf("draft %t, and it came to %s %q\n%s", prs[0].Draft, a.ParkReason, a.Note, n.story())
+	}
+}
+
+// TestTheirsBeforeTheMerge has a person make the pull request ready during the push
+// and a draft again right before the merge. Until then GitHub gives no answer to the
+// look behind the push.
+func TestTheirsBeforeTheMerge(t *testing.T) {
+	n, landed, looks, asked := moves(t), false, 0, false
+	n.hub.UpToDate = true
+	var pushed time.Time
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		switch {
+		case name == "github.Merge" && !landed:
+			landed = true
+			n.remote.Land(runnertest.Commit{Msg: "Theirs", Files: map[string]string{"new.txt": "theirs"}})
+		case name == "github.Merge":
+			asked = true
+		case len(n.remote.Pushes()) < 2:
+		case pushed.IsZero():
+			pushed = n.clock.Now()
+			n.hub.SetDraftAs(1, false)
+			return runnertest.Fail // the look behind the push
+		case name != "github.Yes":
+		case n.clock.Now().Sub(pushed) < 8*time.Minute:
+			return runnertest.Fail
+		default:
+			if looks++; looks == 1 {
+				return runnertest.Fail
+			}
+			if looks == 2 {
+				n.hub.SetDraftAs(1, true)
+			}
+		}
+		return runnertest.None
+	}
+	n.play()
+	if a := n.attempt("WL-1"); looks < 2 || asked || a.Note != theirDraft {
+		t.Errorf("%d looks, asked to merge: %t, and it came to %s %q\n%s", looks, asked, a.ParkReason, a.Note, n.story())
 	}
 }
 

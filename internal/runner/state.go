@@ -545,7 +545,7 @@ func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 		}
 		st.Before = lostWorkspace.FindAllString(a.SavedAt, -1)
 		if a.State == model.AttemptMerging {
-			st.QueuedHead, st.Ordered, st.Turned = a.HeadSHA, a.HeadSHA, a.UpdatedAt // it was ready then
+			st.QueuedHead, st.Ordered = a.HeadSHA, a.HeadSHA
 		}
 		s.Attempts[a.ID] = st
 	}
