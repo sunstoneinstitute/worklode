@@ -28,6 +28,16 @@ type oddRepo struct {
 	save    func(ctx context.Context, bundle string) error
 	prepare func(ctx context.Context) error
 	copy    func(ctx context.Context) error
+	push    func(ctx context.Context) error
+}
+
+func (r *oddRepo) Push(ctx context.Context, branch string) (string, error) {
+	if r.push != nil {
+		if err := r.push(ctx); err != nil {
+			return "", err
+		}
+	}
+	return r.Repo.Push(ctx, branch)
 }
 
 func (r *oddRepo) PushSaved(ctx context.Context, branch string) (string, error) {

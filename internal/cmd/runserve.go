@@ -150,6 +150,12 @@ that needs a new dependency is left to a person. The runner refuses
 a server that answers without a token: an agent could drop its own there and
 do more than its task allows.
 
+Unfinished work is kept on GitHub, in branches below worklode/saved/. In a
+repository with a workflow that runs on every push, let it leave them out:
+branches-ignore: ['worklode/saved/**']. Every commit that the runner pushes ends
+with the line Worklode-Run and the run's number, and so does every pull request
+it opens.
+
 A repository that names no required checks gets the careful reading: a change
 merges once every check of its newest commit has passed and none has started
 for a minute. When no check appears within ten minutes, it is left to a person.

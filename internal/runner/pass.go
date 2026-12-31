@@ -474,8 +474,8 @@ func (r *Runner) drained(w *view) bool {
 		return false // and what the jobs work on is not looked at
 	}
 	for _, s := range w.attempts {
-		if s.Sandbox.Agent != nil || r.st.attempt(&s.RunAttempt).Request != nil {
-			return false
+		if s.Sandbox.Agent != nil || s.settled || r.st.attempt(&s.RunAttempt).Request != nil {
+			return false // the next pass publishes what the agent finished
 		}
 	}
 	return true

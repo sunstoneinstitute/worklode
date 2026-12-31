@@ -130,6 +130,13 @@ type Trailers interface {
 	SetTrailers(branch string, lines []string)
 }
 
+// Copies is implemented by a Repo that can go on from a copy that a lost machine
+// left on GitHub. The runner says which one the server names before it prepares
+// a workspace; an empty name means that the server names none.
+type Copies interface {
+	SetCopy(branch, name string)
+}
+
 // MainChecks is implemented by a GitHub that can say which checks fail on the
 // newest commit of the default branch.
 type MainChecks interface {

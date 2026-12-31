@@ -272,13 +272,45 @@ type Repo struct {
 	begun  map[string]string
 	pushed map[string]string
 	copied map[string]string // by the branch it is a copy of
+	named  map[string]string
+	lines  map[string][]string
 }
 
 var _ runner.Repo = (*Repo)(nil)
 
 // NewRepo returns an empty repository of the runner's own.
 func NewRepo(calls *Calls, remote *Remote) *Repo {
-	return &Repo{Calls: calls, Remote: remote, work: map[string]Work{}, begun: map[string]string{}, pushed: map[string]string{}, copied: map[string]string{}}
+	return &Repo{Calls: calls, Remote: remote, work: map[string]Work{}, begun: map[string]string{}, pushed: map[string]string{}, copied: map[string]string{},
+		named: map[string]string{}, lines: map[string][]string{}}
+}
+
+// SetCopy is for runner.Copies. The pretend git has one copy of each branch, so
+// the name is only written down.
+func (r *Repo) SetCopy(branch, name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.named[branch] = name
+}
+
+// Named is what SetCopy was told last.
+func (r *Repo) Named(branch string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.named[branch]
+}
+
+// SetTrailers is for runner.Trailers. They are only written down.
+func (r *Repo) SetTrailers(branch string, lines []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.lines[branch] = lines
+}
+
+// Lines is what SetTrailers was told last.
+func (r *Repo) Lines(branch string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.lines[branch]
 }
 
 func (r *Repo) do(name string, fn func() error) error {

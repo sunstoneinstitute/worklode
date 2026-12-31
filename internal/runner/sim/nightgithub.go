@@ -181,6 +181,13 @@ func (p repoPort) SetTrailers(branch string, lines []string) {
 	}
 }
 
+// SetCopy passes on which copy the server names.
+func (p repoPort) SetCopy(branch, name string) {
+	if c, ok := p.Repo.(runner.Copies); ok {
+		c.SetCopy(branch, name)
+	}
+}
+
 func (p repoPort) Prepare(ctx context.Context, dir, branch string) error {
 	p.proc.check()
 	return p.Repo.Prepare(ctx, dir, branch)

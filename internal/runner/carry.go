@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -322,7 +323,7 @@ func (r *Runner) settle(ctx context.Context, s *seen, outcome model.AgentOutcome
 		r.sayErr(fmt.Sprintf("keep %d", s.ID), err)
 	}
 	r.remove(ctx, agent.ID)
-	s.Sandbox, s.box = run.Sandbox{}, nil
+	s.Sandbox, s.box, s.settled = run.Sandbox{}, nil, true
 	r.forget(s.ID)
 	return nil
 }
@@ -515,6 +516,12 @@ func (r *Runner) publish(ctx context.Context, s *seen) error {
 		return err
 	}
 	sha, err := r.push(ctx, s, st.Save.SHA)
+	if refused(err) && !mayNotLeave(err) && !errors.Is(err, ErrHeadMoved) {
+		// It is tried again for a while. Until then the work must not be on
+		// this machine alone.
+		place, kerr := r.keepElsewhere(ctx, &s.RunAttempt)
+		r.sayErr(fmt.Sprintf("keep %d", s.ID), errors.Join(kerr, r.tellPlace(ctx, s, place)))
+	}
 	if errors.Is(err, ErrHeadMoved) {
 		// Nothing on GitHub may be overwritten. The rules see the foreign head
 		// when there is a pull request; without one, only the runner knows.
@@ -966,6 +973,7 @@ func (r *Runner) pushCopy(ctx context.Context, a *model.RunAttempt) (string, err
 	}
 	sctx, cancel := r.step(ctx)
 	defer cancel()
+	r.setTrailers(a)
 	name, err := r.cfg.Repo.PushSaved(sctx, a.Branch)
 	if err != nil {
 		if !mayNotLeave(err) {
@@ -975,6 +983,13 @@ func (r *Runner) pushCopy(ctx context.Context, a *model.RunAttempt) (string, err
 	}
 	return r.keptAt(a, "branch "+name)
 }
+
+// reCopy is the name of a copy on GitHub in what the server knows of a place.
+// No branch the server makes has a comma or a space.
+var reCopy = regexp.MustCompile(regexp.QuoteMeta(SavedPrefix) + `[^\s,;]+`)
+
+// copyIn is the copy on GitHub that a place names, or nothing.
+func copyIn(savedAt string) string { return reCopy.FindString(savedAt) }
 
 // keptAt writes down where the attempt's newest save is kept, and names every
 // place that holds work of it.
@@ -991,6 +1006,7 @@ func (r *Runner) pack(ctx context.Context, a *model.RunAttempt) (string, error) 
 	sctx, cancel := r.step(ctx)
 	defer cancel()
 	base := filepath.Join(r.st.dir, "kept", esc(a.Branch))
+	r.setTrailers(a)
 	if err := r.cfg.Repo.Pack(sctx, a.Branch, base); err != nil {
 		return "", err
 	}
@@ -1150,6 +1166,15 @@ func (r *Runner) giveUpSaving(a model.RunAttempt, box Status, place string, keep
 	})
 }
 
+// setTrailers has every commit made for the attempt name its task and its run,
+// also those the runner makes itself to keep what no agent committed. CI can
+// then tell code of a run from a person's, whoever opens the pull request.
+func (r *Runner) setTrailers(a *model.RunAttempt) {
+	if t, ok := r.cfg.Repo.(Trailers); ok {
+		t.SetTrailers(a.Branch, []string{"Worklode-Task: " + a.Task, fmt.Sprintf("Worklode-Run: %d", r.cfg.RunID)})
+	}
+}
+
 // save copies the sandbox's work into the runner's repository.
 func (r *Runner) save(ctx context.Context, a model.RunAttempt, box Status) error {
 	at := r.cfg.Now()
@@ -1159,9 +1184,7 @@ func (r *Runner) save(ctx context.Context, a model.RunAttempt, box Status) error
 	if err := r.export(sctx, box.AgentID, path); err != nil {
 		return fmt.Errorf("copy the work of agent %d: %w", box.AgentID, err)
 	}
-	if t, ok := r.cfg.Repo.(Trailers); ok {
-		t.SetTrailers(a.Branch, []string{"Worklode-Task: " + a.Task})
-	}
+	r.setTrailers(&a)
 	saved, err := r.cfg.Repo.Save(sctx, a.Branch, path)
 	if err != nil {
 		return fmt.Errorf("save the work of agent %d: %w", box.AgentID, err)

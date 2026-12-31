@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/gitexec"
+	"github.com/sunstoneinstitute/worklode/internal/run"
 )
 
 // SavedPrefix starts the name of every branch that holds unfinished work on
@@ -68,6 +69,7 @@ type GitRepo struct {
 	def      string
 	fetched  time.Time
 	trailers map[string][]string
+	named    map[string]string // the copy the server names, by branch
 	// ran is called after every git command, for tests that stop the runner
 	// there.
 	ran func()
@@ -96,7 +98,7 @@ func NewRepo(cfg RepoConfig) (*GitRepo, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	g := &GitRepo{cfg: cfg, def: cfg.DefaultBranch, trailers: map[string][]string{}}
+	g := &GitRepo{cfg: cfg, def: cfg.DefaultBranch, trailers: map[string][]string{}, named: map[string]string{}}
 	if u, err := url.Parse(cfg.URL); err == nil && u.User != nil {
 		return nil, errors.New("the repository's URL may not hold a credential")
 	}
@@ -149,6 +151,9 @@ func copiedRef(b string) string   { return "refs/worklode/copied/" + esc(b) }
 func copyingRef(b string) string  { return "refs/worklode/copying/" + esc(b) }
 func otherRefs(b string) string   { return "refs/worklode/other/" + esc(b) + "/" }
 func keptRefs(b string) string    { return "refs/worklode/kept/" + esc(b) + "/" }
+
+// rejectedRefs hold the copies on GitHub of work whose branch a person deleted.
+func rejectedRefs(b string) string { return "refs/worklode/rejected/" + esc(b) + "/" }
 
 // passedOn is the part of the runner's environment git may see. The rest may
 // hold credentials, or change what git does.
@@ -407,41 +412,88 @@ func (g *GitRepo) remote(ctx context.Context, patterns ...string) (map[string]st
 	return heads, nil
 }
 
+// SetCopy says which copy of the branch's work the server names. See Copies.
+func (g *GitRepo) SetCopy(branch, name string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.named[branch] = name
+}
+
+// copyNumber says which of a branch's copies has this name: PushSaved numbers
+// them. It is 0 for a name of anything else.
+func copyNumber(name, branch string) int {
+	rest, ok := strings.CutPrefix(name, SavedPrefix+branch)
+	switch n, err := strconv.Atoi(strings.TrimPrefix(rest, "-")); {
+	case !ok:
+		return 0
+	case rest == "":
+		return 1
+	case rest[0] == '-' && err == nil && n > 1:
+		return n
+	}
+	return 0
+}
+
+// copyNames is what to ask GitHub for to see every copy of a branch's work.
+func copyNames(branch string) []string {
+	return []string{SavedPrefix + branch, SavedPrefix + branch + "-[0-9]*"}
+}
+
 // work returns the task's newest commit here. A runner that starts on an
 // empty directory takes over what an earlier one left on GitHub: the branch,
 // or the work it saved under another name when that goes on from the branch.
+// It takes the copy the server names. Without a name it takes the newest, which
+// has the highest number, because each attempt goes on from the last.
 func (g *GitRepo) work(ctx context.Context, branch string) (string, error) {
 	sha, err := g.resolve(ctx, workRef(branch))
 	if err != nil || sha != "" {
 		return sha, err
 	}
-	heads, err := g.remote(ctx, branch, SavedPrefix+branch)
+	heads, err := g.remote(ctx, append(copyNames(branch), branch)...)
 	if err != nil {
 		return "", err
 	}
-	there, sha := heads[branch], heads[SavedPrefix+branch]
-	if there == "" && sha == "" {
+	out, err := g.git(ctx, opt{}, "for-each-ref", "--format=%(objectname)", rejectedRefs(branch))
+	if err != nil {
+		return "", err
+	}
+	rejected := strings.Fields(out)
+	g.mu.Lock()
+	named := g.named[branch]
+	g.mu.Unlock()
+	there := heads[branch]
+	var names []string
+	for name, sha := range heads {
+		if copyNumber(name, branch) > 0 && !slices.Contains(rejected, sha) && (named == "" || name == named) {
+			names = append(names, name)
+		}
+	}
+	slices.SortFunc(names, func(a, b string) int { return cmp.Compare(copyNumber(b, branch), copyNumber(a, branch)) })
+	if there != "" {
+		names = append(names, branch)
+	}
+	if len(names) == 0 {
 		return "", nil
 	}
 	fetch := []string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", g.cfg.URL}
 	var tx []string
-	for i, name := range []string{branch, SavedPrefix + branch} {
-		if heads[name] != "" {
-			incoming := fmt.Sprintf("refs/worklode/incoming/%d/%s", i, esc(branch))
-			fetch = append(fetch, "+refs/heads/"+name+":"+incoming)
-			tx = append(tx, "delete "+incoming)
-		}
+	for i, name := range names {
+		incoming := fmt.Sprintf("refs/worklode/incoming/%d/%s", i, esc(branch))
+		fetch = append(fetch, "+refs/heads/"+name+":"+incoming)
+		tx = append(tx, "delete "+incoming)
 	}
 	if _, err := g.remoteGit(ctx, fetch...); err != nil {
 		return "", err
 	}
-	if sha == "" {
-		sha = there
-	} else if there != "" {
-		if newer, err := g.isAncestor(ctx, there, sha); err != nil {
+	for _, name := range names {
+		sha = heads[name]
+		if there == "" {
+			break
+		}
+		if ahead, err := g.isAncestor(ctx, there, sha); err != nil {
 			return "", err
-		} else if !newer {
-			sha = there
+		} else if ahead {
+			break // the branch itself at the latest
 		}
 	}
 	if merged, err := g.isAncestor(ctx, sha, g.mainRef()); err != nil || merged {
@@ -450,15 +502,55 @@ func (g *GitRepo) work(ctx context.Context, branch string) (string, error) {
 	if there != "" {
 		tx = append(tx, "update "+pushedRef(branch)+" "+there)
 	}
-	if msg, err := g.line(ctx, opt{}, "log", "-1", "--format=%s", sha); err == nil && msg == snapshotSubject {
-		// The top of saved work is files nobody had committed.
-		tx = append(tx, "update "+snapshotRef(branch)+" "+sha)
-		if sha, err = g.resolve(ctx, sha+"^"); err != nil {
-			return "", err
+	sha, more, err := g.takeApart(ctx, branch, sha)
+	if err != nil {
+		return "", err
+	}
+	tx = append(append(tx, more...), "update "+workRef(branch)+" "+sha)
+	return sha, g.refs(ctx, tx...)
+}
+
+// takeApart undoes gathered: it returns the commit the branch was at, and the
+// changes that make the refs beside it again. Loose files and commits an agent
+// gave up are kept, and are no part of the change.
+func (g *GitRepo) takeApart(ctx context.Context, branch, sha string) (head string, tx []string, err error) {
+	read := func(sha string) (subject, body, tree string, parents []string, err error) {
+		out, err := g.git(ctx, opt{}, "log", "-1", "--format=%T%n%P%n%s%n%b", sha)
+		if err != nil {
+			return "", "", "", nil, err
+		}
+		part := strings.SplitN(out, "\n", 4)
+		if len(part) != 4 {
+			return "", "", "", nil, fmt.Errorf("git cannot read %s", short(sha))
+		}
+		return part[2], part[3], part[0], strings.Fields(part[1]), nil
+	}
+	subject, body, tree, parents, err := read(sha)
+	if err != nil {
+		return "", nil, err
+	}
+	if subject == besideSubject && len(parents) > 1 {
+		below, _, same, up, err := read(parents[0])
+		if err != nil {
+			return "", nil, err
+		}
+		if same == tree { // else somebody else made it, and it holds more
+			for _, o := range parents[1:] {
+				ref := otherRefs(branch) + short(o)
+				if strings.Contains(body, looseLine+o+"\n") {
+					ref = snapshotRef(branch)
+				}
+				tx = append(tx, "update "+ref+" "+o)
+			}
+			sha, subject, parents = parents[0], below, up
 		}
 	}
-	tx = append(tx, "update "+workRef(branch)+" "+sha)
-	return sha, g.refs(ctx, tx...)
+	if subject == snapshotSubject && len(parents) == 1 {
+		// The top of saved work is files nobody had committed.
+		tx = append(tx, "update "+snapshotRef(branch)+" "+sha)
+		sha = parents[0]
+	}
+	return sha, tx, nil
 }
 
 // refs changes refs, all or none.
@@ -503,12 +595,17 @@ func (g *GitRepo) Begin(ctx context.Context, branch string) error {
 	if err != nil {
 		return err
 	}
-	heads, err := g.remote(ctx, branch)
+	heads, err := g.remote(ctx, append(copyNames(branch), branch)...)
 	if err != nil {
 		return err
 	}
 	if there := heads[branch]; there == pushed || (there != "" && there == pushing) {
 		return nil
+	}
+	if heads[branch] == "" {
+		if err := g.reject(ctx, branch, heads); err != nil {
+			return err
+		}
 	}
 	out, err := g.git(ctx, opt{}, "for-each-ref", "--format=%(refname) %(objectname)",
 		workRef(branch), snapshotRef(branch), pushedRef(branch), pushingRef(branch), otherRefs(branch))
@@ -522,6 +619,23 @@ func (g *GitRepo) Begin(ctx context.Context, branch string) error {
 		tx["delete "+ref] = true
 	}
 	return g.refs(ctx, slices.Sorted(maps.Keys(tx))...)
+}
+
+// reject remembers every copy GitHub has of a branch's work, so that no agent
+// goes on from them. They stay there: a report may name them.
+func (g *GitRepo) reject(ctx context.Context, branch string, heads map[string]string) error {
+	fetch := []string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", g.cfg.URL}
+	n := len(fetch)
+	for name, sha := range heads {
+		if copyNumber(name, branch) > 0 {
+			fetch = append(fetch, "+refs/heads/"+name+":"+rejectedRefs(branch)+sha)
+		}
+	}
+	if len(fetch) == n {
+		return nil
+	}
+	_, err := g.remoteGit(ctx, fetch...)
+	return err
 }
 
 // Prepare fills dir with a full clone on branch. See Repo.
@@ -940,6 +1054,14 @@ func (g *GitRepo) addBeside(ctx context.Context, branch, sha, main, patch string
 // nobody had committed. work recognises it.
 const snapshotSubject = "Uncommitted work, kept by the runner"
 
+// besideSubject is the first line of the commit that holds a branch together
+// with what is kept beside it. looseLine names the one of its parents that is
+// files nobody had committed, when they do not fit on the branch any more.
+const (
+	besideSubject = "Work beside the branch, kept by the runner"
+	looseLine     = "Uncommitted files: "
+)
+
 // PushSaved keeps the task's work on GitHub under another name. See Repo.
 func (g *GitRepo) PushSaved(ctx context.Context, branch string) (string, error) {
 	if _, err := g.main(ctx, anyAge); err != nil {
@@ -955,7 +1077,7 @@ func (g *GitRepo) PushSaved(ctx context.Context, branch string) (string, error) 
 	if sha == "" {
 		return "", &RefusedError{What: "keep the work of " + branch, Err: errors.New("nothing was saved of it")}
 	}
-	heads, err := g.remote(ctx, SavedPrefix+branch, SavedPrefix+branch+"-[0-9]*")
+	heads, err := g.remote(ctx, copyNames(branch)...)
 	if err != nil {
 		return "", err
 	}
@@ -1025,7 +1147,7 @@ func (g *GitRepo) DropSaved(ctx context.Context, branch string) error {
 	if err != nil || len(copied) == 0 {
 		return err
 	}
-	heads, err := g.remote(ctx, SavedPrefix+branch, SavedPrefix+branch+"-[0-9]*")
+	heads, err := g.remote(ctx, copyNames(branch)...)
 	if err != nil {
 		return err
 	}
@@ -1065,6 +1187,7 @@ func (g *GitRepo) gathered(ctx context.Context, branch string) (string, error) {
 			return "", err
 		}
 	}
+	loose := ""
 	if snapshot != "" {
 		was, err := g.line(ctx, opt{}, "rev-parse", snapshot+"^^{tree}")
 		if err != nil {
@@ -1076,11 +1199,11 @@ func (g *GitRepo) gathered(ctx context.Context, branch string) (string, error) {
 		}
 		if was == is {
 			// The usual case: the files belong right on top of the branch.
-			if head, err = g.join(ctx, snapshot, []string{head}); err != nil {
+			if head, err = g.join(ctx, snapshot, []string{head}, g.runnerText(branch, snapshotSubject)); err != nil {
 				return "", err
 			}
 		} else {
-			others = append([]string{snapshot}, others...)
+			loose, others = snapshot, append([]string{snapshot}, others...)
 		}
 	}
 	parents := []string{head}
@@ -1094,20 +1217,28 @@ func (g *GitRepo) gathered(ctx context.Context, branch string) (string, error) {
 	if len(parents) == 1 {
 		return head, nil
 	}
-	return g.join(ctx, head, parents)
+	msg := besideSubject
+	if slices.Contains(parents, loose) {
+		msg += "\n\n" + looseLine + loose
+	}
+	return g.join(ctx, head, parents, g.runnerText(branch, msg))
+}
+
+// runnerText is the message of a commit the runner makes for a branch itself.
+func (g *GitRepo) runnerText(branch, msg string) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return run.CommitText(msg, g.trailers[branch])
 }
 
 // join makes a commit with the files and the date of one commit on top of
 // others.
-func (g *GitRepo) join(ctx context.Context, files string, parents []string) (string, error) {
+func (g *GitRepo) join(ctx context.Context, files string, parents []string, msg string) (string, error) {
 	date, err := g.line(ctx, opt{}, "log", "-1", "--format=%ct +0000", files)
 	if err != nil {
 		return "", err
 	}
-	args := []string{"commit-tree", files + "^{tree}", "-m", snapshotSubject}
-	if len(parents) > 1 {
-		args[3] = "Work beside the branch, kept by the runner"
-	}
+	args := []string{"commit-tree", files + "^{tree}", "-m", msg}
 	for _, p := range parents {
 		args = append(args, "-p", p)
 	}

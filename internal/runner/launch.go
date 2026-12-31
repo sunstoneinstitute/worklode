@@ -280,6 +280,9 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 		if b, ok := r.cfg.Repo.(Beginner); ok && l.First {
 			err = b.Begin(sctx, s.Branch)
 		}
+		if c, ok := r.cfg.Repo.(Copies); ok {
+			c.SetCopy(s.Branch, copyIn(s.SavedAt))
+		}
 		if err == nil {
 			err = r.cfg.Repo.Prepare(sctx, fresh, s.Branch)
 		}

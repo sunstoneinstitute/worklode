@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -30,6 +31,8 @@ type seen struct {
 	unknown string
 	// foreign is set when the task is in a repository this runner cannot work.
 	foreign bool
+	// settled is set once this pass has settled its last launch.
+	settled bool
 }
 
 func isOpen(a model.RunAttempt) bool {
@@ -393,6 +396,30 @@ func (r *Runner) askedGitHub(ctx context.Context, what string, err error) {
 	}
 }
 
+// unpublished says where an agent's finished work is that is no commit on the
+// branch here, so that nobody takes the task for one without a change.
+func (r *Runner) unpublished(s *seen, st attemptState) string {
+	if s.box != nil || len(s.Agents) == 0 {
+		return ""
+	}
+	last := s.Agents[len(s.Agents)-1]
+	if last.EndedAt == nil || last.Outcome != model.AgentDone || st.Lost != nil {
+		return ""
+	}
+	switch {
+	case st.Save == nil || st.Save.Agent != last.ID:
+		// What is saved here, if anything, is an earlier agent's.
+		pr := ""
+		if s.PRNumber != 0 {
+			pr = fmt.Sprintf("pull request #%d", s.PRNumber)
+		}
+		return cmp.Or(s.SavedAt, pr, "the machine that ran it: this one has no record of its work")
+	case !st.Save.Changed && (st.Save.Snapshot != "" || st.Save.Other > 0):
+		return cmp.Or(st.places(), "what it did not commit to its branch")
+	}
+	return ""
+}
+
 // changeFacts says what the runner has saved of the attempt's work. With look
 // set it reads the change too, and asks whether a person must look at it.
 func (r *Runner) changeFacts(ctx context.Context, s *seen, look bool) {
@@ -404,6 +431,9 @@ func (r *Runner) changeFacts(ctx context.Context, s *seen, look bool) {
 		}
 	}
 	s.Change.Lost = st.Lost.say()
+	if s.Change.Kept = r.unpublished(s, st); s.Change.Kept != "" {
+		return
+	}
 	if st.Save == nil || !st.Save.Changed {
 		return
 	}
