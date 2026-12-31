@@ -231,7 +231,12 @@ A task-scoped token cannot decide at all.
 `lode approval add` on a deliverable that a review flow governs holds up its
 publishing until the sign-off is given, on this version and every later one.
 Only the project's Crew and an administrator may add one there. An unknown
-`--actor` is a 422.
+`--actor` is a 422. `--role` completes to the roles the flow uses, and the
+answer names them. `lode approval withdraw <id> --reason "…"` calls
+`POST /api/v1/approvals/{id}/withdraw` and takes such a sign-off back on every
+version. It is for whoever asked for it, the project's lead or deputy, and an
+administrator. A sign-off of the flow, an impact review and one that was given
+are refused with a 409.
 
 `scripts/require-approval.sh <kind> <id> <revision> <role>` reads
 `GET /api/v1/approvals?state=all` for the production release. It passes when

@@ -31,6 +31,13 @@ func (c *Client) ListDeliverables(ctx context.Context, project string) (model.De
 		"/api/v1/projects/"+url.PathEscape(project)+"/deliverables", nil, "deliverable list")
 }
 
+// PublishGate calls GET /api/v1/deliverables/{id}/publish-gate: whether the
+// newest version may be published, and what is missing (WL-REQ-1608).
+func (c *Client) PublishGate(ctx context.Context, id string) (model.PublishGate, []byte, error) {
+	return doJSON[model.PublishGate](ctx, c, http.MethodGet,
+		"/api/v1/deliverables/"+url.PathEscape(id)+"/publish-gate", nil, "publish gate")
+}
+
 // CreateDeliverable calls POST /api/v1/projects/{id}/deliverables, declaring
 // a deliverable (WL-RULE-121).
 func (c *Client) CreateDeliverable(ctx context.Context, project string, in model.CreateDeliverableInput) (model.Deliverable, []byte, error) {
