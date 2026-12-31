@@ -345,14 +345,20 @@ func overruled(s *state) string {
 }
 
 // askedAgain names a pull request of an earlier run that somebody wants changed in
-// Worklode since the last agent began on it, or nothing.
+// Worklode since the last agent began on it, or nothing. Where a person has to approve
+// it in any case, only what a person asks for counts: a reviewer agent and the runs
+// would go on with each other night after night.
 func askedAgain(p model.RunPullRequest) *model.GateRequest {
 	if p.Gate == nil || p.Gate.HeadSHA != p.HeadSHA {
 		return nil
 	}
-	var since time.Time
-	if p.Gate.AnsweredAt != nil {
-		since = *p.Gate.AnsweredAt
+	g := *p.Gate
+	if len(g.NeedsPerson) > 0 {
+		g.Asked = slices.DeleteFunc(slices.Clone(g.Asked), func(q model.GateRequest) bool { return !q.Person })
 	}
-	return run.NewRequest(p.Gate, since)
+	var since time.Time
+	if g.AnsweredAt != nil {
+		since = *g.AnsweredAt
+	}
+	return run.NewRequest(&g, since)
 }

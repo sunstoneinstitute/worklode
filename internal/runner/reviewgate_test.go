@@ -649,27 +649,43 @@ func TestWaitingForReviewIsTakenUp(t *testing.T) {
 // TestAskedInWorklodeTheNextNight goes on with a pull request of an earlier run
 // that somebody wants changed in Worklode, once.
 func TestAskedInWorklodeTheNextNight(t *testing.T) {
+	byBoth := func(first, second string) func(n *night) {
+		return func(n *night) {
+			n.server.Ask(1, first, "Rename it.")
+			_ = n.clock.Sleep(n.t.Context(), time.Minute)
+			n.server.Ask(1, second, "Rename it.")
+		}
+	}
 	for name, tt := range map[string]struct {
 		mode  string
 		ask   func(n *night)
 		began func(n *night) time.Time
 		want  bool
+		left  string // why a person has to approve it
 	}{
-		"asked":                 {"enforce", func(n *night) { n.server.Ask(1, runnertest.Checker, "Rename it.") }, nil, true},
-		"asked, advisory":       {"advisory", func(n *night) { n.server.Ask(1, runnertest.Checker, "Rename it.") }, nil, true},
-		"asked before the push": {"enforce", func(n *night) { n.server.Ask(1, runnertest.Checker, "Rename it.") }, func(n *night) time.Time { return n.clock.Now() }, false},
-		"approved":              {"enforce", func(n *night) { n.server.Approve(1, runnertest.Checker) }, nil, false},
+		"asked":                 {"enforce", func(n *night) { n.server.Ask(1, runnertest.Checker, "Rename it.") }, nil, true, ""},
+		"asked, advisory":       {"advisory", func(n *night) { n.server.Ask(1, runnertest.Checker, "Rename it.") }, nil, true, ""},
+		"asked before the push": {"enforce", func(n *night) { n.server.Ask(1, runnertest.Checker, "Rename it.") }, func(n *night) time.Time { return n.clock.Now() }, false, ""},
+		"approved":              {"enforce", func(n *night) { n.server.Approve(1, runnertest.Checker) }, nil, false, ""},
 		"somebody else pushed": {"enforce", func(n *night) {
 			n.remote.PushAs(runnertest.Branch("WL-7"), runnertest.Commit{Msg: "Mine"})
 			n.server.Ask(1, runnertest.Checker, "Rename it.")
-		}, nil, false},
+		}, nil, false, ""},
 		"a person's draft": {"enforce", func(n *night) {
 			n.server.Ask(1, runnertest.Checker, "Rename it.")
 			n.hub.Disown(1)
-		}, nil, false},
+		}, nil, false, ""},
+
+		// Runs would repair it night after night, and nobody but a person may land it.
+		"it needs a person, and the agent asks": {"enforce", func(n *night) { n.server.Ask(1, runnertest.Checker, "Rename it.") }, nil, false, "it adds a migration"},
+		"it needs a person, who asks":           {"enforce", func(n *night) { n.server.Ask(1, "ann", "Rename it.") }, nil, true, "it adds a migration"},
+		"it needs a person, and both ask":       {"enforce", byBoth("ann", runnertest.Checker), nil, true, "it adds a migration"},
+		"it needs a person, whose words an agent had": {"enforce", byBoth("ann", runnertest.Checker), func(n *night) time.Time {
+			return n.clock.Now().Add(-time.Minute)
+		}, false, "it adds a migration"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			n := leftBefore(t, "", commits)
+			n := leftBefore(t, tt.left, commits)
 			n.server.Gate = tt.mode
 			told(n)
 			n.hub.Edit(1, func(p *run.PullRequest) { p.ReviewOpen = false })
@@ -686,7 +702,11 @@ func TestAskedInWorklodeTheNextNight(t *testing.T) {
 				}
 				return
 			}
-			if len(got) != 1 || got[0] != "build; checker: Rename it." {
+			want := "build; checker: Rename it."
+			if tt.left != "" {
+				want = "build; ann: Rename it."
+			}
+			if len(got) != 1 || !strings.HasPrefix(got[0], want) {
 				t.Errorf("its agents were told %q:\n%s", got, n.story())
 			}
 			if a := n.attempt("WL-7"); tt.mode == "enforce" && a.ParkReason != model.ParkReview && a.ParkReason != model.ParkWaits || a.NeedsPerson == nil {
