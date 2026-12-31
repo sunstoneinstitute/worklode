@@ -456,14 +456,29 @@ func (g *GitHubREST) find(ctx context.Context, branch string, number int64) (*pu
 	return &p, err
 }
 
+// otherBase is the branch a pull request goes to when that is not the default
+// one.
+func (g *GitHubREST) otherBase(ctx context.Context, p *pull) (string, error) {
+	repo, err := g.facts(ctx)
+	if err != nil || p.Base.Ref == repo.DefaultBranch {
+		return "", err
+	}
+	return p.Base.Ref, nil
+}
+
 // PullRequest returns a pull request with its checks. See GitHub.
 func (g *GitHubREST) PullRequest(ctx context.Context, branch string, number int64) (*run.PullRequest, error) {
 	p, err := g.find(ctx, branch, number)
 	if err != nil || p == nil {
 		return nil, err
 	}
+	other, err := g.otherBase(ctx, p)
+	if err != nil {
+		return nil, err
+	}
 	pr := &run.PullRequest{
-		Number: p.Number, HeadSHA: p.Head.SHA, Open: p.State == "open", Merged: p.Merged, UpdatedAt: p.UpdatedAt,
+		OtherBase: other,
+		Number:    p.Number, HeadSHA: p.Head.SHA, Open: p.State == "open", Merged: p.Merged, UpdatedAt: p.UpdatedAt,
 		Conflicting: p.MergeableState == "dirty" || (p.Mergeable != nil && !*p.Mergeable),
 		ReviewOpen:  len(p.Reviewers)+len(p.Teams) > 0,
 	}
@@ -698,13 +713,21 @@ func (g *GitHubREST) RerunFailed(ctx context.Context, runID int64) error {
 // Merge queues or merges a pull request. See GitHub.
 func (g *GitHubREST) Merge(ctx context.Context, number int64, headSHA string, until time.Time) error {
 	p, err := g.pull(ctx, number)
+	if err != nil {
+		return err
+	}
+	other, err := g.otherBase(ctx, &p)
+	what := fmt.Sprintf("merge pull request #%d", number)
 	switch {
 	case err != nil:
 		return err
+	case other != "":
+		// The change and its checks were looked at for the default branch.
+		return &RefusedError{What: what, Err: fmt.Errorf("it goes to %s, which is not the default branch", other)}
 	case p.Merged:
 		return nil
 	case p.State != "open":
-		return &RefusedError{What: fmt.Sprintf("merge pull request #%d", number), Err: errors.New("it is closed")}
+		return &RefusedError{What: what, Err: errors.New("it is closed")}
 	case p.Head.SHA != headSHA:
 		return ErrHeadMoved
 	}

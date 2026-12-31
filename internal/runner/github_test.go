@@ -526,6 +526,29 @@ func TestOpenPullRequest(t *testing.T) {
 	}
 }
 
+// TestOtherBase is a pull request that a person has pointed at another branch
+// than the default one.
+func TestOtherBase(t *testing.T) {
+	const pull, put = "GET " + repoPath + "/pulls/7", "PUT " + repoPath + "/pulls/7/merge"
+	for what, state := range map[string]string{
+		"open": `"state":"open"`, "closed": `"state":"closed"`, "merged": `"state":"closed","merged":true,"merge_commit_sha":"abc"`,
+	} {
+		h := newHub(t)
+		h.reply[put] = `{}`
+		if pr := h.pr(h.client("")); pr.OtherBase != "" {
+			t.Errorf("one to the default branch goes to %q", pr.OtherBase)
+		}
+		h.reply[pull] = strings.Replace(pullBody(state), `"ref":"main"`, `"ref":"release-1"`, 1)
+		if pr := h.pr(h.client("")); pr.OtherBase != "release-1" {
+			t.Errorf("%s: it goes to %q", what, pr.OtherBase)
+		}
+		err := h.client("").Merge(t.Context(), 7, headSHA, time.Time{})
+		if !isRefused(err) || !strings.Contains(err.Error(), "merge pull request #7: it goes to release-1, which is not the default branch") || h.sent[put] != "" {
+			t.Errorf("%s: the merge says %v, and sent %s", what, err, h.sent[put])
+		}
+	}
+}
+
 func TestMergeWithoutQueue(t *testing.T) {
 	put := "PUT " + repoPath + "/pulls/7/merge"
 	for name, tc := range map[string]struct {

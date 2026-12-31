@@ -457,6 +457,8 @@ func (h *Hub) Merge(_ context.Context, number int64, sha string, until time.Time
 		switch {
 		case err != nil:
 			return err
+		case p.OtherBase != "":
+			return &runner.RefusedError{What: "merge", Err: errors.New("it goes to another branch")}
 		case p.Merged || p.Queued:
 			return nil
 		case !p.Open:

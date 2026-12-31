@@ -186,7 +186,7 @@ func (g githubPort) Merge(_ context.Context, number int64, head string, until ti
 	case pr == nil:
 		return no("merge", "no pull request %d", number)
 	case pr.base != "":
-		return no(fmt.Sprintf("merge pull request #%d", number), "it goes to %s, and not to %s", pr.base, mainBranch)
+		return no(fmt.Sprintf("merge pull request #%d", number), "it goes to %s, which is not the default branch", pr.base)
 	case pr.state == "merged":
 		return nil
 	case pr.head != head:

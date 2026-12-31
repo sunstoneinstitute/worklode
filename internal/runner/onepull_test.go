@@ -162,3 +162,24 @@ func TestMergedAtAnOlderCommit(t *testing.T) {
 		}
 	}
 }
+
+// TestPointedElsewhere has a person point the pull request at another branch,
+// also right before the merge that the rules have allowed.
+func TestPointedElsewhere(t *testing.T) {
+	for _, call := range []string{"github.OpenPullRequest", "github.Merge"} {
+		for _, queue := range []bool{false, true} {
+			n := one(t, nil, good)
+			n.hub.Queue = queue
+			n.calls.Fault = func(_ int, name string) runnertest.Fault {
+				if n.hub.PRs() > 0 && (name == call || call == "github.OpenPullRequest") {
+					n.hub.Edit(1, func(p *run.PullRequest) { p.OtherBase = "release-1" })
+				}
+				return runnertest.None
+			}
+			n.play()
+			if a := n.attempt("WL-1"); a.ParkReason != model.ParkTaken || !strings.Contains(a.Note, "release-1") || len(n.hub.Merges()) > 0 {
+				t.Errorf("before %s, queue %t: %s (%s), %q, merged %q\n%s", call, queue, a.State, a.ParkReason, a.Note, n.hub.Merges(), n.story())
+			}
+		}
+	}
+}
