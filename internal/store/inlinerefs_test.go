@@ -179,10 +179,11 @@ func TestRuleReferencesAcrossVersions(t *testing.T) {
 	if got, want := edges(r), []string{"references P1-REQ-3 manual"}; r.Version != 2 || !slices.Equal(got, want) {
 		t.Errorf("v%d: %q, want %q", r.Version, got, want)
 	}
-	if r, err = s.GetRuleVersion(ctx, "P1", 2, 1); err != nil {
+	v1, err := s.GetRuleVersion(ctx, "P1", 2, 1)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := edges(r), []string{"references P1-REQ-1 derived", "references P1-REQ-3 manual"}; !slices.Equal(got, want) {
+	if got, want := edges(&v1.Rule), []string{"references P1-REQ-1 derived", "references P1-REQ-3 manual"}; !slices.Equal(got, want) {
 		t.Errorf("v1: %q, want %q", got, want)
 	}
 }

@@ -1,0 +1,31 @@
+import { useMemo, useState } from "react"
+import { type ThreadSubject, useMe, useThreads } from "@/api/queries"
+import type { Block } from "./bytes"
+import { CommentPanel } from "./CommentPanel"
+import { type BodyComments, type SelectionAnchor, openRanges } from "./threads"
+
+/**
+ * A read body's threads (WL-REQ-1317): `comments` goes to its BodyView, which
+ * highlights the open ones and reports a selection, and `panel` lists them and
+ * starts a new one from that selection. `blocks`, `body` and `version` are the
+ * ones the BodyView shows.
+ */
+export function useBodyComments(subject: ThreadSubject, { blocks, body, version }: { blocks: Block[]; body: string; version: number }) {
+  const readOnly = !useMe().id
+  const threads = useThreads(subject)
+  const [pending, setPending] = useState<SelectionAnchor | null>(null)
+  const { kind, id } = subject
+  const comments = useMemo<BodyComments>(
+    () => ({
+      source: blocks,
+      body,
+      highlights: openRanges(threads.data ?? [], { kind, id, ref: "" }, version),
+      onSelect: readOnly ? undefined : setPending,
+    }),
+    [threads.data, blocks, body, kind, id, version, readOnly],
+  )
+  const panel = (
+    <CommentPanel subject={subject} version={version} threads={threads.data ?? []} pending={pending} onOpened={() => setPending(null)} readOnly={readOnly} />
+  )
+  return { comments, panel }
+}

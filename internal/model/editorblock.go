@@ -98,10 +98,22 @@ type BlocksBody struct {
 	BodySHA256 string        `json:"body_sha256,omitempty"`
 }
 
-// BodyParams is the query of GET /api/v1/docs/{id}, /rules/{id} and
-// /tasks/{id}. As is "blocks" or empty.
+// BodyParams is the query of a GET that answers a body: a document, a rule, a
+// task, or a version of the first two. As is "blocks" or empty. Reading asks
+// for blocks to show and never save: references in the text are links, and a
+// source block carries its sanitised HTML in props.html.
 type BodyParams struct {
-	As string `query:"as"`
+	As      string `query:"as"`
+	Reading bool   `query:"reading"`
+}
+
+// DocBodyParams is the query of GET /api/v1/docs/{id}: BodyParams, and Body,
+// which is "candidate" for the text of the open candidate revision in place of
+// the document's own (WL-REQ-1911).
+type DocBodyParams struct {
+	As      string `query:"as"`
+	Reading bool   `query:"reading"`
+	Body    string `query:"body"`
 }
 
 // editorBlockTypes is the block list of WL-REQ-1871 (Worklode Markdown).

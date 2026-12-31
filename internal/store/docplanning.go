@@ -129,7 +129,7 @@ func acceptPlanDoc(tx *sql.Tx, now time.Time, id int64, d lockedDoc, actorID str
 
 	ts := now.UTC().Truncate(time.Second)
 	if _, err := tx.Exec(
-		`UPDATE docs SET status = 'accepted', updated_at = $2 WHERE id = $1`, id, ts); err != nil {
+		`UPDATE docs SET status = 'accepted', version_accepted = true, updated_at = $2 WHERE id = $1`, id, ts); err != nil {
 		return nil, nil, fmt.Errorf("accept doc %d: %w", id, err)
 	}
 	// A first accept logs the status move; a re-accept logs what it minted,
