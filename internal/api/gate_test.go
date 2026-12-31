@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -281,6 +284,99 @@ func TestSpecReconcilerReadsPushCommits(t *testing.T) {
 	if len(gov) != 1 || gov[0].Rule != "WL-REQ-2" {
 		t.Fatalf("the final commit's trailer wins: %+v", gov)
 	}
+}
+
+// TestSpecReconcilerKeepsARunToItsProject: a trailer from the work of an
+// unattended run links no rule of another project, whoever pushes that work, and
+// also after the run. So it neither shows the agent that rule nor holds up a
+// task there. Everybody else's trailers link what they name.
+func TestSpecReconcilerKeepsARunToItsProject(t *testing.T) {
+	f := newReconcilerFixture(t)
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(f.st.CreateActor(ctx, "ann", "human", "Ann", false))
+	must(f.st.AddRepo(ctx, "wl", "acme/wl"))
+	must(f.st.CreateProject(ctx, "elsewhere", "elsewhere", "EW"))
+	var theirs *model.Task
+	_, _, err := f.st.RecordEvent(ctx, "cli", "seed-elsewhere", "doc.created", nil, func(tx *sql.Tx, eventID int64) error {
+		if _, err := store.CreateDoc(tx, f.st.Now(), store.DocInput{Project: "elsewhere", Kind: "spec", Number: 1, Slug: "e", Body: reconcilerSpecBody}, eventID); err != nil {
+			return err
+		}
+		named, err := store.RuleIDByRef(tx, "EW", 1)
+		if err != nil {
+			return err
+		}
+		builds, err := store.RuleIDByRef(tx, "EW", 3)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO rule_edges (from_rule, to_rule, type, source) VALUES ($1, $2, 'buildDependsOn', 'manual')`, builds, named); err != nil {
+			return err
+		}
+		if theirs, err = store.CreateTask(tx, f.st.Now(), store.TaskInput{ProjectID: "elsewhere", Title: "t", Kind: "feature", Priority: "low"}, eventID); err != nil {
+			return err
+		}
+		return store.Govern(tx, theirs.ID, builds, "manual", false, eventID)
+	})
+	must(err)
+	task := f.createTask(t)
+	run, err := f.st.StartRun(ctx, "ann", model.StartRunInput{PolicyVersion: "1", Limits: model.RunLimits{Projects: []string{"wl"},
+		Tasks: []string{task.ID}, MaxAgents: 1, BudgetMicros: 2_000_000, TaskMicros: 1_000_000, ExpiresAt: f.st.Now().Add(time.Hour)}})
+	must(err)
+	run, err = f.st.RunnerBeat(ctx, run.ID, model.RunnerInput{Runner: "r"})
+	must(err)
+	next, err := f.st.NextAttempt(ctx, run.ID, model.NextAttemptInput{Epoch: run.Epoch, RequestID: "1"})
+	must(err)
+	if next.Attempt == nil || next.Attempt.Branch != task.Branch {
+		t.Fatalf("next = %+v, want %s on %s", next, task.ID, task.Branch)
+	}
+
+	id := int64(5000)
+	handle := func(ev store.Event, rules ...string) {
+		t.Helper()
+		_, err := f.srv.handleSpecReconcile(ctx, ev)
+		must(err)
+		var got []string
+		for _, g := range f.governedBy(t, task.ID) {
+			got = append(got, g.Rule)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, rules) {
+			t.Errorf("event %d: the task is governed by %v, want %v", ev.ID, got, rules)
+		}
+		blocked, err := f.st.IsTaskBlocked(ctx, theirs.ID)
+		must(err)
+		if want := slices.Contains(rules, "EW-REQ-1"); blocked != want {
+			t.Errorf("event %d: the task elsewhere is blocked: %v, want %v", ev.ID, blocked, want)
+		}
+		id++
+	}
+	const theirRule = "Do it\n\nSpec: EW-REQ-1"
+	handle(pushEvent(id, task.Branch, theirRule))
+	handle(prEvent(id, task.Branch, theirRule))
+	handle(pushEvent(id, task.Branch, "Do it\n\nSpec: WL-REQ-1"), "WL-REQ-1")
+
+	// The run ends, and a person puts its commit on a branch of their own.
+	_, err = f.st.UpdateAttempt(ctx, run.ID, next.Attempt.ID, model.UpdateAttemptInput{Epoch: run.Epoch, HeadSHA: new("c0")})
+	must(err)
+	_, err = f.st.EndRun(ctx, run.ID, "ann", model.EndRunInput{})
+	must(err)
+	own := task.ID + "-by-hand"
+	handle(prEvent(id, task.Branch, theirRule), "WL-REQ-1")
+	handle(pushEvent(id, own, theirRule, "Mend it"), "WL-REQ-1")
+	if got := testutil.ToFloat64(f.srv.reconcilerMetrics.outcomes.WithLabelValues("run_outside")); got != 4 {
+		t.Errorf("run_outside counted %v, want 4", got)
+	}
+
+	// The person's own commit.
+	ev := pushEvent(id, own, theirRule)
+	ev.Payload = []byte(strings.Replace(string(ev.Payload), `"c0"`, `"d0"`, 1))
+	handle(ev, "EW-REQ-1", "WL-REQ-1")
 }
 
 func TestSpecReconcilerMalformedTrailer(t *testing.T) {
