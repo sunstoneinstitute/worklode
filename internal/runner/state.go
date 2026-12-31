@@ -160,7 +160,7 @@ func (l *lost) say() string {
 	if l == nil {
 		return ""
 	}
-	return fmt.Sprintf("The last work of its agent could not be taken over (%s) and is in %s.", l.Why, l.Place)
+	return fmt.Sprintf("The last work of its agent could not be taken over. It is in %s: %s.", l.Place, l.Why)
 }
 
 // maxDoubt is how much a note repeats of what the agents say about the change.

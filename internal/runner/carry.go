@@ -822,12 +822,13 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 	if s.PR == nil && s.State == model.AttemptMerging {
 		unqueue = true // GitHub is away, and it may be in the queue
 	}
+	first := "" // what a person must not miss: the report shows one sentence
 	if unqueue {
 		if err := r.unqueue(ctx, s); err != nil {
 			if !r.failed(fmt.Sprintf("unqueue %d", s.ID), 3, giveUpAfter) {
 				return err
 			}
-			note = strings.TrimSpace(note + " It may still be in the merge queue: GitHub could not be asked to take it out.")
+			first = "It may still be in the merge queue: GitHub could not be asked to take it out."
 		}
 	}
 	place, err := r.keepRest(ctx, s)
@@ -845,8 +846,9 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 	}
 	st := r.st.attempt(&s.RunAttempt)
 	if lost := st.Lost.say(); !strings.Contains(note, lost) {
-		note = sentence(note, lost)
+		first = sentence(first, lost)
 	}
+	note = sentence(first, note)
 	note = sentence(note, st.leftNote(false))
 	note = sentence(note, r.hiddenNote(s.ID))
 	if r.st.attempt(&s.RunAttempt).NoRoom {

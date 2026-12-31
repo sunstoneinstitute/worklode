@@ -776,7 +776,7 @@ func TestCommitMessagesDoNotAct(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := sh(t, o.url, "log", "--all", "--not", "main", "--format=%B%n--")
-	if strings.Contains(got, "WL-99") || strings.Contains(got, "Closes #1") || strings.Contains(got, "@someone") || strings.Count(got, "Worklode-Task: WL-7") != 2 {
+	if strings.Contains(got, "WL-99") || strings.Contains(got, "Closes #1") || strings.Contains(got, "@someone") || strings.Count(got, "Worklode-Task: WL-7") != 3 { // the runner's own commit too
 		t.Errorf("on GitHub it says\n%s", got)
 	}
 }
