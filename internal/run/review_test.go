@@ -157,7 +157,13 @@ func TestReviewReason(t *testing.T) {
 		{"a folder for permissions", []DiffFile{file("pkg/permissions/table.go", "+	// x")}, "sign-in"},
 		{"a folder for sessions", []DiffFile{file("pkg/session/store.go", "+	// x")}, "sign-in"},
 		{"a folder for authors", []DiffFile{file("pkg/authors/list.go", "+	x()")}, ""},
+		{"records of a study", []DiffFile{file("docs/research/rules/conflicts.jsonl", `+{"a": 1}`), file("docs/research/classes.tsv", "+a	b")}, ""},
+		{"a program beside such records", []DiffFile{file("docs/research/rules/count.py", "+x = 1")}, "cannot tell"},
+		{"records in another folder of documents", []DiffFile{file("docs/published/data.jsonl", `+{"a": 1}`)}, "cannot tell"},
+		{"records beside code", []DiffFile{file("internal/orders/seed.tsv", "+a	b")}, "cannot tell"},
+		// Its links open rules to an agent and make merges wait.
 		{"the review gate on the server", []DiffFile{file("internal/api/gate.go", "+x")}, "review"},
+		{"the list that /follow-up takes its work from", []DiffFile{file("docs/follow-ups.md", "+x")}, "agents"},
 		{"the review gate in CI", []DiffFile{file("cmd/lode-gate-check/main.go", "+x")}, "review"},
 		{"who approves", []DiffFile{file("internal/api/approvalflows/solo.json", "+x")}, "review"},
 		{"what asks for a review", []DiffFile{file("internal/watcher/doclifecycle.go", "+x")}, "review"},

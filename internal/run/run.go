@@ -25,7 +25,7 @@ const PolicyVersion = "7"
 // DefaultPolicy and the patterns beside them. It starts with the PolicyVersion
 // it was made for. TestPolicyDigest fails when they change and the version does
 // not, and says what to write here.
-const policyDigest = "7 a83fcd382366"
+const policyDigest = "7 daf02173aa5c"
 
 // Facts is everything Decide may consult. A field the runner cannot fill stays
 // at its zero value, which is always the careful reading.
