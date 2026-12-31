@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -95,7 +96,7 @@ func (t *taskTruth) key() string {
 // unfinished finishes it.
 func (a *Agent) plan() {
 	t := a.task
-	have := readWork(a.dir, a.files(), t.key())
+	have := readWork(a.dir, t.allFiles(), t.key())
 	work := t.Work
 	total := math.Max(work.Minutes, 1)
 	perMinute := float64(micros(work.CostUSD)) / total
@@ -156,6 +157,9 @@ func (a *Agent) planRepair(no, already int) {
 			length: time.Minute, cost: int64(float64(micros(r.CostUSD)) / total),
 			line: a.lineOf(fmt.Sprintf("repair %d part %d", no, p)), file: a.fileFor(no),
 		}
+		if files := r.Touches; len(files) > 0 {
+			s.file = files[(no-1)%len(files)]
+		}
 		if p == parts {
 			s.line = a.lineOf(fmt.Sprintf("repair %d done", no))
 			s.commit = fmt.Sprintf("%s: repair check failure %d", a.task.ref, no)
@@ -185,6 +189,9 @@ func (t *taskTruth) files() []string {
 	}
 	return t.Touches
 }
+
+// allFiles are those and the ones a repair may change.
+func (t *taskTruth) allFiles() []string { return slices.Concat(t.files(), t.Work.Repair.Touches) }
 
 func (a *Agent) fileFor(n int) string {
 	files := a.files()

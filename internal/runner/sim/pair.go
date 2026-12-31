@@ -218,7 +218,7 @@ func (n *night) passDay(day Day) error {
 		}
 		err := errors.New("its checks have not passed")
 		if pr.green() {
-			pr.byPerson, pr.approved = true, pr.head
+			w.hub.approve(pr)
 			err = w.hub.enqueue(pr)
 		}
 		if err != nil {

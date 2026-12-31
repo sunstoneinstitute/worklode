@@ -107,6 +107,9 @@ type Work struct {
 type Repair struct {
 	Minutes float64 `json:"minutes"`
 	CostUSD float64 `json:"cost_usd"`
+	// Touches are the files a repair changes when they are not the task's own.
+	// It is for practice nights: the contract does not have it.
+	Touches []string `json:"touches,omitempty"`
 }
 
 // Other is somebody else's change landing on the default branch.
@@ -348,7 +351,7 @@ func (t *Task) check(ids map[string]bool) error {
 			return unreadable("bad task", "%s: blocked by %q", t.ID, b)
 		}
 	}
-	if err := checkPaths(t.Touches); err != nil {
+	if err := checkPaths(slices.Concat(t.Touches, t.Work.Repair.Touches)); err != nil {
 		return err
 	}
 	w := t.Work
@@ -509,6 +512,7 @@ func (s *Scenario) clone() *Scenario {
 	c.Tasks = slices.Clone(s.Tasks)
 	for i := range c.Tasks {
 		c.Tasks[i].Touches = slices.Clone(c.Tasks[i].Touches)
+		c.Tasks[i].Work.Repair.Touches = slices.Clone(c.Tasks[i].Work.Repair.Touches)
 	}
 	c.Others = slices.Clone(s.Others)
 	for i := range c.Others {
