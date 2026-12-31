@@ -11,6 +11,7 @@ import {
   closeCandidate,
   decideEditorial,
   mustBeWritable,
+  parkCandidate,
   recordFact,
   recordLitmus,
   recordResearch,
@@ -35,7 +36,7 @@ import { act } from "./stage"
 type Schemas = components["schemas"]
 
 /** Runs an act on one candidate and answers with where it stands now */
-function gateAct(path: "selection" | "gate1" | "gate2" | "close", run: (c: Candidate, input: never) => void) {
+function gateAct(path: "selection" | "gate1" | "gate2" | "park" | "close", run: (c: Candidate, input: never) => void) {
   return http.post(`/api/v1/intake/:id/${path}`, ({ params, request }) =>
     act(async () => {
       const c = byTask(params.id)
@@ -72,6 +73,7 @@ export const handlers = [
   gateAct("selection", (c) => startSelection(c)),
   gateAct("gate1", (c, input: Schemas["Gate1Input"]) => answerGate1(c, input)),
   gateAct("gate2", (c, input: Schemas["Gate2Input"]) => answerGate2(c, input)),
+  gateAct("park", (c, input: Schemas["ParkIntakeInput"]) => parkCandidate(c, input.reason ?? "")),
   gateAct("close", (c, input: Schemas["CloseIntakeInput"]) => closeCandidate(c, input.reason ?? "")),
 
   http.put("/api/v1/intake/:id/proposal", ({ params, request }) =>
@@ -167,7 +169,7 @@ function factOn(c: Candidate | undefined, type: string, ideaId?: unknown) {
   try {
     mustBeWritable(c)
   } catch (e) {
-    if (e instanceof Refusal) return HttpResponse.json({ error: e.message }, { status: e.status })
+    if (e instanceof Refusal) return HttpResponse.json({ error: e.message, fields: e.fields }, { status: e.status })
     throw e
   }
   recordFact(c, type)
