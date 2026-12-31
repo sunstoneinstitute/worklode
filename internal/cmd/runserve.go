@@ -185,6 +185,10 @@ What every agent does can be read in live.log in the state directory, for
 example with tail -F, and for one agent in runs/<run>/live. Nothing depends on
 anybody reading along.
 
+A service manager that stops such a runner must signal the runner alone, which
+ends Claude Code itself: KillMode=mixed in systemd. By default systemd signals
+every process of the unit, and the agents would be cut off at once.
+
 The GitHub App needs these permissions on the repository:
 
   Contents (read and write)         fetch it, and push the agents' branches
