@@ -1192,6 +1192,9 @@ func TestEarlierWork(t *testing.T) {
 	var a *model.RunAttempt
 	next := func(want *model.EarlierWork) {
 		t.Helper()
+		if want != nil {
+			want.AnsweredAt = new(f.now.UTC().Truncate(time.Second)) // the clock stands still
+		}
 		r = f.start(nil)
 		req := f.req()
 		for _, when := range []string{"first answer", "repeated request"} {

@@ -11,10 +11,11 @@ import (
 
 // parkOrder is how soon a person should look at what a run left, most urgent
 // first: a broken deploy, then a change that waits only for them, then work
-// that went wrong, then what the next run picks up by itself.
+// that went wrong, then what waits for another task, then what the next run
+// picks up by itself.
 var parkOrder = []model.ParkReason{model.ParkDeploy, model.ParkReview, model.ParkMergeOff, model.ParkBlocked,
 	model.ParkChecks, model.ParkConflict, model.ParkClosed, model.ParkTaken, model.ParkCrashed, model.ParkUnsaved, model.ParkNoChange,
-	model.ParkTaskBudget, model.ParkOutage, model.ParkBudget, model.ParkStopped}
+	model.ParkTaskBudget, model.ParkWaits, model.ParkOutage, model.ParkBudget, model.ParkStopped}
 
 // RunReport is the morning report, worked out from the run's rows and where
 // its tasks are now (WL-SPEC-86). A task a person has dealt with since is not
@@ -52,7 +53,7 @@ func (s *Store) RunReport(ctx context.Context, runID int64) (*model.RunReport, e
 		item := model.RunReportItem{
 			Task: a.Task, Title: a.TaskTitle, State: a.State, Reason: a.ParkReason, Note: a.Note,
 			PRNumber: a.PRNumber, Repo: a.Repo, SavedAt: a.SavedAt, SpentMicros: a.SpentMicros,
-			UnconfirmedMicros: a.UnconfirmedMicros,
+			UnconfirmedMicros: a.UnconfirmedMicros, WaitsFor: a.MergeOrder.WaitsFor,
 		}
 		switch where := reportList(a, states[a.Task]); where {
 		case "landed":
@@ -68,11 +69,17 @@ func (s *Store) RunReport(ctx context.Context, runID int64) (*model.RunReport, e
 		return cmp.Compare(slices.Index(parkOrder, a.Reason), slices.Index(parkOrder, b.Reason))
 	})
 
-	left, err := eligibleForRun(ctx, s.db, run.ID, run.Limits)
+	left, err := eligibleForRun(ctx, s.db, runTakes{run: run.ID, limits: run.Limits})
 	if err != nil {
 		return nil, err
 	}
 	rep.LeftOver = len(left)
+	if rep.NotTaken, err = s.namedNotTaken(ctx, run); err != nil {
+		return nil, err
+	}
+	if rep.StillOpen, err = s.leftBefore(ctx, run); err != nil {
+		return nil, err
+	}
 	run.Attempts = nil
 	rep.Run = *run
 	return rep, nil
@@ -93,4 +100,72 @@ func reportList(a model.RunAttempt, task string) string {
 		return "landed"
 	}
 	return "needs-you"
+}
+
+// namedNotTaken says of each task the person named, and the run never took,
+// why. The reason is the one that holds now: in the night it may have been
+// another. A task the run may still take is left out.
+func (s *Store) namedNotTaken(ctx context.Context, run *model.Run) ([]model.RunLeftOut, error) {
+	out := []model.RunLeftOut{}
+	if len(run.Limits.Tasks) == 0 {
+		return out, nil
+	}
+	cands, err := runCandidates(ctx, s.db, runTakes{run: run.ID, limits: run.Limits}, "")
+	if err != nil {
+		return nil, err
+	}
+	for _, task := range run.Limits.Tasks {
+		if slices.ContainsFunc(run.Attempts, func(a model.RunAttempt) bool { return a.Task == task }) {
+			continue
+		}
+		reason := "it is deleted, or in another project now"
+		if i := slices.IndexFunc(cands, func(c runCandidate) bool { return c.Task.ID == task }); i >= 0 {
+			reason = cands[i].why()
+			if reason == "" && run.State == model.RunEnded {
+				reason = "the run ended before it got to it"
+			}
+		}
+		if reason != "" {
+			out = append(out, model.RunLeftOut{Task: task, Reason: reason})
+		}
+	}
+	return out, nil
+}
+
+// leftBefore lists what the runs before this one left to a person in its
+// projects, as long as nobody has seen to it: nobody has claimed or been given
+// the task, no later run has tried it, and it is not done. What the next run
+// goes on with unasked is not a person's.
+func (s *Store) leftBefore(ctx context.Context, run *model.Run) ([]model.RunLeftBefore, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT a.run_id, a.task_id, a.state, a.park_reason, t.state
+		   FROM run_attempts a JOIN tasks t ON t.id = a.task_id
+		  WHERE a.run_id < $1 AND a.state = 'parked' AND t.project_id = ANY ($2) AND t.deleted_at IS NULL
+		    AND NOT (a.park_reason IN (`+nextRunGoesOn+`) AND a.pr_number = 0)
+		    AND coalesce(t.assignee, '') = '' AND t.state <> 'in_progress'
+		    AND NOT EXISTS (SELECT 1 FROM run_attempts later WHERE later.task_id = a.task_id AND later.id > a.id)
+		    AND NOT EXISTS (SELECT 1 FROM leases l WHERE l.task_id = a.task_id AND l.id > a.lease_id)
+		  ORDER BY a.run_id, a.id`, run.ID, run.Limits.Projects)
+	if err != nil {
+		return nil, fmt.Errorf("tasks left before run %d: %w", run.ID, err)
+	}
+	type leftTask struct {
+		model.RunLeftBefore
+		attempt model.RunAttempt
+		state   string
+	}
+	found, err := collectRows(rows, "tasks earlier runs left", func(r rowScanner) (l leftTask, err error) {
+		err = r.Scan(&l.Run, &l.Task, &l.attempt.State, &l.attempt.ParkReason, &l.state)
+		return l, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := []model.RunLeftBefore{}
+	for _, l := range found {
+		if reportList(l.attempt, l.state) == "needs-you" {
+			out = append(out, l.RunLeftBefore)
+		}
+	}
+	return out, nil
 }

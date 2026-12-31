@@ -3,19 +3,43 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
+
+// nextRunGoesOn lists the reasons that say nothing about the task: the next run
+// goes on with it unasked.
+const nextRunGoesOn = `'budget', 'stopped', 'outage'`
+
+// leftPullRequest finds the last attempt at the task aliased t, as la, when a
+// run left it with a pull request in the project's repository.
+const leftPullRequest = `SELECT 1 FROM run_attempts la JOIN project_repos lr ON lr.project_id = t.project_id AND lr.repo = la.repo
+	WHERE la.task_id = t.id AND la.state = 'parked' AND la.pr_number > 0 AND la.head_sha <> ''
+	  AND NOT EXISTS (SELECT 1 FROM run_attempts later WHERE later.task_id = t.id AND later.id > la.id)`
+
+// leftWaiting is leftPullRequest for a finished change that only waited for
+// another task to merge.
+const leftWaiting = leftPullRequest + ` AND la.park_reason = 'waits'`
 
 // runRefusal is why an unattended run may not take the task aliased t, as a
 // key of runRefusals, or NULL when it may. It is the one definition of what a
 // run may pick up: the preview reads it for every ready task, and claiming
 // evaluates it again under the task's row lock.
 //
-// $1 is the run's projects, $2 its kinds, $3 the tasks the person named, and
-// $4 the run, 0 in a preview.
+// $1 is the run's projects, $2 its kinds, $3 the tasks the person named, $4 the
+// run, 0 in a preview, $5 the tasks whose pull request a person sent back, and
+// $6 whether the run may merge. The row mo has the task's merge order.
+//
+// A task in review is a run's only when the last thing that happened to it is
+// that a run left its open pull request to a person, and the person has
+// answered: by naming the task, or by requesting changes on GitHub. Whether
+// somebody has pushed to it since, only GitHub knows: the runner looks. A
+// finished change that only waited for another task needs no answer: a run that
+// may merge takes it up as soon as nothing holds it.
 //
 // Naming a task overrides three rules, all of which wait for a person to say
 // so:
@@ -35,7 +59,11 @@ var runRefusal = `CASE
 	WHEN t.deleted_at IS NOT NULL THEN 'deleted'
 	WHEN EXISTS (SELECT 1 FROM run_attempts ra WHERE ra.task_id = t.id AND ra.run_id = $4) THEN 'tried'
 	WHEN EXISTS (SELECT 1 FROM run_attempts ra WHERE ra.task_id = t.id AND ra.ended_at IS NULL) THEN 'held'
-	WHEN t.state <> 'ready' THEN 'state'
+	WHEN t.state NOT IN ('ready', 'in_review') THEN 'state'
+	WHEN t.state = 'in_review' AND NOT EXISTS (` + leftPullRequest + `) THEN 'not-a-runs'
+	WHEN t.state = 'in_review' AND EXISTS (` + leftPullRequest + ` AND (la.park_reason = 'closed'
+	         OR EXISTS (SELECT 1 FROM github_pull_requests p WHERE p.repo = la.repo AND p.number = la.pr_number
+	                       AND p.state <> 'open'))) THEN 'closed'
 	WHEN t.project_id <> ALL ($1::text[]) THEN 'project'
 	WHEN t.kind <> ALL ($2::text[]) OR t.kind IN ('` + strings.Join(neverRunKinds, `', '`) + `') THEN 'kind'
 	WHEN cardinality($3::text[]) > 0 AND t.id <> ALL ($3::text[]) THEN 'unnamed'
@@ -56,10 +84,15 @@ var runRefusal = `CASE
 	  OR (` + planBlockedCondition + `) THEN 'blocked'
 	WHEN t.plan_doc IS NOT NULL AND NOT EXISTS (SELECT 1 FROM docs pd
 	              WHERE pd.id = t.plan_doc AND pd.status = 'accepted' AND pd.deleted_at IS NULL) THEN 'plan'
-	WHEN EXISTS (SELECT 1 FROM github_pull_requests p WHERE p.task_id = t.id AND p.state = 'open') THEN 'pull-request'
-	WHEN t.id <> ALL ($3::text[]) AND EXISTS (SELECT 1 FROM run_attempts ra
+	WHEN EXISTS (SELECT 1 FROM github_pull_requests p WHERE p.task_id = t.id AND p.state = 'open'
+	                AND NOT (t.state = 'in_review' AND EXISTS (` + leftPullRequest + `
+	                             AND la.repo = p.repo AND la.pr_number = p.number))) THEN 'pull-request'
+	WHEN t.state = 'in_review' AND t.id <> ALL ($3::text[]) AND t.id <> ALL ($5::text[])
+	     AND NOT ($6 AND mo.waits_for = '[]' AND EXISTS (` + leftWaiting + `))
+	     THEN CASE WHEN mo.waits_for <> '[]' AND EXISTS (` + leftWaiting + `) THEN 'waits' ELSE 'in-review' END
+	WHEN t.state = 'ready' AND t.id <> ALL ($3::text[]) AND t.id <> ALL ($5::text[]) AND EXISTS (SELECT 1 FROM run_attempts ra
 	              WHERE ra.task_id = t.id AND ra.state = 'parked'
-	                AND ra.park_reason NOT IN ('budget', 'stopped', 'outage')
+	                AND ra.park_reason NOT IN (` + nextRunGoesOn + `)
 	                AND NOT EXISTS (SELECT 1 FROM run_attempts later WHERE later.task_id = t.id AND later.id > ra.id)
 	              ) THEN 'parked'
 	WHEN t.id <> ALL ($3::text[]) AND EXISTS (SELECT 1 FROM leases l
@@ -79,6 +112,10 @@ var runRefusals = map[string]string{
 	"tried":               "this run has already worked on it",
 	"held":                "a run is working on it",
 	"state":               "it is not ready",
+	"not-a-runs":          "it is in review, and no run opened its pull request",
+	"closed":              "its pull request is closed; to start again, abandon and reopen the task",
+	"in-review":           "its pull request waits for a person",
+	"waits":               "it is finished and waits for another task to merge",
 	"project":             "its project is not part of the run",
 	"kind":                "the run does not take tasks of its kind",
 	"unnamed":             "it is not one of the named tasks",
@@ -102,66 +139,184 @@ var runRefusals = map[string]string{
 type runCandidate struct {
 	Task    model.Task
 	Refusal string
+	// Waits are the tasks that hold the merge, never the work (WL-REQ-1901).
+	Waits []model.MergeWait
+}
+
+// why words the refusal for a person.
+func (c runCandidate) why() string {
+	why := runRefusals[c.Refusal]
+	switch c.Refusal {
+	case "state":
+		why += ": it is " + c.Task.State
+	case "kind":
+		why += ": " + c.Task.Kind
+	}
+	return why
 }
 
 // runTaskColumns leaves the body out: neither a preview nor a claim shows it.
 var runTaskColumns = strings.Replace(taskColumnsT, " t.body,", " NULL::text,", 1)
 
+// runTakes is what decides which tasks a run may take: its id, 0 in a preview,
+// its limits, and the tasks a person has sent back.
+type runTakes struct {
+	run      int64
+	limits   model.RunLimits
+	sentBack []string
+}
+
 // runCandidates reads the tasks a run may consider, each with its refusal:
-// the ones the person named, whatever their state, or else every ready task
-// of the run's projects. A non-empty only narrows it to one task.
-func runCandidates(ctx context.Context, q rowsQueryer, runID int64, l model.RunLimits, only string) ([]runCandidate, error) {
+// the ones the person named, whatever their state, or else every task of the
+// run's projects that is ready, was sent back or was left finished. A non-empty
+// only narrows it to one task.
+func runCandidates(ctx context.Context, q rowsQueryer, r runTakes, only string) ([]runCandidate, error) {
 	rows, err := q.QueryContext(ctx,
-		`SELECT `+runTaskColumns+`, coalesce(`+runRefusal+`, '')
+		`SELECT `+runTaskColumns+`, coalesce(`+runRefusal+`, ''), mo.waits_for
 		   FROM tasks t
+		  CROSS JOIN LATERAL (SELECT min(r.repo) AS repo FROM project_repos r WHERE r.project_id = t.project_id) tr
+		  CROSS JOIN LATERAL (SELECT `+mergeOrder("t.id", "tr.repo", "false")+` -> 'waits_for' AS waits_for) mo
 		  WHERE t.deleted_at IS NULL AND t.project_id = ANY ($1::text[])
-		    AND CASE WHEN cardinality($3::text[]) > 0 THEN t.id = ANY ($3::text[]) ELSE t.state = 'ready' END
-		    AND ($5 = '' OR t.id = $5)
+		    AND CASE WHEN cardinality($3::text[]) > 0 THEN t.id = ANY ($3::text[])
+		             ELSE t.state = 'ready' OR t.id = ANY ($5::text[]) OR t.state = 'in_review' AND EXISTS (`+leftWaiting+`) END
+		    AND ($7 = '' OR t.id = $7)
 		  ORDER BY t.created_at, t.id`,
-		l.Projects, l.Kinds, nonNil(l.Tasks), runID, only)
+		r.limits.Projects, r.limits.Kinds, nonNil(r.limits.Tasks), r.run, nonNil(r.sentBack), r.limits.MayMerge, only)
 	if err != nil {
 		return nil, fmt.Errorf("run candidates: %w", err)
 	}
 	return collectRows(rows, "run candidates", func(r rowScanner) (runCandidate, error) {
 		var c runCandidate
-		t, err := scanTask(appendScan{r, []any{&c.Refusal}})
+		var waits []byte
+		t, err := scanTask(appendScan{r, []any{&c.Refusal, &waits}})
 		if err != nil {
 			return c, err
 		}
 		c.Task = *t
-		return c, nil
+		return c, json.Unmarshal(waits, &c.Waits)
 	})
 }
 
-// eligibleForRun returns the tasks the run may take, best first, in the order
-// `lode work next` hands them out.
-func eligibleForRun(ctx context.Context, q rowsQueryer, runID int64, l model.RunLimits) ([]model.Task, error) {
-	cands, err := runCandidates(ctx, q, runID, l, "")
+// eligibleForRun returns the tasks the run may take, best first: those with a
+// pull request to go on with, then the rest, each in the order `lode work next`
+// hands them out, except that a prerequisite comes before what waits for it to
+// merge.
+func eligibleForRun(ctx context.Context, q rowsQueryer, r runTakes) ([]model.Task, error) {
+	cands, err := runCandidates(ctx, q, r, "")
 	if err != nil {
 		return nil, err
 	}
+	return rankForRun(ctx, q, cands)
+}
+
+// rankForRun orders those of cands that the run may take.
+func rankForRun(ctx context.Context, q rowsQueryer, cands []runCandidate) ([]model.Task, error) {
 	var ok []model.Task
+	waits := map[string][]model.MergeWait{}
 	for _, c := range cands {
 		if c.Refusal == "" {
 			ok = append(ok, c.Task)
+			waits[c.Task.ID] = c.Waits
 		}
 	}
 	ranked, _, err := rankCandidates(ctx, q, ok, false)
-	return ranked, err
+	if err != nil {
+		return nil, err
+	}
+	var goOn, rest []model.Task
+	placed := map[string]bool{}
+	// place appends t after the tasks of its own priority that hold its merge.
+	var place func(t model.Task)
+	place = func(t model.Task) {
+		if placed[t.ID] {
+			return
+		}
+		placed[t.ID] = true
+		for _, w := range waits[t.ID] {
+			if i := slices.IndexFunc(ranked, func(r model.Task) bool { return r.ID == w.Task }); i >= 0 && ranked[i].Priority == t.Priority {
+				place(ranked[i])
+			}
+		}
+		if t.State == "in_review" {
+			goOn = append(goOn, t)
+		} else {
+			rest = append(rest, t)
+		}
+	}
+	for _, t := range ranked {
+		place(t)
+	}
+	return append(goOn, rest...), nil
 }
 
 // lockForRun locks a task and reports whether the run may still take it. Every
 // change to a task's own row waits for the lock, so what it returns holds
 // until tx ends.
-func lockForRun(ctx context.Context, tx *sql.Tx, runID int64, l model.RunLimits, taskID string) (*model.Task, error) {
+func lockForRun(ctx context.Context, tx *sql.Tx, r runTakes, taskID string) (*model.Task, error) {
 	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE`, taskID); err != nil {
 		return nil, fmt.Errorf("lock task %s: %w", taskID, err)
 	}
-	cands, err := runCandidates(ctx, tx, runID, l, taskID)
+	cands, err := runCandidates(ctx, tx, r, taskID)
 	if err != nil || len(cands) == 0 || cands[0].Refusal != "" {
 		return nil, err
 	}
 	return &cands[0].Task, nil
+}
+
+// runPullRequests lists the pull requests that earlier runs left to a person
+// and this run may go on with once the person has answered on GitHub. A run
+// that is narrowed to named tasks needs no answer there.
+func runPullRequests(ctx context.Context, q rowsQueryer, run *model.Run) ([]model.RunPullRequest, error) {
+	if run.State != model.RunActive || len(run.Limits.Tasks) > 0 {
+		return nil, nil
+	}
+	rows, err := q.QueryContext(ctx,
+		`SELECT l.task_id, l.repo, l.pr_number, l.branch, l.head_sha,
+		        greatest(e.answered_at, (SELECT max(f.started_at) FROM run_attempts f WHERE f.task_id = l.task_id
+		                                    AND f.park_reason NOT IN (`+nextRunGoesOn+`)))
+		   FROM run_attempts l JOIN tasks t ON t.id = l.task_id
+		   JOIN LATERAL (SELECT l.task_id, l.id + 1 AS id) a ON true JOIN LATERAL (`+earlierWork+`) e ON true
+		  WHERE t.project_id = ANY ($1) AND t.state = 'in_review' AND l.run_id <> $2 AND l.head_sha <> ''
+		    AND NOT EXISTS (SELECT 1 FROM run_attempts later WHERE later.task_id = l.task_id AND later.id > l.id)
+		  ORDER BY l.id`, run.Limits.Projects, run.ID)
+	if err != nil {
+		return nil, fmt.Errorf("pull requests of earlier runs: %w", err)
+	}
+	left, err := collectRows(rows, "pull requests of earlier runs", func(r rowScanner) (p model.RunPullRequest, err error) {
+		err = r.Scan(&p.Task, &p.Repo, &p.Number, &p.Branch, &p.HeadSHA, &p.Since)
+		p.Since = p.Since.UTC()
+		return p, err
+	})
+	if err != nil || len(left) == 0 {
+		return nil, err
+	}
+	// Which of them the run could take is what runRefusal says of them if every
+	// one was sent back.
+	all := runTakes{run: run.ID, limits: run.Limits}
+	for _, p := range left {
+		all.sentBack = append(all.sentBack, p.Task)
+	}
+	cands, err := runCandidates(ctx, q, all, "")
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(left, func(p model.RunPullRequest) bool {
+		return !slices.ContainsFunc(cands, func(c runCandidate) bool { return c.Task.ID == p.Task && c.Refusal == "" })
+	}), nil
+}
+
+// sentBack returns those of open that the runner has seen a person send back:
+// the head is where a run left it, and no attempt has dealt with the request.
+func sentBack(open []model.RunPullRequest, seen []model.SentBack) map[string]model.SentBack {
+	out := map[string]model.SentBack{}
+	for _, p := range open {
+		for _, b := range seen {
+			if b.Repo == p.Repo && b.Number == p.Number && b.HeadSHA == p.HeadSHA && b.By != "" && b.At.After(p.Since) {
+				out[p.Task] = b
+			}
+		}
+	}
+	return out
 }
 
 // PreviewRun says what a run with these limits would start with, and why each
@@ -171,27 +326,24 @@ func (s *Store) PreviewRun(ctx context.Context, l model.RunLimits) (*model.RunPr
 	if err != nil {
 		return nil, err
 	}
-	cands, err := runCandidates(ctx, s.db, 0, l, "")
+	// Nobody says here whether the run may merge. A preview that names a task too
+	// many is better than one that leaves out what the run then does.
+	l.MayMerge = true
+	cands, err := runCandidates(ctx, s.db, runTakes{limits: l}, "")
 	if err != nil {
 		return nil, err
 	}
-	out := &model.RunPreview{Left: []model.RunLeftOut{}}
-	var ok []model.Task
+	out := &model.RunPreview{Left: []model.RunLeftOut{}, WaitsFor: map[string][]model.MergeWait{}}
 	for _, c := range cands {
 		if c.Refusal == "" {
-			ok = append(ok, c.Task)
+			if len(c.Waits) > 0 {
+				out.WaitsFor[c.Task.ID] = c.Waits
+			}
 			continue
 		}
-		reason := runRefusals[c.Refusal]
-		switch c.Refusal {
-		case "state":
-			reason += ": it is " + c.Task.State
-		case "kind":
-			reason += ": " + c.Task.Kind
-		}
-		out.Left = append(out.Left, model.RunLeftOut{Task: c.Task.ID, Reason: reason})
+		out.Left = append(out.Left, model.RunLeftOut{Task: c.Task.ID, Reason: c.why()})
 	}
-	ranked, _, err := rankCandidates(ctx, s.db, ok, false)
+	ranked, err := rankForRun(ctx, s.db, cands)
 	if err != nil {
 		return nil, err
 	}

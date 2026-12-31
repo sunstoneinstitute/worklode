@@ -536,7 +536,11 @@ func (s *Store) RunnerBeat(ctx context.Context, runID int64, in model.RunnerInpu
 	if err != nil {
 		return nil, err
 	}
-	return s.GetRun(ctx, runID)
+	if run, err = s.GetRun(ctx, runID); err != nil {
+		return nil, err
+	}
+	run.PullRequests, err = runPullRequests(ctx, s.db, run)
+	return run, err
 }
 
 // beatRun notes that the runner is alive, and renews what its open attempts

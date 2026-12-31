@@ -68,11 +68,11 @@ func TestRunReportRender(t *testing.T) {
 	}
 	wantAll(t, got,
 		"its time was up",
-		"It needs your review: It adds a migration. Read #7 and merge it.",
-		"Its agent could not go on: The task names no colour. Write the answer into the task, then name it in the next run (--task WL-51).",
-		"The run ended before it was finished. Read #8 and merge it if its checks passed, or give the task back to a run (see below).",
-		"To give a task back to a run: close its pull request, then",
-		"1 task not finished; the next run goes on with what was saved: WL-52.",
+		"It needs your review: It adds a migration. Merge #7, or send it back.",
+		"Its agent could not go on: The task names no colour. Answer in the task and name it in the next run (--task WL-51).",
+		"The run ended before it was finished. Read #8 and merge it if its checks passed, or send it back.",
+		"To send one back, write on its pull request what to change, and request changes there or name the task",
+		"1 task not finished, which the next run goes on with: WL-52.",
 		"4 tasks ready that the run did not get to.")
 	if a, b := strings.Index(got, "Needs you"), strings.Index(got, "Landed\n"); a < 0 || b < a {
 		t.Errorf("what needs the person must come first:\n%s", got)
@@ -192,14 +192,16 @@ func TestParkedAdvice(t *testing.T) {
 			"It needs your review: It changes files under .github/workflows, so no machine may push it. […] " +
 				"Read it, then push it and open its pull request yourself. Its work is in x.bundle and .patch on vm."},
 		{model.RunReportItem{Reason: model.ParkReview, PRNumber: 5, Note: "it changes stored data. The agent says: I guessed the size."},
-			"It needs your review: it changes stored data. The agent says: I guessed the size. Read #5 and merge it."},
+			"It needs your review: it changes stored data. The agent says: I guessed the size. Merge #5, or send it back."},
 		{model.RunReportItem{Reason: model.ParkMergeOff, PRNumber: 5, Note: "it is ready, and this run may not merge"},
-			"It is ready, and this run may not merge. Read #5 and merge it."},
+			"It is ready, and this run may not merge. Read #5 and merge it, or send it back."},
 		{model.RunReportItem{Reason: model.ParkConflict, PRNumber: 5, Note: "it conflicts with main, and an agent could not resolve it"},
-			"It conflicts with main, and an agent could not resolve it. Rebase #5 and settle the conflict."},
+			"It conflicts with main, and an agent could not resolve it. Rebase #5 and settle the conflict, or send it back."},
 		{model.RunReportItem{Reason: model.ParkBlocked, SavedAt: "branch saved/x", Note: "which colour? Red or blue would both do."},
 			"Its agent could not go on: which colour? Red or blue would both do. " +
-				"Write the answer into the task, then name it in the next run (--task WL-1); its work is in branch saved/x."},
+				"Answer in the task and name it in the next run (--task WL-1); its work is in branch saved/x."},
+		{model.RunReportItem{Reason: model.ParkClosed, PRNumber: 5, Note: "pull request #5 was closed without merging"},
+			"Somebody closed #5. Abandon the task; to start again, correct and reopen it, and name it in the next run."},
 		{model.RunReportItem{Reason: "new-one", PRNumber: 5}, "The run left it to you (new-one). Look at #5."},
 	} {
 		tc.item.Task = "WL-1"
@@ -213,6 +215,75 @@ func TestParkedAdvice(t *testing.T) {
 	}
 	if got := parkedAdvice(model.RunReportItem{Reason: model.ParkCrashed, Note: strings.Repeat("word ", 90)}); len(got) > 400 || !strings.Contains(got, "… "+moreToRead) {
 		t.Errorf("a sentence without an end: %q", got)
+	}
+}
+
+// longNight is a night of 20 invented tasks, with everything a report can say.
+func longNight() model.RunReport {
+	r := testRun()
+	r.Limits.Tasks = []string{"WL-301", "WL-302"} // and the others
+	rep := model.RunReport{Run: r}
+	item := func(id int, title string, cents, pr int64) model.RunReportItem {
+		return model.RunReportItem{Task: fmt.Sprintf("WL-%d", id), Title: model.Markdown(title), Repo: "sunstone/worklode", PRNumber: pr, SpentMicros: cents * 10_000}
+	}
+	for i, title := range []string{"Show the plan's owner in lode doc list", "Name the missing scope when a token is refused",
+		"Sort skills by last use", "Keep the search text when the page reloads", "Say which rule a lint error comes from",
+		"Do not count archived docs in the overview", "Round costs up in the session list", "Stop the board from jumping after a drop",
+		"Accept a short commit id in lode show", "Fix the empty state of the ideas page", "Trim spaces around a task's assignee"} {
+		rep.Landed = append(rep.Landed, item(301+i, title, int64(90+37*i), int64(701+i)))
+	}
+	for _, n := range []struct {
+		title  string
+		pr     int64
+		reason model.ParkReason
+		note   string
+	}{
+		{"Move the health check to its own port", 712, model.ParkDeploy, "the deploy job failed: the new pod never became ready"},
+		{"Keep deleted ideas for 30 days", 713, model.ParkReview, "it changes stored data"},
+		{"Warn before a lease runs out", 714, model.ParkReview, "The agent says: I guessed ten minutes"},
+		{"Show who approved a document", 0, model.ParkBlocked, "The task does not say what to show for approvals from before March"},
+		{"Load the graph page in parts", 715, model.ParkChecks, "TestGraphPages still fails after two repairs"},
+		{"Group events by day", 716, model.ParkClosed, "pull request #716 was closed without merging"},
+		{"Export the task list as CSV", 0, model.ParkBudget, ""},
+		{"Show the review's age", 0, model.ParkStopped, ""},
+		{"Link a decision to its task", 0, model.ParkStopped, ""},
+	} {
+		i := item(312+len(rep.NeedsYou), n.title, 240, n.pr)
+		i.Reason, i.Note = n.reason, n.note
+		rep.NeedsYou = append(rep.NeedsYou, i)
+	}
+	rep.NotTaken = []model.RunLeftOut{{Task: "WL-321", Reason: "it is assigned to a person"}, {Task: "WL-322", Reason: "other work must be finished first"},
+		{Task: "WL-323", Reason: "other work must be finished first"}}
+	rep.StillOpen = []model.RunLeftBefore{{Run: 10, Task: "WL-288"}, {Run: 11, Task: "WL-290"}, {Run: 11, Task: "WL-294"}}
+	return rep
+}
+
+// TestLongNightReadsInAMinute: a person reads about 250 words in a minute, and
+// refs and costs faster. What went well is a list to skim.
+func TestLongNightReadsInAMinute(t *testing.T) {
+	t.Parallel()
+	got := renderRun(func(w io.Writer) { RunReportRender(w, longNight()) })
+	before, landed, _ := strings.Cut(got, "\nLanded\n")
+	list, rest, _ := strings.Cut(landed, "\n\n")
+	if n := len(strings.Fields(before + rest)); n > 260 {
+		t.Errorf("%d words to read, want at most 260:\n%s", n, got)
+	}
+	if n := strings.Count(list, "\n") + 1; n > 11 {
+		t.Errorf("%d lines of what landed:\n%s", n, got)
+	}
+	wantAll(t, got, "11 landed, 6 need you",
+		"\nNamed, but not taken\n  other work must be finished first: WL-322, WL-323\n  it is assigned to a person: WL-321\n",
+		"\nStill open from earlier runs: 3 tasks (run 10: WL-288; run 11: WL-290, WL-294).\n\nLanded\n")
+
+	rep := longNight()
+	for i := range 9 {
+		rep.StillOpen = append(rep.StillOpen, model.RunLeftBefore{Run: 11, Task: fmt.Sprintf("WL-29%d", i)})
+	}
+	rep.LeftOver, rep.Landed = 2, nil
+	got = renderRun(func(w io.Writer) { RunReportRender(w, rep) })
+	wantAll(t, got, "12 tasks (run 10: WL-288; run 11: WL-290, WL-294, WL-290, WL-291, WL-292 and 6 more).")
+	if strings.Contains(got, "did not get to") {
+		t.Errorf("it says twice what a run of named tasks did not take:\n%s", got)
 	}
 }
 
