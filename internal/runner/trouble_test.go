@@ -309,7 +309,7 @@ func TestNoRepeatWhileTheWorkflowRuns(t *testing.T) {
 	}
 	n.play()
 	said := 0
-	for _, l := range n.log {
+	for _, l := range n.lines() {
 		if strings.Contains(l, "repeating the check") {
 			said++
 		}

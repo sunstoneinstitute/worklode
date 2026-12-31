@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,7 +31,15 @@ type night struct {
 	repo   *runnertest.Repo
 	cfg    runner.Config
 	r      *runner.Runner
-	log    []string
+
+	mu  sync.Mutex // the jobs of a runner write at the same time
+	log []string
+}
+
+func (n *night) lines() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.log)
 }
 
 func newNight(t testing.TB, limits model.RunLimits, script func(runner.Spec) runnertest.Script, tasks ...string) *night {
@@ -72,7 +81,11 @@ func newNight(t testing.TB, limits model.RunLimits, script func(runner.Spec) run
 			return map[string]string{"LODE_TOKEN": token, "ANTHROPIC_AUTH_TOKEN": key}
 		},
 		Panicked: func(v any) { panic(v) },
-		Log:      func(line string) { n.log = append(n.log, clock.Now().Format("15:04 ")+line) },
+		Log: func(line string) {
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			n.log = append(n.log, clock.Now().Format("15:04 ")+line)
+		},
 		Interval: time.Minute,
 	}
 	return n
@@ -154,7 +167,7 @@ func (n *night) until(ok func() bool) {
 }
 
 func (n *night) story() string {
-	return strings.Join(n.log, "\n") + "\n" + summary(n.server.Record())
+	return strings.Join(n.lines(), "\n") + "\n" + summary(n.server.Record())
 }
 
 func (n *night) attempt(task string) model.RunAttempt {
@@ -253,7 +266,7 @@ func (n *night) clean() error {
 }
 
 func (n *night) said(words string) bool {
-	return slices.ContainsFunc(n.log, func(l string) bool { return strings.Contains(l, words) })
+	return slices.ContainsFunc(n.lines(), func(l string) bool { return strings.Contains(l, words) })
 }
 
 func done(title string) *runner.Result {
