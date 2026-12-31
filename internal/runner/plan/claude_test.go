@@ -370,7 +370,7 @@ func (p *provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !whole && i > 2 {
 			w.(http.Flusher).Flush()
 			time.Sleep(200 * time.Millisecond) // the program shows only what it has read
-			panic(http.ErrAbortHandler) // the connection is gone
+			panic(http.ErrAbortHandler)        // the connection is gone
 		}
 		fmt.Fprintf(w, "event: %s\ndata: {\"type\":%q,%s}\n\n", e[0], e[0], e[1])
 	}

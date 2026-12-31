@@ -195,6 +195,46 @@ func testTools(t *testing.T, open func(t *testing.T, m *fakeMeter) toolbox, id f
 		}
 	})
 
+	// A command can write into the answer of its call. The runner hangs up then,
+	// and nothing goes on in the sandbox either.
+	t.Run("a flood", func(t *testing.T) {
+		spec, l, do := begin(t, newMeter(t))
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		argv, env := l.Tools(spec.Agent.ID)
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, env...)
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		mark := fmt.Sprintf("flood-%d-%d", os.Getpid(), spec.Agent.ID)
+		fmt.Fprintf(stdin, `{"tool":"run","input":{"command":": %s; while :; do echo xxxxxxxxxxxxxxxxxxxxxxxx; done >/proc/$PPID/fd/1"}}`+"\n", mark)
+		if n, err := io.CopyN(io.Discard, stdout, 1<<20); err != nil {
+			t.Fatalf("only %d bytes came: %v", n, err)
+		}
+		began := time.Now()
+		stdout.Close()
+		stdin.Close()
+		_ = cmd.Wait() // it was cut off
+		if took := time.Since(began); took > 15*time.Second {
+			t.Errorf("the call went on for %s", took)
+		}
+		look := "sleep 1; grep -la '[f]" + mark[1:] + "' /proc/[0-9]*/cmdline 2>/dev/null | wc -l"
+		for until := time.Now().Add(20 * time.Second); strings.TrimSpace(do("run", in{"command": look})) != "0"; {
+			if time.Now().After(until) {
+				t.Fatal("the command goes on in the sandbox")
+			}
+		}
+	})
+
 	t.Run("a session", func(t *testing.T) {
 		m := newMeter(t)
 		var mu sync.Mutex
