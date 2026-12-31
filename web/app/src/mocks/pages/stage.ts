@@ -34,7 +34,7 @@ export async function act(run: () => Response | Promise<Response>): Promise<Resp
   try {
     return await run()
   } catch (e) {
-    if (e instanceof Refusal) return HttpResponse.json({ error: e.message }, { status: e.status })
+    if (e instanceof Refusal) return HttpResponse.json({ error: e.message, fields: e.fields }, { status: e.status })
     throw e
   }
 }
