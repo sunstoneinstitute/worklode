@@ -166,7 +166,12 @@ If a database does turn out to run there already, follow the full order above.
 ## Read the nightly result
 
 The result is kept in the ConfigMap `worklode-restore-check`. `lode-server` also
-shows it on its admin port, which is reachable only inside the cluster:
+shows it on its admin port, which is reachable only inside the cluster.
+
+The result, the job's log and the metrics give object names, counts and places,
+never anything stored in the database, so people who may not read the database
+may see them. An error from Postgres is reduced to its code and the server
+function that raised it.
 
 ```bash
 kubectl -n worklode port-forward service/worklode-metrics 9090 &
@@ -180,7 +185,7 @@ that matter:
 |---|---|
 | `ok` | everything matched, nothing in the copy is damaged, and the base backup was at most 26 hours old |
 | `error` | why not |
-| `mismatches` | each object that differs, with what each side holds; an empty side means missing there. `damaged:` in `restored` is what the storage check found in the copy |
+| `mismatches` | each object that differs, with the number of rows on each side; an empty side means missing there. Objects that only the copy has are counted, not named. `damaged:` in `restored` is what the storage check found in the copy |
 | `recoverableTime` | the live moment the copy was restored to |
 | `archiveDelaySeconds` | how long the WAL of that moment took to reach the bucket: the work a loss would have cost |
 | `restoreSeconds` | how long the restore took |

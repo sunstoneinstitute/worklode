@@ -120,7 +120,7 @@ var seed = []string{
 
 func mustRead(t *testing.T, dsn string) *contents {
 	t.Helper()
-	c, err := readContents(context.Background(), func(ctx context.Context) (*pgx.Conn, error) { return connect(ctx, dsn) })
+	c, err := readContents(context.Background(), func(ctx context.Context) (*pgx.Conn, error) { return connect(ctx, dsn) }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestEveryDifferenceIsNamed(t *testing.T) {
 		{"missing row", `DELETE FROM people WHERE id = 200`, "table public.people"},
 		{"two rows added twice", `INSERT INTO parts VALUES (9), (9)`, "table public.parts_1"},
 		{"missing table", `DROP TABLE other.empty`, "table other.empty"},
-		{"extra table", `CREATE TABLE extra (x int)`, "table public.extra"},
+		{"extra table", `CREATE TABLE extra (x int)`, unknownObjects},
 		{"missing index", `DROP INDEX people_name`, "index public.people_name"},
 		{"missing constraint", `ALTER TABLE people DROP CONSTRAINT people_pkey`, "constraint public.people.people_pkey"},
 		{"changed function", `CREATE OR REPLACE FUNCTION one() RETURNS int LANGUAGE sql AS 'SELECT 2'`, "function public.one()"},
@@ -250,8 +250,8 @@ func TestAnOpenWriteIsWaitedOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := m.contents.objects["table other.empty"]; !strings.HasPrefix(got, "1 rows") {
-		t.Fatalf("other.empty = %q, want the committed row", got)
+	if got := m.contents.objects["table other.empty"]; got.rows != 1 {
+		t.Fatalf("other.empty = %+v, want the committed row", got)
 	}
 }
 

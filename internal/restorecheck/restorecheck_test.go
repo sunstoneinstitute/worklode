@@ -3,7 +3,6 @@ package restorecheck
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -166,7 +165,7 @@ func TestAPassingRunIsRecordedAndLeavesNothing(t *testing.T) {
 	}
 	b, _ := json.Marshal(f.created)
 	for _, want := range []string{`"backupID":"id-newest"`, `"exclusive":true`, `"targetLSN":"` + r.TargetLSN + `"`,
-		`"barmanObjectName":"store"`, `"serverName":"pg"`, `"uid":"job-uid"`, `"max_connections":"200"`, `"name":"pull"`, `"enableSuperuserAccess":true`} {
+		`"barmanObjectName":"store"`, `"serverName":"pg"`, `"uid":"job-uid"`, `"max_connections":"200"`, `"log_min_messages":"log"`, `"log_error_verbosity":"terse"`, `"name":"pull"`, `"enableSuperuserAccess":true`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("the copy's manifest lacks %s:\n%s", want, b)
 		}
@@ -197,7 +196,7 @@ func TestAFailedRunIsRecordedAndKeepsTheLastSuccess(t *testing.T) {
 		}},
 		{"WAL never arrives", "not archived", func(_ *fakeCluster, c *Config) {
 			c.archived = func(context.Context, string, string, time.Duration) (time.Time, error) {
-				return time.Time{}, errors.New("not archived")
+				return time.Time{}, failf(nil, "not archived")
 			}
 		}},
 		{"the backup is too old", "contents match, but", func(_ *fakeCluster, c *Config) { c.MaxBackupAge = time.Minute }},

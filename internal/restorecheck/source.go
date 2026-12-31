@@ -37,7 +37,7 @@ func requireReadOnly(ctx context.Context, conn *pgx.Conn) error {
 		return err
 	}
 	if privileged || canWrite {
-		return fmt.Errorf("role %q can change the live database; the restore check runs only as a read-only role", user)
+		return failf(nil, "role %q can change the live database; the restore check runs only as a read-only role", user)
 	}
 	return nil
 }
@@ -85,7 +85,7 @@ func readLive(ctx context.Context, dsn string, quietTimeout time.Duration, logf 
 			return nil, err
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("no moment without a write in flight within %s", quietTimeout)
+			return nil, failf(nil, "no moment without a write in flight within %s", quietTimeout)
 		}
 		select {
 		case <-ctx.Done():
@@ -120,7 +120,7 @@ func freezeMoment(ctx context.Context, conn, watch *pgx.Conn) (_ *moment, _ pgx.
 	}()
 	if len(tables) > 0 {
 		if _, err = tx.Exec(ctx, `LOCK TABLE ONLY `+strings.Join(tables, ", ONLY ")+` IN ACCESS SHARE MODE`); err != nil {
-			return fail(fmt.Errorf("lock tables for reading: %w", err))
+			return fail(failf(err, "lock tables for reading"))
 		}
 	}
 
@@ -137,7 +137,7 @@ func freezeMoment(ctx context.Context, conn, watch *pgx.Conn) (_ *moment, _ pgx.
 		err = errNotQuiet
 		return fail(err)
 	}
-	m := &moment{contents: &contents{objects: map[string]string{}}}
+	m := &moment{contents: &contents{objects: map[string]object{}}}
 	// The first statement of the transaction takes the snapshot.
 	if err = tx.QueryRow(ctx, `SELECT pg_catalog.clock_timestamp()`).Scan(&m.at); err != nil {
 		return fail(err)
@@ -199,7 +199,7 @@ func waitArchived(ctx context.Context, dsn, segment string, timeout time.Duratio
 			if failed != nil && *failed != "" {
 				msg += "; archiving last failed on " + *failed
 			}
-			return time.Time{}, errors.New(msg)
+			return time.Time{}, failf(nil, "%s", msg)
 		}
 		select {
 		case <-ctx.Done():

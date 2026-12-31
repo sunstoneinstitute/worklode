@@ -52,7 +52,8 @@ type hnswItem struct {
 	count                uint16
 }
 
-// damaged is a finding made while reading the index.
+// damaged is a finding made while reading the index. It gives the place of the
+// damage, never a number found there: that may be a piece of stored text.
 type damaged string
 
 func (d damaged) Error() string { return string(d) }
@@ -112,7 +113,7 @@ func (h *hnswCheck) run() error {
 		}
 	}
 	if entry.block != noBlock && h.item(entry).kind != hnswElement {
-		return damagedf("the entry point %s is no element", entry)
+		return damagedf("the entry point is no element")
 	}
 	return h.links()
 }
@@ -233,11 +234,11 @@ func (h *hnswCheck) metaPage() (entry tid, err error) {
 	}
 	h.dims, h.m = int(le.Uint32(meta[8:])), int(le.Uint16(meta[12:]))
 	if h.dims < 1 || h.dims > 2000 || h.m < 2 || h.m > 100 {
-		return tid{}, damagedf("the first page gives %d dimensions and %d links", h.dims, h.m)
+		return tid{}, damagedf("the first page gives impossible settings")
 	}
 	entry = tid{le.Uint32(meta[16:]), le.Uint16(meta[20:])}
 	if insert := le.Uint32(meta[24:]); insert == 0 || insert >= h.blocks {
-		return tid{}, damagedf("the page for new entries, %d, does not exist", insert)
+		return tid{}, damagedf("the page for new entries does not exist")
 	}
 	return entry, nil
 }
@@ -380,11 +381,11 @@ func (h *hnswCheck) elements() error {
 	}
 	// The pages form one chain. A page nobody wrote is what a crash during
 	// growth leaves; it is harmless unless the chain leads to it.
-	for block := uint32(1); block != noBlock; {
+	for block, from := uint32(1), uint32(0); block != noBlock; {
 		if block == 0 || block >= h.blocks || !written[block] {
-			return damagedf("the chain of pages leads to page %d, which does not exist or was read already", block)
+			return damagedf("page %d leads to a page that does not exist or was read already", from)
 		}
-		written[block], block = false, next[block]
+		written[block], from, block = false, block, next[block]
 	}
 	for block, left := range written {
 		if left {
@@ -420,7 +421,7 @@ func (h *hnswCheck) links() error {
 			if it.kind == hnswNeighbors {
 				for n := range int(it.count) {
 					if to := readTID(b[4+6*n:]); to.item != 0 && h.item(to).kind != hnswElement {
-						return damagedf("a link in %s leads to no element: %s", at, to)
+						return damagedf("a link in %s leads to no element", at)
 					}
 				}
 				continue
@@ -431,7 +432,7 @@ func (h *hnswCheck) links() error {
 			own := readTID(b[4+6*hnswHeapTIDs:])
 			list := h.item(own)
 			if list.kind != hnswNeighbors || list.linked || list.version != it.version || int(list.count) != (int(it.level)+2)*h.m {
-				return damagedf("the element %s has no valid list of links at %s", at, own)
+				return damagedf("the element %s has no valid list of links", at)
 			}
 			list.linked = true
 		}

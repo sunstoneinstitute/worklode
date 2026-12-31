@@ -43,7 +43,7 @@ type RestoreCheck struct {
 
 // RestoreMismatch names one object that differs between the live database and
 // the restored copy, or that is damaged in the copy. An empty side means the
-// object is missing there.
+// object is missing there. It holds names, counts and places, never stored data.
 type RestoreMismatch struct {
 	Object   string `json:"object"`
 	Live     string `json:"live,omitempty"`

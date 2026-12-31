@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -65,7 +65,6 @@ type cluster struct {
 	} `json:"spec"`
 	Status struct {
 		Phase          string `json:"phase"`
-		PhaseReason    string `json:"phaseReason"`
 		ReadyInstances int    `json:"readyInstances"`
 	} `json:"status"`
 }
@@ -100,7 +99,7 @@ func archiveOf(live *cluster) (map[string]string, error) {
 		}
 		return map[string]string{"barmanObjectName": p.Parameters["barmanObjectName"], "serverName": server}, nil
 	}
-	return nil, fmt.Errorf("cluster %s does not archive its WAL through %s: backups are off", live.Metadata.Name, barmanPlugin)
+	return nil, failf(nil, "cluster %s does not archive its WAL through %s: backups are off", live.Metadata.Name, barmanPlugin)
 }
 
 // newestBackup returns the most recently finished completed backup of the live
@@ -119,7 +118,7 @@ func newestBackup(items []backup, live *metadata) (*backup, error) {
 		}
 	}
 	if newest == nil {
-		return nil, fmt.Errorf("cluster %s has no completed backup", live.Name)
+		return nil, failf(nil, "cluster %s has no completed backup", live.Name)
 	}
 	return newest, nil
 }
@@ -133,7 +132,7 @@ func copyManifest(live *cluster, archive map[string]string, backupID, lsn string
 		db = live.Spec.Bootstrap.Recovery
 	}
 	if db == nil || db.Database == "" || db.Owner == "" {
-		return nil, fmt.Errorf("cluster %s does not name its database and owner", live.Metadata.Name)
+		return nil, failf(nil, "cluster %s does not name its database and owner", live.Metadata.Name)
 	}
 	meta := map[string]any{
 		"name":   live.Metadata.Name + copySuffix,
@@ -176,9 +175,14 @@ func copyManifest(live *cluster, archive map[string]string, backupID, lsn string
 	if len(live.Spec.ImagePullSecrets) > 0 {
 		spec["imagePullSecrets"] = live.Spec.ImagePullSecrets
 	}
-	if len(live.Spec.PostgreSQL.Parameters) > 0 {
-		spec["postgresql"] = map[string]any{"parameters": live.Spec.PostgreSQL.Parameters}
-	}
+	// Reading a damaged table can raise errors that quote it, so the copy's own
+	// log leaves errors out. LOG and FATAL stay, which tell how recovery went.
+	parameters := map[string]string{}
+	maps.Copy(parameters, live.Spec.PostgreSQL.Parameters)
+	maps.Copy(parameters, map[string]string{
+		"log_min_messages": "log", "log_min_error_statement": "panic", "log_error_verbosity": "terse",
+	})
+	spec["postgresql"] = map[string]any{"parameters": parameters}
 	return map[string]any{"apiVersion": cnpgAPI, "kind": "Cluster", "metadata": meta, "spec": spec}, nil
 }
 
@@ -188,7 +192,7 @@ type jobRef struct{ name, uid string }
 // is gone. It refuses any cluster that this check did not make.
 func (k *kube) deleteCopy(ctx context.Context, name string, poll time.Duration) error {
 	if !strings.HasSuffix(name, copySuffix) || name == copySuffix {
-		return fmt.Errorf("refusing to delete cluster %q: not a restore-check copy", name)
+		return failf(nil, "refusing to delete cluster %q: not a restore-check copy", name)
 	}
 	path := k.path(cnpgAPI, "clusters", name)
 	for {
@@ -201,7 +205,7 @@ func (k *kube) deleteCopy(ctx context.Context, name string, poll time.Duration) 
 			return err
 		}
 		if c.Metadata.Labels[copyLabel] != "true" {
-			return fmt.Errorf("refusing to delete cluster %q: it lacks the label %s", name, copyLabel)
+			return failf(nil, "refusing to delete cluster %q: it lacks the label %s", name, copyLabel)
 		}
 		if c.Metadata.DeletionTimestamp == nil {
 			err := k.do(ctx, http.MethodDelete, path, map[string]any{
@@ -216,13 +220,13 @@ func (k *kube) deleteCopy(ctx context.Context, name string, poll time.Duration) 
 			}
 		}
 		if err := sleep(ctx, poll); err != nil {
-			return fmt.Errorf("cluster %s is still being deleted: %w", name, err)
+			return failf(err, "cluster %s is still being deleted", name)
 		}
 	}
 }
 
 func (k *kube) waitHealthy(ctx context.Context, name string, poll time.Duration) error {
-	var last string
+	var last string // the operator's reason is left out: it may quote Postgres
 	for {
 		var c cluster
 		if err := k.do(ctx, http.MethodGet, k.path(cnpgAPI, "clusters", name), nil, &c); err != nil {
@@ -230,16 +234,16 @@ func (k *kube) waitHealthy(ctx context.Context, name string, poll time.Duration)
 				return err
 			}
 		} else {
-			last = strings.TrimSpace(c.Status.Phase + " " + c.Status.PhaseReason)
+			last = c.Status.Phase
 			if c.Status.Phase == phaseHealthy && c.Status.ReadyInstances > 0 {
 				return nil
 			}
 			if c.Status.Phase == phaseUnrecoverable {
-				return fmt.Errorf("the copy could not be recovered: %s", last)
+				return failf(nil, "the copy could not be recovered")
 			}
 		}
 		if err := sleep(ctx, poll); err != nil {
-			return fmt.Errorf("the copy did not come up (last phase: %q): %w", last, err)
+			return failf(err, "the copy did not come up (last phase: %q)", last)
 		}
 	}
 }
@@ -248,9 +252,9 @@ func sleep(ctx context.Context, d time.Duration) error {
 	select {
 	case <-ctx.Done():
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return errors.New("timed out")
+			return failf(nil, "timed out")
 		}
-		return errors.New("the run was stopped")
+		return failf(nil, "the run was stopped")
 	case <-time.After(d):
 		return nil
 	}

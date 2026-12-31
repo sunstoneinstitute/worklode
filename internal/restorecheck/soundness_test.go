@@ -37,9 +37,9 @@ var soundSeed = []string{
 	`DELETE FROM chunks WHERE id BETWEEN 100 AND 110`, // dead, not yet vacuumed
 }
 
-func findings(t *testing.T, dsn string) (map[string]string, int) {
+func findings(t *testing.T, dsn string, known map[string]bool) (map[string]string, int) {
 	t.Helper()
-	found, indexes, err := checkSoundness(context.Background(), patient(dsn, soundnessParams))
+	found, indexes, err := checkSoundness(context.Background(), patient(dsn, soundnessParams), known)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestASoundCopyHasNoFindings(t *testing.T) {
 	dsn := testDB(t, "")
 	execSQL(t, dsn, seed...)
 	execSQL(t, dsn, soundSeed...)
-	found, indexes := findings(t, dsn)
+	found, indexes := findings(t, dsn, mustRead(t, dsn).known)
 	if len(found) != 0 {
 		t.Fatalf("a sound database has findings: %v", found)
 	}
@@ -132,22 +132,22 @@ func damageServer(t *testing.T) {
 	t.Setenv("TEST_POSTGRES_DSN", dsn)
 }
 
-func TestDamageIsFoundAndNamed(t *testing.T) {
-	damageServer(t)
-	clean := testDB(t, "")
-	execSQL(t, clean, soundSeed...)
+// damageCase is one kind of damage, and what the check must say about it.
+type damageCase struct {
+	name, relation, object, says string
+	edit                         func(t *testing.T, f []byte)
+}
+
+func damageCases() []damageCase {
 	const heap, btree, hnsw, gin = "table public.chunks", "index public.chunks_pkey", "index public.chunks_embedding", "index public.chunks_tsv"
 	put16, put32 := binary.LittleEndian.PutUint16, binary.LittleEndian.PutUint32
-	for _, tc := range []struct {
-		name, relation, object, says string
-		edit                         func(t *testing.T, f []byte)
-	}{
-		{"heap page header", "chunks", heap, "invalid page", func(_ *testing.T, f []byte) { put16(f[2*page+12:], 9000) }},
-		{"heap line pointer", "chunks", heap, "line pointer", func(_ *testing.T, f []byte) { put32(f[page+24+4*3:], 8000|1<<15|900<<17) }},
+	return []damageCase{
+		{"heap page header", "chunks", heap, "unreadable page, block", func(_ *testing.T, f []byte) { put16(f[2*page+12:], 9000) }},
+		{"heap line pointer", "chunks", heap, "first in block 1, item 4", func(_ *testing.T, f []byte) { put32(f[page+24+4*3:], 8000|1<<15|900<<17) }},
 		{"b-tree page zeroed", "chunks_pkey", btree, "", func(_ *testing.T, f []byte) { clear(f[page : 2*page]) }},
 		{"b-tree key changed", "chunks_pkey", btree, "", func(_ *testing.T, f []byte) { it := item(f, 1, 5); put32(it[8:], 999999) }},
 		{"b-tree entry points at another row", "chunks_pkey", btree, "", func(_ *testing.T, f []byte) { copy(item(f, 1, 5)[:6], item(f, 1, 6)[:6]) }},
-		{"vector page header", "chunks_embedding", hnsw, "invalid page", func(_ *testing.T, f []byte) { put16(f[2*page+12:], 9000) }},
+		{"vector page header", "chunks_embedding", hnsw, "unreadable page, block", func(_ *testing.T, f []byte) { put16(f[2*page+12:], 9000) }},
 		{"vector page zeroed", "chunks_embedding", hnsw, "", func(_ *testing.T, f []byte) { clear(f[2*page : 3*page]) }},
 		{"vector metadata", "chunks_embedding", hnsw, "", func(_ *testing.T, f []byte) { put32(f[24:], 7) }},
 		{"vector value changed", "chunks_embedding", hnsw, "does not hold the vector", func(t *testing.T, f []byte) {
@@ -173,11 +173,19 @@ func TestDamageIsFoundAndNamed(t *testing.T) {
 				}
 			}
 		}},
-	} {
+	}
+}
+
+func TestDamageIsFoundAndNamed(t *testing.T) {
+	damageServer(t)
+	clean := testDB(t, "")
+	execSQL(t, clean, soundSeed...)
+	known := mustRead(t, clean).known
+	for _, tc := range damageCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			dsn := testDB(t, clean)
 			damage(t, dsn, tc.relation, func(f []byte) { tc.edit(t, f) })
-			found, _ := findings(t, dsn)
+			found, _ := findings(t, dsn, known)
 			if got := found[tc.object]; len(found) != 1 || !strings.Contains(got, tc.says) {
 				t.Fatalf("findings %v, want %q alone, saying %q", found, tc.object, tc.says)
 			}
@@ -190,7 +198,7 @@ func TestAnIndexTypeWithoutACheckIsReported(t *testing.T) {
 	t.Parallel()
 	dsn := testDB(t, "")
 	execSQL(t, dsn, `CREATE TABLE t (a int, b int[])`, `CREATE INDEX t_brin ON t USING brin (a)`, `CREATE INDEX t_gin ON t USING gin (b)`)
-	found, _ := findings(t, dsn)
+	found, _ := findings(t, dsn, mustRead(t, dsn).known)
 	for _, o := range []string{"index public.t_brin", "index public.t_gin"} {
 		if !strings.Contains(found[o], "no check") {
 			t.Errorf("findings %v do not say that %s has no check", found, o)
@@ -257,13 +265,13 @@ func TestDamageTheComparisonMeetsIsNamed(t *testing.T) {
 		name, says string
 		edit       func(f []byte)
 	}{
-		{"unreadable page", "cannot be read: invalid page", func(f []byte) { binary.LittleEndian.PutUint16(f[2*page+12:], 9000) }},
+		{"unreadable page", "cannot be read: unreadable page, block 2 (XX001", func(f []byte) { binary.LittleEndian.PutUint16(f[2*page+12:], 9000) }},
 		{"page that stops the server", "", func(f []byte) { binary.LittleEndian.PutUint32(f[page+24+4*3:], 8000|1<<15|900<<17) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dsn := testDB(t, clean)
 			damage(t, dsn, "chunks", tc.edit)
-			c, err := readContents(context.Background(), patient(dsn, nil))
+			c, err := readContents(context.Background(), patient(dsn, nil), want.known)
 			time.Sleep(time.Second) // a stopped server takes a moment to notice
 			if err != nil {
 				t.Fatal(err)

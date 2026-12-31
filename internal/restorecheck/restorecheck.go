@@ -94,7 +94,7 @@ func Cleanup(ctx context.Context, cfg Config, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, cfg.CleanupTimeout)
 	defer cancel()
 	if err := k.deleteCopy(ctx, cfg.Cluster+copySuffix, cfg.Poll); err != nil {
-		return err
+		return publicError(err)
 	}
 	_, err = fmt.Fprintf(out, "no copy of %s is left\n", cfg.Cluster)
 	return err
@@ -105,7 +105,7 @@ func run(ctx context.Context, k *kube, cfg Config, owner *jobRef, out io.Writer)
 	logf := func(format string, args ...any) {
 		fmt.Fprintf(out, time.Now().UTC().Format(time.RFC3339)+" "+format+"\n", args...)
 	}
-	err := check(ctx, k, cfg, owner, res, logf)
+	err := publicError(check(ctx, k, cfg, owner, res, logf))
 	res.FinishedAt = time.Now().UTC()
 	res.OK = err == nil
 	if err != nil {
@@ -115,18 +115,18 @@ func run(ctx context.Context, k *kube, cfg Config, owner *jobRef, out io.Writer)
 	recCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if recErr := k.record(recCtx, cfg.ResultConfigMap, res); recErr != nil {
-		err = errors.Join(err, fmt.Errorf("record the result: %w", recErr))
+		err = errors.Join(err, failf(recErr, "record the result"))
 	}
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(res)
-	return err
+	return publicError(err)
 }
 
 func check(ctx context.Context, k *kube, cfg Config, owner *jobRef, res *model.RestoreCheck, logf func(string, ...any)) (err error) {
 	var live cluster
 	if err := k.do(ctx, http.MethodGet, k.path(cnpgAPI, "clusters", cfg.Cluster), nil, &live); err != nil {
-		return fmt.Errorf("read the live cluster: %w", err)
+		return failf(err, "read the live cluster")
 	}
 	archive, err := archiveOf(&live)
 	if err != nil {
@@ -136,7 +136,7 @@ func check(ctx context.Context, k *kube, cfg Config, owner *jobRef, res *model.R
 		Items []backup `json:"items"`
 	}
 	if err := k.do(ctx, http.MethodGet, k.path(cnpgAPI, "backups", ""), nil, &backups); err != nil {
-		return fmt.Errorf("list backups: %w", err)
+		return failf(err, "list backups")
 	}
 	newest, err := newestBackup(backups.Items, &live.Metadata)
 	if err != nil {
@@ -147,13 +147,13 @@ func check(ctx context.Context, k *kube, cfg Config, owner *jobRef, res *model.R
 
 	m, err := readLive(ctx, cfg.DSN, cfg.QuietTimeout, logf)
 	if err != nil {
-		return fmt.Errorf("read the live database: %w", err)
+		return failf(err, "read the live database")
 	}
 	res.TargetLSN, res.RecoverableTime = m.lsn, m.at
 	res.DatabaseBytes, res.Tables, res.Rows = m.contents.bytes, m.contents.tables, m.contents.rows
 	res.Sequences, res.SchemaObjects = m.contents.sequences, m.contents.schema
 	if res.Tables == 0 {
-		return errors.New("the live database has no tables to compare")
+		return failf(nil, "the live database has no tables to compare")
 	}
 	logf("live database read: %d tables, %d rows, %d bytes", res.Tables, res.Rows, res.DatabaseBytes)
 
@@ -172,7 +172,7 @@ func check(ctx context.Context, k *kube, cfg Config, owner *jobRef, res *model.R
 		return k.deleteCopy(c, name, cfg.Poll)
 	}
 	if err := cleanup(); err != nil {
-		return fmt.Errorf("remove a leftover copy: %w", err)
+		return failf(err, "remove a leftover copy")
 	}
 	manifest, err := copyManifest(&live, archive, newest.Status.BackupID, m.lsn, owner)
 	if err != nil {
@@ -180,14 +180,14 @@ func check(ctx context.Context, k *kube, cfg Config, owner *jobRef, res *model.R
 	}
 	defer func() {
 		if cErr := cleanup(); cErr != nil {
-			err = errors.Join(err, fmt.Errorf("remove the copy: %w", cErr))
+			err = errors.Join(err, failf(cErr, "remove the copy"))
 			return
 		}
 		logf("copy removed")
 	}()
 	started := time.Now()
 	if err := k.do(ctx, http.MethodPost, k.path(cnpgAPI, "clusters", ""), manifest, nil); err != nil {
-		return fmt.Errorf("create the copy: %w", err)
+		return failf(err, "create the copy")
 	}
 	logf("restoring into %s", name)
 	restoreCtx, cancel := context.WithTimeout(ctx, cfg.RestoreTimeout)
@@ -201,9 +201,9 @@ func check(ctx context.Context, k *kube, cfg Config, owner *jobRef, res *model.R
 	logf("copy answers queries after %.0fs", res.RestoreSeconds)
 	restored, err := readContents(restoreCtx, func(ctx context.Context) (*pgx.Conn, error) {
 		return k.copyConn(ctx, name, cfg.Poll, false)
-	})
+	}, m.contents.known)
 	if err != nil {
-		return fmt.Errorf("read the restored copy: %w", err)
+		return failf(err, "read the restored copy")
 	}
 	logf("copy read: %d tables, %d rows", restored.tables, restored.rows)
 	diff := compare(m.contents, restored)
@@ -214,7 +214,7 @@ func check(ctx context.Context, k *kube, cfg Config, owner *jobRef, res *model.R
 	defer cancel()
 	damaged, indexes, err := checkSoundness(soundCtx, func(ctx context.Context) (*pgx.Conn, error) {
 		return k.copyConn(ctx, name, cfg.Poll, true)
-	})
+	}, m.contents.known)
 	res.SoundnessSeconds, res.Indexes = time.Since(started).Seconds(), indexes
 	logf("copy's storage checked in %.0fs: %d indexes, %d damaged object(s)", res.SoundnessSeconds, indexes, len(damaged))
 
@@ -222,13 +222,13 @@ func check(ctx context.Context, k *kube, cfg Config, owner *jobRef, res *model.R
 	res.MismatchCount = len(diff)
 	res.Mismatches = diff[:min(len(diff), maxMismatches)]
 	if len(diff) > 0 {
-		return errors.Join(fmt.Errorf("%d object(s) differ or are damaged in the restored copy, first %s", len(diff), diff[0].Object), err)
+		return errors.Join(failf(nil, "%d object(s) differ or are damaged in the restored copy, first %s", len(diff), diff[0].Object), err)
 	}
 	if err != nil {
-		return fmt.Errorf("check the copy's storage: %w", err)
+		return failf(err, "check the copy's storage")
 	}
 	if age := m.at.Sub(res.BackupFinished); age > cfg.MaxBackupAge {
-		return fmt.Errorf("contents match, but the newest backup is %s old (limit %s)", age.Round(time.Minute), cfg.MaxBackupAge)
+		return failf(nil, "contents match, but the newest backup is %s old (limit %s)", age.Round(time.Minute), cfg.MaxBackupAge)
 	}
 	return nil
 }
@@ -250,13 +250,13 @@ func (k *kube) copyConn(ctx context.Context, name string, poll time.Duration, su
 			} `json:"data"`
 		}
 		if err := k.do(ctx, http.MethodGet, k.path("v1", "secrets", name+"-app"), nil, &app); err != nil {
-			return nil, fmt.Errorf("read the copy's credentials: %w", err)
+			return nil, failf(err, "read the copy's credentials")
 		}
 		params := map[string]string{}
 		if superuser {
 			params = soundnessParams
 			if err := k.do(ctx, http.MethodGet, k.path("v1", "secrets", name+"-superuser"), nil, &super); err != nil {
-				return nil, fmt.Errorf("read the copy's superuser credentials: %w", err)
+				return nil, failf(err, "read the copy's superuser credentials")
 			}
 		}
 		cfg, err := parseDSN(string(app.Data.URI), params)
@@ -274,11 +274,11 @@ func (k *kube) copyConn(ctx context.Context, name string, poll time.Duration, su
 			}
 			_ = conn.Close(ctx)
 			if recovering {
-				err = errors.New("the restored copy is still recovering")
+				err = failf(nil, "the restored copy is still recovering")
 			}
 		}
 		if serr := sleep(ctx, poll); serr != nil {
-			return nil, fmt.Errorf("connect to the restored copy: %w", errors.Join(serr, err))
+			return nil, failf(errors.Join(serr, err), "connect to the restored copy")
 		}
 	}
 }

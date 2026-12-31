@@ -60,8 +60,9 @@ func isDamage(err error) bool {
 
 // checkSoundness checks every table and index of the restored copy, the system
 // catalogs included, and returns what is damaged and how many indexes it read.
-// open connects as a superuser and waits for a server that is restarting.
-func checkSoundness(ctx context.Context, open func(context.Context) (*pgx.Conn, error)) ([]model.RestoreMismatch, int, error) {
+// open connects as a superuser and waits for a server that is restarting; known
+// holds the names that may be reported.
+func checkSoundness(ctx context.Context, open func(context.Context) (*pgx.Conn, error), known map[string]bool) ([]model.RestoreMismatch, int, error) {
 	conn, err := open(ctx)
 	if err != nil {
 		return nil, 0, err
@@ -70,13 +71,13 @@ func checkSoundness(ctx context.Context, open func(context.Context) (*pgx.Conn, 
 	if _, err := conn.Exec(ctx, `CREATE SCHEMA IF NOT EXISTS `+soundSchema+`;
 		CREATE EXTENSION IF NOT EXISTS amcheck SCHEMA `+soundSchema+`;
 		CREATE EXTENSION IF NOT EXISTS pageinspect SCHEMA `+soundSchema); err != nil {
-		return nil, 0, fmt.Errorf("install the checking extensions: %w", err)
+		return nil, 0, failf(err, "install the checking extensions")
 	}
-	tables, err := tableChecks(ctx, conn)
+	tables, err := tableChecks(ctx, conn, known)
 	if err != nil {
 		return nil, 0, err
 	}
-	indexes, err := indexChecks(ctx, conn)
+	indexes, err := indexChecks(ctx, conn, known)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -91,10 +92,12 @@ func withDamage(diff, damaged []model.RestoreMismatch) []model.RestoreMismatch {
 		at[d.Object] = i
 	}
 	for _, d := range damaged {
-		if i, ok := at[d.Object]; ok {
+		i, ok := at[d.Object]
+		if ok {
 			diff[i].Restored = strings.TrimPrefix(diff[i].Restored+"; "+d.Restored, "; ")
 			continue
 		}
+		at[d.Object] = len(diff)
 		diff = append(diff, d)
 	}
 	return diff
@@ -141,7 +144,7 @@ func (r *reader) read(ctx context.Context, c soundCheck) (string, error) {
 		if r.conn == nil {
 			conn, err := r.open(ctx)
 			if err != nil {
-				return "", fmt.Errorf("read %s: %w", c.object, err)
+				return "", failf(err, "read %s", c.object)
 			}
 			r.conn = conn
 		}
@@ -154,10 +157,10 @@ func (r *reader) read(ctx context.Context, c soundCheck) (string, error) {
 			r.close(ctx)
 		}
 		if ctx.Err() != nil || !lost && !isDamage(err) {
-			return "", fmt.Errorf("read %s: %w", c.object, err)
+			return "", failf(err, "read %s", c.object)
 		}
 		if isDamage(err) {
-			return damageText(err), nil
+			return publicText(err), nil
 		}
 		if try == readTries {
 			return "the server stopped each time this was read", nil
@@ -165,19 +168,12 @@ func (r *reader) read(ctx context.Context, c soundCheck) (string, error) {
 	}
 }
 
-func damageText(err error) string {
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) {
-		return err.Error()
-	}
-	return fmt.Sprintf("%s (%s)", pgErr.Message, pgErr.Code)
-}
-
 const notTemporary = `n.nspname !~ '^pg_(toast_)?temp'`
 
 // tableChecks has amcheck read every page of every table, materialized view
-// and TOAST table, and follow each reference to a value stored out of line.
-func tableChecks(ctx context.Context, conn *pgx.Conn) ([]soundCheck, error) {
+// and TOAST table, and follow each reference to a value stored out of line. Its
+// messages give numbers it read from the damaged row, so only the place is kept.
+func tableChecks(ctx context.Context, conn *pgx.Conn, known map[string]bool) ([]soundCheck, error) {
 	rows, err := conn.Query(ctx, `SELECT format('%I.%I', n.nspname, c.relname)
 		FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 		WHERE c.relkind IN ('r', 'm', 't') AND `+notTemporary+` ORDER BY 1`)
@@ -190,15 +186,14 @@ func tableChecks(ctx context.Context, conn *pgx.Conn) ([]soundCheck, error) {
 	}
 	var checks []soundCheck
 	for _, name := range names {
-		checks = append(checks, soundCheck{object: "table " + name, run: func(ctx context.Context, conn *pgx.Conn) (string, error) {
-			var says string
-			err := conn.QueryRow(ctx, `SELECT coalesce(format('%s problem(s), first in block %s: %s', count(*),
-					(array_agg(blkno))[1], (array_agg(msg))[1]), '') FROM `+soundSchema+`.verify_heapam($1::regclass, check_toast => true)
-				HAVING count(*) > 0`, name).Scan(&says)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return "", nil
+		checks = append(checks, soundCheck{object: publicName(known, "table", name), run: func(ctx context.Context, conn *pgx.Conn) (string, error) {
+			var problems, block, item int64
+			err := conn.QueryRow(ctx, `SELECT count(*), coalesce((array_agg(blkno))[1], 0), coalesce((array_agg(offnum))[1], 0)
+				FROM `+soundSchema+`.verify_heapam($1::regclass, check_toast => true)`, name).Scan(&problems, &block, &item)
+			if err != nil || problems == 0 {
+				return "", err
 			}
-			return says, err
+			return fmt.Sprintf("%d problem(s), first in block %d, item %d", problems, block, item), nil
 		}})
 	}
 	return checks, nil
@@ -215,7 +210,7 @@ type soundIndex struct {
 
 // indexChecks picks the check for each index. The definitions, whether an
 // index is valid among them, were already compared with the live database.
-func indexChecks(ctx context.Context, conn *pgx.Conn) ([]soundCheck, error) {
+func indexChecks(ctx context.Context, conn *pgx.Conn, known map[string]bool) ([]soundCheck, error) {
 	rows, err := conn.Query(ctx, `SELECT format('%I.%I', n.nspname, c.relname), format('%I.%I', tn.nspname, t.relname), am.amname,
 			coalesce(quote_ident(a.attname), ''), coalesce(a.atttypid::regtype::text, ''), o.opcname, quote_ident(opn.nspname),
 			EXISTS (SELECT FROM pg_catalog.pg_amproc p WHERE p.amprocfamily = o.opcfamily AND p.amproclefttype = o.opcintype AND p.amprocnum = 2)
@@ -233,7 +228,7 @@ func indexChecks(ctx context.Context, conn *pgx.Conn) ([]soundCheck, error) {
 	var checks []soundCheck
 	var ix soundIndex
 	_, err = pgx.ForEachRow(rows, []any{&ix.name, &ix.table, &ix.method, &ix.column, &ix.typ, &ix.opclass, &ix.ext, &ix.normalizes}, func() error {
-		check := unchecked(ix)
+		check := unchecked
 		switch {
 		case ix.method == "btree":
 			check = checkBTree(ix)
@@ -242,7 +237,7 @@ func indexChecks(ctx context.Context, conn *pgx.Conn) ([]soundCheck, error) {
 		case ix.method == "hnsw" && (ix.typ == "vector" || strings.HasSuffix(ix.typ, ".vector")) && ix.column != "":
 			check = checkVectors(ix)
 		}
-		checks = append(checks, soundCheck{"index " + ix.name, check, "table " + ix.table})
+		checks = append(checks, soundCheck{publicName(known, "index", ix.name), check, publicName(known, "table", ix.table)})
 		return nil
 	})
 	return checks, err
@@ -250,10 +245,8 @@ func indexChecks(ctx context.Context, conn *pgx.Conn) ([]soundCheck, error) {
 
 // unchecked fails the run: a new kind of index needs a check of its own before
 // a passing result may speak for it.
-func unchecked(ix soundIndex) func(context.Context, *pgx.Conn) (string, error) {
-	return func(context.Context, *pgx.Conn) (string, error) {
-		return fmt.Sprintf("the restore check has no check for this index (%s, %s)", ix.method, ix.opclass), nil
-	}
+func unchecked(context.Context, *pgx.Conn) (string, error) {
+	return "the restore check has no check for this kind of index", nil
 }
 
 // checkBTree has amcheck verify the order and the links between all pages,
@@ -277,7 +270,6 @@ func checkWords(ix soundIndex) func(context.Context, *pgx.Conn) (string, error) 
 			return "", err
 		}
 		var words, wrong int64
-		var first *string
 		if err := inTx(ctx, conn, pgx.ReadOnly, func(tx pgx.Tx) error {
 			// The search must go through the index.
 			if _, err := tx.Exec(ctx, `SET LOCAL enable_seqscan = off`); err != nil {
@@ -286,16 +278,16 @@ func checkWords(ix soundIndex) func(context.Context, *pgx.Conn) (string, error) 
 			return tx.QueryRow(ctx, `WITH words AS MATERIALIZED (
 					SELECT w.lexeme, count(*) AS n, sum(pg_catalog.hashtextextended(t.ctid::text, 0)::numeric) AS rows
 					FROM ONLY `+ix.table+` t, pg_catalog.unnest(t.`+ix.column+`) w GROUP BY w.lexeme)
-				SELECT count(*), count(*) FILTER (WHERE bad), min(lexeme) FILTER (WHERE bad) FROM (
-					SELECT w.lexeme, (w.n, w.rows) IS DISTINCT FROM (f.n, f.rows) AS bad
+				SELECT count(*), count(*) FILTER (WHERE bad) FROM (
+					SELECT (w.n, w.rows) IS DISTINCT FROM (f.n, f.rows) AS bad
 					FROM words w CROSS JOIN LATERAL (
 						SELECT count(*) AS n, sum(pg_catalog.hashtextextended(t.ctid::text, 0)::numeric) AS rows
 						FROM ONLY `+ix.table+` t
 						WHERE t.`+ix.column+` @@ ('''' || replace(replace(w.lexeme, '\', '\\'), '''', '''''') || '''')::pg_catalog.tsquery
-					) f) c`).Scan(&words, &wrong, &first)
+					) f) c`).Scan(&words, &wrong)
 		}); err != nil || wrong == 0 {
 			return "", err
 		}
-		return fmt.Sprintf("the index finds the wrong rows for %d of %d words, first %q", wrong, words, *first), nil
+		return fmt.Sprintf("the index finds the wrong rows for %d of %d words", wrong, words), nil
 	}
 }

@@ -2,10 +2,9 @@ package restorecheck
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,7 +43,7 @@ func parseDSN(dsn string, extra ...map[string]string) (*pgx.ConnConfig, error) {
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		// pgx redacts the password from its own message; the DSN is not repeated.
-		return nil, fmt.Errorf("parse DSN: %w", err)
+		return nil, failf(err, "parse DSN")
 	}
 	for _, params := range append([]map[string]string{sessionParams}, extra...) {
 		for k, v := range params {
@@ -55,10 +54,18 @@ func parseDSN(dsn string, extra ...map[string]string) (*pgx.ConnConfig, error) {
 	return cfg, nil
 }
 
+// object is one thing compared. Two are equal only when their digests are. The
+// digest is never reported (report.go).
+type object struct {
+	rows   int64 // of a table
+	digest string
+	fault  string // why it cannot be read
+}
+
 // contents is everything compared, keyed by object ("table public.tasks").
-// Each value is a printable summary that is equal only for equal objects.
 type contents struct {
-	objects   map[string]string
+	objects   map[string]object
+	known     map[string]bool // every table and index by name, system ones too
 	tables    int
 	sequences int
 	schema    int
@@ -114,7 +121,7 @@ func readSequences(ctx context.Context, tx pgx.Tx, c *contents) error {
 	}
 	var value string
 	_, err = pgx.ForEachRow(rows, []any{&name, &value}, func() error {
-		c.objects["sequence "+name] = value
+		c.objects["sequence "+name] = object{digest: value}
 		return nil
 	})
 	return err
@@ -125,7 +132,7 @@ func quoteLiteral(s string) string { return "'" + strings.ReplaceAll(s, "'", "''
 // digestTable counts a table's rows and adds up two independent 64-bit hashes
 // of each row's text. The sums do not depend on row order, and unlike XOR they
 // notice a row that is duplicated an even number of times.
-func digestTable(ctx context.Context, tx pgx.Tx, table string) (int64, string, error) {
+func digestTable(ctx context.Context, tx pgx.Tx, table string) (object, error) {
 	var n int64
 	var a, b string
 	err := tx.QueryRow(ctx, `SELECT count(*),
@@ -133,14 +140,9 @@ func digestTable(ctx context.Context, tx pgx.Tx, table string) (int64, string, e
 			coalesce(sum(pg_catalog.hashtextextended(r.wl_row, 7919)::numeric), 0)::text
 		FROM (SELECT wl_t::text AS wl_row FROM ONLY `+table+` AS wl_t OFFSET 0) r`).Scan(&n, &a, &b)
 	if err != nil {
-		return 0, "", err
+		return object{}, err
 	}
-	return n, fmt.Sprintf("%d rows, digest %s", n, shortHash(a+"/"+b)), nil
-}
-
-func shortHash(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:16])
+	return object{rows: n, digest: a + "/" + b}, nil
 }
 
 // schemaQueries each return (object, definition). They catch a restore whose
@@ -179,42 +181,54 @@ func readSchema(ctx context.Context, tx pgx.Tx, c *contents) error {
 		}
 		var name, def string
 		if _, err := pgx.ForEachRow(rows, []any{&name, &def}, func() error {
-			c.objects[name] = "definition " + shortHash(def)
+			c.objects[name] = object{digest: def}
 			c.schema++
 			return nil
 		}); err != nil {
 			return err
 		}
 	}
-	return nil
+	rows, err := tx.Query(ctx, `SELECT format('%I.%I', n.nspname, c.relname)
+		FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace`)
+	if err != nil {
+		return err
+	}
+	c.known = map[string]bool{}
+	var name string
+	_, err = pgx.ForEachRow(rows, []any{&name}, func() error {
+		c.known[name] = true
+		return nil
+	})
+	return err
 }
 
-func (c *contents) add(table string, rows int64, summary string) {
-	c.objects["table "+table] = summary
+func (c *contents) add(table string, o object) {
+	c.objects["table "+table] = o
 	c.tables++
-	c.rows += rows
+	c.rows += o.rows
 }
 
 func readTables(ctx context.Context, tx pgx.Tx, tables []string, c *contents) error {
 	for _, t := range tables {
-		n, summary, err := digestTable(ctx, tx, t)
+		o, err := digestTable(ctx, tx, t)
 		if err != nil {
-			return fmt.Errorf("read table %s: %w", t, err)
+			return failf(err, "read table %s", t)
 		}
-		c.add(t, n, summary)
+		c.add(t, o)
 	}
 	return tx.QueryRow(ctx, `SELECT pg_catalog.pg_database_size(pg_catalog.current_database())`).Scan(&c.bytes)
 }
 
 // readContents digests a database that nothing else writes to: the copy. A
 // table that cannot be read is recorded as such, so it shows as a difference.
-func readContents(ctx context.Context, open func(context.Context) (*pgx.Conn, error)) (*contents, error) {
+// known holds the names that may be reported.
+func readContents(ctx context.Context, open func(context.Context) (*pgx.Conn, error), known map[string]bool) (*contents, error) {
 	r := reader{open: open}
 	defer r.close(ctx)
 	var c *contents
 	var tables []string
 	says, err := r.read(ctx, soundCheck{object: "the definitions", run: func(ctx context.Context, conn *pgx.Conn) (string, error) {
-		c = &contents{objects: map[string]string{}}
+		c = &contents{objects: map[string]object{}}
 		return "", inTx(ctx, conn, pgx.ReadOnly, func(tx pgx.Tx) (err error) {
 			if tables, err = listTables(ctx, tx); err != nil {
 				return err
@@ -229,14 +243,13 @@ func readContents(ctx context.Context, open func(context.Context) (*pgx.Conn, er
 		return nil, err
 	}
 	if says != "" {
-		return nil, fmt.Errorf("the restored copy's definitions cannot be read: %s", says)
+		return nil, failf(nil, "the restored copy's definitions cannot be read: %s", says)
 	}
 	for _, t := range tables {
-		var n int64
-		var summary string
-		says, err := r.read(ctx, soundCheck{object: "table " + t, run: func(ctx context.Context, conn *pgx.Conn) (string, error) {
+		var o object
+		says, err := r.read(ctx, soundCheck{object: publicName(known, "table", t), run: func(ctx context.Context, conn *pgx.Conn) (string, error) {
 			return "", inTx(ctx, conn, pgx.ReadOnly, func(tx pgx.Tx) (err error) {
-				n, summary, err = digestTable(ctx, tx, t)
+				o, err = digestTable(ctx, tx, t)
 				return err
 			})
 		}})
@@ -244,9 +257,9 @@ func readContents(ctx context.Context, open func(context.Context) (*pgx.Conn, er
 			return nil, err
 		}
 		if says != "" {
-			n, summary = 0, "cannot be read: "+says
+			o = object{fault: "cannot be read: " + says}
 		}
-		c.add(t, n, summary)
+		c.add(t, o)
 	}
 	return c, nil
 }
@@ -261,19 +274,44 @@ func inTx(ctx context.Context, conn *pgx.Conn, mode pgx.TxAccessMode, run func(p
 	return run(tx)
 }
 
-// compare lists every object that differs, sorted by name.
+// compare lists every object that differs, sorted by name, and counts the ones
+// only the copy has.
 func compare(live, restored *contents) []model.RestoreMismatch {
 	var out []model.RestoreMismatch
 	for name, l := range live.objects {
-		if r := restored.objects[name]; r != l {
-			out = append(out, model.RestoreMismatch{Object: name, Live: l, Restored: r})
+		r, ok := restored.objects[name]
+		if ok && r == l {
+			continue
 		}
-	}
-	for name, r := range restored.objects {
-		if _, ok := live.objects[name]; !ok {
-			out = append(out, model.RestoreMismatch{Object: name, Restored: r})
+		d := model.RestoreMismatch{Object: name, Live: l.summary(name)}
+		if ok {
+			d.Restored = r.summary(name)
 		}
+		if d.Live == d.Restored {
+			d.Restored += ", not the same"
+		}
+		out = append(out, d)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Object < out[j].Object })
+	extra := 0
+	for name := range restored.objects {
+		if _, ok := live.objects[name]; !ok {
+			extra++
+		}
+	}
+	if extra > 0 {
+		out = append(out, model.RestoreMismatch{Object: unknownObjects, Restored: strconv.Itoa(extra)})
+	}
 	return out
+}
+
+// summary says what may be reported about an object.
+func (o object) summary(name string) string {
+	switch {
+	case o.fault != "":
+		return o.fault
+	case strings.HasPrefix(name, "table "):
+		return fmt.Sprintf("%d rows", o.rows)
+	}
+	return "present"
 }

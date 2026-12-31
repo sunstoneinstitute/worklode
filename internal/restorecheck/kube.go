@@ -30,7 +30,7 @@ type kube struct {
 func inCluster() (*kube, error) {
 	host, port := os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT")
 	if host == "" || port == "" {
-		return nil, errors.New("the restore check runs only inside a Kubernetes pod")
+		return nil, failf(nil, "the restore check runs only inside a Kubernetes pod")
 	}
 	ns, err := os.ReadFile(filepath.Join(serviceAccountDir, "namespace"))
 	if err != nil {
@@ -42,7 +42,7 @@ func inCluster() (*kube, error) {
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(ca) {
-		return nil, errors.New("no certificate in the service account's ca.crt")
+		return nil, failf(nil, "no certificate in the service account's ca.crt")
 	}
 	return &kube{
 		base:      "https://" + net.JoinHostPort(host, port),
