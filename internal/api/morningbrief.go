@@ -193,6 +193,7 @@ var briefEvents = map[string]struct {
 	"approval.decided":     {briefTierOutcome, "%d approvals decided"},
 	"crew.member_added":    {briefTierOutcome, "%d added to the crew"},
 	"crew.member_removed":  {briefTierOutcome, "%d removed from the crew"},
+	"crew.lead_changed":    {briefTierOutcome, "the lead changed %d times"},
 	"issue.promoted":       {briefTierOutcome, "%d GitHub issues made into tasks"},
 }
 

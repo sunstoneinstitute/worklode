@@ -731,7 +731,7 @@ func TestProjectSetSettings(t *testing.T) {
 }
 
 // TestProjectCrewTransfer covers `lode project crew transfer`: a request names
-// both leads and points acceptance at the cockpit, the roster listing shows
+// both leads and points acceptance at the web app, the roster listing shows
 // the pending ceremony, and --cancel closes it.
 func TestProjectCrewTransfer(t *testing.T) {
 	st, c := lifecycleTestServer(t)
@@ -753,8 +753,8 @@ func TestProjectCrewTransfer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("transfer: %v\noutput: %s", err, out)
 	}
-	if !strings.Contains(out, "ada") || !strings.Contains(out, "bob") || !strings.Contains(out, "cockpit") {
-		t.Fatalf("transfer output = %q, want both leads and the cockpit", out)
+	if !strings.Contains(out, "ada") || !strings.Contains(out, "bob") || !strings.Contains(out, "web app's Crew page") {
+		t.Fatalf("transfer output = %q, want both leads and the web app's Crew page", out)
 	}
 
 	out, err = runLode(t, "project", "crew", "proj")

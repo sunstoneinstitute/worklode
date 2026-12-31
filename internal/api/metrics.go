@@ -818,7 +818,7 @@ func crewOutcome(err error) string {
 	if err == nil {
 		return "ok"
 	}
-	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrInvalidInput) {
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrInvalidInput) || errors.Is(err, store.ErrHandoffChanged) {
 		return "rejected"
 	}
 	return "error"

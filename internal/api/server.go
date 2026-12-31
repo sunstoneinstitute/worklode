@@ -1124,6 +1124,8 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("DELETE /api/v1/projects/{id}/participants/{actor}", s.removeCrewMember)
 	r.api("POST /api/v1/projects/{id}/lead-handoff", s.requestLeadHandoff)
 	r.api("DELETE /api/v1/projects/{id}/lead-handoff", s.cancelLeadHandoff)
+	r.api("POST /api/v1/projects/{id}/lead-handoff/accept", s.acceptLeadHandoff)
+	r.api("POST /api/v1/projects/{id}/lead-handoff/authorize", s.authorizeLeadHandoff)
 	r.api("PATCH /api/v1/projects/{id}", s.patchProject)
 	r.api("PATCH /api/v1/projects/{id}/settings", s.patchProjectSettings)
 	r.api("POST /api/v1/projects/{id}/session-usage", s.reportProjectSessionUsage)
@@ -1811,6 +1813,7 @@ func (s *server) mapStoreErr(w http.ResponseWriter, err error) {
 		errors.Is(err, store.ErrProjectExists),
 		errors.Is(err, store.ErrRuleCovered),
 		errors.Is(err, store.ErrNotShared),
+		errors.Is(err, store.ErrHandoffChanged),
 		errors.Is(err, store.ErrReviewOpen),
 		errors.Is(err, store.ErrReviewerLocked):
 		writeErr(w, http.StatusConflict, err.Error())

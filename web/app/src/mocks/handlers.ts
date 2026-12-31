@@ -7,6 +7,40 @@ import type { Ok } from "./typed"
 // Visible loading states in development; instant in tests
 const LATENCY_MS = import.meta.env.MODE === "test" ? 0 : 150
 
+/** A handoff after the caller took one step */
+function answered(project: string, handoff: LeadHandoff, answer: "accept" | "authorize"): LeadHandoff {
+  const me = db.me.id ?? ""
+  if (answer === "accept") {
+    return { ...handoff, [me === handoff.from ? "outgoing_accepted_at" : "incoming_accepted_at"]: new Date().toISOString() }
+  }
+  const editor = db.participants[project].find((m) => m.actor === me)?.roles?.includes("editor")
+  return { ...handoff, [editor ? "editor_authorized_by" : "science_lead_authorized_by"]: me }
+}
+
+/** A project's pending handoff with what the caller may do about it. internal/store/handoffs.go has the rules in full. */
+function offered(project: string): LeadHandoff | undefined {
+  const handoff = db.leadHandoffs[project]
+  if (!handoff) return undefined
+  const me = db.me.id ?? ""
+  const roles = db.participants[project].find((m) => m.actor === me)?.roles ?? []
+  const offer = (answer: "accept" | "authorize", reason: string | false): LeadHandoff["accept"] => {
+    if (reason) return { allowed: false, reason }
+    const after = answered(project, handoff, answer)
+    const settled = after.outgoing_accepted_at || (after.editor_authorized_by && after.science_lead_authorized_by)
+    return { allowed: true, completes: !!after.incoming_accepted_at && !!settled }
+  }
+  const accepted = me === handoff.from ? handoff.outgoing_accepted_at : handoff.incoming_accepted_at
+  const standsIn = roles.includes("editor") ? !handoff.editor_authorized_by : roles.includes("science-lead") && !handoff.science_lead_authorized_by
+  return {
+    ...handoff,
+    accept: offer(
+      "accept",
+      me !== handoff.from && me !== handoff.to ? "only the current lead and the next one can accept this handoff" : !!accepted && "you have already accepted this handoff",
+    ),
+    authorize: offer("authorize", !standsIn && "only an editor and a science lead on this project's Crew can stand in for the current lead"),
+  }
+}
+
 export const handlers = [
   http.get("/api/v1/whoami", async () => {
     await delay(LATENCY_MS)
@@ -51,7 +85,7 @@ export const handlers = [
     if (!members) return HttpResponse.json({ error: "not found" }, { status: 404 })
     const body: Ok<"/api/v1/projects/{id}/participants", "get"> = {
       participants: members,
-      lead_handoff: db.leadHandoffs[String(params.id)],
+      lead_handoff: offered(String(params.id)),
     }
     return HttpResponse.json(body)
   }),
@@ -100,6 +134,25 @@ export const handlers = [
     }
     db.leadHandoffs[id] = handoff
     return HttpResponse.json(handoff, { status: 201 })
+  }),
+
+  http.post("/api/v1/projects/:id/lead-handoff/:answer", async ({ params, request }) => {
+    await delay(LATENCY_MS)
+    const id = String(params.id)
+    const answer = params.answer === "accept" ? "accept" : "authorize"
+    const { handoff } = (await request.json()) as components["schemas"]["LeadHandoffStepInput"]
+    const pending = offered(id)
+    if (pending?.id !== handoff) return HttpResponse.json({ error: "this handoff was called off, so the lead stays as it is" }, { status: 409 })
+    const offer = pending?.[answer]
+    if (!pending || !offer?.allowed) return HttpResponse.json({ error: offer?.reason }, { status: 422 })
+    const left: LeadHandoff = { ...answered(id, pending, answer), accept: undefined, authorize: undefined }
+    if (!offer.completes) {
+      db.leadHandoffs[id] = left
+      return HttpResponse.json(left)
+    }
+    delete db.leadHandoffs[id]
+    for (const member of db.participants[id]) member.lead = member.actor === left.to
+    return HttpResponse.json({ ...left, state: "completed" })
   }),
 
   http.delete("/api/v1/projects/:id/lead-handoff", async ({ params }) => {

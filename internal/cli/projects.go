@@ -155,7 +155,8 @@ func (c *Client) ProjectCrew(ctx context.Context, project string) (model.Partici
 
 // RequestLeadHandoff calls POST /api/v1/projects/{id}/lead-handoff, opening a
 // ceremony moving the project's lead to `to` (WL-REQ-1605). Accepting and
-// authorizing happen in the cockpit; there is no client method for them.
+// authorizing take a browser session (WL-REQ-1771), so there is no client
+// method for them.
 func (c *Client) RequestLeadHandoff(ctx context.Context, project, to string) (model.LeadHandoff, []byte, error) {
 	return doJSON[model.LeadHandoff](ctx, c, http.MethodPost,
 		"/api/v1/projects/"+url.PathEscape(project)+"/lead-handoff",
@@ -359,5 +360,5 @@ func handoffProgress(h *model.LeadHandoff) string {
 func LeadHandoffRequested(w io.Writer, h model.LeadHandoff) {
 	fmt.Fprintf(w, "requested lead handoff on project %s: %s -> %s (%s)\n",
 		h.Project, h.From, h.To, LocalTime(h.RequestedAt))
-	fmt.Fprintf(w, "acceptance happens in the cockpit's Crew page: the lead moves once %s and %s both accept\n", h.From, h.To)
+	fmt.Fprintf(w, "acceptance happens on the web app's Crew page: the lead moves once %s and %s both accept\n", h.From, h.To)
 }

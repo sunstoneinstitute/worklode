@@ -42,6 +42,27 @@ type LeadHandoff struct {
 	ScienceAuthorizedBy string     `json:"science_lead_authorized_by,omitempty"`
 	RequestedBy         string     `json:"requested_by,omitempty"`
 	RequestedAt         time.Time  `json:"requested_at"`
+	// Accept and Authorize say whether the caller may take that step now. Only
+	// a project's roster carries them, and only for a pending ceremony.
+	Accept    *LeadHandoffAct `json:"accept,omitempty"`
+	Authorize *LeadHandoffAct `json:"authorize,omitempty"`
+}
+
+// LeadHandoffAct is whether one caller may take a step of a pending lead
+// handoff, by the rules its route applies. Reason says why not, "" when
+// Allowed. Completes is true when the step would move the lead at once.
+type LeadHandoffAct struct {
+	Allowed   bool   `json:"allowed"`
+	Reason    string `json:"reason,omitempty"`
+	Completes bool   `json:"completes,omitempty"`
+}
+
+// LeadHandoffStepInput is the request body of POST
+// /api/v1/projects/{id}/lead-handoff/accept and .../authorize. Handoff is the
+// id of the ceremony the person read, so an answer given on an old page never
+// counts for a newer one.
+type LeadHandoffStepInput struct {
+	Handoff int64 `json:"handoff"`
 }
 
 // RequestLeadHandoffInput is the request body of POST

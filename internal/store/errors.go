@@ -115,7 +115,25 @@ var (
 	// deliverables, rules_project_id_number_key, docs_project_kind_number
 	// and ref_aliases_pkey (WL-REQ-1945, WL-RULE-1946).
 	ErrRefTaken = errors.New("ref already taken")
+	// ErrHandoffChanged means the lead handoff the caller read is no longer
+	// the one under way: it was finished or called off since (WL-REQ-1605).
+	ErrHandoffChanged = errors.New("lead handoff changed")
 )
+
+// plainError is a refusal whose text is written for the person who reads it:
+// the sentinel decides the HTTP status and stays out of the sentence.
+type plainError struct {
+	kind error
+	msg  string
+}
+
+func (e *plainError) Error() string { return e.msg }
+func (e *plainError) Unwrap() error { return e.kind }
+
+// plainly refuses with kind's status and only the given sentence.
+func plainly(kind error, format string, args ...any) error {
+	return &plainError{kind: kind, msg: fmt.Sprintf(format, args...)}
+}
 
 // FieldError is an ErrInvalidInput that names the one request field at
 // fault by its wire name, so a handler can answer 422 with
