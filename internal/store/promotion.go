@@ -135,7 +135,8 @@ func editorialLanes(flows []model.ApprovalFlow) []model.ApprovalRequirement {
 }
 
 // afterDossierDecision promotes the idea when every sign-off stands on the
-// current dossier, and ends the round when one refuses. It returns the id of the project it created, "" for none.
+// current dossier, and ends the round when one refuses. It returns the id of the
+// project it created, "" for none.
 func afterDossierDecision(tx *sql.Tx, a *Approval, in DecideInput) (string, error) {
 	c, err := lockIntake(tx, a.EntityID)
 	if errors.Is(err, ErrNotFound) {
