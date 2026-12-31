@@ -327,6 +327,7 @@ func (o serveOptions) github(a githubAccess) (*runner.GitHubREST, error) {
 	})
 }
 
+// githubCredential returns what the credentials given here allow.
 func githubCredential(o serveOptions, creds map[string]string) (githubAccess, error) {
 	token, key := creds[credGitHubToken], creds[credGitHubAppKey]
 	switch {

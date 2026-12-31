@@ -109,6 +109,10 @@ type Saved struct {
 	Snapshot string // commit holding the uncommitted files; empty when clean
 	Changed  bool   // whether the branch differs from the default branch
 	Other    int    // commits kept beside the branch, from OtherRefs or a rebase it was in
+	Added    bool   // whether the branch moved since the workspace was prepared
+	// Left says what of the bundle was not taken over, and why. The branch
+	// always is, or Save fails.
+	Left string
 }
 
 // Beginner is implemented by a Repo that may still hold work of an earlier

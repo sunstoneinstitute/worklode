@@ -140,6 +140,9 @@ type attemptState struct {
 	// Lost is set while the newest work of the last agent is only in one of
 	// those files: what was saved before is then a part of the change.
 	Lost *lost `json:"lost,omitempty"`
+	// Left is what the last agent's save left behind. The change is whole
+	// without it, as far as anybody knows.
+	Left *lost `json:"left,omitempty"`
 }
 
 // lost says why the work of an agent was given up, and where it is.
@@ -154,6 +157,24 @@ func (l *lost) say() string {
 		return ""
 	}
 	return fmt.Sprintf("The last work of its agent could not be taken over (%s). It is kept in %s.", l.Why, l.Place)
+}
+
+// leftNote says what is not in the change, for the note a person reads. merged
+// is whether the change is on the default branch now.
+func (st attemptState) leftNote(merged bool) string {
+	where, held := "in the change", slices.Clone(st.Held)
+	if merged {
+		where = "in what landed"
+	}
+	var out string
+	if l := st.Left; l != nil {
+		held = slices.DeleteFunc(held, func(place string) bool { return place == l.Place })
+		out = fmt.Sprintf("Not %s: %s. It is kept in %s.", where, l.Why, l.Place)
+	}
+	if merged && len(held) > 0 {
+		out = sentence(out, "Work of an earlier agent is not in what landed. It is kept in "+strings.Join(held, " and ")+".")
+	}
+	return out
 }
 
 // span is the first and the last time something was seen.

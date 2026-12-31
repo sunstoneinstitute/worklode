@@ -50,6 +50,7 @@ type RepoConfig struct {
 //	refs/remotes/origin/<default>   the default branch, as last fetched
 //	refs/worklode/work/b            the newest finished commit of the task
 //	refs/worklode/snapshot/b        files that were not committed on top of it
+//	refs/worklode/begun/b           where the last workspace began
 //	refs/worklode/pushed/b          what the runner last pushed as b
 //	refs/worklode/pushing/b         what it was about to push, across a kill
 //	refs/worklode/other/b/<sha>     work the agent did beside its branch
@@ -140,6 +141,7 @@ func workRef(b string) string     { return "refs/worklode/work/" + esc(b) }
 func snapshotRef(b string) string { return "refs/worklode/snapshot/" + esc(b) }
 func pushedRef(b string) string   { return "refs/worklode/pushed/" + esc(b) }
 func pushingRef(b string) string  { return "refs/worklode/pushing/" + esc(b) }
+func begunRef(b string) string    { return "refs/worklode/begun/" + esc(b) }
 func copiedRef(b string) string   { return "refs/worklode/copied/" + esc(b) }
 func copyingRef(b string) string  { return "refs/worklode/copying/" + esc(b) }
 func otherRefs(b string) string   { return "refs/worklode/other/" + esc(b) + "/" }
@@ -537,6 +539,9 @@ func (g *GitRepo) Prepare(ctx context.Context, dir, branch string) error {
 	}
 	snapshot, err := g.resolve(ctx, snapshotRef(branch))
 	if err != nil {
+		return err
+	}
+	if err := g.refs(ctx, "update "+begunRef(branch)+" "+start); err != nil {
 		return err
 	}
 

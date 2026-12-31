@@ -888,7 +888,7 @@ func TestSaveTakesOnlyExpectedRefs(t *testing.T) {
 	}
 	save(t, r, bundle(t, ws, "refs/heads/"+task, "refs/heads/main", "refs/remotes/origin/main", "refs/worklode/pushed/"+task, "refs/tags/v1", "--not", base+"^@"))
 	got := sh(t, dir, "for-each-ref", "--format=%(refname)")
-	if want := "refs/remotes/origin/HEAD\nrefs/remotes/origin/main\nrefs/worklode/work/" + task; got != want {
+	if want := "refs/remotes/origin/HEAD\nrefs/remotes/origin/main\nrefs/worklode/begun/" + task + "\nrefs/worklode/work/" + task; got != want {
 		t.Errorf("the runner's repository has\n%s\nwant\n%s", got, want)
 	}
 	if got := sh(t, dir, "rev-parse", "refs/remotes/origin/main"); got != base {

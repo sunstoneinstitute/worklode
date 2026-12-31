@@ -168,12 +168,17 @@ func (g *GitRepo) Save(ctx context.Context, branch, bundle string) (Saved, error
 	if old != "" {
 		have = append(have, old)
 	}
-	if err := g.inspect(ctx, q, tips, have, main); err != nil {
-		if refused(err) {
-			return refuse(errors.Unwrap(err))
-		}
+	tips, left, err := g.sift(ctx, q, tips, snapshot, have, main)
+	if refused(err) {
+		return refuse(errors.Unwrap(err))
+	}
+	if err != nil {
 		return Saved{}, err
 	}
+	if snapshot != "" && !slices.Contains(tips, snapshot) {
+		snapshot = ""
+	}
+	others = slices.DeleteFunc(others, func(sha string) bool { return !slices.Contains(tips, sha) })
 	became, err := g.normalize(ctx, q, branch, tips, have)
 	if err != nil {
 		return Saved{}, err
@@ -182,11 +187,8 @@ func (g *GitRepo) Save(ctx context.Context, branch, bundle string) (Saved, error
 	// A snapshot belongs on top of the branch only when it was made there.
 	// Otherwise the agent was in the middle of moving the branch.
 	if snapshot != "" {
-		parent, err := g.line(ctx, q, "rev-parse", snapshot+"^")
-		if err != nil {
-			return refuse(errors.New("the snapshot has no parent"))
-		}
-		if parent != tip {
+		// One without a parent was not made by an export, and is kept as well.
+		if parent, err := g.line(ctx, q, "rev-parse", snapshot+"^"); err != nil || parent != tip {
 			others, snapshot = append(others, snapshot), ""
 		}
 	}
@@ -194,7 +196,56 @@ func (g *GitRepo) Save(ctx context.Context, branch, bundle string) (Saved, error
 	for i := range others {
 		others[i] = now(others[i])
 	}
-	return g.take(ctx, q, branch, now(tip), now(snapshot), others, main)
+	s, err := g.take(ctx, q, branch, now(tip), now(snapshot), others, main)
+	if err != nil {
+		return Saved{}, err
+	}
+	begun, err := g.resolve(ctx, begunRef(branch))
+	if err != nil {
+		return Saved{}, err
+	}
+	s.Left, s.Added = left, s.Changed
+	if begun != "" {
+		s.Added = s.SHA != begun
+	}
+	return s, nil
+}
+
+// sift returns the commits of tips that may be taken over, and says what stays
+// behind. The first of them is the branch: a RefusedError is about that one.
+// What the agent committed was meant to be published. Anything else is often
+// what its tools left behind, and must not cost the change.
+func (g *GitRepo) sift(ctx context.Context, q opt, tips []string, snapshot string, have []string, main string) (good []string, left string, err error) {
+	if err := g.inspect(ctx, q, tips, have, main); !refused(err) || len(tips) == 1 {
+		return tips, "", err
+	}
+	good = tips[:1:1]
+	if err := g.inspect(ctx, q, good, have, main); err != nil {
+		return nil, "", err
+	}
+	var parts []string
+	var side error // why the first commit beside the branch was refused
+	count := 0
+	for _, sha := range tips[1:] {
+		// All of it together must still pass, so each one is added to the rest.
+		err := g.inspect(ctx, q, append(slices.Clone(good), sha), have, main)
+		switch {
+		case err == nil:
+			good = append(good, sha)
+		case !refused(err):
+			return nil, "", err
+		case sha == snapshot:
+			parts = append(parts, fmt.Sprintf("its uncommitted files (%v)", errors.Unwrap(err)))
+		default:
+			if count++; side == nil {
+				side = errors.Unwrap(err)
+			}
+		}
+	}
+	if count > 0 {
+		parts = append(parts, fmt.Sprintf("%d commits beside its branch (%v)", count, side))
+	}
+	return good, strings.Join(parts, " and "), nil
 }
 
 // quarantine makes a repository that can read the bare copy's objects and

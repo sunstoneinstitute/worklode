@@ -784,10 +784,9 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 		if in.SavedAt, err = r.keepRest(ctx, s); err != nil {
 			return err
 		}
-		if held := r.st.attempt(&s.RunAttempt).Held; len(held) > 0 {
-			note := "Work of an earlier agent is not in what landed. It is kept in " + strings.Join(held, " and ") + "."
-			in.Note = &note
-			r.say(s.Task, note)
+		if left := r.st.attempt(&s.RunAttempt).leftNote(true); left != "" {
+			in.Note = &left
+			r.say(s.Task, left)
 		}
 	}
 	if err := r.patch(ctx, s, in); err != nil {
@@ -838,9 +837,11 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 			note = st.Result.Note
 		}
 	}
-	if lost := r.st.attempt(&s.RunAttempt).Lost.say(); !strings.Contains(note, lost) {
+	st := r.st.attempt(&s.RunAttempt)
+	if lost := st.Lost.say(); !strings.Contains(note, lost) {
 		note = sentence(note, lost)
 	}
+	note = sentence(note, st.leftNote(false))
 	note = sentence(note, r.hiddenNote(s.ID))
 	if r.st.attempt(&s.RunAttempt).NoRoom {
 		note = sentence(note, fmt.Sprintf("The disk of %s was too full to start its agent.", hostname()))
@@ -920,7 +921,7 @@ func (r *Runner) copyOut(ctx context.Context, a model.RunAttempt, agent int64) {
 	key := fmt.Sprintf("copy %d", a.ID)
 	place, err := r.pushCopy(ctx, &a)
 	if err == nil && place != "" {
-		place += ", and what its agent did after that in " + r.workspaceOf(agent) + " on " + hostname()
+		place += ", and what its agent did after that in " + r.workspaceOf(agent)
 		err = r.tellPlace(ctx, &seen{Attempt: run.Attempt{RunAttempt: a}}, place)
 	}
 	if err != nil && ctx.Err() == nil {
@@ -1108,12 +1109,10 @@ func (r *Runner) saveDead(ctx context.Context, a model.RunAttempt, box Status) e
 		return errors.Join(err, r.st.updateLaunch(box.AgentID, func(l *launch) { l.Tries-- })) // it was cut off, and says nothing
 	}
 	if refused(err) {
-		// The bundle holds everything, and nobody should open it unawares.
-		held := strings.TrimSuffix(r.st.bundle(box.AgentID), ".bundle") + ".refused.bundle"
-		rerr := os.Rename(r.st.bundle(box.AgentID), held)
+		held, rerr := r.setAside(box.AgentID)
 		if rerr == nil {
 			r.sayErr(key, err)
-			return r.giveUpSaving(a, box, "the bundle "+held, false, err)
+			return r.giveUpSaving(a, box, held, false, err)
 		}
 		err = errors.Join(err, rerr)
 	}
@@ -1125,13 +1124,12 @@ func (r *Runner) saveDead(ctx context.Context, a model.RunAttempt, box Status) e
 }
 
 func (r *Runner) workspaceOf(agent int64) string {
-	return fmt.Sprintf("the workspace of agent %d (%s)", agent, r.st.workspace(agent))
+	return fmt.Sprintf("the workspace of agent %d (%s) on %s", agent, r.st.workspace(agent), hostname())
 }
 
 // giveUpSaving leaves the last work of an agent where it is, for a person. What
 // was saved of it before is from then on known to be a part only.
 func (r *Runner) giveUpSaving(a model.RunAttempt, box Status, place string, keep bool, why error) error {
-	place += " on " + hostname()
 	var re *RefusedError
 	if errors.As(why, &re) {
 		why = re.Err
@@ -1167,6 +1165,15 @@ func (r *Runner) save(ctx context.Context, a model.RunAttempt, box Status) error
 	if err != nil {
 		return fmt.Errorf("save the work of agent %d: %w", box.AgentID, err)
 	}
+	var left *lost
+	if saved.Left != "" {
+		left = &lost{Agent: box.AgentID, Why: saved.Left}
+		if box.Alive {
+			r.sayErr(fmt.Sprintf("left %d", box.AgentID), fmt.Errorf("%s: the copy of its work leaves out %s", a.Task, saved.Left))
+		} else if left.Place, err = r.setAside(box.AgentID); err != nil {
+			return err
+		}
+	}
 	err = r.st.update(func(s *state) {
 		st := s.forAttempt(&a)
 		st.Save = &save{Saved: saved, Agent: box.AgentID, At: at}
@@ -1180,14 +1187,36 @@ func (r *Runner) save(ctx context.Context, a model.RunAttempt, box Status) error
 		if l != nil {
 			l.SavedDead = true
 		}
-		st.Lost = nil
+		st.Lost, st.Left = nil, left
+		if left != nil {
+			if !slices.Contains(st.Held, left.Place) {
+				st.Held = append(slices.Clone(st.Held), left.Place)
+			}
+			if !saved.Added && box.Result != nil && box.Result.Outcome == model.AgentDone {
+				// It says that it is done and committed nothing, so its work is
+				// among what was left out.
+				st.Lost, st.Left = left, nil
+			}
+		}
 		st.hear(box)
 	})
 	if err != nil {
 		return err
 	}
-	_ = os.Remove(path)
+	if left == nil || box.Alive {
+		_ = os.Remove(path)
+	}
 	return nil
+}
+
+// setAside keeps the bundle of a dead agent, under a name that says that nobody
+// should open it unawares, and returns the place.
+func (r *Runner) setAside(agent int64) (string, error) {
+	held := strings.TrimSuffix(r.st.bundle(agent), ".bundle") + ".refused.bundle"
+	if err := os.Rename(r.st.bundle(agent), held); err != nil {
+		return "", fmt.Errorf("keep the bundle of agent %d: %w", agent, err)
+	}
+	return "the bundle " + held + " on " + hostname(), nil
 }
 
 // hear adds what a dead sandbox's agent said to what is known. Whether a
