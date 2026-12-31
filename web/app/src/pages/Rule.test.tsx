@@ -16,7 +16,7 @@ test("a draft rule shows its facts, text and links", async () => {
   await heading("WL-RULE-11: One icon font")
   const header = within(screen.getByRole("heading", { level: 1 }).closest("header")!)
   for (const chip of ["draft", "invariant", "version 2", "design"]) expect(header.getByText(chip)).toBeInTheDocument()
-  expect(header.getByText("actor-1").parentElement!.parentElement).toHaveTextContent("owner actor-1")
+  expect(header.getByText("owner actor-1")).toBeInTheDocument()
   expect(header.getByRole("link", { name: "Edit" })).toHaveAttribute("href", `${RULE}/edit`)
   expect(document.title).toBe("WL-RULE-11: One icon font · Worklode")
 
