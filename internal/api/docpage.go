@@ -284,7 +284,7 @@ func (s *server) docActs(ctx context.Context, page *model.DocPage, d *model.DocD
 	if d.Tombstone != nil {
 		return
 	}
-	accept := docOwnerAct(d.Doc, viewer)
+	accept := docOwnerAct(d.Doc, s.actorName(ctx, d.Owner), viewer)
 	if d.Status == "draft" {
 		page.Accept = &model.DocAccept{DocAct: accept, SHA256: store.TextSHA256(text)}
 		if page.Drafts != nil {
@@ -323,9 +323,9 @@ func (s *server) docActs(ctx context.Context, page *model.DocPage, d *model.DocD
 }
 
 // docOwnerAct is whether viewer may accept d or its candidate, which only its
-// owner may (WL-REQ-170).
-func docOwnerAct(d model.Doc, viewer string) model.DocAct {
-	reason := offerAccept(d.FormatRef(), d.Owner, "", viewer).Reason
+// owner may (WL-REQ-170). ownerName is what the reason calls the owner.
+func docOwnerAct(d model.Doc, ownerName, viewer string) model.DocAct {
+	reason := offerAccept(d.FormatRef(), d.Owner, ownerName, viewer).Reason
 	return model.DocAct{Allowed: reason == "", Reason: reason}
 }
 
