@@ -67,6 +67,9 @@ func (r *Runner) sentBack(ctx context.Context) ([]model.SentBack, error) {
 			default:
 				r.worked(key)
 			}
+			if st.Blind != "" {
+				r.sayErr("writers", errors.New("GitHub does not say who may write to the repository, so no pull request counts as sent back: "+st.Blind))
+			}
 			got = &standing{st, now}
 			r.set(func() { r.standings[p.Number] = got })
 		}

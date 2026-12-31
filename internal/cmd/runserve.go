@@ -165,9 +165,16 @@ do more than its task allows.
 
 Unfinished work is kept on GitHub, in branches below worklode/saved/. In a
 repository with a workflow that runs on every push, let it leave them out:
-branches-ignore: ['worklode/saved/**']. Every commit that the runner pushes ends
-with the line Worklode-Run and the run's number, and so does every pull request
-it opens.
+branches-ignore: ['worklode/saved/**']. Such a copy is deleted once its task has
+landed, if every version of every file in it is part of what landed. Any other
+copy stays, and the run's report names it. Every commit that the runner pushes
+ends with the line Worklode-Run and the run's number, and so does every pull
+request it opens.
+
+A review that requests changes sends a pull request that a run opened back: the
+next run gives its task to an agent again. The agent is told what people have
+written there since the last push of a run, by whom and when, if they may write
+to the repository. When GitHub does not tell the runner who may, nobody counts.
 
 A repository that names no required checks gets the careful reading: a change
 merges once every check of its newest commit has passed and none has started

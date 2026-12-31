@@ -137,6 +137,13 @@ func (h *Hub) Disown(number int64) {
 	h.prs[number-1].stranger = true
 }
 
+// MergeAs is a person merging a pull request.
+func (h *Hub) MergeAs(number int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.land(h.prs[number-1], h.Clock.Now())
+}
+
 // Standing is for runner.Reviews.
 func (h *Hub) Standing(_ context.Context, number int64) (out runner.Standing, err error) {
 	err = h.do("github.Standing", func() error {

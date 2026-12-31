@@ -267,6 +267,25 @@ func (p repoPort) TakeUp(ctx context.Context, branch, sha string) error {
 	return nil
 }
 
+// SavedCopies passes on the question.
+func (p repoPort) SavedCopies(ctx context.Context) ([]string, error) {
+	p.proc.check()
+	if l, ok := p.Repo.(runner.LandedCopies); ok {
+		return l.SavedCopies(ctx)
+	}
+	return nil, nil
+}
+
+// DropLanded passes on that copies go once their task has landed.
+func (p repoPort) DropLanded(ctx context.Context, branch, head, merge string) (dropped, left []string, err error) {
+	p.proc.check()
+	if l, ok := p.Repo.(runner.LandedCopies); ok {
+		p.proc.acted = true
+		return l.DropLanded(ctx, branch, head, merge)
+	}
+	return nil, nil, nil
+}
+
 // push pushes, and loses the answer when a lost reply is due: the hook ends
 // GitHub's side of the connection once the branch has moved.
 func (p repoPort) push(ctx context.Context, branch string, do func(context.Context, string) (string, error)) (string, error) {

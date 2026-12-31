@@ -595,6 +595,7 @@ func (g *GitRepo) Begin(ctx context.Context, branch string) error {
 		return err
 	}
 	// Somebody may have been told of the copy the last attempt left on GitHub.
+	// It goes once the task has landed; see DropLanded.
 	if err := g.refs(ctx, "delete "+copiedRef(branch), "delete "+copyingRef(branch)); err != nil {
 		return err
 	}
@@ -669,7 +670,8 @@ func (g *GitRepo) TakeUp(ctx context.Context, branch, sha string) error {
 }
 
 // reject remembers every copy GitHub has of a branch's work, so that no agent
-// goes on from them. They stay there: a report may name them.
+// goes on from them. They stay there: a report may name them, and what a person
+// threw away never lands, so DropLanded keeps them too.
 func (g *GitRepo) reject(ctx context.Context, branch string, heads map[string]string) error {
 	fetch := []string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", g.cfg.URL}
 	n := len(fetch)

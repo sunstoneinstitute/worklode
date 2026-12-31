@@ -804,7 +804,15 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 		if in.SavedAt, err = r.keepRest(ctx, s); err != nil {
 			return err
 		}
-		if note = sentence(r.st.attempt(&s.RunAttempt).leftNote(true), note); note != "" {
+		var left []string
+		if in.SavedAt, left, err = r.dropLanded(ctx, s, in.SavedAt); err != nil {
+			return err
+		}
+		note = sentence(r.st.attempt(&s.RunAttempt).leftNote(true), note)
+		if left = slices.DeleteFunc(left, func(name string) bool { return strings.Contains(note, name) }); len(left) > 0 {
+			note = sentence("Work that did not land is in "+strings.Join(left, " and ")+".", note)
+		}
+		if note != "" {
 			in.Note = &note
 			r.say(s.Task, note)
 		}

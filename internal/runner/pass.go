@@ -135,6 +135,10 @@ type Runner struct {
 	sem        chan struct{}
 	wake       chan struct{}
 	wg         sync.WaitGroup
+	// Whether the copies on GitHub were listed, and the branches of those that
+	// nobody has looked at yet. Only a pass uses them.
+	copiesListed bool
+	oldBranches  []string
 
 	mu        sync.Mutex // guards what follows
 	epoch     int64
@@ -361,6 +365,7 @@ func (r *Runner) Run(ctx context.Context) error {
 //  4. Gather the facts, finishing what a killed runner left half done.
 //  5. Decide, and carry it out.
 //  6. Start the launches that are paid for and have no sandbox yet.
+//  7. Look at one copy that an earlier run left on GitHub.
 func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -446,6 +451,7 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	actions := r.allowed(w, r.decide(r.facts(ctx, w)))
 	r.carryOut(ctx, w, actions)
 	r.goOn(ctx, w)
+	r.oldCopies(ctx, w)
 	if r.isFenced() {
 		return false, r.leave(ctx)
 	}

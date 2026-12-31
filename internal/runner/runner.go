@@ -121,8 +121,9 @@ type Saved struct {
 // Beginner is implemented by a Repo that may still hold work of an earlier
 // attempt at a task. The runner calls it before it prepares the first workspace
 // of a new one. The Repo then puts its own work on the task aside when the
-// branch on GitHub is gone, or is not where the runner left it, and never
-// touches an earlier attempt's copy on GitHub again.
+// branch on GitHub is gone, or is not where the runner left it. An earlier
+// attempt's copy on GitHub stays as it is until the task has landed; see
+// LandedCopies.
 type Beginner interface {
 	Begin(ctx context.Context, branch string) error
 }

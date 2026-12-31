@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -36,6 +37,9 @@ type Standing struct {
 	// By requested changes last, and nobody has taken that back. At is when.
 	By string
 	At time.Time
+	// Blind is why GitHub does not tell the runner who may write to the
+	// repository, if so. Then nobody counts.
+	Blind string
 }
 
 // writersEvery is how old an answer may get about who may write.
@@ -43,8 +47,9 @@ const writersEvery = 5 * time.Minute
 
 // writer is whether somebody may write to the repository.
 type writer struct {
-	yes bool
-	at  time.Time
+	yes   bool
+	at    time.Time
+	blind string // why GitHub refused to say
 }
 
 type person struct {
@@ -59,32 +64,40 @@ var personLogin = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$`)
 // mayWrite reports whether p is a person who may write to the repository. When
 // GitHub does not say so, the answer is no.
 func (g *GitHubREST) mayWrite(ctx context.Context, p person) (bool, error) {
+	w, err := g.writer(ctx, p)
+	return w.yes, err
+}
+
+func (g *GitHubREST) writer(ctx context.Context, p person) (writer, error) {
 	if p.Type != "User" || !personLogin.MatchString(p.Login) {
-		return false, nil
+		return writer{}, nil
 	}
 	us, err := g.whoami(ctx)
 	if err != nil || p.Login == us {
-		return false, err
+		return writer{}, err
 	}
 	now := g.cfg.Now()
 	g.mu.Lock()
 	known, ok := g.writers[p.Login]
 	g.mu.Unlock()
 	if ok && now.Sub(known.at) < writersEvery {
-		return known.yes, nil
+		return known, nil
 	}
 	var got struct {
 		Permission string `json:"permission"`
 	}
 	err = g.get(ctx, g.path+"/collaborators/"+url.PathEscape(p.Login)+"/permission", &got)
 	if err != nil && !refused(err) {
-		return false, err
+		return writer{}, err
 	}
 	known = writer{yes: err == nil && (got.Permission == "admin" || got.Permission == "write"), at: now}
+	if status(err) == http.StatusForbidden {
+		known.blind = err.Error()
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.writers[p.Login] = known
-	return known.yes, nil
+	return known, nil
 }
 
 type review struct {
@@ -154,13 +167,14 @@ func (g *GitHubREST) Standing(ctx context.Context, number int64) (Standing, erro
 		if r.State != "CHANGES_REQUESTED" || !r.At.After(out.At) {
 			continue
 		}
-		may, err := g.mayWrite(ctx, who)
+		w, err := g.writer(ctx, who)
 		if err != nil {
 			return Standing{}, err
 		}
-		if may {
+		if w.yes {
 			out.By, out.At = who.Login, r.At
 		}
+		out.Blind = orElse(out.Blind, w.blind)
 	}
 	return out, nil
 }

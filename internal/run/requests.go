@@ -82,12 +82,14 @@ const noteHeader = "The agent's note for the reviewer:"
 // NoteIn returns the note for the reviewer that PRText put into the text of a
 // pull request, or nothing.
 func NoteIn(body string) string {
-	_, rest, ok := strings.Cut(strings.ReplaceAll(body, "\r\n", "\n"), noteHeader+"\n\n")
-	if !ok {
+	body = strings.ReplaceAll(body, "\r\n", "\n")
+	// The last one: only the agent's own text comes before it.
+	i := strings.LastIndex(body, "\n"+noteHeader+"\n\n")
+	if i < 0 {
 		return ""
 	}
 	var out []string
-	for l := range strings.Lines(rest) {
+	for l := range strings.Lines(body[i+len(noteHeader)+3:]) {
 		text, quoted := strings.CutPrefix(strings.TrimRight(l, "\n"), ">")
 		if !quoted {
 			break
