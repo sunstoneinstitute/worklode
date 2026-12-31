@@ -619,31 +619,34 @@ func (a *applier) openApproval(tx *sql.Tx, now time.Time, repo string, number in
 }
 
 // reopenApproval handles WL-REQ-118's re-request edge: asking for review again
-// puts a changes_requested row back in the awaiting queue, the PR's own as well
-// as one somebody asked for by hand, and fills in the reviewer the open
-// delivery could not resolve. Any other state is a no-op.
+// puts a changes_requested row back in the awaiting queue and fills in the
+// reviewer the open delivery could not resolve. Beside the PR's own review that
+// is every one somebody asked for by hand without naming it, when the reviewer
+// is who asked for the changes: nobody else's answer is theirs to give again.
+// Any other state is a no-op.
 func (a *applier) reopenApproval(tx *sql.Tx, repo string, number int64, reviewerLogin string) error {
-	for _, lane := range []string{prLane, model.ApprovalLaneByHand} {
-		ap, err := store.OpenApprovalForLane(tx, "pr", store.PREntityID(repo, number), lane)
-		if errors.Is(err, store.ErrNotFound) {
-			continue
-		}
-		if err != nil {
+	open, err := store.OpenApprovalsForEntity(tx, "pr", store.PREntityID(repo, number))
+	if err != nil {
+		return err
+	}
+	actorID := ""
+	if reviewerLogin != "" {
+		if actorID, err = store.ActorIDForGitHubLogin(tx, reviewerLogin); err != nil {
 			return err
 		}
+	}
+	for _, ap := range open {
+		if ap.ReviewKind != "review" || ap.Lane != prLane && !model.LaneByHand(ap.Lane) {
+			continue
+		}
+		own := ap.CreatedBy == nil
 		// Whom somebody asked in Worklode is not for a request on GitHub to change.
-		if ap.RequiredActor == nil && ap.CreatedBy == nil && reviewerLogin != "" {
-			actorID, err := store.ActorIDForGitHubLogin(tx, reviewerLogin)
-			if err != nil {
+		if own && ap.RequiredActor == nil && actorID != "" {
+			if err := store.SetRequiredActor(tx, ap.ID, actorID); err != nil {
 				return err
 			}
-			if actorID != "" {
-				if err := store.SetRequiredActor(tx, ap.ID, actorID); err != nil {
-					return err
-				}
-			}
 		}
-		if ap.State != "changes_requested" {
+		if ap.State != "changes_requested" || !own && ap.ResolvingActor != nil && *ap.ResolvingActor != actorID {
 			continue
 		}
 		if err := store.ReopenApproval(tx, ap.ID); err != nil {

@@ -45,11 +45,13 @@ func newApprovalAddCmd() *cobra.Command {
 			"group and --actor a named person; naming both is an error. A\n" +
 			"document requirement binds to the document's current version and a\n" +
 			"pull request's to its head commit, unless --revision says\n" +
-			"otherwise. Re-filing the same requirement returns the row already\n" +
-			"there.\n\n" +
+			"otherwise.\n\n" +
+			"Without --lane, a requirement is known by whom it asks: the same\n" +
+			"group or person again is the row already there, and another one gets\n" +
+			"a row and a lane of its own, like \"" + model.ApprovalLaneByHand + "/role:editors\". A lane you\n" +
+			"name is asked of one group or person on each revision.\n\n" +
 			"On a pull request it stands beside the review the pull request\n" +
-			"brings along, in the lane \"" + model.ApprovalLaneByHand + "\" unless --lane names one, and a\n" +
-			"push moves both to the new head.\n\n" +
+			"brings along, and a push moves both to the new head.\n\n" +
 			"On a deliverable that a review flow governs, publishing waits\n" +
 			"for it like for the flow's own sign-offs, on every version. There\n" +
 			"--role completes to the roles that flow uses, and the answer names\n" +
@@ -95,7 +97,7 @@ func newApprovalAddCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&role, "role", "", "group that owes the decision")
 	cmd.Flags().StringVar(&actor, "actor", "", "actor that owes the decision")
-	cmd.Flags().StringVar(&lane, "lane", "", "lane the requirement occupies (default: none, on a pull request "+model.ApprovalLaneByHand+")")
+	cmd.Flags().StringVar(&lane, "lane", "", "lane the requirement occupies (default: one for each group or person asked)")
 	cmd.Flags().StringVar(&revision, "revision", "", "revision the requirement binds to")
 	_ = cmd.RegisterFlagCompletionFunc("role", flowRoles)
 	return cmd

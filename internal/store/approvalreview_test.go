@@ -34,8 +34,11 @@ func TestSignOffAskedForDuringAPush(t *testing.T) {
 	asked := make(chan string, 1)
 	go func() {
 		var revision string
-		if err := s.Tx(t.Context(), func(tx *sql.Tx) (err error) {
-			revision, err = AdhocApprovalRevision(tx, "pr", "acme/site#7", model.ApprovalLaneByHand, "", "")
+		if err := s.Tx(t.Context(), func(tx *sql.Tx) error {
+			a, _, err := RequireByHand(tx, time.Now(), model.RequireApprovalInput{EntityKind: "pr", EntityID: "acme/site#7"}, "")
+			if err == nil {
+				revision = a.SubjectRevision
+			}
 			return err
 		}); err != nil {
 			t.Error(err)

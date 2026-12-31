@@ -427,7 +427,10 @@ func (p *signOffs) lanesAt(d model.Deliverable, lanes []model.ApprovalRequiremen
 		}
 	}
 	for _, a := range required {
-		who, lane := "somebody", cmp.Or(a.Lane, "added by hand")
+		who, lane := "somebody", a.Lane
+		if lane == "" || model.LaneByHand(lane) {
+			lane = "added by hand"
+		}
 		switch {
 		case a.RequiredActor != nil:
 			who = cmp.Or(p.names[*a.RequiredActor], *a.RequiredActor)
@@ -1000,12 +1003,12 @@ func versionAnEmitterMeant(tx *sql.Tx, deliverableID string, at time.Time) (stri
 	return current.String, nil
 }
 
-// AdhocApprovalRevision is the revision an approval filed by hand binds to
+// adhocApprovalRevision is the revision an approval filed by hand binds to
 // (WL-REQ-124), and the refusal of one that would stand in for a sign-off the
 // process requires: an editorial lane on a task, a lane the flow demands of a
 // deliverable, a version nobody can have seen, or a reviewer who does not
-// exist or could never give it.
-func AdhocApprovalRevision(tx *sql.Tx, entityKind, entityID, lane, reviewer, asked string) (string, error) {
+// exist or could never give it. What the approval is about stays locked.
+func adhocApprovalRevision(tx *sql.Tx, entityKind, entityID, lane, reviewer, asked string) (string, error) {
 	if entityKind == "task" && strings.HasPrefix(lane, "editorial/") {
 		return "", fmt.Errorf("%w: editorial sign-offs open when an idea passes Gate 2, never by hand", ErrProcess)
 	}
@@ -1027,6 +1030,9 @@ func AdhocApprovalRevision(tx *sql.Tx, entityKind, entityID, lane, reviewer, ask
 			}
 			return d.revision(), err
 		}
+	}
+	if err := lockSubject(tx, entityKind, entityID); err != nil {
+		return "", err
 	}
 	revision, err := DefaultSubjectRevision(tx, entityKind, entityID)
 	if err != nil {

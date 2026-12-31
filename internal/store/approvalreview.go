@@ -38,7 +38,7 @@ type PRReview struct {
 // ResolveByReview gives the review's verdict to every open approval of its
 // pull request that the reviewer may decide (reviewDecides), and returns how
 // many that were and how many stay open. The approvals are the pull request's
-// own and one somebody asked for by hand without naming a lane; a named lane
+// own and those somebody asked for by hand without naming a lane; a named lane
 // and a question whether an earlier approval still holds are never among them.
 // resolving_actor is NULL when the reviewer maps to no actor.
 func ResolveByReview(tx *sql.Tx, now time.Time, r PRReview) (resolved, left int, err error) {
@@ -54,7 +54,7 @@ func ResolveByReview(tx *sql.Tx, now time.Time, r PRReview) (resolved, left int,
 	}
 	var open []*Approval
 	for i, a := range reviews {
-		if (a.Lane == "" || a.Lane == model.ApprovalLaneByHand) && (a.State == "awaiting" || a.State == "changes_requested") {
+		if (a.Lane == "" || model.LaneByHand(a.Lane)) && isOpen(&a) {
 			open = append(open, &reviews[i])
 		}
 	}
