@@ -21,6 +21,17 @@ const dropDraftsOn401: Middleware = {
   },
 }
 
+/**
+ * openapi-fetch reports a failure without a body, which is what a proxy may
+ * send, as no error at all: an act that failed would read as done.
+ */
+const failWithoutBody: Middleware = {
+  async onResponse({ response }) {
+    if (response.ok || (await response.clone().text())) return response
+    return Response.json({}, { status: response.status, statusText: response.statusText })
+  },
+}
+
 export const api = createClient<paths>({
   baseUrl: window.location.origin,
   credentials: "same-origin",
@@ -29,4 +40,4 @@ export const api = createClient<paths>({
   // This indirection reads globalThis.fetch at call time instead.
   fetch: (...args: Parameters<typeof fetch>) => globalThis.fetch(...args),
 })
-api.use(writeHeaders, dropDraftsOn401)
+api.use(writeHeaders, dropDraftsOn401, failWithoutBody)

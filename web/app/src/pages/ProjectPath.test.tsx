@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent, { type UserEvent } from "@testing-library/user-event"
+import { http, HttpResponse } from "msw"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { db } from "@/mocks/db"
 import { type Investigation, enterStage, investigations, submitVersion } from "@/mocks/investigation"
@@ -45,6 +46,29 @@ function sentTo(method: string, path: RegExp) {
     if (request.method === method && path.test(new URL(request.url).pathname)) bodies.push(request.clone().json())
   })
   return () => Promise.all(bodies)
+}
+
+/** The open question about the methodology, and the note its owner wrote on it */
+function explained(note = "Only the count in section 2 moves.") {
+  const question = project.deliverables[METHODOLOGY].approvals.find((a) => a.review_kind === "impact")!
+  question.note = note
+  return question
+}
+
+/** Holds back one route's answers until `release` is called */
+function holdBack(path: string) {
+  let release = () => {}
+  const released = new Promise<void>((resolve) => (release = resolve))
+  server.use(http.get(path, async () => void (await released)))
+  return () => act(async () => release())
+}
+
+/** Someone else submits a version while the reader has the page open */
+function submitAs(actor: string, deliverable: number, ref: string, note = "", url = "") {
+  const reader = db.me.id!
+  actAs(actor)
+  submitVersion(project, project.deliverables[deliverable], { ref, url, note })
+  actAs(reader)
 }
 
 /** Everything the current version of each deliverable needs, given */
@@ -142,6 +166,69 @@ describe("the stage", () => {
     await next("Finish Research")
   })
 
+  it("asks for a new reason at the next stage", async () => {
+    const user = userEvent.setup()
+    actAs("ingerid")
+    inStage("research")
+    await open()
+    let step = await next("Finish Research")
+    await user.click(step.getByText("Move on to Report anyway"))
+    await user.type(step.getByLabelText(/Why does the project move on/), "The county answers late.")
+    await user.click(step.getByRole("button", { name: "Move on to Report" }))
+    step = await next("Finish Report")
+    await user.click(step.getByText("Move on to Story anyway"))
+    expect(step.getByLabelText(/Why does the project move on/)).toHaveValue("")
+  })
+
+  it("offers the stage before this one again after going back, and blames nobody", async () => {
+    const user = userEvent.setup()
+    inStage("research", "report", "story")
+    actAs("ingerid")
+    await open()
+    const goBack = async (title: string, to: string) => {
+      const step = await next(title)
+      await user.click(step.getByText("Go back to an earlier stage"))
+      await user.type(step.getByLabelText("Why does the project go back?"), "Something is missing.")
+      await user.click(step.getByRole("button", { name: `Go back to ${to}` }))
+    }
+    await goBack("Finish Story", "Report")
+    await goBack("Finish Report", "Research")
+    const step = await next("Finish Research")
+    await waitFor(() => expect(step.getByRole("heading", { level: 2 })).toHaveFocus())
+    expect(step.queryByRole("alert")).not.toBeInTheDocument()
+  })
+
+  it("says that the move was recorded when only its answer got lost", async () => {
+    const user = userEvent.setup()
+    actAs("ingerid")
+    await open()
+    const step = await next("Finish Report")
+    server.use(
+      http.post("/api/v1/projects/pfas/stage", () => {
+        enterStage(project, "research", "The dataset misses a county.")
+        return HttpResponse.error()
+      }),
+    )
+    await user.click(step.getByText("Go back to an earlier stage"))
+    await user.type(step.getByLabelText("Why does the project go back?"), "The dataset misses a county.")
+    await user.click(step.getByRole("button", { name: "Go back to Research" }))
+    await next("Finish Research")
+    expect(screen.getByText("The connection failed for a moment, but it was saved: the project is in Research now.")).toBeInTheDocument()
+    expect(screen.queryByText(/Someone else moved/)).not.toBeInTheDocument()
+  })
+
+  it("names what an earlier stage left open, and links to it", async () => {
+    inStage("research", "report", "story")
+    actAs("marit")
+    await open()
+    const step = await next("Finish Story")
+    const open_ = within(step.getByRole("list", { name: "Still open from an earlier stage:" }))
+    expect(open_.getAllByRole("listitem").map((i) => i.textContent)).toEqual(["Reproducible analysis", "Methodology", "Scientific report"])
+    expect(open_.getByRole("link", { name: "Methodology" })).toHaveAttribute("href", "#deliverable-PFAS-DEL-3")
+    // Its open tasks are named once, under what is not finished yet
+    expect(open_.queryByText(/^PFAS-\d+$/)).not.toBeInTheDocument()
+  })
+
   it("says what blocks External Distribution", async () => {
     inStage("research", "report", "story")
     actAs("ingerid")
@@ -187,6 +274,7 @@ describe("closing", () => {
     await user.type(step.getByLabelText("What happens to the unfinished work?"), "Dropped: the last three never answered.")
     await user.click(step.getByRole("button", { name: "Close this project for good" }))
     const closed = await next("Nothing: this project is closed")
+    await waitFor(() => expect(closed.getByRole("heading", { level: 2 })).toHaveFocus())
     expect(closed.getByText(/Ingerid Solheim closed it/)).toBeInTheDocument()
     expect(screen.queryByText(/Submit a new version|Go back|Report as published/)).not.toBeInTheDocument()
   })
@@ -252,6 +340,7 @@ describe("signing off a version", () => {
     expect(await report.findByText(/Jonas Berg approved it/)).toBeInTheDocument()
     expect(await sent()).toEqual([expect.objectContaining({ verdict: "approve", revision: "v1" })])
     expect(step.queryByRole("link", { name: "Sign off the scientific report" })).not.toBeInTheDocument()
+    await waitFor(() => expect(report.getByRole("heading", { level: 3 })).toHaveFocus())
   })
 
   it("needs a reason to ask for changes", async () => {
@@ -328,28 +417,61 @@ describe("signing off a version", () => {
     expect(await report.findByText(/Jonas Berg approved it/)).toBeInTheDocument()
     expect((await sent()).at(-1)).toEqual(expect.objectContaining({ revision: "v2" }))
   })
+
+  it("holds a decision until the version it is about is on screen", async () => {
+    const user = userEvent.setup()
+    actAs("jonas")
+    const { queryClient } = await open()
+    const report = await card("Scientific report")
+    await user.type(within(report.getByRole("form", { name: /Domain Expert/ })).getByRole("textbox"), "Read all of it.")
+    submitAs("tomas", REPORT, "Draft 2", "New chapter 3.", "https://docs.example.org/pfas-report-2")
+    const release = holdBack("/api/v1/deliverables/PFAS-DEL-4/versions")
+    // Only the stage is read again, as when the reader comes back to the window
+    await act(() => queryClient.invalidateQueries({ queryKey: ["projects", "stage"] }))
+    expect(await report.findByRole("button", { name: "Approve version 2" })).toBeDisabled()
+    expect(report.getByText("Version 2 is loading. You can decide once it is on screen.")).toBeInTheDocument()
+    expect(report.queryByRole("button", { name: "I have read version 2" })).not.toBeInTheDocument()
+    await release()
+    await user.click(await report.findByRole("button", { name: "I have read version 2" }))
+    await waitFor(() => expect(report.getByRole("heading", { level: 3 })).toHaveFocus())
+    expect(report.getByRole("link", { name: /Open it/ })).toHaveAttribute("href", "https://docs.example.org/pfas-report-2")
+    expect(report.getByRole("button", { name: "Approve version 2" })).toBeEnabled()
+    expect(within(report.getByRole("form", { name: /Domain Expert/ })).getByRole("textbox")).toHaveValue("Read all of it.")
+  })
+
+  it("takes no decision on a version that could not be read", async () => {
+    actAs("jonas")
+    server.use(http.get("/api/v1/deliverables/PFAS-DEL-4/versions", () => HttpResponse.json({ error: "internal error" }, { status: 500 })))
+    await open()
+    const report = await card("Scientific report")
+    expect(await report.findByText("Version 1 could not be read, so it cannot be decided now. Reload the page to try again.")).toBeInTheDocument()
+    expect(report.getByRole("button", { name: "Approve version 1" })).toBeDisabled()
+  })
 })
 
 describe("a change to what a deliverable is built on", () => {
   it("asks a prior approver in plain words, and yes keeps every sign-off", async () => {
     const user = userEvent.setup()
+    explained()
     actAs("jonas")
     const sent = sentTo("POST", /\/approvals\/\d+\/decide$/)
     await open()
     const step = await next("Finish Report")
-    expect(await step.findByRole("link", { name: "Say whether your approval of the methodology still holds" })).toBeInTheDocument()
+    expect(await step.findByRole("link", { name: "Say whether the approval of the methodology still holds" })).toBeInTheDocument()
     const methodology = await card("Methodology")
     const question = within(methodology.getByRole("region", { name: "Question about Reproducible analysis" }))
     expect(question.getByRole("heading", { name: "Reproducible analysis changed after you approved this methodology. Does your approval still hold?" })).toBeInTheDocument()
     expect(await question.findByText(/The number over the limit goes from 12 to 13/)).toBeInTheDocument()
     await user.click(question.getByRole("button", { name: "Yes, it still holds" }))
     expect(await methodology.findByText("Ready to publish")).toBeInTheDocument()
+    await waitFor(() => expect(methodology.getByRole("heading", { level: 3 })).toHaveFocus())
     expect(await sent()).toEqual([expect.objectContaining({ verdict: "approve", revision: "v1+PFAS-DEL-2@v2" })])
     expect(methodology.getByText(/Jonas Berg approved it/)).toBeInTheDocument()
   })
 
   it("opens every sign-off again on a no with its reason", async () => {
     const user = userEvent.setup()
+    explained()
     actAs("anaya")
     await open()
     const methodology = await card("Methodology")
@@ -383,23 +505,102 @@ describe("a change to what a deliverable is built on", () => {
     const question = within((await card("Methodology")).getByRole("region", { name: "Question about Reproducible analysis" }))
     expect(await question.findByText(/^Ingerid Solheim submitted version 2 of the reproducible analysis, .*; this was built on version 1\./)).toBeInTheDocument()
     expect(question.getByText(/Corrects the unit for two waterworks/)).toBeInTheDocument()
-    expect(await question.findByRole("link", { name: /Open the change/ })).toHaveAttribute("href", expect.stringContaining("9fceb02d0ae598e95dc970b74767f19372d61af8"))
+    const link = await question.findByRole("link", { name: /Open the change/ })
+    expect(link).toHaveAttribute("href", expect.stringContaining("9fceb02d0ae598e95dc970b74767f19372d61af8"))
+    // Never over the page somebody is writing on
+    expect(link).toHaveAttribute("target", "_blank")
+    expect(link).toHaveAttribute("rel", "noreferrer")
   })
 
-  it("tells everyone else who answers, and lets the Crew explain the change", async () => {
+  it("asks whoever submitted the version to say what the change means, before anyone answers", async () => {
     const user = userEvent.setup()
     actAs("ingerid")
     await open()
+    const step = await next("Finish Report")
+    expect(await step.findByRole("link", { name: "Say what a change means for the methodology" })).toHaveAttribute("href", "#deliverable-PFAS-DEL-3")
     const methodology = await card("Methodology")
     const question = within(methodology.getByRole("region", { name: "Question about Reproducible analysis" }))
-    expect(await question.findByText("Waiting for Anaya Rao and Jonas Berg to answer.")).toBeInTheDocument()
+    expect(question.getByRole("heading", { name: /Reproducible analysis changed after Anaya Rao and Jonas Berg approved this/ })).toBeInTheDocument()
     expect(question.queryByRole("button", { name: /still holds/ })).not.toBeInTheDocument()
-    await user.click(question.getByText("Explain what the change means here"))
     await user.click(question.getByRole("button", { name: "Save the explanation" }))
-    expect(question.getByLabelText("Explanation")).toBeInvalid()
-    await user.type(question.getByLabelText("Explanation"), "Only the count in section 2 moves.")
+    expect(question.getByLabelText(/^What does the change mean here/)).toBeInvalid()
+    await user.type(question.getByLabelText(/^What does the change mean here/), "Only the count in section 2 moves.")
     await user.click(question.getByRole("button", { name: "Save the explanation" }))
     expect(await question.findByText("What it means here")).toBeInTheDocument()
+    await waitFor(() => expect(methodology.getByRole("heading", { level: 3 })).toHaveFocus())
+    expect(question.getByText("Waiting for Anaya Rao and Jonas Berg to answer.")).toBeInTheDocument()
+    // It can still be corrected, but is no longer what everyone waits for
+    expect(question.getByText("Change the explanation")).toBeInTheDocument()
+    expect(step.queryByRole("link", { name: /Say what a change means/ })).not.toBeInTheDocument()
+  })
+
+  it("tells an approver whom the question waits for while nobody has explained the change", async () => {
+    actAs("jonas")
+    await open()
+    const step = await next("Finish Report")
+    const question = within((await card("Methodology")).getByRole("region", { name: "Question about Reproducible analysis" }))
+    expect(question.getByText("Nobody has written yet what this change means. This can be decided once Ingerid Solheim has done that.")).toBeInTheDocument()
+    expect(question.queryByRole("textbox")).not.toBeInTheDocument()
+    expect(question.queryByRole("button")).not.toBeInTheDocument()
+    expect(step.queryByRole("link", { name: /still holds/ })).not.toBeInTheDocument()
+  })
+
+  it("offers someone who neither approved nor submitted it no form, and says who has the next word", async () => {
+    actAs("marit")
+    await open()
+    const question = within((await card("Methodology")).getByRole("region", { name: "Question about Reproducible analysis" }))
+    expect(question.getByText(/^Only Ingerid Solheim can write what this change means/)).toBeInTheDocument()
+    expect(question.getByText("After that, Anaya Rao and Jonas Berg say whether it still holds.")).toBeInTheDocument()
+    expect(question.queryByRole("textbox")).not.toBeInTheDocument()
+  })
+
+  it("keeps an answer that came too late, and says that it was not recorded", async () => {
+    const user = userEvent.setup()
+    explained()
+    actAs("jonas")
+    const { queryClient } = await open()
+    const methodology = await card("Methodology")
+    const question = within(methodology.getByRole("region", { name: "Question about Reproducible analysis" }))
+    await user.type(question.getByRole("textbox", { name: "Note" }), "Fine by me.")
+    // A newer version takes the explanation away, unseen
+    submitAs("ingerid", ANALYSIS, HASH, "Leaves out two counties.", `https://github.com/sunstoneinstitute/pfas-no-analysis/commit/${HASH}`)
+    await user.click(question.getByRole("button", { name: "Yes, it still holds" }))
+    expect(await question.findByRole("alert")).toHaveTextContent(/Nothing was recorded\.$/)
+    expect(await question.findByText(/^Nobody has written yet what this change means/)).toBeInTheDocument()
+    expect(question.getByRole("button", { name: "Yes, it still holds" })).toBeDisabled()
+    expect(question.getByRole("textbox", { name: "Note" })).toHaveValue("Fine by me.")
+
+    explained("Table 2 loses two rows.")
+    await act(() => queryClient.invalidateQueries({ queryKey: ["projects", "stage"] }))
+    await user.click(await question.findByRole("button", { name: "I have read what changed" }))
+    await user.click(question.getByRole("button", { name: "Yes, it still holds" }))
+    expect(await methodology.findByText("Ready to publish")).toBeInTheDocument()
+  })
+
+  it("holds an answer when the question moved on to a newer version, until the reader has read it", async () => {
+    const user = userEvent.setup()
+    explained()
+    actAs("jonas")
+    const { queryClient } = await open()
+    const methodology = await card("Methodology")
+    const question = within(methodology.getByRole("region", { name: "Question about Reproducible analysis" }))
+    await user.type(question.getByRole("textbox", { name: "Note" }), "Fine by me.")
+    submitAs("ingerid", ANALYSIS, HASH, "Leaves out two counties.", `https://github.com/sunstoneinstitute/pfas-no-analysis/commit/${HASH}`)
+    explained("Table 2 loses two rows.")
+    const release = holdBack("/api/v1/deliverables/PFAS-DEL-2/versions")
+    await act(() => queryClient.invalidateQueries({ queryKey: ["projects", "stage"] }))
+    expect(await question.findByText("Leaves out two counties.")).toBeInTheDocument()
+    expect(question.getByRole("button", { name: "Yes, it still holds" })).toBeDisabled()
+    await release()
+    expect(await question.findByRole("alert")).toHaveTextContent("Version 3 of the reproducible analysis came in while you had this open. Read what changed before you answer.")
+    expect(question.getByRole("button", { name: "Yes, it still holds" })).toBeDisabled()
+    await user.click(question.getByRole("button", { name: "I have read what changed" }))
+    expect(question.getByRole("heading", { level: 4 })).toHaveFocus()
+    expect(question.getByRole("link", { name: /Open the change/ })).toHaveAttribute("href", expect.stringContaining(HASH))
+    const sent = sentTo("POST", /\/approvals\/\d+\/decide$/)
+    await user.click(question.getByRole("button", { name: "Yes, it still holds" }))
+    expect(await methodology.findByText("Ready to publish")).toBeInTheDocument()
+    expect(await sent()).toEqual([expect.objectContaining({ verdict: "approve", note: "Fine by me.", revision: "v1+PFAS-DEL-2@v3" })])
   })
 })
 
@@ -455,8 +656,36 @@ describe("submitting a version", () => {
     await waitFor(() => expect(form.getByLabelText("Exact version")).toHaveValue("sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"))
     expect(form.getByText("Fingerprint of pfas.csv filled in above.")).toBeInTheDocument()
     expect(urls).toEqual([])
+    // The same file can be picked again after it changed, and the words above are about this version only
+    expect((form.getByLabelText("Or use a file as the exact version") as HTMLInputElement).files).toHaveLength(0)
     await user.click(form.getByRole("button", { name: "Submit this version" }))
     expect(await dataset.findByText("Version 2")).toBeInTheDocument()
+    await waitFor(() => expect(form.queryByText(/Fingerprint of pfas.csv/)).not.toBeInTheDocument())
+  })
+
+  it("says what has to be submitted first in place of the form", async () => {
+    project.deliverables[REPORT].versions = []
+    inStage("research", "report", "story")
+    actAs("ingerid")
+    await open()
+    const story = await card("Story + social")
+    expect(story.getByText("Story + social is built on Scientific report, which has no version yet; submit that first.")).toBeInTheDocument()
+    expect(story.queryByText("Submit the first version")).not.toBeInTheDocument()
+    expect(await (await card("Scientific report")).findByText("Submit the first version")).toBeInTheDocument()
+  })
+
+  it("keeps what was typed when no answer comes, and says to look first", async () => {
+    const user = userEvent.setup()
+    actAs("ingerid")
+    await open()
+    const report = await card("Scientific report")
+    await user.click(await report.findByText("Submit a new version"))
+    await user.type(report.getByLabelText("Exact version"), "Draft 2")
+    server.use(http.post("/api/v1/deliverables/:id/versions", () => HttpResponse.error()))
+    await user.click(report.getByRole("button", { name: "Submit this version" }))
+    expect(await report.findByRole("alert")).toHaveTextContent(/^The connection failed. Check above whether it was saved, then try again.$/)
+    expect(report.getByLabelText("Exact version")).toHaveValue("Draft 2")
+    expect(report.getByRole("button", { name: "Submit this version" })).toHaveFocus()
   })
 
   it("says when a deliverable opens, and takes no version before that", async () => {

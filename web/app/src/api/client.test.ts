@@ -33,4 +33,11 @@ describe("api", () => {
     await api.GET("/api/v1/projects")
     expect(seen).toEqual({ xRequestedWith: null, contentType: null })
   })
+
+  it("a failure without a body is still a failure", async () => {
+    server.use(http.get("/api/v1/projects", () => new HttpResponse(null, { status: 502, statusText: "Bad Gateway" })))
+    const { error, response } = await api.GET("/api/v1/projects")
+    expect(error).toBeTruthy()
+    expect(response.status).toBe(502)
+  })
 })

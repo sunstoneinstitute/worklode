@@ -1,9 +1,11 @@
-import { screen, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { HttpResponse, http } from "msw"
-import { describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { type Investigation, investigations } from "@/mocks/investigation"
 import { server } from "@/mocks/node"
 import { planning } from "@/mocks/pages/planning"
+import { seedExampleProject } from "@/mocks/pages/stage"
 import { renderApp } from "@/test/render"
 
 const path = "/projects/p1/deliverables"
@@ -23,6 +25,67 @@ async function report(target: HTMLElement, state: string) {
   await user.click(within(target).getByRole("button", { name: "Report" }))
   await user.click(within(target).getByRole("button", { name: "Confirm" }))
 }
+
+/** An investigation: its deliverables go through versions and sign-offs */
+describe("the deliverables of an investigation", () => {
+  let project: Investigation
+  beforeEach(() => {
+    seedExampleProject()
+    project = investigations.get("pfas")!
+  })
+
+  const standingOf = async (name: string) => {
+    const link = await screen.findByRole("link", { name: `See versions and sign-offs of ${name}` })
+    return { link, row: link.closest("li")! }
+  }
+
+  it("say under each name which version there is, its sign-offs and what keeps it from being published", async () => {
+    await renderApp("/projects/pfas/deliverables")
+    const report = await standingOf("Scientific report")
+    expect(report.row).toHaveTextContent(/Version 1\s*Waiting for sign-off\s*Waiting for the domain experts to sign off\./)
+    expect(report.row).not.toHaveTextContent("signoff/")
+    expect(report.link).toHaveAttribute("href", `/projects/pfas#deliverable-${project.deliverables[3].id}`)
+    const story = await standingOf("Story + social")
+    expect(story.row).toHaveTextContent(/Opens in Story\s*No version has been submitted yet\./)
+  })
+
+  it.each(["deliverables", "milestones"])("offer nothing to do on the %s page once the project is closed", async (page) => {
+    const child = { id: "PFAS-DEL-9", project: "pfas", name: "Map" }
+    if (page === "milestones") {
+      server.use(http.get("/api/v1/projects/pfas/milestones", () => HttpResponse.json({ milestones: [{ id: "PFAS-M1", title: "Launch", children: { tasks: [], deliverables: [child] } }], report_states: ["published"] })))
+    }
+    const { queryClient } = await renderApp(`/projects/pfas/${page}`)
+    expect((await screen.findAllByRole("button", { name: "Report" })).length).toBeGreaterThan(0)
+    project.closed = { at: "2026-12-04T10:00:00Z", by: "ingerid" }
+    await act(() => queryClient.invalidateQueries())
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Report" })).not.toBeInTheDocument())
+    expect(screen.queryByRole("link", { name: "Declare a deliverable" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Add reference" })).not.toBeInTheDocument()
+    expect(screen.getByText("This project is closed, so nothing here can change any more.")).toBeInTheDocument()
+  })
+
+  it("give no reason for one that is published", async () => {
+    const dataset = project.deliverables[0]
+    for (const a of dataset.approvals) Object.assign(a, { state: "approved", resolving_actor: "anaya" })
+    dataset.live = { version: dataset.versions.at(-1)!.revision!, at: "2026-10-12T09:00:00Z" }
+    await renderApp("/projects/pfas/deliverables")
+    const { row: item } = await standingOf(dataset.name)
+    expect(item).toHaveTextContent(/Published\s*See versions/)
+  })
+
+  it("say so when the versions cannot be read, and still list them", async () => {
+    server.use(http.get("/api/v1/projects/:id/stage", () => HttpResponse.json({ error: "internal error" }, { status: 500 })))
+    await renderApp("/projects/pfas/deliverables")
+    expect(await screen.findByText("The versions and sign-offs could not be read. Reload the page to see them.")).toBeInTheDocument()
+    expect(await screen.findByText("Scientific report")).toBeInTheDocument()
+  })
+
+  it("leave a project without stages as it was", async () => {
+    await renderApp(path)
+    await row("Deliverables of Internal review")
+    expect(screen.queryByRole("link", { name: /versions and sign-offs/ })).not.toBeInTheDocument()
+  })
+})
 
 describe("/projects/$projectId/deliverables", () => {
   it("groups the deliverables by milestone and shows every fact about each", async () => {

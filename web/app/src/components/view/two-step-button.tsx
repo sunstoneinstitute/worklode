@@ -1,7 +1,8 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from "react"
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
 import { asSentence } from "@/lib/sentence"
+import { ActProblem } from "./act-problem"
 
 /**
  * A write that asks before it acts (WL-REQ-1337). The first click turns the
@@ -40,17 +41,20 @@ export function TwoStepButton({
   overlay?: boolean
 }) {
   const [step, setStep] = useState<"idle" | "armed" | "sending">("idle")
-  const [error, setError] = useState("")
+  const [error, setError] = useState<Error>()
   const box = useRef<HTMLSpanElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const refocus = useRef(false)
   const ownReasonId = useId()
 
-  useEffect(() => {
+  // In the same moment as the question goes, so the focus is never nowhere
+  useLayoutEffect(() => {
     if (step === "idle" && refocus.current) {
       refocus.current = false
       trigger.current?.focus()
     }
+  }, [step])
+  useEffect(() => {
     if (step !== "armed") return
     const cancel = (event: KeyboardEvent | PointerEvent) => {
       if (event instanceof KeyboardEvent) {
@@ -69,11 +73,11 @@ export function TwoStepButton({
 
   async function send() {
     setStep("sending")
-    setError("")
+    setError(undefined)
     try {
       await onConfirm()
     } catch (e) {
-      setError(e instanceof Error && e.message ? e.message : "The request was refused.")
+      setError(e instanceof Error ? e : new Error())
     }
     refocus.current = true
     setStep("idle")
@@ -122,7 +126,7 @@ export function TwoStepButton({
           // must not be a transition: a button still turning visible takes no focus.
           className={cn(overlay && "transition-colors", step !== "idle" && "invisible max-sm:hidden")}
           onClick={() => {
-            setError("")
+            setError(undefined)
             setStep("armed")
           }}
         >
@@ -160,7 +164,7 @@ export function TwoStepButton({
       )}
       {error ? (
         <span role="alert" className="text-[color-mix(in_srgb,var(--color-accent-warn)_70%,var(--color-text-primary))]">
-          {error}
+          <ActProblem error={error} />
         </span>
       ) : null}
     </span>

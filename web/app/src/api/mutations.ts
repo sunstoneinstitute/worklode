@@ -146,18 +146,6 @@ export function useCreateProjectDocument(projectId: string) {
   })
 }
 
-/** Adds a source to a shared idea; the server sets its category to sources */
-export function useCreateIdeaSource(ideaId: string) {
-  return useCreateInList(DOCUMENTS, async (input: components["schemas"]["CreateProjectDocumentInput"]) => {
-    const { data, error, response } = await api.POST("/api/v1/ideas/{id}/sources", {
-      params: { path: { id: ideaId } },
-      body: input,
-    })
-    if (error) throw failure(error, response)
-    return data
-  })
-}
-
 export function useUpdateDocument() {
   return useUpdateInList<ProjectDocument>(DOCUMENTS, async (id, patch) => {
     const { error, response } = await api.PATCH("/api/v1/documents/{id}", { params: { path: { id } }, body: patch })

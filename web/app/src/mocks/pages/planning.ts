@@ -5,7 +5,7 @@ import { asBlocks } from "../handlers"
 import { investigations } from "../investigation"
 import type { Ok } from "../typed"
 
-const REPORT_STATES = ["published", "updated", "deprecated", "removed", "failed"]
+export const REPORT_STATES = ["published", "updated", "deprecated", "removed", "failed"]
 
 function seed(): { milestones: Milestone[]; tasks: Record<string, components["schemas"]["Task"][]>; references: Record<string, string[]>; deliverables: Deliverable[] } {
   return {
@@ -67,7 +67,7 @@ export const handlers = [
   }),
 
   http.get("/api/v1/projects/:id/milestones", ({ params, request }) => {
-    if (!PROJECTS.includes(String(params.id))) return HttpResponse.json({ error: "not found" }, { status: 404 })
+    if (!PROJECTS.includes(String(params.id)) && !investigations.has(String(params.id))) return HttpResponse.json({ error: "not found" }, { status: 404 })
     const milestones = planning.milestones.filter((m) => m.project === params.id)
     const full = new URL(request.url).searchParams.get("children") === "true"
     const body: Ok<"/api/v1/projects/{id}/milestones", "get"> = full

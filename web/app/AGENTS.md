@@ -363,16 +363,29 @@ Rules they share:
 
 - A sign-off sends the revision that was on screen. `useSeenVersion` holds the
   decision when a newer version arrives, until the reader says they read it.
+  The parts of a dossier are read per version (`version` in their query keys),
+  so none of them can be older than the version being decided on. The approval
+  queue holds its decisions the same way.
 - Someone who may not act sees why, and who can. `whoami` names the caller's
   groups for this; the server still decides.
 - An act's hook is `useAct` (`src/api/intake.ts`): it refreshes the queries on
   success and on refusal. Forms are `ActForm`, which keeps what was typed.
+  Take the act with `perform`, which moves the focus once the page shows the
+  new state: `mutate`'s `onSuccess` does not run when the act removes its form.
+- What went wrong is worded by `ActProblem` (`src/components/view/`). Only a
+  4xx says that nothing was recorded. A lost connection or a 5xx says to look
+  first, and a 401 offers to sign in again.
+- A link somebody typed in is a `WebLink`, which opens a new tab, so nothing
+  typed on the page is lost.
 - Versions, stages, roles and events get their words in
   `src/lib/investigation.ts` and `src/lib/signoffs.ts`. The exact id stays
   beside them.
 - What the server knows, a page does not guess: the publish gate says in which
-  stage a deliverable's versions come in, whether they must be a commit, and
-  what changed when a sign-off opened again.
+  stage a deliverable's versions come in, whether they must be a commit, what
+  has to be submitted first (`submit_blocked`), and what changed when a
+  sign-off opened again.
+- A project's Deliverables page shows each deliverable's version and sign-offs
+  under its name (`DeliverableStanding`), on an investigation only.
 - A closed project offers no act. `useProjectClosed` (`src/api/stage.ts`) says
   so to a page that is not about the stages, such as the task list.
 

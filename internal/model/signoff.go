@@ -65,6 +65,10 @@ type PublishGate struct {
 	// NeedsCommit is true when a sign-off binds to a commit, so a version is
 	// named by its full commit hash.
 	NeedsCommit bool `json:"needs_commit"`
+	// SubmitBlocked says which deliverables this one is built on have no
+	// version yet, which is why nobody can submit one of it; "" when none is
+	// missing.
+	SubmitBlocked string `json:"submit_blocked"`
 	// Changes is why approvals of this version are in question or were opened
 	// again, oldest answer first and open questions last.
 	Changes []UpstreamChange `json:"changes"`
