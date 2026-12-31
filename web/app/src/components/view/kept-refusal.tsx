@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useEffectEvent, useLayoutEffect
 import { RefusalPlace } from "@/hooks/use-refusal"
 import { focusIsLost } from "@/lib/focus"
 import { unrecorded } from "@/lib/investigation"
+import { KeepWritten } from "./keep-written"
 import { focusMain } from "./main"
 import { Refusal } from "./refusal"
 
@@ -11,7 +12,8 @@ import { Refusal } from "./refusal"
  * met would go with its form or button (`useRefusal`). It is said here from
  * then on, where the reader is looking, until they dismiss it or act again.
  * `saidElsewhere` is for a refusal that the page says already. The focus left
- * with the act: it goes to `onKept`, or to the refusal itself.
+ * with the act: it goes to `onKept`, or to the refusal itself. What was written
+ * in a form that went is kept here too (`KeepWritten`).
  */
 export function KeepRefusals({ children, saidElsewhere, onKept }: { children: ReactNode; saidElsewhere?: (error: Error) => boolean; onKept?: () => void }) {
   const [error, setError] = useState<Error>()
@@ -50,7 +52,7 @@ export function KeepRefusals({ children, saidElsewhere, onKept }: { children: Re
           />
         </div>
       ) : null}
-      {children}
+      <KeepWritten onKept={onKept}>{children}</KeepWritten>
     </RefusalPlace>
   )
 }

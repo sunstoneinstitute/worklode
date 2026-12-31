@@ -4,6 +4,7 @@ import { ActProblem } from "@/components/view/act-problem"
 import { actAnswered, useAimed } from "@/hooks/use-aimed"
 import { useRefusal } from "@/hooks/use-refusal"
 import { useSend } from "@/hooks/use-send"
+import { useWritten } from "@/hooks/use-written"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { YES_NO, picksHint } from "./words"
@@ -26,6 +27,8 @@ export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decisio
   const refusal = useRefusal()
   const error = problem || (refusal.error && <ActProblem error={refusal.error} />)
   const aimed = useAimed(decision.key ?? "")
+  const act = `Answer ${decision.task}/${decision.key}`
+  const written = useWritten(act)
 
   const type = decision.response_type
   const options = decision.options ?? []
@@ -59,12 +62,17 @@ export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decisio
     const gap = missing()
     setProblem(gap)
     if (gap) return
-    await send(() => refusal.attempt(`Answer ${decision.task}/${decision.key}`, () => onSubmit(answer())))
+    await send(() => {
+      const going = refusal.attempt(act, () => onSubmit(answer()))
+      written.sent(going)
+      return going
+    })
     actAnswered()
   }
 
   function cancel() {
     refusal.clear()
+    written.drop()
     onCancel()
   }
 
@@ -86,6 +94,7 @@ export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decisio
   return (
     <form
       onSubmit={(event) => void submitted(event)}
+      onChange={written.onChange}
       onKeyDown={(event) => {
         if (event.key === "Escape") cancel()
       }}

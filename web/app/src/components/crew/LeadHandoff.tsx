@@ -123,7 +123,7 @@ export function PendingHandoff({ projectId, handoff }: { projectId: string; hand
       )}
       {[from, to, handoff.requested_by].includes(me) ? (
         <div>
-          <TwoStepButton variant="outline" confirm="Cancel this handoff" onConfirm={() => cancel.mutateAsync()}>
+          <TwoStepButton key={id} variant="outline" confirm="Cancel this handoff" onConfirm={() => cancel.mutateAsync()}>
             Cancel the handoff
           </TwoStepButton>
         </div>

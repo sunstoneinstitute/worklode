@@ -39,6 +39,11 @@ export function mayWithdraw(inv: Investigation, d: MockDeliverable, a: Approval)
   return { allowed: false, reason: `only ${nameOf(a.created_by ?? "")}, who asked for this sign-off, the project's lead or deputy, or an administrator can withdraw it` }
 }
 
+/** Whether a new version asks for it again: not once its sign-off was withdrawn after it was given */
+export function stillAsked(d: MockDeliverable, a: Approval) {
+  return !withdrawn.get(d)?.some((w) => w.lane === a.lane && (a.resolved_at ?? "") <= (w.withdrawn_at ?? ""))
+}
+
 export function withdraw(d: MockDeliverable, a: Approval, reason: string): Schemas["WithdrawnSignOff"] {
   const gone: Schemas["WithdrawnSignOff"] = {
     approval: a.id, entity_kind: "deliverable", entity_id: d.id, revision: a.subject_revision, lane: a.lane,

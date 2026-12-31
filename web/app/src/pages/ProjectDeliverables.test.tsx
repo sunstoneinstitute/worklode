@@ -71,6 +71,18 @@ describe("the deliverables of an investigation", () => {
     expect(screen.getByText("This project is closed, so nothing here can change any more.")).toBeInTheDocument()
   })
 
+  it("keep what was written about one more sign-off when the project is closed meanwhile", async () => {
+    const user = userEvent.setup()
+    actAs("ingerid")
+    const { queryClient } = await renderApp("/projects/pfas/deliverables")
+    await user.click(await screen.findByText("Add a sign-off", { selector: "summary" }))
+    await user.type(within(screen.getByRole("form", { name: "Add a sign-off" })).getByLabelText("Name"), "Legal, for the names in table 3")
+    project.closed = { at: "2026-12-04T10:00:00Z", by: "ingerid" }
+    await act(() => queryClient.invalidateQueries())
+    expect(await screen.findByRole("region", { name: "What you wrote under “Add a sign-off”" })).toHaveTextContent("Legal, for the names in table 3")
+    expect(screen.queryByRole("form", { name: "Add a sign-off" })).not.toBeInTheDocument()
+  })
+
   it.each(["deliverables", "milestones"])("offer nothing to do on the %s page to people outside the Crew, and say whom to ask", async (page) => {
     actAs("actor-1") // Sam Vik, on no Crew
     withMilestone()

@@ -191,6 +191,29 @@ describe("/reviews", () => {
     server.events.removeAllListeners()
   })
 
+  it("decides on the first version when it comes in after the page was opened", async () => {
+    const user = userEvent.setup()
+    const { queryClient } = await renderApp("/reviews")
+    const row = (await rows("Assigned to someone else")).find((r) => within(r).queryByRole("link", { name: "Glacier dataset" }))!
+    expect(row).toHaveTextContent("No version has been chosen for review yet.")
+    const dataset = approvals.rows[3]
+    Object.assign(dataset, { subject_revision: "v1", decide: { allowed: true } })
+    await act(() => queryClient.invalidateQueries({ queryKey: ["approvals"] }))
+    const approve = async (version: number) => {
+      await user.click(await within(row).findByRole("button", { name: "Approve" }))
+      await user.click(within(within(row).getByRole("group", { name: `Approve Glacier dataset, version ${version}` })).getByRole("button", { name: "Confirm" }))
+    }
+    // That is the version on screen from now on, and a second one is news
+    await within(row).findByRole("button", { name: "Approve" })
+    dataset.subject_revision = "v2"
+    await act(() => queryClient.invalidateQueries({ queryKey: ["approvals"] }))
+    await waitFor(() => expect(row).toHaveTextContent("Version 2"))
+    await approve(1)
+    expect(await within(row).findByRole("alert")).toHaveTextContent("Nothing was decided, because the version under review changed after you read it.")
+    await approve(2)
+    await waitFor(() => expect(dataset.state).toBe("approved"))
+  })
+
   it("keeps the reason being written when the version moves on", async () => {
     const user = userEvent.setup()
     const { queryClient } = await renderApp("/reviews")

@@ -1,7 +1,7 @@
 import type { components } from "@/api/schema"
 import { db } from "./db"
-import { me, nameOf } from "./people"
-import { byHandFacts } from "./signoffsbyhand"
+import { holds, me, nameOf } from "./people"
+import { byHandFacts, stillAsked } from "./signoffsbyhand"
 
 // The example investigations: what a promoted idea becomes, and the rules its
 // stages, versions and sign-offs follow. Simplified from the server's: the
@@ -420,10 +420,13 @@ export function submitVersion(inv: Investigation, d: MockDeliverable, input: Sch
   }
   d.versions.push(version)
   d.approvals = d.approvals.filter((a) => !isImpact(a) || a.state !== "awaiting")
-  for (const l of d.lanes) {
-    const open = d.approvals.find((a) => !isImpact(a) && a.lane === l.lane && isOpen(a))
+  // A sign-off somebody added is asked for again on every version, like the flow's own
+  const added = d.approvals.filter((a) => !isImpact(a) && !d.lanes.some((l) => l.lane === a.lane) && stillAsked(d, a))
+  const lanes = [...d.lanes.map((l) => laneRow(d.id, l, version.revision!)), ...new Map(added.map((a) => [a.lane, a])).values()]
+  for (const { lane, required_role, required_actor, created_by } of lanes) {
+    const open = d.approvals.find((a) => !isImpact(a) && a.lane === lane && isOpen(a))
     if (open) Object.assign(open, { subject_revision: version.revision, state: "awaiting", resolving_actor: null, resolved_at: null, decision_note: null })
-    else d.approvals.push(laneRow(d.id, l, version.revision!))
+    else d.approvals.push(newApproval({ entity_kind: "deliverable", entity_id: d.id, lane, required_role, required_actor, created_by, subject_revision: version.revision }))
   }
   // What builds on it keeps its approvals and gets one question per change
   for (const dependent of inv.deliverables.filter((x) => x.builtOn.includes(d.name))) {
@@ -454,9 +457,8 @@ export function decideVersion(inv: Investigation, d: MockDeliverable, a: Approva
     const refused = answerRefusal(inv, d, a)
     if (refused) throw new Refusal(refused.startsWith("only someone") ? 403 : 409, refused)
   } else {
-    if (!a.required_role || !(db.me.groups ?? []).includes(a.required_role)) {
-      throw new Refusal(403, "deciding this approval needs a role you do not hold")
-    }
+    if (a.required_actor && a.required_actor !== me()) throw new Refusal(403, "this sign-off waits for the reviewer it names, and that is somebody else")
+    if (!holds(a.required_role)) throw new Refusal(403, "deciding this approval needs a role you do not hold")
     if (newest.created_by === me()) throw new Refusal(403, "you submitted this version, so someone else has to sign it off")
   }
   const state = { approve: "approved", request_changes: "changes_requested", reject: "rejected" }[input.verdict ?? ""]

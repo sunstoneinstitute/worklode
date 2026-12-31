@@ -238,11 +238,7 @@ function PlanForm({ task, proposal, signing, onClose }: { task: string; proposal
         setChecked(true)
         return Object.keys(checkPlan(plan, taken)).length === 0 ? perform(change, plan, onClose) : undefined
       }}
-      extra={
-        <Button type="button" variant="outline" className="px-4" onClick={onClose}>
-          Cancel
-        </Button>
-      }
+      onCancel={onClose}
     >
       <p>Saving makes a new version of the dossier{signing ? ", and approvals already given stop counting" : ""}.</p>
       <LaunchFields plan={plan} onChange={setPlan} errors={checked ? { ...serverErrors(change.error), ...checkPlan(plan, taken) } : {}} />
@@ -379,32 +375,35 @@ function Sources({ idea, version, canChange, finished, signing }: SourcesProps) 
   }
 
   return (
-    <QueryPart query={sources} noun="the sources">
-      {(rows) => (
-        <section aria-label="Sources" className="flex min-w-0 flex-col gap-3">
-          {signing ? <p>{ASKED_AGAIN}</p> : null}
-          {adding === "yes" ? <AddSource ideaId={idea.id ?? ""} signing={signing} onClose={() => setAdding("closed")} /> : null}
-          <DataTable
-            stackOnPhones
-            columns={SOURCE_COLUMNS}
-            data={rows}
-            getRowId={getSourceId}
-            onUpdateRow={onUpdateRow}
-            onRemoveRow={onRemoveRow}
-            title="Sources"
-            toolbarActions={
-              adding === "yes" ? null : (
-                // Closing the form puts the focus back where it came from
-                <Button ref={adding === "closed" ? takeLostFocus : undefined} variant="outline" size="sm" onClick={() => setAdding("yes")} className={OUTLINED_BUTTON}>
-                  Add source
-                </Button>
-              )
-            }
-          />
-          {rows.length ? null : <Empty>No sources yet. Add the reports, datasets and people the idea builds on.</Empty>}
-        </section>
-      )}
-    </QueryPart>
+    <section aria-label="Sources" className="flex min-w-0 flex-col gap-3">
+      {signing ? <p>{ASKED_AGAIN}</p> : null}
+      {/* Outside the table's part, so that a list which cannot be read again leaves the form alone */}
+      {adding === "yes" ? <AddSource ideaId={idea.id ?? ""} signing={signing} onClose={() => setAdding("closed")} /> : null}
+      <QueryPart query={sources} noun="the sources">
+        {(rows) => (
+          <>
+            <DataTable
+              stackOnPhones
+              columns={SOURCE_COLUMNS}
+              data={rows}
+              getRowId={getSourceId}
+              onUpdateRow={onUpdateRow}
+              onRemoveRow={onRemoveRow}
+              title="Sources"
+              toolbarActions={
+                adding === "yes" ? null : (
+                  // Closing the form puts the focus back where it came from
+                  <Button ref={adding === "closed" ? takeLostFocus : undefined} variant="outline" size="sm" onClick={() => setAdding("yes")} className={OUTLINED_BUTTON}>
+                    Add source
+                  </Button>
+                )
+              }
+            />
+            {rows.length ? null : <Empty>No sources yet. Add the reports, datasets and people the idea builds on.</Empty>}
+          </>
+        )}
+      </QueryPart>
+    </section>
   )
 }
 
@@ -453,11 +452,7 @@ function AddSource({ ideaId, signing, onClose }: { ideaId: string; signing: bool
             </TwoStepButton>
           ) : undefined
         }
-        extra={
-          <Button type="button" variant="outline" className="px-4" onClick={onClose}>
-            Cancel
-          </Button>
-        }
+        onCancel={onClose}
       >
         <TextField label="Title" hint="A report, a dataset or a person. A title or a link is enough." value={title} onChange={setTitle} error={checked && empty ? "Give this source a title or an address." : refusal} />
         <TextField label="Link" type="url" value={url} onChange={setUrl} error={badUrl && (checked || signing) ? "Paste the whole address, starting with https://" : undefined} />

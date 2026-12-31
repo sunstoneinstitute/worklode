@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, type Ref, useId, useImperativeHandle, useRef } from "react"
+import { type FormEvent, type ReactNode, type Ref, useContext, useId, useImperativeHandle, useRef } from "react"
 import { cn } from "cn"
 import { useCrew } from "@/api/queries"
 import { Button } from "@/components/ui/button"
@@ -8,10 +8,12 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { PROBLEM_TEXT } from "@/components/view/act-problem"
+import { focusMain } from "@/components/view/main"
 import { Refusal } from "@/components/view/refusal"
 import { actAnswered, useAimed } from "@/hooks/use-aimed"
 import { useRefusal } from "@/hooks/use-refusal"
 import { useSend } from "@/hooks/use-send"
+import { HoldPlace, usePaused, useWritten } from "@/hooks/use-written"
 import { watchFocus } from "@/lib/focus"
 import { unrecorded } from "@/lib/investigation"
 
@@ -204,14 +206,19 @@ export interface ActFormHandle {
  * or nothing when a field stopped it. The form sends one act at a time, and
  * takes no click that was meant for the act before (`useAimed`): so `label` has
  * to name this act and no other.
+ *
+ * What is written in it is never lost to somebody else's act (`useWritten`):
+ * inside a `More` whose act is not possible any more the form waits, and says
+ * why; when it leaves the page the words stay behind.
  */
 export function ActForm({
   label,
   submit,
   pending,
-  disabled = false,
+  paused = "",
   saidElsewhere = false,
   onSubmit,
+  onCancel,
   extra,
   act,
   children,
@@ -222,10 +229,13 @@ export function ActForm({
   submit?: string
   /** An act that shares this one's mutation is running */
   pending: boolean
-  disabled?: boolean
+  /** Why the act has to wait; what is written stays */
+  paused?: string
   /** The page says why this was refused in another place */
   saidElsewhere?: boolean
   onSubmit: () => Promise<unknown> | undefined
+  /** Closes the form without its act, and what was written with it */
+  onCancel?: () => void
   /** More buttons beside the main one */
   extra?: ReactNode
   /** Replaces the main button, for an act that asks before it is taken */
@@ -241,13 +251,20 @@ export function ActForm({
   }
   const refusal = useRefusal()
   const { sending, send } = useSend()
-  const aimed = useAimed(label)
   const busy = pending || sending
+  const why = usePaused(paused, busy)
+  const aimed = useAimed(label, !why)
+  const written = useWritten(label)
+  const hold = useContext(HoldPlace)
   const take = (start: () => Promise<unknown> | undefined) => {
-    if (busy || disabled || !aimed()) return
+    if (busy || why || !aimed()) return
     refusal.clear()
     const act = start()
-    if (act) void send(() => refusal.attempt(label, () => act)).then(actAnswered)
+    if (act) {
+      const going = refusal.attempt(label, () => act)
+      written.sent(going)
+      void send(() => going).then(actAnswered)
+    }
     focusProblem()
   }
   useImperativeHandle(ref, () => ({ take }))
@@ -260,18 +277,50 @@ export function ActForm({
         event.preventDefault()
         take(onSubmit)
       }}
+      onChange={written.onChange}
       className="flex min-w-0 flex-col gap-4"
     >
       {children}
+      {why ? (
+        <p role="status" className="font-medium">
+          {why}
+        </p>
+      ) : null}
       {refusal.error && !saidElsewhere ? <Refusal error={refusal.error} words={unrecorded} /> : null}
       <div className="flex flex-wrap items-center gap-2.5">
         {act ?? (
           // A disabled button loses the focus, and a refusal would leave it nowhere
-          <Button type="submit" disabled={disabled} aria-disabled={busy || undefined} className="px-4 aria-disabled:opacity-50">
+          <Button type="submit" disabled={why !== ""} aria-disabled={busy || undefined} className="px-4 aria-disabled:opacity-50">
             {busy ? "Working…" : submit}
           </Button>
         )}
         {extra}
+        {onCancel ? (
+          <Button
+            type="button"
+            variant="outline"
+            className="px-4"
+            onClick={() => {
+              written.drop()
+              onCancel()
+            }}
+          >
+            Cancel
+          </Button>
+        ) : null}
+        {hold?.gone && !busy ? (
+          <Button
+            type="button"
+            variant="outline"
+            className="px-4"
+            onClick={() => {
+              written.drop()
+              focusMain()
+            }}
+          >
+            Discard what you wrote
+          </Button>
+        ) : null}
       </div>
     </form>
   )

@@ -45,7 +45,8 @@ const IMPACT: Act[] = [
  */
 export function ApprovalDecision({ approval, atEnd, follow = false, onDecided }: { approval: Approval; atEnd?: boolean; follow?: boolean; onDecided?: () => void }) {
   const decide = useDecideApproval()
-  const [read, takeNewest] = useAsRead(approval, follow)
+  // Until there is a version nobody has read one, and the first is what they read
+  const [read, takeNewest] = useAsRead(approval, follow || !approval.subject_revision)
   const [asking, setAsking] = useState<Act | null>(null)
   // Cancelling the form puts focus back on the button that opened it
   const [cancelled, setCancelled] = useState<Verdict>()

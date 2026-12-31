@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, type Ref, useState } from "react"
+import { Fragment, type ReactNode, type Ref, useEffect, useRef, useState } from "react"
 import { Link } from "@tanstack/react-router"
 import {
   perform,
@@ -12,6 +12,7 @@ import {
   serverErrors,
 } from "@/api/intake"
 import { useCrew, useMe, usePreResearch, useProject, useProjects } from "@/api/queries"
+import { Button } from "@/components/ui/button"
 import { linkClass } from "@/components/view/app-link"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { type FreeFocus } from "@/lib/focus"
@@ -316,43 +317,79 @@ function Gate1Form({ candidate, onDone }: ActProps) {
 /** At Gate 2 there is a list already, and saving replaces it: the form starts from what is there */
 function MorePreResearch(props: ActProps) {
   const found = usePreResearch(ideaOf(props.candidate), props.candidate.revision)
-  if (!found.data || found.isPlaceholderData) return null
+  // Any change to the dossier reads them again, and what is written here replaces them all
+  const wait =
+    found.isError && !found.data
+      ? "The findings could not be read. Try again under Pre-research below, then save."
+      : !found.data || found.isPlaceholderData
+        ? "The findings are being read again. You can save once they are on screen."
+        : ""
   return (
-    <More title="Add to the pre-research">
-      <PreResearchForm {...props} before={found.data.findings ?? []} />
+    <More title="Add to the pre-research" gone={found.data ? "" : wait}>
+      <PreResearchForm {...props} before={found.data?.findings ?? []} paused={wait} />
     </More>
   )
 }
 
-function PreResearchForm({ candidate, onDone, before }: ActProps & { before?: string[] }) {
+function PreResearchForm({ candidate, onDone, before, paused = "" }: ActProps & { before?: string[]; paused?: string }) {
   const save = useSavePreResearch(ideaOf(candidate))
-  const [findings, setFindings] = useState(before?.join("\n") ?? "")
+  const stored = before?.join("\n") ?? ""
+  // The list that is there, until something is written over it
+  const [typed, setTyped] = useState<{ text: string; over: string }>()
   const [checked, setChecked] = useState(false)
+  const findings = typed?.text ?? stored
   const found = lines(findings)
+  const moved = !!typed && !paused && !save.isPending && typed.over !== stored && found.join("\n") !== stored
+  const [restarts, setRestarts] = useState(0)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (restarts) box.current?.querySelector("textarea")?.focus()
+  }, [restarts])
   return (
     <ActForm
       label="Pre-research"
       submit={before ? "Save the findings" : "Add the findings"}
       pending={save.isPending}
+      paused={paused}
       onSubmit={() => {
         setChecked(true)
         return found.length ? perform(save, { date: today(), findings: found }, onDone) : undefined
       }}
     >
-      <TextArea
-        label="What did you find?"
-        hint={
-          before
-            ? "One finding on each line. Add new ones, or correct what is there."
-            : (candidate.round ?? 1) > 1
-              ? "One finding on each line. This replaces the list from the last round."
-              : "One finding on each line. Add links to data and reports under Sources below."
-        }
-        rows={5}
-        value={findings}
-        onChange={setFindings}
-        error={checked && !found.length ? "Write down at least one finding, even if it is that there is nothing to find." : undefined}
-      />
+      {moved ? (
+        <div role="alert" className="flex flex-col items-start gap-2.5">
+          <p className="font-medium">The findings were changed while you were writing. The new list is below, under Pre-research. Saving yours replaces it.</p>
+          <Button
+            type="button"
+            variant="outline"
+            className="px-4"
+            onClick={() => {
+              setTyped(undefined)
+              setRestarts(restarts + 1)
+            }}
+          >
+            Start from the new list instead
+          </Button>
+        </div>
+      ) : null}
+      <div ref={box}>
+        <TextArea
+          // A new field: nothing is written in it yet
+          key={restarts}
+          label="What did you find?"
+          hint={
+            before
+              ? "One finding on each line. Add new ones, or correct what is there."
+              : (candidate.round ?? 1) > 1
+                ? "One finding on each line. This replaces the list from the last round."
+                : "One finding on each line. Add links to data and reports under Sources below."
+          }
+          rows={5}
+          value={findings}
+          onChange={(text) => setTyped({ text, over: typed?.over ?? stored })}
+          error={checked && !found.length ? "Write down at least one finding, even if it is that there is nothing to find." : undefined}
+        />
+      </div>
     </ActForm>
   )
 }

@@ -113,6 +113,7 @@ export const handlers = [
     const found = find(params.id)
     if (!found) return // the dossier and version sign-offs of intake.ts and stage.ts
     if (!isOpen(found)) return refuse("this approval has already been decided", 409)
+    if (!revision) return refuse("say which version you are deciding on", 422)
     if (revision !== found.subject_revision) return refuseChanged("decided", found.entity_ref!, found.entity_kind === "pr" ? `${found.entity_ref} got new commits after you read it` : "the version under review changed after you read it")
     if (text_sha256 !== found.text_sha256) return refuseChanged("decided", found.entity_ref!)
     if (verdict !== "approve" && !note?.trim()) return refuse("say why in a note: the author needs it to know what to do next", 422)

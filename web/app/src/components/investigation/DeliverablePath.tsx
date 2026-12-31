@@ -3,6 +3,7 @@ import { perform } from "@/api/intake"
 import { useDecideVersion, useDeliverableVersions, useExplainImpact, useReportPublished, useVersionGate } from "@/api/stage"
 import { useMe } from "@/api/queries"
 import { Button } from "@/components/ui/button"
+import { LoadError } from "@/components/ui/load-state"
 import { linkClass } from "@/components/view/app-link"
 import { Chip, type Tone } from "@/components/view/chip"
 import { KeepRefusals } from "@/components/view/kept-refusal"
@@ -64,7 +65,6 @@ export function DeliverablePath({
   const id = gate.deliverable ?? ""
   const name = gate.name ?? ""
   const heading = useRef<HTMLHeadingElement>(null)
-  const submitting = useRef<HTMLDetailsElement>(null)
   const versions = useDeliverableVersions(id, gate.version ?? "")
   const current = versions.data?.find((v) => v.revision === gate.version)
   const version = asSentence(versionLabel(gate.version), "")
@@ -77,12 +77,22 @@ export function DeliverablePath({
     ? ""
     : !current
       ? versions.isError
-        ? `${version} could not be read, so it cannot be decided now. Reload the page to try again.`
+        ? `You can decide once ${versionLabel(gate.version)} has been read.`
         : `${version} is loading. You can decide once it is on screen.`
       : seen.changed
         ? "Read the new version first, then decide."
         : ""
   const { tone, label } = standing(gate, live, opens)
+  // Why nobody submits a version here now, "" when the reader can
+  const noNew = closed
+    ? "This project is closed, so no new version can come in."
+    : opens
+      ? `New versions can come in once the project is back in ${stageLabel(opens)}.`
+      : gate.submit_blocked
+        ? asSentence(gate.submit_blocked)
+        : onCrew
+          ? ""
+          : "Only the Crew submits versions, and you are not on it any more."
   // After an act the card itself is read out, with its new state
   const settle = (free: FreeFocus = () => true) => requestAnimationFrame(() => free() && heading.current?.focus())
 
@@ -100,7 +110,7 @@ export function DeliverablePath({
         {gate.version ? <CurrentVersion gate={gate} version={current} /> : <NothingYet gate={gate} opens={opens} />}
 
         {gate.version && !current && versions.isError ? (
-          <p className="text-text-primary/75">Who submitted this version, and its link, could not be read. Reload the page to try again.</p>
+          <LoadError message={`Couldn't load who submitted ${versionLabel(gate.version)}, and its link.`} onRetry={() => void versions.refetch()} />
         ) : null}
 
         {/* Whose version it is decides whether it is news to the reader, so this waits for it */}
@@ -133,24 +143,12 @@ export function DeliverablePath({
 
         <PublishState gate={gate} live={live} closed={closed} onDone={settle} />
 
-        {gate.version && opens && !closed ? <p className="text-text-primary/75">New versions can come in once the project is back in {stageLabel(opens)}.</p> : null}
+        {closed ? null : opens ? gate.version ? <p className="text-text-primary/75">{noNew}</p> : null : gate.submit_blocked ? <p>{noNew}</p> : null}
 
-        {closed || opens ? null : gate.submit_blocked ? (
-          <p>{asSentence(gate.submit_blocked)}</p>
-        ) : onCrew ? (
-          <More ref={submitting} title={gate.version ? "Submit a new version" : "Submit the first version"}>
-            {gate.version && gate.sign_offs?.length ? <p className="pb-3">A new version needs every sign-off again. The ones given so far stay in the history.</p> : null}
-            <SubmitVersion
-              deliverable={id}
-              name={name}
-              needsCommit={!!gate.needs_commit}
-              onDone={(free) => {
-                if (submitting.current) submitting.current.open = false
-                settle(free)
-              }}
-            />
-          </More>
-        ) : null}
+        <More title={gate.version ? "Submit a new version" : "Submit the first version"} gone={noNew}>
+          {gate.version && gate.sign_offs?.length ? <p className="pb-3">A new version needs every sign-off again. The ones given so far stay in the history.</p> : null}
+          <SubmitVersion deliverable={id} name={name} needsCommit={!!gate.needs_commit} onDone={settle} />
+        </More>
 
         <WithdrawnSignOffs gate={gate} />
         {(versions.data?.length ?? 0) > 1 ? <Earlier deliverable={id} versions={versions.data!.filter((v) => v.revision !== gate.version)} /> : null}
@@ -234,17 +232,14 @@ function SignOff({ approval: a, gate, submitter, closed, paused, onDone }: { app
   }
   const chip: Record<string, [Tone, string]> = { approved: ["good", "Approved"], changes_requested: ["bad", "Changes asked for"], rejected: ["bad", "Turned down"] }
   const [tone, state] = chip[a.state ?? ""] ?? ["warn", again ? "Opened again" : "Waiting"]
-  const form = (
-    <DecisionForm
-      label={`${role} sign-off of ${gate.name}`}
-      approve={`Approve ${versionLabel(gate.version)}`}
-      refuse="Ask for changes"
-      refuseHint="Needed when you ask for changes: say what has to be different."
-      pending={decide.isPending}
-      paused={paused}
-      onDecide={(verdict, text) => perform(decide, { id: a.id ?? 0, verdict: verdict === "approve" ? "approve" : "request_changes", note: text, revision: a.subject_revision }, onDone)}
-    />
-  )
+  // Why the reader cannot decide it now, "" when they can
+  const no = closed
+    ? "This project is closed, so nothing can be signed off any more."
+    : isOpen(a)
+      ? block
+      : a.state === "approved"
+        ? `${by} gave this sign-off while you were writing.`
+        : `${by} turned this version down while you were writing.`
   return (
     <li className="flex min-w-0 flex-col gap-2 border-l-2 border-divider-line/25 pl-4">
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -263,10 +258,18 @@ function SignOff({ approval: a, gate, submitter, closed, paused, onDone }: { app
         </span>
       </p>
       {note ? <Quote>{note}</Quote> : null}
-      {isOpen(a) && !block && !closed ? (
-        // Changes asked for keep the sign-off open: it can still be given on this version
-        a.state === "changes_requested" ? <More title="Decide again">{form}</More> : <div className="max-w-xl">{form}</div>
-      ) : null}
+      {/* Changes asked for keep the sign-off open: it can still be given on this version */}
+      <More title="Decide again" plain={a.state !== "changes_requested"} gone={no}>
+        <DecisionForm
+          label={`${role} sign-off of ${gate.name}`}
+          approve={`Approve ${versionLabel(gate.version)}`}
+          refuse="Ask for changes"
+          refuseHint="Needed when you ask for changes: say what has to be different."
+          pending={decide.isPending}
+          paused={paused}
+          onDecide={(verdict, text) => perform(decide, { id: a.id ?? 0, verdict: verdict === "approve" ? "approve" : "request_changes", note: text, revision: a.subject_revision }, onDone)}
+        />
+      </More>
     </li>
   )
 }
@@ -289,26 +292,29 @@ function OpenedAgain({ gate }: { gate: PublishGate }) {
 
 /** The gate names a version that something is built on; its link comes with the version itself */
 function useUpstreamVersion(deliverable = "", revision = "") {
-  return useDeliverableVersions(deliverable, revision).data?.find((v) => v.revision === revision)
+  const versions = useDeliverableVersions(deliverable, revision)
+  const version = versions.data?.find((v) => v.revision === revision)
+  return { version, failed: versions.isError && !version, retry: () => void versions.refetch() }
 }
 
 /** The version of something this deliverable is built on that put approvals in question */
 function WhatChanged({ change: c, before }: { change: UpstreamChange; before?: string }) {
   const who = useWho()
-  const url = useUpstreamVersion(c.deliverable, c.revision)?.url
+  const { version, failed, retry } = useUpstreamVersion(c.deliverable, c.revision)
   return (
     <>
       <p>
         {asSentence(who(c.submitted_by ?? ""), "")} submitted {versionLabel(c.revision)} of the {c.name?.toLowerCase()}, <Moment value={c.submitted_at} />
         {before ? `; this was built on ${versionLabel(before)}` : ""}.
-        {url ? (
+        {version?.url ? (
           <>
             {" "}
-            <WebLink href={url}>Open the change</WebLink>
+            <WebLink href={version.url}>Open the change</WebLink>
           </>
         ) : null}
       </p>
       {c.note ? <Quote>{c.note}</Quote> : null}
+      {failed ? <LoadError message={`Couldn't load ${versionLabel(c.revision)} of the ${c.name?.toLowerCase()}, so its link is missing here.`} onRetry={retry} /> : null}
     </>
   )
 }
@@ -345,7 +351,7 @@ function ImpactQuestion({
   const upstreamName = gates.find((g) => g.deliverable === upstream?.deliverable)?.name ?? "Something it is built on"
   const change = gate.changes?.find((c) => c.approval === question.id)
   const before = built?.built_on?.find((b) => b.deliverable === upstream?.deliverable)?.revision
-  const loaded = useUpstreamVersion(upstream?.deliverable, upstream?.revision)
+  const { version: loaded, failed } = useUpstreamVersion(upstream?.deliverable, upstream?.revision)
   // One question stays open while what it is about moves on to newer versions
   const seen = useSeenVersion(question.subject_revision ?? "")
   const approvers = approversOf(gate)
@@ -362,6 +368,7 @@ function ImpactQuestion({
   const newer = `${asSentence(versionLabel(upstream?.revision), "")} of the ${upstreamName.toLowerCase()}`
   let wait = ""
   if (!mayAnswer) wait = asSentence(question.decide?.reason ?? "")
+  else if (failed) wait = `You can answer once ${versionLabel(upstream?.revision)} of the ${upstreamName.toLowerCase()} has been read.`
   else if (!loaded) wait = `${newer} is loading. You can answer once it is on screen.`
   else if (seen.changed) wait = "Read what changed first, then answer."
   const waiting = list(approvers.map(name)) || "someone who approved it"
