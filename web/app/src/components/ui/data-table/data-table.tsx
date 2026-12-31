@@ -16,6 +16,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { Empty } from "@/components/view/page"
 import { buildColumns, displayText } from "./build-columns"
 import { ColumnFilter, DataTableToolbar } from "./toolbar"
 import { EMPTY_VIEW_STATE, resolveUpdater } from "./view-state"
@@ -33,6 +34,7 @@ export function DataTable<T>({
   toolbarActions,
   onChange,
   toolbarBelow,
+  empty,
   rowFilter,
   viewState: controlledViewState,
   onViewStateChange,
@@ -151,6 +153,8 @@ export function DataTable<T>({
     getColumnCanGlobalFilter: (column) =>
       (column.columnDef.meta as { column: DataTableColumn<T> })?.column.type !== "actions",
   })
+
+  const emptyText = table.getRowModel().rows.length ? undefined : empty?.(viewState.columnFilters.length > 0 || viewState.globalFilter !== "")
 
   return (
     <section className="flex w-full flex-col items-start gap-4">
@@ -281,6 +285,7 @@ export function DataTable<T>({
           </TableBody>
         </Table>
       </div>
+      {emptyText ? <Empty>{emptyText}</Empty> : null}
     </section>
   )
 }

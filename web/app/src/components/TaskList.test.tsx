@@ -39,6 +39,19 @@ describe("TaskList", () => {
     expect(await screen.findByRole("link", { name: "Draft launch copy" })).toHaveAttribute("href", "/tasks/WL-1")
   })
 
+  it("says that there are no tasks, and with a filter or a search on that none match", async () => {
+    const user = userEvent.setup()
+    db.tasks.length = 0
+    const { unmount } = await renderApp("/tasks")
+    expect(await screen.findByText("No open tasks. Filter by state to see the finished ones.")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: /search/i }))
+    await user.type(screen.getByRole("searchbox"), "x")
+    expect(screen.getByText("No tasks match.")).toBeInTheDocument()
+    unmount()
+    await renderApp("/tasks?state=abandoned")
+    expect(await screen.findByText("No tasks match.")).toBeInTheDocument()
+  })
+
   it("shows Ref as the first column, linked to the task", async () => {
     await renderApp("/tasks")
     const row = await screen.findByRole("row", { name: /Draft launch copy/ })
