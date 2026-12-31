@@ -5470,10 +5470,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a project's spec and plan progress */
+        /** Get a project's progress, by spec or by user story */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    by?: string;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -5489,6 +5491,24 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["ProjectProgress"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -13431,6 +13451,7 @@ export interface components {
         ProgressGroup: {
             key?: string;
             specs?: components["schemas"]["ProgressSpec"][] | null;
+            user_stories?: components["schemas"]["ProgressUserStory"][];
         };
         ProgressMerge: {
             /** Format: int64 */
@@ -13550,6 +13571,16 @@ export interface components {
             state?: string;
             title?: string;
             turn?: string;
+        };
+        ProgressUserStory: {
+            counts?: components["schemas"]["ProgressSlice"][] | null;
+            group?: string;
+            next?: components["schemas"]["ProgressAct"];
+            plans?: components["schemas"]["ProgressPlan"][] | null;
+            ref?: string;
+            sections?: components["schemas"]["ProgressSection"][] | null;
+            title?: string;
+            url?: string;
         };
         Project: {
             approval_flow_name?: string;

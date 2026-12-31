@@ -14,27 +14,42 @@ export type ProgressMerge = components["schemas"]["ProgressMerge"]
 export type ProgressOffer = components["schemas"]["ProgressOffer"]
 export type ProgressSlice = components["schemas"]["ProgressSlice"]
 export type RallyBand = components["schemas"]["RallyBand"]
+export type ProgressGroup = components["schemas"]["ProgressGroup"]
+export type ProgressUserStory = components["schemas"]["ProgressUserStory"]
 type ProgressSummary = components["schemas"]["ProgressSummary"]
 type ProgressEventFrame = components["schemas"]["ProgressEventFrame"]
 
-export const progressKey = (project: string) => ["projects", "progress", project] as const
+/** What the page's rows are (WL-REQ-1844) */
+export type ProgressBy = "spec" | "userstory"
 
-const progressQuery = (project: string) =>
+/** A group's rows. A user story's holds what a spec's does, but the document behind it and its buttons. */
+export const progressRows = (group: ProgressGroup): ProgressSpec[] => group.specs ?? group.user_stories ?? []
+
+/** What tells a row from the others: its reference. The one row for requirements outside every user story has none. */
+export const rowId = (row: ProgressSpec) => row.ref || row.group || ""
+
+export const progressKey = (project: string, by: ProgressBy = "spec") => ["projects", "progress", project, by] as const
+
+async function readProgress(project: string, by: ProgressBy) {
+  const { data, error, response } = await api.GET("/api/v1/projects/{id}/progress", { params: { path: { id: project }, query: { by } } })
+  if (error) throw failure(error, response)
+  return data
+}
+
+const progressQuery = (project: string, by: ProgressBy) =>
   queryOptions({
-    queryKey: progressKey(project),
-    queryFn: async () => {
-      const { data, error, response } = await api.GET("/api/v1/projects/{id}/progress", { params: { path: { id: project } } })
-      if (error) throw failure(error, response)
-      return data
-    },
+    queryKey: progressKey(project, by),
+    queryFn: () => readProgress(project, by),
+    // The other view's rows stay until these are here, so switching moves nothing above them
+    placeholderData: (old, query) => (query?.queryKey[2] === project ? old : undefined),
     // The live feed keeps it current, one row at a time
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   })
 
 /** A project's Progress page. `useProgressLive` keeps it current. */
-export function useProgress(project: string) {
-  return useQuery(progressQuery(project))
+export function useProgress(project: string, by: ProgressBy) {
+  return useQuery(progressQuery(project, by))
 }
 
 /** Puts one spec's fresh row in place. A spec that changed group, or is new, goes to the end of its group; `row` null drops it. */
@@ -74,7 +89,8 @@ export type Touches = Readonly<Record<string, number>>
 
 /**
  * Follows a project's events and re-reads what they name: the summary on
- * every frame, and each spec's row. A dropped connection, or a tab that was
+ * every frame, and each spec's row. By user story it re-reads the whole page,
+ * since no frame says which user stories it touches. A dropped connection, or a tab that was
  * hidden for a while, is caught up with one whole read, whose `event_cursor`
  * is where the new connection starts, so nothing is missed in between. The same
  * happens after a session that ended, once there is one again.
@@ -82,9 +98,10 @@ export type Touches = Readonly<Record<string, number>>
 function followProgress(
   queryClient: QueryClient,
   project: string,
+  by: ProgressBy,
   { onStatus, onTouch }: { onStatus: (status: FeedStatus) => void; onTouch: (keys: string[]) => void },
 ) {
-  const queryKey = progressKey(project)
+  const queryKey = progressKey(project, by)
   const path = { id: project }
   let source: EventSource | undefined
   let openedAt = 0
@@ -162,9 +179,7 @@ function followProgress(
   }
 
   async function readWhole() {
-    const { data, error, response } = await api.GET("/api/v1/projects/{id}/progress", { params: { path } })
-    if (error) throw failure(error, response)
-    queryClient.setQueryData(queryKey, data)
+    queryClient.setQueryData(queryKey, await readProgress(project, by))
   }
 
   async function readRows(docs: number[]) {
@@ -193,8 +208,7 @@ function followProgress(
       // A frame names the specs the plan covers now; one it stopped covering still shows it
       if (frame.plan) for (const doc of specsShowing(frame.plan)) specs.add(doc)
       if (frame.task) touched.add(frame.task)
-      summary = true
-      schedule()
+      changed()
     })
     opened.onopen = () => {
       openedAt = Date.now()
@@ -207,6 +221,12 @@ function followProgress(
       onStatus("reconnecting")
       catchUp()
     }
+  }
+
+  function changed() {
+    if (by === "userstory") whole = true
+    summary = true
+    schedule()
   }
 
   function specsShowing(plan: number) {
@@ -254,8 +274,7 @@ function followProgress(
     /** Re-reads one spec's row, or only the summary, after a write from this page */
     refresh(doc?: number) {
       if (doc !== undefined) specs.add(doc)
-      summary = true
-      schedule()
+      changed()
     },
   }
 }
@@ -264,7 +283,7 @@ function followProgress(
  * Keeps a loaded Progress page current. `ready` is false until the first read
  * is in the cache.
  */
-export function useProgressLive(project: string, ready: boolean) {
+export function useProgressLive(project: string, by: ProgressBy, ready: boolean) {
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<FeedStatus>("live")
   const [touches, setTouches] = useState<Touches>({})
@@ -272,7 +291,7 @@ export function useProgressLive(project: string, ready: boolean) {
 
   useEffect(() => {
     if (!ready) return
-    const opened = followProgress(queryClient, project, {
+    const opened = followProgress(queryClient, project, by, {
       onStatus: setStatus,
       onTouch: (keys) => {
         if (keys.length > 0) setTouches((old) => ({ ...old, ...Object.fromEntries(keys.map((key) => [key, (old[key] ?? 0) + 1])) }))
@@ -283,7 +302,7 @@ export function useProgressLive(project: string, ready: boolean) {
       feed.current = undefined
       opened.close()
     }
-  }, [queryClient, project, ready])
+  }, [queryClient, project, by, ready])
 
   const refresh = useCallback((doc?: number) => feed.current?.refresh(doc), [])
   return { status, touches, refresh }
