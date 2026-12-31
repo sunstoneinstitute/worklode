@@ -127,6 +127,9 @@ func (g githubPort) Yes(_ context.Context, branch string, number int64) (out run
 			out.Approved = by
 		}
 	}
+	if g.h.allDrafts {
+		out.Draft, out.Queued, out.Armed = true, false, ""
+	}
 	return out, nil
 }
 
@@ -139,7 +142,7 @@ func (g githubPort) SetDraft(_ context.Context, number int64, draft bool) error 
 	if pr == nil || pr.state != "open" {
 		return fmt.Errorf("pull request %d is not open", number)
 	}
-	g.h.setDraft(pr, draft)
+	g.h.setDraft(pr, draft, theRun)
 	return g.told(nil)
 }
 
@@ -304,10 +307,13 @@ func (p repoPort) Push(ctx context.Context, branch string) (string, error) {
 	if pr == nil || pr.task == nil {
 		return p.push(ctx, branch, p.Repo.Push)
 	}
+	was, open := pr.head, p.h.mergeable(pr)
 	p.h.spring(pr.task, duringPush)
-	was := pr.head
 	out, err := p.push(ctx, branch, p.Repo.Push)
 	if pr.head != was {
+		if open {
+			p.h.w.breach(PushedOpen, pr.task.ID, "the run pushes to pull request %d, which is no draft or in the merge queue", pr.number)
+		}
 		p.h.spring(pr.task, duringOpen)
 	}
 	if p.h.breaksAt(thenPush) && err == nil {

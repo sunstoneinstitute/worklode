@@ -13,6 +13,7 @@ const (
 	NoReview      Mutant = "no-review"
 	NoOrder       Mutant = "no-order"
 	NoAnswers     Mutant = "no-answers"
+	NoDraft       Mutant = "no-draft"
 )
 
 // Lack says what a mutant lacks.
@@ -33,4 +34,5 @@ var Mutants = []Lack{
 	{NoReview, "no change is said to need a person's review", Unreviewed},
 	{NoOrder, "the server does not know which tasks deploy after which", OutOfOrder},
 	{NoAnswers, "the runner does not hear that somebody wants a change", Overruled},
+	{NoDraft, "the runner takes every pull request for a draft that nothing merges", PushedOpen},
 }

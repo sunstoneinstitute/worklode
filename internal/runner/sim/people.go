@@ -22,6 +22,11 @@ const (
 	PersonAsks = "person_asks"
 	// BaseChanged is a person who points the pull request at another branch.
 	BaseChanged = "base_changed"
+	// PersonDrafts is a person who makes a pull request a draft that the run has
+	// made ready: it shall not merge yet. PersonReadies makes a draft ready and
+	// says no more.
+	PersonDrafts  = "person_drafts"
+	PersonReadies = "person_readies"
 )
 
 // The moments of Params.During, and the calls of Params.Then.
@@ -68,7 +73,7 @@ func checkMoment(p Params) error {
 // peopled is whether people overrule the runner in this night.
 func (s *Scenario) peopled() bool {
 	return slices.ContainsFunc(s.Faults, func(f Fault) bool {
-		return slices.Contains([]string{MergesNow, PersonAsks, BaseChanged}, f.Kind) || f.Params.During != nil
+		return slices.Contains([]string{MergesNow, PersonAsks, BaseChanged, PersonDrafts, PersonReadies}, f.Kind) || f.Params.During != nil
 	})
 }
 
@@ -146,7 +151,7 @@ func (h *Hub) mergeNow(pr *PullRequest, head string) {
 		return
 	}
 	h.approve(pr)
-	h.setDraft(pr, false)
+	h.setDraft(pr, false, aPerson)
 	h.w.logf("a person merges pull request %d at %.8s", pr.number, pr.head)
 	h.land(pr, &suite{sha: sha})
 }
@@ -246,7 +251,7 @@ func People(seed int64) *Scenario {
 		switch g.between(0, 6) {
 		case 0, 1:
 			p := Params{During: new(duringPush), Then: new(pick(g, []string{thenPush, thenOpen, thenServer, thenLook}))}
-			_ = g.chance(0.7) // which keeps the rest of a night as it was
+			g.chance(0.7) // which keeps the rest of a night as it was
 			if g.chance(0.4) {
 				p.DownMin = new(float64(pick(g, []int{0, 1, 5, 20})))
 			}
@@ -266,6 +271,42 @@ func People(seed int64) *Scenario {
 			add(PersonAsks, on(pick(g, []string{"queued", "queued", "checks_started", "checks_green"}), 1, float64(g.between(0, int(s.CI.Minutes)))), Params{})
 		case 6:
 			add(BaseChanged, on(pick(g, []string{"pr_opened", "checks_started", "checks_green"}), 1, float64(g.between(0, 3))), Params{})
+		}
+	}
+	if err := s.check(); err != nil {
+		panic(fmt.Sprintf("simulator: the generator made a bad scenario: %v", err))
+	}
+	return s
+}
+
+// Drafts is a night of People in which they also make pull requests drafts that
+// the run has made ready, and drafts ready. People stays as it was.
+func Drafts(seed int64) *Scenario {
+	g, s := &generator{rand.New(rand.NewPCG(uint64(seed), 0xd4af))}, People(seed)
+	s.ID, s.Source = fmt.Sprintf("drafts-%d", seed), "random, around drafts"
+	for i := range s.Tasks {
+		id := s.Tasks[i].ID
+		add := func(kind, event string, nth int, delay float64, during *string) {
+			s.Faults = append(s.Faults, Fault{Kind: kind, Task: id, When: When{Task: id, Event: event, Nth: nth, DelayMin: delay}, Params: Params{During: during}})
+		}
+		if g.chance(0.6) {
+			switch g.between(0, 3) {
+			case 0: // ready, and not queued yet
+				add(PersonDrafts, "checks_green", g.between(1, 2), 0.1, nil)
+			case 1:
+				add(PersonDrafts, "queued", 1, float64(g.between(0, int(s.CI.Minutes))), nil)
+			default: // and the queue throws it out just before
+				s.Faults = append(s.Faults, Fault{Kind: QueueReject, Task: id, When: When{Task: id, Event: "queued", Nth: 1}, Params: Params{Cause: new(pick(g, []string{"conflict", "checks"}))}})
+				add(PersonDrafts, "queued", 1, 0.1, nil)
+			}
+		}
+		if g.chance(0.4) {
+			switch g.between(0, 2) {
+			case 0:
+				add(PersonReadies, "pr_opened", 1, float64(g.between(0, 5)), nil)
+			default:
+				add(PersonReadies, "started", 2, 0, new(pick(g, []string{duringAsk, duringPush, duringOpen})))
+			}
 		}
 	}
 	if err := s.check(); err != nil {

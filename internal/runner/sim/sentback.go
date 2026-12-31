@@ -205,9 +205,11 @@ func (n *night) answerAll(day Day) (all []answered, named []string) {
 			w.hub.closePR(pr)
 		case ArmsIt:
 			w.hub.approve(pr)
+			w.hub.setDraft(pr, false, aPerson)
 			w.hub.arm(pr)
 		case MergesIt:
 			w.hub.approve(pr)
+			w.hub.setDraft(pr, false, aPerson)
 			if err := w.hub.enqueue(pr); err != nil {
 				w.logf("a person cannot merge pull request %d: %v", pr.number, err)
 			}

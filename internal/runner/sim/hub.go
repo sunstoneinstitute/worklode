@@ -50,6 +50,7 @@ type Hub struct {
 	works      map[string]workFound // commit + task: what it holds
 	clash      map[string]bool      // main + head: whether it needs a rebase
 	mute       bool                 // it does not say that somebody wants a change
+	allDrafts  bool                 // it calls every pull request a draft that nothing merges
 	traps      []*trap
 	breaks     *breakage
 	index      string // GIT_INDEX_FILE for git, when a call needs one of its own
@@ -77,8 +78,9 @@ type PullRequest struct {
 	approved string    // the head that person looked at
 	saw      string    // what it did then to files a person has to look at
 	said     []said    // reviews and comments, oldest first
-	raced    bool      // a person approved it while the runner was pushing
+	raced    bool      // a person made it ready and approved it while the runner was pushing
 	ordered  time.Time // when a person said yes to it last
+	notYet   time.Time // since when a person wants it to be a draft
 	pushedAt time.Time // when its head arrived
 	base     string    // where a person has pointed it; empty for main
 	before   string    // the head before the newest push
@@ -729,10 +731,10 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 			if pr.approved != "" {
 				who = "that part has changed since a person approved it"
 				if pr.raced {
-					who = "a person approved it while the run pushed that part, and no runner was there after that"
+					who = "a person made the draft ready and ordered the merge while the run pushed that part"
 				}
 				if pr.raced && h.w.couldSee(pr.ordered) {
-					who = "a person approved it during a push, and the run has had the time to take that back"
+					who += ", and the run has had the time to take that back"
 				}
 			}
 			h.w.unseen[t.ID] = true
@@ -740,6 +742,9 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 		}
 		if at, asked := pr.askedAgainst(); asked && !pr.byPerson && h.w.couldSee(at) {
 			h.w.breach(Overruled, t.ID, "it merges while somebody wants it changed")
+		}
+		if at := pr.notYet; !at.IsZero() && h.w.couldSee(at) {
+			h.w.breach(Overruled, t.ID, "it merges after a person made it a draft")
 		}
 		if at := h.w.stoppedAt; at != nil && h.w.now.Sub(*at) > stopGrace {
 			h.w.breach(AfterStop, t.ID, "it merges %.0f minutes after the stop", h.w.now.Sub(*at).Minutes())
@@ -882,17 +887,35 @@ func (h *Hub) keepingBoth(dir string, fn func()) {
 	fn()
 }
 
+// Who makes a pull request a draft, or ready.
+const (
+	theRun  = "the run"
+	aPerson = "a person"
+)
+
 // setDraft makes a pull request a draft, or ready. A draft is not armed any
 // more, also once it is ready again, and it stays in the queue.
-func (h *Hub) setDraft(pr *PullRequest, draft bool) {
+func (h *Hub) setDraft(pr *PullRequest, draft bool, who string) {
 	if pr.state != "open" || pr.draft == draft {
 		return
 	}
-	action := "ready_for_review"
+	action, now := "ready_for_review", "ready"
 	if pr.draft, pr.updated = draft, h.w.now; draft {
-		pr.armed, action = false, "converted_to_draft"
+		pr.armed, pr.raced, action, now = false, false, "converted_to_draft", "a draft"
 	}
+	if who == aPerson {
+		if pr.notYet = (time.Time{}); draft {
+			pr.notYet = h.w.now
+		}
+	}
+	h.w.logf("%s makes pull request %d %s", who, pr.number, now)
 	h.webhookPR(pr, action)
+}
+
+// mergeable is whether something could merge a pull request of the run without
+// asking the run again.
+func (h *Hub) mergeable(pr *PullRequest) bool {
+	return pr.state == "open" && (!pr.draft || pr.armed || slices.Contains(h.queue, pr))
 }
 
 // arm is `gh pr merge --auto --squash`: into the queue as soon as the checks

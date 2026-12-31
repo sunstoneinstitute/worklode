@@ -147,8 +147,9 @@ func (w *World) strike(f *firing) bool {
 	case PersonMerges:
 		return w.hub.acts(t, p, func(pr *PullRequest) {
 			seen := value(p.During, "") == duringOpen
-			pr.raced = p.During != nil && !seen
+			raced := p.During != nil && !seen && pr.draft
 			w.hub.personMerges(pr)
+			pr.raced = raced
 			if seen {
 				pr.ordered = w.now.Add(time.Second) // GitHub's times are whole seconds, and nobody reads faster
 			}
@@ -165,6 +166,12 @@ func (w *World) strike(f *firing) bool {
 		return w.hub.acts(t, p, func(pr *PullRequest) { w.hub.say(pr, aWriter, saidChanges, "Do not merge this.") })
 	case BaseChanged:
 		return w.hub.acts(t, p, func(pr *PullRequest) { w.hub.baseTo(pr, otherBase) })
+	case PersonDrafts, PersonReadies:
+		draft := f.Kind == PersonDrafts
+		if pr := w.hub.openOf(t); p.During == nil && pr != nil && pr.draft == draft {
+			return false // it is one already, and nobody can tell what they want
+		}
+		return w.hub.acts(t, p, func(pr *PullRequest) { w.hub.setDraft(pr, draft, aPerson) })
 	case EdgeAdded:
 		return w.addOrder(t, *p.After)
 	case StopNight:
