@@ -57,6 +57,7 @@ type Hub struct {
 	index      string        // GIT_INDEX_FILE for git, when a call needs one of its own
 	late       time.Duration // so far behind is what it lists of events
 	oneLogin   bool          // the runner has the token of theOwner
+	otherApp   bool          // another App does with drafts what people would
 }
 
 // PullRequest is one pull request and everything GitHub knows about it.
@@ -910,7 +911,7 @@ func (h *Hub) setDraft(pr *PullRequest, draft bool, who string) {
 	if pr.state != "open" || pr.draft == draft {
 		return
 	}
-	if pr.turned = (runner.Turned{Draft: draft, At: h.w.now, By: who, Us: who == theRun}); h.oneLogin {
+	if pr.turned = (runner.Turned{Draft: draft, At: h.w.now, By: who, Us: who == theRun}); h.oneLogin && who != otherTool {
 		pr.turned.By, pr.turned.Us, pr.turned.Shared = theOwner, true, true
 	}
 	h.list(pr)
@@ -918,7 +919,7 @@ func (h *Hub) setDraft(pr *PullRequest, draft bool, who string) {
 	if pr.draft, pr.updated = draft, h.w.now; draft {
 		pr.armed, pr.raced, action, now = false, false, "converted_to_draft", "a draft"
 	}
-	if who == aPerson {
+	if who != theRun {
 		if pr.notYet, pr.shown = (time.Time{}), false; draft {
 			pr.notYet = h.w.now
 		}

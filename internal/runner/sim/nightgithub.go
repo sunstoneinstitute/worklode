@@ -244,7 +244,11 @@ func (g githubPort) Unqueue(_ context.Context, number int64) error {
 	if err := g.ask(); err != nil {
 		return err
 	}
-	if pr := g.h.byNumber(number); pr != nil {
+	switch pr := g.h.byNumber(number); {
+	case pr == nil || pr.state != "open":
+	case !slices.Contains(g.h.queue, pr):
+		return no("take it out of the merge queue", "Pull request is not eligible")
+	default:
 		g.h.takeOut(pr)
 	}
 	return g.told(nil)

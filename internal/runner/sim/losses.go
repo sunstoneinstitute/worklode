@@ -205,7 +205,24 @@ func (n *night) lost(t *taskTruth) string {
 	return why
 }
 
-const stoppedByOwner = "the owner stopped the night"
+// doneWith is when the run was done with a task, or zero.
+func (n *night) doneWith(t *taskTruth) (at time.Time) {
+	r, err := n.b.person.Run(context.Background(), n.run)
+	if err != nil {
+		return at
+	}
+	for _, a := range r.Attempts {
+		if n.w.byRef[a.Task] == t && a.EndedAt != nil {
+			at = *a.EndedAt
+		}
+	}
+	return at
+}
+
+const (
+	stoppedByOwner = "the owner stopped the night"
+	ownDraft       = "the run took its own draft for a person's"
+)
 
 // whyParked tells the cases apart that share a reason, from the world as it is
 // when the attempt has just ended.
@@ -249,6 +266,8 @@ func (n *night) whyParked(r *model.Run, a *model.RunAttempt) string {
 			return "a person opened its pull request"
 		case slices.ContainsFunc(w.hub.prs, func(pr *PullRequest) bool { return pr.task == t && !pr.notYet.IsZero() }):
 			return "a person made its pull request a draft"
+		case strings.Contains(a.Note, " is a draft"):
+			return ownDraft
 		}
 		return "its lease was ended by force"
 	case model.ParkClosed:

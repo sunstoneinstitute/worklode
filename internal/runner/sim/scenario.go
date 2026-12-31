@@ -213,6 +213,7 @@ var faultKinds = map[string]faultKind{
 	PersonOpens:      {needsTask: true, optional: []string{"cause"}},
 	EventsLate:       {required: []string{"minutes"}},
 	OneLogin:         {},
+	OtherApp:         {},
 	EdgeAdded:        {needsTask: true, required: []string{"after"}},
 }
 
