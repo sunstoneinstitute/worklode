@@ -5,7 +5,6 @@ import { type RuleDetail, type RuleVersion, type RuleVersionDetail, useAcceptRul
 import { AppLink, RefLink, linkClass } from "@/components/view/app-link"
 import { BodyChanges, ChangesSwitch, TextChange } from "@/components/view/BodyChanges"
 import { Chip, StateChip } from "@/components/view/chip"
-import { People } from "@/components/view/names"
 import { Disclosure, Empty, Page, QueryPage, QueryPart, Section } from "@/components/view/page"
 import { Time } from "@/components/view/time"
 import { TwoStepButton } from "@/components/view/two-step-button"
@@ -15,6 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { Blocks } from "@/editor/BodyEditor"
 import { BodyView } from "@/editor/BodyView"
 import type { Block } from "@/editor/bytes"
+import { usePersonName } from "@/hooks/use-person-name"
 import { linkWords } from "@/lib/words"
 import { useBodyComments } from "@/editor/use-body-comments"
 import { NotFound } from "@/pages/NotFound"
@@ -66,6 +66,7 @@ function useComparison(rule: RuleVersionDetail, current: RuleDetail) {
 /** `rule` is the version shown, `current` the newest one */
 function RulePage({ rule, current, path }: { rule: RuleVersionDetail; current: RuleDetail; path: string }) {
   const newest = rule.version === current.version
+  const personName = usePersonName()
   const versions = useRuleVersions(current.ref ?? "")
   const { accepted, from } = useComparison(rule, current)
   const oldHeading = from === undefined ? undefined : versions.data?.find((v) => v.version === from)?.heading
@@ -83,7 +84,7 @@ function RulePage({ rule, current, path }: { rule: RuleVersionDetail; current: R
           <StateChip state={rule.status ?? ""} />
           <Chip>{rule.kind}</Chip>
           <Chip>version {rule.version}</Chip>
-          {rule.owner ? <Chip>owner <People ids={[rule.owner]} /></Chip> : null}
+          {rule.owner ? <Chip title={rule.owner}>{`owner ${personName(rule.owner)}`}</Chip> : null}
           {(rule.tags ?? []).map((tag) => (
             <Chip key={tag}>{tag}</Chip>
           ))}
@@ -351,7 +352,7 @@ function Versions({ list, shown, path }: { list: RuleVersion[]; shown?: number; 
                   {v.version}
                 </Link>
               </TableCell>
-              <TableCell className="min-w-40 whitespace-normal">
+              <TableCell className="min-w-40 wrap-anywhere whitespace-normal">
                 <Link to={`${path}/${v.version}` as never} className={linkClass}>
                   {v.heading}
                 </Link>

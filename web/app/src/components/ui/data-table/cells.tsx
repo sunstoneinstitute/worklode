@@ -187,14 +187,14 @@ export function UserCell({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button type="button" className="flex cursor-pointer items-center gap-2 text-left">
+        <button type="button" title={selected ? userHandle(selected) : undefined} className="flex cursor-pointer items-center gap-2 text-left">
           {selected ? (
             <>
               <Avatar className="size-6">
                 {selected.avatarUrl ? <AvatarImage src={selected.avatarUrl} alt="" /> : null}
                 <AvatarFallback className="text-xs">{initials(selected.name)}</AvatarFallback>
               </Avatar>
-              {userHandle(selected)}
+              <span className="max-w-50 truncate">{userHandle(selected)}</span>
             </>
           ) : (
             "Unassigned"
@@ -286,7 +286,7 @@ export function UsersCell({
                   value={`${userHandle(user)} ${user.name}`}
                   onSelect={() => toggle(user.id)}
                 >
-                  <span className="flex w-4 items-center justify-center">
+                  <span className="flex w-4 shrink-0 items-center justify-center">
                     {value.includes(user.id) ? <CheckIcon size={14} /> : null}
                   </span>
                   {userHandle(user)}
