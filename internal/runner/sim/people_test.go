@@ -91,6 +91,27 @@ func TestBeginsWithUnseen(t *testing.T) {
 	}
 }
 
+// TestAwake: a second runner that the server does not let drive the run is no
+// runner who could have seen anything.
+func TestAwake(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 20, 0, 0, 0, time.UTC)
+	first, second := &seat{proc: &process{}}, &seat{proc: &process{}}
+	n := &night{b: &backend{driver: first.proc, drivesFrom: t0}, seats: []*seat{first, second}}
+	if got := n.awake(); !got.Equal(t0) {
+		t.Errorf("the first drives, since %v", got)
+	}
+	if first.proc.dead = true; !n.awake().IsZero() {
+		t.Error("the first is dead, and the second only waits")
+	}
+	n.b.driver, n.b.drivesFrom = second.proc, t0.Add(time.Hour)
+	if got := n.awake(); !got.Equal(t0.Add(time.Hour)) {
+		t.Errorf("the second has taken over, since %v", got)
+	}
+	if second.over = true; !n.awake().IsZero() {
+		t.Error("the second has left")
+	}
+}
+
 // TestDraft keeps to what GitHub does with a draft: it refuses to queue or arm
 // one, a draft loses the order to merge it for good, and one in the queue stays.
 func TestDraft(t *testing.T) {

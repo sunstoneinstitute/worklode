@@ -44,10 +44,9 @@ type seat struct {
 	dir     string // the state directory
 	proc    *process
 	runner  *runner.Runner
-	playing bool      // a pass is under way
-	over    bool      // it left by itself
-	coming  bool      // it died, and is started again later
-	since   time.Time // when this process started
+	playing bool // a pass is under way
+	over    bool // it left by itself
+	coming  bool // it died, and is started again later
 }
 
 const (
@@ -143,7 +142,7 @@ func (n *night) sitAt(name string, m *machine) error {
 func (s *seat) boot() error {
 	n := s.n
 	s.proc = &process{name: s.name + " runner"}
-	s.over, s.since = false, n.w.now
+	s.over = false
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return err
 	}
@@ -390,14 +389,13 @@ func (n *night) kill(down time.Duration, agentsToo bool) {
 	})
 }
 
-// awake is since when a runner has been at work, or zero when none is.
-func (n *night) awake() (since time.Time) {
-	for _, s := range n.seats {
-		if !s.proc.dead && !s.over && (since.IsZero() || s.since.Before(since)) {
-			since = s.since
-		}
+// awake is since when a runner has been at work, or zero when none is. One that
+// only waits for the run, because another one drives it, is not.
+func (n *night) awake() time.Time {
+	if !slices.ContainsFunc(n.seats, func(s *seat) bool { return s.proc == n.b.driver && !s.proc.dead && !s.over }) {
+		return time.Time{}
 	}
-	return since
+	return n.b.drivesFrom
 }
 
 // second starts another runner for the same run, on another machine.
