@@ -131,6 +131,32 @@ describe("/approvals/$approvalId", () => {
     server.events.removeAllListeners()
   })
 
+  for (const [what, before] of [["wrote the first", undefined], ["changed the", "The old one."]] as const) {
+    it(`does not replace a note unseen when somebody else ${what} note, and shows both`, async () => {
+      const user = userEvent.setup()
+      approvals.rows[4].note = before
+      await renderApp("/approvals/5")
+      const note = await section("Impact note")
+      const box = within(note).getByRole("textbox")
+      await user.clear(box)
+      await user.type(box, "Mine.")
+      approvals.rows[4].note = "Theirs."
+      await user.click(within(note).getByRole("button", { name: "Save note" }))
+      expect(await within(note).findByRole("alert")).toHaveTextContent(
+        "Nothing was recorded, because somebody wrote or changed this note after you read it. The page now has the newest version.",
+      )
+      expect(approvals.rows[4].note).toBe("Theirs.")
+      expect(within(note).getByText("Theirs.", { selector: "blockquote" })).toBeInTheDocument()
+      expect(box).toHaveValue("Mine.")
+      expect(within(note).getByRole("status")).toHaveTextContent("This was changed while you were writing. The new text is above. Saving yours replaces it.")
+
+      await user.click(within(note).getByRole("button", { name: "Save note" }))
+      expect(await within(note).findByText("Mine.", { selector: "blockquote" })).toBeInTheDocument()
+      expect(within(note).queryByRole("alert")).toBeNull()
+      expect(within(note).getByRole("status")).toBeEmptyDOMElement()
+    })
+  }
+
   it("keeps a note being typed when somebody else's appears, and follows theirs when nothing was typed", async () => {
     const user = userEvent.setup()
     approvals.rows[4].note = undefined

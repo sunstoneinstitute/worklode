@@ -1,7 +1,7 @@
 import { HttpResponse, http } from "msw"
 import type { components } from "@/api/schema"
 import { refuseChanged } from "../as-read"
-import { NOTE_OUTDATED, investigationApproval, investigations } from "../investigation"
+import { investigationApproval, investigations, noteSha, noteUnseen } from "../investigation"
 import type { Ok } from "../typed"
 
 type Detail = Ok<"/api/v1/approvals/{id}", "get">
@@ -104,7 +104,7 @@ export const handlers = [
     const found = find(params.id)
     if (!found && investigationApproval(String(params.id))) return
     if (!found) return refuse("not found", 404)
-    const body: Detail = { ...found, history: approvals.rows.filter((a) => a.entity_id === found.entity_id).reverse() }
+    const body: Detail = { ...found, note_sha256: found.review_kind === "impact" ? noteSha(found) : undefined, history: approvals.rows.filter((a) => a.entity_id === found.entity_id).reverse() }
     return HttpResponse.json(body)
   }),
 
@@ -130,10 +130,11 @@ export const handlers = [
   http.post("/api/v1/approvals/:id/note", async ({ params, request }) => {
     const found = find(params.id)
     if (!found) return
-    const { note, revision } = (await request.json()) as components["schemas"]["ApprovalNoteInput"]
-    if (!note?.trim()) return refuse("an impact note needs text", 422)
-    if (revision && revision !== found.subject_revision) return HttpResponse.json({ error: NOTE_OUTDATED, changed: found.entity_id }, { status: 409 })
-    found.note = note
+    const input = (await request.json()) as components["schemas"]["ApprovalNoteInput"]
+    const unseen = noteUnseen(found, input)
+    if (unseen) return HttpResponse.json({ error: unseen, changed: found.entity_id }, { status: 409 })
+    if (!input.note?.trim()) return refuse("an impact note needs text", 422)
+    found.note = input.note
     const body: Ok<"/api/v1/approvals/{id}/note", "post"> = found
     return HttpResponse.json(body)
   }),

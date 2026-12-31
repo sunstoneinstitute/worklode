@@ -2,6 +2,7 @@ import { type ReactNode, useId, useRef, useState } from "react"
 import { perform } from "@/api/intake"
 import { useDecideVersion, useDeliverableVersions, useExplainImpact, useReportPublished, useVersionGate } from "@/api/stage"
 import { useMe } from "@/api/queries"
+import { Overtaken } from "@/components/approval/Overtaken"
 import { Button } from "@/components/ui/button"
 import { LoadError } from "@/components/ui/load-state"
 import { linkClass } from "@/components/view/app-link"
@@ -436,12 +437,16 @@ function ImpactQuestion({
  * What a change means here, to write or to correct. Somebody else may write it,
  * or a newer change take it away, while this one is being written: the form
  * stays, and with it what was typed. `revision` is the change its writer has
- * read; the server refuses a note about an older one.
+ * read; the server refuses a note about an older one, and one that would
+ * replace a note which is not on the page yet.
  */
 function ExplainImpact({ question, revision, onDone }: { question: Question; revision: string; onDone: (free: FreeFocus) => void }) {
   const explain = useExplainImpact()
   const id = useId()
+  const box = useRef<HTMLTextAreaElement>(null)
   const [typed, setTyped] = useState<string>()
+  /** The note that was there when its writer began to type */
+  const [from, setFrom] = useState("")
   const [checked, setChecked] = useState(false)
   // Open while there is no explanation, and folded away once the one saved here is on the page
   const [open, setOpen] = useState(!question.note)
@@ -453,7 +458,9 @@ function ExplainImpact({ question, revision, onDone }: { question: Question; rev
     setChecked(false)
     setOpen(false)
   }
-  const note = typed ?? question.note ?? ""
+  const stored = question.note ?? ""
+  const note = typed ?? stored
+  const overtaken = typed !== undefined && !explain.isPending && stored !== from && stored !== note.trim()
   return (
     <div className="flex min-w-0 flex-col items-start gap-3">
       {question.note ? (
@@ -475,17 +482,28 @@ function ExplainImpact({ question, revision, onDone }: { question: Question; rev
           onSubmit={() => {
             setChecked(true)
             return note.trim()
-              ? perform(explain, { id: question.id ?? 0, note: note.trim(), revision }, onDone).then(() => setSaved(true))
+              ? perform(explain, { id: question.id ?? 0, note: note.trim(), revision, note_sha256: question.note_sha256 }, onDone).then(() => setSaved(true))
               : undefined
           }}
         >
           <TextArea
+            ref={box}
             label="What does the change mean here?"
             hint={`${question.note ? "" : "Nobody can answer before this is written. "}For example: only one number in the table changes.`}
             rows={2}
             value={note}
-            onChange={setTyped}
+            onChange={(text) => {
+              if (typed === undefined) setFrom(stored)
+              setTyped(text)
+            }}
             error={checked && !note.trim() ? "Write what the change means for this deliverable." : undefined}
+          />
+          <Overtaken
+            theirs={overtaken ? stored : ""}
+            onUse={() => {
+              setTyped(undefined)
+              box.current?.focus()
+            }}
           />
         </ActForm>
       </div>

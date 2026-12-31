@@ -324,7 +324,10 @@ one they read. A row about a text that is read elsewhere sends what it first
 showed, which `src/hooks/use-as-read.ts` keeps. The pages of an idea and of a
 deliverable show the thing itself and are read again under their reader, so they
 hold the decision instead (`useSeenVersion`) until the reader says that they read
-the change. The mocks refuse an act that
+the change. A text that several people may write, an impact note, goes with the
+hash of the one that stands above its form, or of none (`note_sha256`), so
+nobody replaces words they have not seen. `Overtaken` says beside the form when
+somebody else's came in, and what was typed stays. The mocks refuse an act that
 does not say what it is about (`src/mocks/as-read.ts`).
 
 Show a missing fact as missing. A panel with no data is left out or says so in

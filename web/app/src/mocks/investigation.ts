@@ -1,5 +1,6 @@
 import type { components } from "@/api/schema"
 import { laneName } from "@/lib/signoffs"
+import { shaOf } from "./as-read"
 import { db } from "./db"
 import { holds, me, nameOf } from "./people"
 import { byHandFacts, stillAsked } from "./signoffsbyhand"
@@ -106,10 +107,16 @@ export function versionMoved(a: Approval) {
   return Object.assign(new Refusal(409, "nothing was decided, because the version under review changed after you read it"), { changed: a.entity_id })
 }
 
-export const NOTE_OUTDATED = "nothing was recorded, because there was another change after you read about this one"
-/** The change a note is about was followed by another one */
-export function noteOutdated(a: Approval) {
-  return Object.assign(new Refusal(409, NOTE_OUTDATED), { changed: a.entity_id })
+const NOTE_OUTDATED = "nothing was recorded, because there was another change after you read about this one"
+const NOTE_OVERTAKEN = "nothing was recorded, because somebody wrote or changed this note after you read it"
+
+/** The hash of an impact review's note, of the empty text while there is none */
+export const noteSha = (a: Pick<Approval, "note">) => shaOf(a.note ?? "")
+
+/** Why a note is not recorded: its writer has not read the newest change, or somebody else's note. A note has to say what it is about. */
+export function noteUnseen(a: Pick<Approval, "note" | "subject_revision">, input: Schemas["ApprovalNoteInput"]) {
+  if (input.revision !== a.subject_revision) return NOTE_OUTDATED
+  return input.note === a.note || input.note_sha256 === noteSha(a) ? "" : NOTE_OVERTAKEN
 }
 
 let lastId = 1000
@@ -297,7 +304,7 @@ export function gate(inv: Investigation, d: MockDeliverable, asked?: string): Ga
     allowed,
     reasons,
     sign_offs: signOffs,
-    impact: impact.map((a) => ({ ...a, decide: act(answerRefusal(inv, d, a)), write_note: act(noteRefusal(inv, d)) })),
+    impact: impact.map((a) => ({ ...a, decide: act(answerRefusal(inv, d, a)), write_note: act(noteRefusal(inv, d)), note_sha256: noteSha(a) })),
     published,
     stage: d.stage,
     needs_commit: d.lanes.some((l) => !!l.commit),

@@ -138,9 +138,9 @@ export function useDecideVersion() {
   return useAct(decideApproval, REFRESH)
 }
 
-/** What an upstream change means for the deliverable, for whoever has to answer the question. `revision` is the change the writer read about. */
+/** What an upstream change means for the deliverable, for whoever has to answer the question. `revision` and `note_sha256` say what the writer read (useNoteApproval). */
 export function useExplainImpact() {
-  return useAct(async ({ id, ...body }: { id: number; note: string; revision?: string }) => {
+  return useAct(async ({ id, ...body }: Schemas["ApprovalNoteInput"] & { id: number }) => {
     const { data, error, response } = await api.POST("/api/v1/approvals/{id}/note", { params: { path: { id: String(id) } }, body })
     if (error) throw failure(error, response)
     return data

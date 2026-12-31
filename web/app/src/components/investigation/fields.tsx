@@ -79,11 +79,12 @@ export function TextField({
   )
 }
 
-export function TextArea({ value, onChange, rows = 3, ...field }: FieldProps & { value: string; onChange: (value: string) => void; rows?: number }) {
+export function TextArea({ value, onChange, rows = 3, ref, ...field }: FieldProps & { value: string; onChange: (value: string) => void; rows?: number; ref?: Ref<HTMLTextAreaElement> }) {
   const id = useId()
   return (
     <FieldFrame id={id} {...field}>
       <Textarea
+        ref={ref}
         id={id}
         rows={rows}
         value={value}

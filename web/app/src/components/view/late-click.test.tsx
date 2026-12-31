@@ -291,6 +291,25 @@ describe("a click that was on its way before the act was there", () => {
     expect(send).toHaveBeenCalledOnce()
   })
 
+  it("does not replace somebody else's words that came in just before", async () => {
+    const save = vi.fn(async () => {})
+    const form = (stored: string) => <ReasonForm label="What does it mean?" submit="Save" initial={stored} onSubmit={save} />
+    const { rerender } = render(form(""))
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Mine" } })
+    later()
+    rerender(form("Theirs"))
+    click("Save")
+    expect(save).not.toHaveBeenCalled()
+    later()
+    rerender(form("Theirs, again"))
+    click("Save")
+    expect(save).not.toHaveBeenCalled()
+    later()
+    click("Save")
+    expect(save).toHaveBeenCalledExactlyOnceWith("Mine")
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled())
+  })
+
   it("does not send a reason or say yes in a dialog", async () => {
     const reason = vi.fn(async () => {})
     const yes = vi.fn()

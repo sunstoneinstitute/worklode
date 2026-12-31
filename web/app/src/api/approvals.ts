@@ -58,7 +58,7 @@ export function useDecideApproval() {
   })
 }
 
-/** Writes the note on an open impact review: what the upstream change means here. `revision` is the change the writer read about. */
+/** Writes the note on an open impact review: what the upstream change means here. `revision` is the change the writer read about, `note_sha256` the note they saw, or that there was none. */
 export function useNoteApproval(id: string) {
   const queryClient = useQueryClient()
   return useMutation({

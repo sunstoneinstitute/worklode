@@ -719,6 +719,43 @@ describe("a change to what a deliverable is built on", () => {
     expect(box).toHaveValue("Only the count")
   })
 
+  it("does not replace an explanation unseen when somebody else wrote or changed it, and shows both", async () => {
+    const user = userEvent.setup()
+    actAs("ingerid")
+    const { queryClient } = await open()
+    const question = within((await card("Methodology")).getByRole("region", { name: "Question about Reproducible analysis" }))
+    const box = question.getByRole("textbox", { name: /^What does the change mean here/ })
+    const save = () => user.click(question.getByRole("button", { name: "Save the explanation" }))
+    const overtaken = "This was changed while you were writing. The new text is above. Saving yours replaces it."
+    await user.type(box, "Mine.")
+    const theirs = explained("Theirs.")
+    await save()
+    expect(await question.findByRole("alert")).toHaveTextContent(
+      "Nothing was recorded, because somebody wrote or changed this note after you read it. The page now has the newest version.",
+    )
+    expect(theirs.note).toBe("Theirs.")
+    expect(await question.findByText("Theirs.")).toBeInTheDocument()
+    expect(box).toBeVisible()
+    expect(box).toHaveValue("Mine.")
+    expect(question.getByText(overtaken)).toBeInTheDocument()
+    await save()
+    await waitFor(() => expect(box).not.toBeVisible())
+    expect(theirs.note).toBe("Mine.")
+    expect(question.queryByText(overtaken)).toBeNull()
+
+    // One that comes in by itself while they correct theirs is one click away
+    await user.click(question.getByRole("button", { name: "Change the explanation" }))
+    await user.type(box, " And more.")
+    explained("Theirs, again.")
+    await act(() => queryClient.invalidateQueries({ queryKey: ["projects", "stage"] }))
+    expect(await question.findByText(overtaken)).toBeInTheDocument()
+    expect(box).toHaveValue("Mine. And more.")
+    await user.click(question.getByRole("button", { name: "Use the new text instead" }))
+    expect(box).toHaveValue("Theirs, again.")
+    expect(box).toHaveFocus()
+    expect(question.queryByText(overtaken)).toBeNull()
+  })
+
   it("tells an approver whom the question waits for while nobody has explained the change", async () => {
     actAs("jonas")
     await open()

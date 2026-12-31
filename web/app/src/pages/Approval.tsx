@@ -180,12 +180,14 @@ function Acts({ detail, loading }: { detail: ApprovalDetail; loading: boolean })
 function ImpactNote({ detail, loading }: { detail: ApprovalDetail; loading: boolean }) {
   // The review stays open while what it is built on changes again. A note goes
   // with the change its writer read, and the server refuses it for a later one.
+  // It also goes with the note that stands above the form: the server refuses it
+  // when somebody else has written one since, and ReasonForm says when one came in.
   const [revision, takeNewest] = useAsRead(detail.subject_revision, loading)
   const note = useNoteApproval(String(detail.id))
   const refused = detail.write_note?.allowed === false ? detail.write_note.reason : undefined
   async function save(text: string) {
     try {
-      await note.mutateAsync({ note: text, revision })
+      await note.mutateAsync({ note: text, revision, note_sha256: detail.note_sha256 })
     } catch (error) {
       if (error instanceof HttpError && error.status === 409) takeNewest()
       throw error

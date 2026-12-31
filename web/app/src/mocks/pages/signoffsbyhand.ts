@@ -1,7 +1,7 @@
 import { HttpResponse, http } from "msw"
 import type { components } from "@/api/schema"
 import { db } from "../db"
-import { type Approval, type Investigation, type MockDeliverable, Refusal, current, findDeliverable, investigationApproval, investigations, newApproval } from "../investigation"
+import { type Approval, type Investigation, type MockDeliverable, Refusal, current, findDeliverable, investigationApproval, investigations, newApproval, noteSha } from "../investigation"
 import { me, nameOf } from "../people"
 import { askedFor, byHandFacts, mayWithdraw, withdraw } from "../signoffsbyhand"
 import type { Ok } from "../typed"
@@ -26,6 +26,7 @@ function detail(inv: Investigation, d: MockDeliverable, a: Approval): Ok<"/api/v
     required_actor_name: a.required_actor ? nameOf(a.required_actor) : null,
     resolving_actor_name: a.resolving_actor ? nameOf(a.resolving_actor) : "",
     withdraw: mayWithdraw(inv, d, a),
+    note_sha256: a.review_kind === "impact" ? noteSha(a) : undefined,
     governed: [],
     history: d.approvals,
   }
