@@ -196,6 +196,8 @@ export function TaskList({
       onRemoveRow={onRemoveRow}
       title="Tasks"
       titleAs={syncWithUrl ? "h1" : "h2"}
+      // Not while the rows are those of the filter before
+      empty={(filtered) => (tasks.isPlaceholderData ? undefined : filtered ? "No tasks match." : "No open tasks. Filter by state to see the finished ones.")}
       {...urlState}
       toolbarActions={
         <NewTask
