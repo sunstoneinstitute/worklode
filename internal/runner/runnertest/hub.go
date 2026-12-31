@@ -52,6 +52,11 @@ type Hub struct {
 	// NoDraft and NoReady are whether GitHub refuses the runner to make a pull
 	// request a draft, or ready.
 	NoDraft, NoReady bool
+	// OneLogin is whether the runner and the persons have the same login.
+	OneLogin bool
+	// Late is whether GitHub does not show yet who made something a draft, or
+	// ready, the last time. Optional.
+	Late func() bool
 	// NoUnqueue is whether GitHub refuses the runner to take a pull request out
 	// of the merge queue. TooLate is whether it says that it does, and merges it.
 	NoUnqueue bool
@@ -89,10 +94,11 @@ type pull struct {
 	mergedAt            time.Time
 	redeploys           []time.Time
 	says                []word
-	stranger            bool   // somebody else opened it
-	order               string // who has told GitHub to merge it once its checks pass
-	by                  string // who ordered the merge it is queued for
-	approved, saw       string // who approved it, and at which commit
+	stranger            bool          // somebody else opened it
+	order               string        // who has told GitHub to merge it once its checks pass
+	by                  string        // who ordered the merge it is queued for
+	approved, saw       string        // who approved it, and at which commit
+	turned, before      runner.Turned // by whom it was made a draft or ready last, and the time before
 }
 
 // word is what somebody wrote on a pull request.
@@ -176,7 +182,7 @@ func (h *Hub) MergeAs(number int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	p := h.prs[number-1]
-	h.setDraft(p, false)
+	h.setDraft(p, false, Somebody)
 	p.by = Somebody
 	h.land(p, h.Clock.Now())
 }
@@ -186,16 +192,24 @@ func (h *Hub) SetDraftAs(number int64, draft bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.play()
-	h.setDraft(h.prs[number-1], draft)
+	h.setDraft(h.prs[number-1], draft, Somebody)
 }
 
 // setDraft takes back an order to merge what becomes a draft, for good. It
 // leaves that in the merge queue.
-func (h *Hub) setDraft(p *pull, draft bool) {
+func (h *Hub) setDraft(p *pull, draft bool, by string) {
 	if !p.Open || p.Draft == draft {
 		return
 	}
-	if p.Draft, p.UpdatedAt = draft, h.Clock.Now(); draft {
+	at := h.Clock.Now()
+	if !at.After(p.UpdatedAt) {
+		at = p.UpdatedAt.Add(time.Second)
+	}
+	if h.OneLogin {
+		by = "carol"
+	}
+	p.before, p.turned = p.turned, runner.Turned{Draft: draft, At: at, By: by, Us: by == TheRun || h.OneLogin, Shared: h.OneLogin}
+	if p.Draft, p.UpdatedAt = draft, at; draft {
 		p.order = ""
 		return
 	}
@@ -249,7 +263,7 @@ func (h *Hub) Yes(_ context.Context, branch string, number int64) (out runner.Ye
 		if err != nil || p == nil {
 			return err
 		}
-		out = runner.Yes{Number: p.Number, HeadSHA: p.HeadSHA, OpenedAt: p.openedAt, Open: p.Open, Merged: p.Merged, Draft: p.Draft}
+		out = runner.Yes{Number: p.Number, HeadSHA: p.HeadSHA, OpenedAt: p.openedAt, UpdatedAt: p.UpdatedAt, Open: p.Open, Merged: p.Merged, Draft: p.Draft}
 		if p.Open {
 			out.Armed, out.Queued = p.order, p.Queued
 			if p.saw == p.HeadSHA {
@@ -272,10 +286,25 @@ func (h *Hub) SetDraft(_ context.Context, number int64, draft bool) error {
 			err = errors.New("it is not open any more")
 		}
 		if err == nil {
-			h.setDraft(p, draft)
+			h.setDraft(p, draft, TheRun)
 		}
 		return err
 	})
+}
+
+// Turned says who made a pull request a draft, or ready, the last time.
+func (h *Hub) Turned(_ context.Context, number int64) (out runner.Turned, err error) {
+	err = h.do("github.Turned", func() error {
+		p, err := h.byNumber(number)
+		if err == nil {
+			out = p.turned
+			if h.Late != nil && h.Late() {
+				out = p.before
+			}
+		}
+		return err
+	})
+	return out, err
 }
 
 // Standing is for runner.Reviews.

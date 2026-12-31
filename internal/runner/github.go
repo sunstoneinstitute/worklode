@@ -576,25 +576,32 @@ func (g *GitHubREST) changesAsked(ctx context.Context, number int64) (bool, erro
 // fail there. Anybody else who does it means it, but for the runner itself.
 const queueBot = "github-merge-queue[bot]"
 
-func (g *GitHubREST) queueFacts(ctx context.Context, pr *run.PullRequest, base string, rules branchRules) error {
-	type event struct {
-		Event string    `json:"event"`
-		At    time.Time `json:"created_at"`
-		Actor struct {
-			Login string `json:"login"`
-		} `json:"actor"`
-	}
-	by := "" // who took it out last
-	err := pages(ctx, g, fmt.Sprintf("%s/issues/%d/events?per_page=100", g.path, pr.Number), func(page []event) {
+// event is something that happened to a pull request.
+type event struct {
+	Event string    `json:"event"`
+	At    time.Time `json:"created_at"`
+	Actor person    `json:"actor"`
+}
+
+// events calls each for all that happened to a pull request, the oldest first.
+func (g *GitHubREST) events(ctx context.Context, number int64, each func(event)) error {
+	return pages(ctx, g, fmt.Sprintf("%s/issues/%d/events?per_page=100", g.path, number), func(page []event) {
 		for _, e := range page {
-			switch e.Event {
-			case "added_to_merge_queue":
-				pr.Queued, pr.Dequeued = true, false
-			case "removed_from_merge_queue":
-				pr.Queued, pr.Dequeued, pr.LeftQueueAt, by = false, true, e.At, e.Actor.Login
-				if by == queueBot {
-					pr.Dequeues++
-				}
+			each(e)
+		}
+	})
+}
+
+func (g *GitHubREST) queueFacts(ctx context.Context, pr *run.PullRequest, base string, rules branchRules) error {
+	by := "" // who took it out last
+	err := g.events(ctx, pr.Number, func(e event) {
+		switch e.Event {
+		case "added_to_merge_queue":
+			pr.Queued, pr.Dequeued = true, false
+		case "removed_from_merge_queue":
+			pr.Queued, pr.Dequeued, pr.LeftQueueAt, by = false, true, e.At, e.Actor.Login
+			if by == queueBot {
+				pr.Dequeues++
 			}
 		}
 	})

@@ -328,6 +328,9 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 			// It would not go better for another agent.
 			return false, r.park(ctx, s, model.ParkBlocked, "no agent could go on with it: "+no.Error())
 		}
+		if r.stuck(ctx, fmt.Sprintf("%d unanswered", s.ID), err) {
+			return false, r.park(ctx, s, model.ParkOutage, "no agent could go on with it, because GitHub gave no answer: "+err.Error())
+		}
 		return refused(err), err
 	}
 	if told {

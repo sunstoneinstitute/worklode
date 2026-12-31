@@ -53,6 +53,8 @@ type GitHub interface {
 	// it one takes back an order to merge it once its checks pass, also when it
 	// was one before.
 	SetDraft(ctx context.Context, number int64, draft bool) error
+	// Turned says who made a pull request a draft, or ready, the last time.
+	Turned(ctx context.Context, number int64) (Turned, error)
 	// RerunFailed repeats the failed jobs of a workflow run. It returns
 	// ErrRunBusy while others of its jobs are still under way.
 	RerunFailed(ctx context.Context, runID int64) error

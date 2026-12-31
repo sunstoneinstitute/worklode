@@ -622,7 +622,7 @@ func TestFullHostHoldsUpAStart(t *testing.T) {
 			t.Errorf("%s: %s, %q", task, a.State, a.Note)
 		}
 	}
-	if note := n.server.Record().EndNote; !strings.Contains(note, "too full to start an agent, first at 22:00 and last at 23:") {
+	if note := n.server.Record().EndNote; !strings.HasPrefix(note, "No task is ready and nothing is under way. ") || !strings.Contains(note, "too full to start an agent, first at 22:00 and last at 23:") {
 		t.Errorf("the run's note is %q\n%s", note, n.story())
 	}
 }

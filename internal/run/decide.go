@@ -105,7 +105,8 @@ var infraWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 //	taken, or the head is not ours       park "taken"
 //	it goes to, or merged into, another
 //	  branch than the default one        park "taken"
-//	a person took it out of the queue    park "taken"
+//	a person took it out of the queue,
+//	  or made it a draft again           park "taken"
 //	pull request closed                  park "closed"
 //	an earlier run finished it, and
 //	  somebody asked for a change since  park "review"
@@ -612,9 +613,19 @@ func (p *pass) unwanted(a Attempt, pr *PullRequest) string {
 	case !pr.Open:
 		return "its pull request was closed"
 	case p.foreignHead(a, pr):
-		return "somebody else pushed to its branch"
+		return pushedBy(a) + "its branch"
+	case pr.NotYet != "":
+		return pr.NotYet
 	}
 	return p.ModelGone
+}
+
+// pushedBy says who pushed the commit that foreignHead found.
+func pushedBy(a Attempt) string {
+	if a.Moved {
+		return "somebody else, or the machine that had it before this one, pushed to "
+	}
+	return "somebody else pushed to "
 }
 
 // foreignHead is whether somebody else pushed. An older head than ours may be
@@ -657,7 +668,9 @@ func (p *pass) goneFor(a Attempt, pr *PullRequest) (model.ParkReason, string) {
 	case pr != nil && !pr.Open:
 		return model.ParkClosed, fmt.Sprintf("pull request #%d was closed without merging", pr.Number)
 	case pr != nil && p.foreignHead(a, pr):
-		return model.ParkTaken, "somebody else pushed to " + a.Branch
+		return model.ParkTaken, pushedBy(a) + a.Branch
+	case pr != nil && pr.NotYet != "":
+		return model.ParkTaken, pr.NotYet
 	case pr != nil && pr.TakenOut && !pr.Queued:
 		return model.ParkTaken, fmt.Sprintf("somebody took pull request #%d out of the merge queue", pr.Number)
 	case pr != nil && broughtBack(a) && pr.Asked != nil && *pr.Asked != "":
@@ -1138,7 +1151,7 @@ func (p *pass) next(waiting int) []Action {
 	}
 	if p.expired || p.LastNext == model.NoAttemptExpired {
 		if idle {
-			return end(model.RunEndExpired, "its time is up")
+			return end(model.RunEndExpired, "Its time is up")
 		}
 		return nil
 	}
@@ -1152,14 +1165,14 @@ func (p *pass) next(waiting int) []Action {
 	fresh := p.LastNext != "" && !p.LastNextAt.Before(changed)
 	if poor := p.money < max(1, p.Run.Limits.TaskMicros/2); poor || fresh && p.LastNext == model.NoAttemptBudget {
 		if idle && (fresh || poor && p.Run.ReservedMicros <= 0) {
-			return end(model.RunEndBudget, "what is left does not pay for another task")
+			return end(model.RunEndBudget, "What is left does not pay for another task")
 		}
 		if poor {
 			return nil
 		}
 	}
 	if idle && fresh && p.LastNext == model.NoAttemptNoneReady {
-		return end(model.RunEndIdle, "no task is ready and nothing is under way")
+		return end(model.RunEndIdle, "No task is ready and nothing is under way")
 	}
 	if p.slots <= 0 || waiting > 0 || p.Down[ServiceModel] || p.Down[ServiceGitHub] || fresh && p.Now.Sub(p.LastNextAt) < nextEvery {
 		return nil

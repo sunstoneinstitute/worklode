@@ -531,6 +531,9 @@ func TestYes(t *testing.T) {
 			}
 			h.reply["GET "+repoPath+"/collaborators/mallory/permission"] = `{"permission":"read"}`
 			tc.set(h)
+			if tc.want.Number != 0 {
+				tc.want.UpdatedAt = time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
+			}
 			if got, err := h.client("").Yes(t.Context(), "b", 0); err != nil || got != tc.want {
 				t.Errorf("GitHub says %+v, %v", got, err)
 			}

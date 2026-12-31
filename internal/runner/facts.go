@@ -88,6 +88,7 @@ func (r *Runner) gather(ctx context.Context, w *view) {
 	broken := map[int64]error{}
 	for _, s := range w.attempts {
 		s.foreign = r.isForeign(s.Repo)
+		s.Moved = r.st.attempt(&s.RunAttempt).Moved
 		if s.Sandbox.Agent != nil {
 			asked = true
 			err := r.guarded(func() error {
@@ -287,6 +288,16 @@ func (r *Runner) pullRequestFacts(ctx context.Context, s *seen) {
 			}
 			if err != nil {
 				p = nil // without that the rules may not merge it, nor give it up
+			}
+		}
+		if err == nil && pr != nil && pr.Open {
+			var by string
+			by, err = r.theirDraft(ctx, s, Yes{Number: pr.Number, HeadSHA: pr.HeadSHA, Draft: pr.Draft, UpdatedAt: pr.UpdatedAt})
+			if r.askedGitHub(ctx, "read whose draft the pull request of "+s.Task+" is", err); by != "" {
+				pr.NotYet = notYet(pr.Number, by)
+			}
+			if err != nil {
+				p = nil
 			}
 		}
 		if err == nil {

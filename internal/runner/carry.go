@@ -871,6 +871,24 @@ func (r *Runner) unqueue(ctx context.Context, s *seen) error {
 	return r.takeOut(ctx, s, yes)
 }
 
+// leaveQueue takes it out and looks whether it is out. The error is errOver when
+// it is not open any more.
+func (r *Runner) leaveQueue(ctx context.Context, s *seen) error {
+	if err := r.unqueue(ctx, s); err != nil {
+		return err
+	}
+	yes, err := r.stands(ctx, s)
+	switch {
+	case err != nil || yes.Number == 0:
+		return err
+	case !yes.Open && r.own(s).Is(yes.Number, yes.HeadSHA, yes.OpenedAt):
+		return r.over(ctx, s, yes.Number, yes.HeadSHA)
+	case yes.Queued:
+		return errors.New("it is still in the merge queue")
+	}
+	return nil
+}
+
 // takeOut takes a pull request of the attempt out of the merge queue.
 func (r *Runner) takeOut(ctx context.Context, s *seen, yes Yes) error {
 	if err := r.agree(s, yes); err != nil {
@@ -924,6 +942,9 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 		}
 	}
 	if to == model.AttemptMerged {
+		if err := r.mergedDraft(s); err != nil {
+			return err
+		}
 		note = sentence(r.st.attempt(&s.RunAttempt).mergedNote(s.PRNumber, s.HeadSHA), note)
 		in.Note = &note
 	}
@@ -983,13 +1004,14 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 	case err != nil:
 		first = fmt.Sprintf("Look first whether #%d is a draft: GitHub could not be asked whether somebody made it ready while the run pushed to it.", s.PRNumber)
 	}
-	queued := false
 	if unqueue {
-		if err := r.unqueue(ctx, s); err != nil {
-			if queued = r.failed(fmt.Sprintf("unqueue %d", s.ID), 3, giveUpAfter); !queued {
+		if err := r.leaveQueue(ctx, s); errors.Is(err, errOver) {
+			return err
+		} else if err != nil {
+			if !r.failed(fmt.Sprintf("unqueue %d", s.ID), 3, giveUpAfter) {
 				return err
 			}
-			first = "It may still be in the merge queue: GitHub could not be asked to take it out."
+			first = "It may still be in the merge queue: the run could not take it out."
 		}
 	}
 	place, err := r.keepRest(ctx, s)
@@ -1014,8 +1036,14 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 		first = sentence(first, lost)
 	}
 	first = sentence(first, st.secretNote(note))
+	if strings.Contains(note, still) {
+		still = "" // it is why the run leaves it
+	}
 	note = sentence(first, note)
-	note = sentence(note, st.leftNote(false), st.Unseen, r.agreedNote(ctx, s, queued), still, r.hiddenNote(s.ID))
+	note = sentence(note, st.leftNote(false), st.Unseen, r.agreedNote(ctx, s), still, r.hiddenNote(s.ID))
+	if reason == model.ParkClosed && st.Behind {
+		note = sentence(note, behindNote)
+	}
 	if reason == model.ParkCrashed {
 		log := filepath.Join(r.st.dir, "logs", fmt.Sprintf("%d.log", lastAgent(s.RunAttempt)))
 		if _, err := os.Stat(log); err == nil {
@@ -1224,7 +1252,7 @@ func (r *Runner) end(ctx context.Context, act run.Action) {
 	if len(openAttempts(cur)) > 0 || r.anyBusy() || asked || cur.State == model.RunEnded {
 		return
 	}
-	act.Note = sentence(r.words(), act.Note)
+	act.Note = r.words(act.Note)
 	in := model.EndRunInput{Epoch: r.epochNow(), Reason: act.End, Note: act.Note}
 	if cur, err = r.cfg.Server.EndRun(ctx, r.cfg.RunID, in); err != nil {
 		r.sayErr("end", r.serverError(ctx, "end the run", err))
@@ -1237,14 +1265,14 @@ func (r *Runner) end(ctx context.Context, act run.Action) {
 }
 
 // words are what a person must know of the whole run, the most urgent first.
-func (r *Runner) words() (out string) {
+func (r *Runner) words(why string) (out string) {
 	r.st.read(func(s *state) {
 		full := ""
 		if s.Full != nil {
 			full = fmt.Sprintf("The disk of %s was too full to start an agent, first at %s and last at %s.",
 				hostname(), s.Full.From.UTC().Format("15:04"), s.Full.To.UTC().Format("15:04 UTC"))
 		}
-		out = sentence(append(slices.Clone(s.First), full, stuckNote(s.Stuck))...)
+		out = sentence(append(slices.Clone(s.First), why, full, stuckNote(s.Stuck))...)
 	})
 	return out
 }
@@ -1252,7 +1280,7 @@ func (r *Runner) words() (out string) {
 // lastWords gives the server those words for a run that its time or a person
 // ended before the runner could say them. It reports whether that is done.
 func (r *Runner) lastWords(ctx context.Context) bool {
-	cur, words := r.current(), r.words()
+	cur, words := r.current(), r.words("")
 	if words == "" || strings.Contains(cur.EndNote, words) {
 		return true
 	}
