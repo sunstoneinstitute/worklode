@@ -721,6 +721,13 @@ func (r *Runner) owner(agent int64) (a model.RunAttempt, l launch, ok bool) {
 	return a, l, ok
 }
 
+// Branch is the branch that an agent works on, or nothing when no agent of this
+// machine has that number.
+func (r *Runner) Branch(agent int64) string {
+	a, _, _ := r.owner(agent)
+	return a.Branch
+}
+
 // leave is what a runner does that has lost the run: stop the money, kill its
 // agents, and put their work where a person finds it. It changes nothing on
 // the server, which would refuse it. The dead sandboxes stay.

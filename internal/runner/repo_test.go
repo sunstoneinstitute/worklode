@@ -1063,6 +1063,64 @@ func TestDiffReadsUpToALimit(t *testing.T) {
 	}
 }
 
+// TestFilesAreTheDefaultBranchs reads the files that say what a sandbox may
+// fetch, while the task's own branch says something else.
+func TestFilesAreTheDefaultBranchs(t *testing.T) {
+	o := newOrigin(t)
+	o.push("main", map[string]string{"go.sum": "one\n", "web/deep/go.sum": "deep\n", "same/go.sum": "same\n", "go.mod": "x\n"})
+	ws, base := o.workspace(o.repo)
+	write(t, ws, "go.sum", "evil\n")
+	write(t, ws, "evil/go.sum", "evil\n")
+	commit(t, ws, "Name another package")
+	save(t, o.repo, export(t, ws, base))
+	o.push("main", map[string]string{"go.sum": "two\n", "web/deep/go.sum": "deeper\n", "new/go.sum": "new\n"})
+	read := func(r *runner.GitRepo, branch string) string {
+		t.Helper()
+		files, err := r.Files(t.Context(), branch, func(p string) bool { return filepath.Base(p) == "go.sum" })
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, f := range files {
+			got = append(got, f.Path+"="+strings.TrimSpace(f.Text))
+		}
+		slices.Sort(got)
+		return strings.Join(got, " ")
+	}
+	const before, after = "go.sum=one", "go.sum=two new/go.sum=new"
+	if got := read(o.repo, task); got != before+" same/go.sum=same web/deep/go.sum=deep" {
+		t.Errorf("before a fetch: %s", got)
+	}
+	fresh := o.open(o.bareDir(t)) // it has the newest default branch
+	if got := read(fresh, ""); got != after+" same/go.sum=same web/deep/go.sum=deeper" {
+		t.Errorf("without a branch: %s", got)
+	}
+	// Another task fetches, and this one still needs what it started from.
+	fetch := func() { _, _ = o.repo.Rebase(t.Context(), "WL-9-nothing") }
+	fetch()
+	if err := o.repo.Prepare(t.Context(), t.TempDir(), "WL-8-other"); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(o.repo, task); got != before+" "+after+" same/go.sum=same web/deep/go.sum=deep web/deep/go.sum=deeper" {
+		t.Errorf("from both commits: %s", got)
+	}
+	// So does one whose agent has saved nothing yet.
+	o.push("main", map[string]string{"go.sum": "three\n"})
+	fetch()
+	if got := read(o.repo, "WL-8-other"); !strings.Contains(got, "go.sum=two") || !strings.Contains(got, "go.sum=three") {
+		t.Errorf("before the first copy: %s", got)
+	}
+}
+
+func TestFilesHaveALimit(t *testing.T) {
+	o := newOrigin(t)
+	o.push("main", map[string]string{"go.sum": strings.Repeat("x", 16<<20+1)})
+	_, err := o.repo.Files(t.Context(), "", func(p string) bool { return p == "go.sum" })
+	if err == nil || !strings.Contains(err.Error(), "go.sum") {
+		t.Errorf("got %v", err)
+	}
+}
+
 func TestBranchesTheRunnerNeverWrites(t *testing.T) {
 	o := newOrigin(t)
 	for _, b := range []string{"main", "-x", "a..b", runner.SavedPrefix + "x"} {
