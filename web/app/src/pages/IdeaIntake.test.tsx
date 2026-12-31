@@ -2,16 +2,17 @@ import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { http, HttpResponse } from "msw"
 import { afterEach, describe, expect, it } from "vitest"
-import { candidates } from "@/mocks/candidates"
+import { candidates, decideAsRead } from "@/mocks/candidates"
 import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
-import { actAs } from "@/mocks/people"
+import { PEOPLE, actAs } from "@/mocks/people"
 import { renderApp } from "@/test/render"
 
 const MINE = "idea_000000000001" // private, by the signed-in actor
 const GATE2 = "idea_000000000002" // by ada, adopted by the signed-in actor, at Gate 2
 const NEW = "idea_000000000004" // by tomas, nobody has adopted it
 const EDITORIAL = "idea_000000000005" // by tomas, adopted by ingerid, two sign-offs open
+const RENT = "WL-6" // its intake task
 
 afterEach(() => {
   server.events.removeAllListeners()
@@ -26,8 +27,8 @@ async function next(title: string | RegExp) {
   return within(screen.getByRole("region", { name: "What happens next" }))
 }
 
-/** Where a shared idea stands has been read */
-const stages = () => screen.findByRole("list", { name: "Stages" })
+/** The card of one of the two sign-offs */
+const signOff = (role: string) => within(screen.getByRole("region", { name: `${role} sign-off` }))
 
 /** The bodies sent to one route */
 function sentTo(method: string, path: RegExp) {
@@ -52,15 +53,15 @@ describe("a private idea", () => {
     expect(urls).toEqual([])
   })
 
-  it("shows where it stands once shared", async () => {
+  it("becomes an idea someone can adopt once shared", async () => {
     const user = userEvent.setup()
     await open(MINE)
     await user.click(await screen.findByRole("button", { name: "Share" }))
     const dialog = screen.getByRole("dialog")
     expect(dialog).toHaveTextContent("cannot be made private again")
     await user.click(within(dialog).getByRole("button", { name: "Yes" }))
-    expect(await stages()).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Share" })).not.toBeInTheDocument()
+    const shared = await next("Someone has to adopt this idea")
+    await waitFor(() => expect(shared.getByRole("heading", { level: 2 })).toHaveFocus())
   })
 
   it("opens each idea on its pitch, with no form left open from the one before", async () => {
@@ -78,6 +79,18 @@ describe("a private idea", () => {
 })
 
 describe("a shared idea before Selection", () => {
+  it("says when one person is the only one for both sign-offs", async () => {
+    candidates.get("WL-5")!.gates.push({ id: 1, task: "WL-5", group: "gate1", key: "gate1", decided_by: "anaya", decided_at: "2026-10-16T08:00:00Z" })
+    PEOPLE.find((p) => p.actor === "marit")!.groups.push("science-leads")
+    try {
+      await open(NEW)
+      const card = await next("Someone has to adopt this idea")
+      expect(card.getByText(/Two different people have to sign it off, and only one can/)).toBeInTheDocument()
+    } finally {
+      PEOPLE.find((p) => p.actor === "marit")!.groups.pop()
+    }
+  })
+
   it.each([["the author", "tomas"], ["whoever adopted it", "liv"]])("lets %s delete an adopted idea until Selection starts", async (_who, actor) => {
     candidates.get("WL-5")!.task.assignee = "liv"
     actAs(actor)
@@ -87,7 +100,7 @@ describe("a shared idea before Selection", () => {
 
   it("has no Delete once Selection has started", async () => {
     await open(GATE2)
-    await stages()
+    await next(/answers Gate 2/)
     expect(screen.queryByRole("button", { name: "Delete this idea" })).not.toBeInTheDocument()
   })
 
@@ -115,9 +128,80 @@ describe("a shared idea before Selection", () => {
 
   it("has no Delete for someone who neither wrote nor adopted it", async () => {
     await open(NEW)
-    await stages()
+    await next("Someone has to adopt this idea")
     expect(screen.queryByRole("button", { name: "Delete this idea" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Edit pitch" })).not.toBeInTheDocument()
+  })
+})
+
+describe("Selection", () => {
+  it("tells someone who did not adopt the idea who acts, and offers them no act", async () => {
+    actAs("jonas")
+    await open(GATE2)
+    const card = await next("Sam Vik answers Gate 2: is this worth a full project?")
+    expect(card.getByText("Only Sam Vik, who adopted this idea, can do this.")).toBeInTheDocument()
+    expect(card.queryByRole("radio")).not.toBeInTheDocument()
+    expect(card.queryByText("Someone else should take it on")).not.toBeInTheDocument()
+  })
+})
+
+describe("Editorial Evaluation", () => {
+  it("shows an outdated approval as outdated, with what changed since", async () => {
+    await open(EDITORIAL)
+    await next("An Editor and the Science Lead each decide")
+    const science = signOff("Science Lead")
+    expect(science.getByText("Approval outdated")).toBeInTheDocument()
+    expect(science.getByText(/Anaya Rao approved/)).toHaveTextContent(/the version of 14 October/)
+    expect(science.getByRole("listitem")).toHaveTextContent(/The pitch was edited by Tomas Lind/)
+    expect(signOff("Editor").getByText("Only an Editor can decide this.")).toBeInTheDocument()
+    expect(signOff("Editor").getByText("Marit Holt can decide it.")).toBeInTheDocument()
+    expect(science.getByText("Anaya Rao can decide it.")).toBeInTheDocument()
+  })
+
+  it.each([
+    ["tomas", "You wrote this idea, so someone else has to decide it."],
+    ["ingerid", "You adopted this idea, so someone else has to decide it."],
+  ])("tells %s why they cannot decide", async (actor, why) => {
+    actAs(actor)
+    db.me.groups = ["editors", "science-leads"]
+    await open(EDITORIAL)
+    await next("An Editor and the Science Lead each decide")
+    expect(signOff("Editor").getByText(why)).toBeInTheDocument()
+    expect(signOff("Editor").queryByRole("button")).not.toBeInTheDocument()
+  })
+
+  it("tells someone who answered a gate before handing the idea over why they cannot decide", async () => {
+    candidates.get(RENT)!.gates[0].decided_by = "marit"
+    actAs("marit")
+    await open(EDITORIAL)
+    await next("An Editor and the Science Lead each decide")
+    expect(signOff("Editor").getByText("You answered a gate on this idea, so someone else has to decide it.")).toBeInTheDocument()
+  })
+})
+
+describe("an idea that was sent back", () => {
+  const SENT_BACK = "The Editor sent this back. An Editor says what happens next."
+  const rent = () => candidates.get(RENT)!
+  /** Has marit, an Editor, or anaya, the Science Lead, send the idea back */
+  function sendBack(who: "marit" | "anaya" = "marit") {
+    const lane = who === "marit" ? "editorial/editor" : "editorial/science-lead"
+    actAs(who)
+    decideAsRead(rent(), lane, "reject", "Too wide.")
+  }
+  it("tells the person who adopted it whose turn it is, and offers no move, gate or sign-off", async () => {
+    sendBack()
+    actAs("ingerid")
+    await open(EDITORIAL)
+    const card = await next(SENT_BACK)
+    expect(card.queryByText("Your turn")).not.toBeInTheDocument()
+    expect(card.getByText(/^Marit Holt \(Editor\) sent it back, /)).toBeInTheDocument()
+    expect(card.getByText("Too wide.")).toBeInTheDocument()
+    expect(card.getByText(/Nobody can answer a gate or sign the idea off before that\./)).toBeInTheDocument()
+    expect(card.getByText(/You adopted it, so you take it through Selection again if an Editor asks for that\./)).toBeInTheDocument()
+    expect(card.queryByRole("radio")).not.toBeInTheDocument()
+    expect(screen.queryByRole("region", { name: /sign-off$/ })).not.toBeInTheDocument()
+    expect(screen.queryByText(/both approvals are asked for again/)).not.toBeInTheDocument()
+
   })
 })
 

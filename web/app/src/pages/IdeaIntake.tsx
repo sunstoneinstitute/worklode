@@ -8,9 +8,10 @@ import { SOURCE_COLUMNS } from "@/components/DocumentList"
 import { IdeaForm, type IdeaFormHandle } from "@/components/IdeaForm"
 import { SHARE_IDEA_CONFIRM } from "@/components/IdeaList"
 import { FactList, Quote } from "@/components/investigation/DossierSignOffs"
+import { IntakeNext } from "@/components/investigation/IntakeNext"
 import { LaunchSummary } from "@/components/investigation/LaunchFields"
 import { Moment } from "@/components/investigation/Moment"
-import { NextStep } from "@/components/investigation/NextStep"
+import { NextStep, type NextStepHandle } from "@/components/investigation/NextStep"
 import { StagePath } from "@/components/investigation/StagePath"
 import { WebLink, WithLinks } from "@/components/investigation/WebLink"
 import { ActForm, TextField } from "@/components/investigation/fields"
@@ -25,7 +26,7 @@ import { Disclosure, Empty, Fact, Page, QueryPage, QueryPart, Section } from "@/
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { STORY_TYPE_OPTIONS } from "@/lib/content-types"
 import { useSend } from "@/hooks/use-send"
-import { takeLostFocus } from "@/lib/focus"
+import { focusIsLost, takeLostFocus } from "@/lib/focus"
 import { type Candidate, adopterOf, decisionNote, isEarlierRound } from "@/lib/intake"
 import { type WayStage, formatDay, roleLabel } from "@/lib/investigation"
 import { asSentence } from "@/lib/sentence"
@@ -43,8 +44,8 @@ const PHASES: Record<string, { stage: WayStage; label: string }> = {
 }
 
 /**
- * One idea's dossier (WL-REQ-1807, WL-REQ-1609): where it stands, then
- * everything an approver reads. A private idea shows
+ * One idea's dossier (WL-REQ-1807, WL-REQ-1609): what happens next and the
+ * act itself on top, then everything an approver reads. A private idea shows
  * its pitch and Share only, and asks for nothing else.
  */
 export function IdeaIntake() {
@@ -64,6 +65,8 @@ function Dossier({ idea }: { idea: Idea }) {
   const name = useNames()
   const shared = idea.status === "intake"
   const candidate = useCandidate(shared ? (idea.task ?? "") : "")
+  const next = useRef<NextStepHandle>(null)
+  const [justShared, setJustShared] = useState(false)
   const mine = idea.author === me
   const c = candidate.data
   // Read together with the version people sign off, so the two always agree
@@ -75,6 +78,13 @@ function Dossier({ idea }: { idea: Idea }) {
   const phase = PHASES[c?.phase ?? ""]
   const finished = c?.step === "done"
   const storyType = STORY_TYPE_OPTIONS.find((option) => option.value === shown.story_type)
+  // Where the idea stands is read once it is shared, and the focus goes there then
+  useEffect(() => {
+    if (!justShared || !c) return
+    setJustShared(false)
+    if (focusIsLost()) next.current?.focus()
+  }, [justShared, c])
+
   return (
     <Page
       title={shown.title || "Untitled idea"}
@@ -96,10 +106,15 @@ function Dossier({ idea }: { idea: Idea }) {
     >
       {shared ? (
         <QueryPart query={candidate} noun="where this idea stands">
-          {(data) => <StagePath current={PHASES[data.phase ?? ""]?.stage ?? "discovery"} finished={data.phase === "promoted"} stopped={data.phase === "killed"} />}
+          {(data) => (
+            <>
+              <StagePath current={PHASES[data.phase ?? ""]?.stage ?? "discovery"} finished={data.phase === "promoted"} stopped={data.phase === "killed"} />
+              <IntakeNext ref={next} candidate={data} />
+            </>
+          )}
         </QueryPart>
       ) : (
-        <PrivateIdea idea={idea} />
+        <PrivateIdea idea={idea} onShared={() => setJustShared(true)} />
       )}
 
       <Pitch idea={shown} canEdit={mine && !finished} signing={signing} />
@@ -119,7 +134,7 @@ function Dossier({ idea }: { idea: Idea }) {
 }
 
 /** Shown instead of everything intake-side while the idea is private (WL-REQ-1807) */
-function PrivateIdea({ idea }: { idea: Idea }) {
+function PrivateIdea({ idea, onShared }: { idea: Idea; onShared: () => void }) {
   const share = useShareIdea()
   const { sending, send } = useSend()
   const [confirming, setConfirming] = useState(false)
@@ -131,7 +146,7 @@ function PrivateIdea({ idea }: { idea: Idea }) {
           Share
         </Button>
       </div>
-      <ConfirmDialog open={confirming} message={SHARE_IDEA_CONFIRM} onConfirm={() => void send(() => share.mutateAsync(idea.id ?? ""))} onOpenChange={setConfirming} />
+      <ConfirmDialog open={confirming} message={SHARE_IDEA_CONFIRM} onConfirm={() => void send(() => share.mutateAsync(idea.id ?? "").then(onShared))} onOpenChange={setConfirming} />
     </NextStep>
   )
 }
