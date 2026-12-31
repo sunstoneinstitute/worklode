@@ -149,7 +149,8 @@ func (g *generator) minute(s *Scenario) When {
 
 func (g *generator) fault(s *Scenario) Fault {
 	kinds := slices.DeleteFunc(sortedKeys(faultKinds), func(k string) bool {
-		return k == StopNight // a night that is stopped shows little, so Random adds a few itself
+		// A night that is stopped shows little, so Random adds a few itself.
+		return k == StopNight || slices.Contains(orderFaults, k)
 	})
 	f := Fault{Kind: pick(g, kinds)}
 	task := pick(g, s.Tasks).ID

@@ -397,6 +397,7 @@ func (n *night) stop() {
 
 func (n *night) branch(t *taskTruth) string        { return n.branches[t] }
 func (n *night) expireLease(t *taskTruth) bool     { return n.b.expireLease(t) }
+func (n *night) order(t, after *taskTruth) error   { return n.b.order(t, after) }
 func (n *night) personClaims(t *taskTruth) bool    { return n.b.personClaims(t) }
 func (n *night) webhook(event string, payload any) { n.b.webhook(event, payload) }
 

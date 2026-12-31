@@ -41,6 +41,9 @@ type backend struct {
 
 	// untold keeps from the server what makes a task unfit for an agent.
 	untold bool
+	// unordered keeps from it what deploys after what, and deaf has GitHub tell
+	// it nothing.
+	unordered, deaf bool
 
 	// sawCall is told about every answered call a link carries, before a lost
 	// reply is lost. night uses it to see claims.
@@ -55,8 +58,8 @@ const (
 	serverURL     = "http://worklode.sim"
 )
 
-func newBackend(w *World, mutant Mutant) (*backend, error) {
-	b := &backend{w: w, clock: w.Now, untold: mutant == NoEligibility}
+func newBackend(w *World, opt Options) (*backend, error) {
+	b := &backend{w: w, clock: w.Now, untold: opt.Mutant == NoEligibility, unordered: opt.Mutant == NoOrder, deaf: opt.NoWebhooks}
 	st, drop, err := store.OpenScratchStore()
 	if err != nil {
 		return nil, err
@@ -90,10 +93,10 @@ func (b *backend) setUp() error {
 	b.clock = func() time.Time { return setupAt }
 	defer func() { b.clock = b.w.Now }()
 
-	if _, _, err := b.admin.CreateProject(ctx, model.CreateProjectInput{ID: projectID, Name: "Simulated", Key: projectKey}); err != nil {
+	if err := b.project(ctx, projectID, projectKey, repoName); err != nil {
 		return err
 	}
-	if _, _, err := b.admin.AddRepo(ctx, projectID, repoName, ""); err != nil {
+	if err := b.setUpElsewhere(ctx); err != nil {
 		return err
 	}
 	var err error
@@ -117,12 +120,15 @@ func (b *backend) setUp() error {
 			title = "Task " + t.ID
 		}
 		project := projectID
+		if t.Elsewhere != nil {
+			project = elsewhereProject
+		}
 		if t.Kind == "rally" {
 			// A project has one active rally at most, and a scenario may have
 			// more. The others go elsewhere: they are nobody's work tonight.
 			if rallies++; rallies > 1 {
 				project = fmt.Sprintf("%s-rally-%d", projectID, rallies)
-				if _, _, err := b.admin.CreateProject(ctx, model.CreateProjectInput{ID: project, Name: "Another", Key: "R" + string(rune('A'+rallies))}); err != nil {
+				if err := b.project(ctx, project, "R"+string(rune('A'+rallies)), ""); err != nil {
 					return err
 				}
 			}
@@ -175,7 +181,16 @@ func (b *backend) setUp() error {
 			}
 		}
 	}
-	return nil
+	return b.orders()
+}
+
+// project makes a project, with a repository when repo is not empty.
+func (b *backend) project(ctx context.Context, id, key, repo string) error {
+	_, _, err := b.admin.CreateProject(ctx, model.CreateProjectInput{ID: id, Name: id, Key: key})
+	if err == nil && repo != "" {
+		_, _, err = b.admin.AddRepo(ctx, id, repo, "")
+	}
+	return err
 }
 
 func (b *backend) actor(ctx context.Context, id, kind string) (c *cli.Client, token string, err error) {
@@ -213,6 +228,9 @@ func (b *backend) plan(ctx context.Context, t *taskTruth) error {
 // webhook delivers one GitHub event. GitHub's own delivery is not subject to
 // the scenario's network faults.
 func (b *backend) webhook(event string, payload any) {
+	if b.deaf {
+		return
+	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		panic(fmt.Sprintf("simulator: %v", err))
