@@ -384,8 +384,8 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	s.meter, err = meter.New(meter.Config{
 		Dir: meterDir, Sockets: filepath.Join(runDir, "sockets"),
 		ProviderURL: o.providerURL, ProviderKey: creds[credProviderKey], Prices: s.prices, Plain: plain,
-		Hosts: allowedHosts(repo, cfg.ServerURL),
-		Log:   slog.New(slog.NewTextHandler(sayWriter(say), &slog.HandlerOptions{Level: slog.LevelWarn, ReplaceAttr: noTime})),
+		Hosts: allowedHosts(repo, cfg.ServerURL), AheadMicros: aheadMicros,
+		Log: slog.New(slog.NewTextHandler(sayWriter(say), &slog.HandlerOptions{Level: slog.LevelWarn, ReplaceAttr: noTime})),
 	})
 	if err != nil {
 		return nil, err
@@ -548,6 +548,12 @@ func agentServer(server string) (string, meter.PlainServer, error) {
 
 // egressFile lists the hosts a project lets its agents reach (WL-REQ-29).
 const egressFile = ".worklode/egress.txt"
+
+// aheadMicros is what an agent may spend before the server knows of it, $2. Of
+// a machine that never comes back, that much more than is known counts against
+// the task. It is room for the calls between two reports, 15 seconds to a
+// minute apart: one can hold about $0.80 while it runs.
+const aheadMicros = 2_000_000
 
 // allowedHosts is what an agent may reach besides the package registries: the
 // hosts of these addresses, and what the project's default branch says.

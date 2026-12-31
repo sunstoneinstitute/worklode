@@ -275,6 +275,8 @@ func TestDecide(t *testing.T) {
 		{"the server may refuse another launch after a crash", []edit{ran("build", "killed", 60), ran("resume", "killed", 40), ran("resume", "crashed", 1), set(func(a *Attempt) { a.Restarts = 2 })}, "launch resume"},
 		{"its reservation ran out, and the task has money", []edit{ran("build", "budget", 1)}, "launch resume"},
 		{"the task has no money", []edit{ran("build", "budget", 1), set(func(a *Attempt) { a.SpentMicros = 3_800_000 })}, "park task-budget"},
+		{"the run paid all of a lost agent, and the task what it can have spent", []edit{ran("build", "crashed", 1), set(func(a *Attempt) { a.SpentMicros, a.UnspentMicros = 4*usd, 2*usd })}, "launch resume"},
+		{"a lost agent can have spent all the task has", []edit{ran("build", "crashed", 1), set(func(a *Attempt) { a.SpentMicros, a.UnspentMicros = 4*usd, 900_000 })}, "park task-budget"},
 		{"the task has just enough money", []edit{ran("build", "budget", 1), set(func(a *Attempt) { a.SpentMicros = 3 * usd })}, "launch resume"},
 		{"its first call did not fit into what the task has left", []edit{broke(1_200_000, 0), set(func(a *Attempt) { a.SpentMicros = 2_800_000 })}, "park task-budget"},
 		{"its second call did not fit either", []edit{broke(1_400_000, 150_000), set(func(a *Attempt) { a.SpentMicros = 2_750_000 })}, "park task-budget"},

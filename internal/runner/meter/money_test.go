@@ -201,6 +201,56 @@ func TestFiftyAtOnce(t *testing.T) {
 	}
 }
 
+// TestNothingAheadOfTheServer: a launch never spends more than the server knows
+// it may have spent. A call that needs more waits for the next report, also
+// after a restart, and does not count as being out of money.
+func TestNothingAheadOfTheServer(t *testing.T) {
+	const ahead, reserved = 1, 1_000_000 // less than any call costs
+	b := newBed(t, func(c *Config) { c.AheadMicros = ahead }, func(m *Meter) { m.maxWait = 50 * time.Millisecond })
+	key := b.open(1, reserved)
+	for range 2 {
+		before, spent := b.fake.calls(), b.m.Usage(1).SpentMicros
+		b.want(b.call(1, key, hello), 429, "rate_limit_error")
+		if u := b.m.Usage(1); b.fake.calls() != before || u.SpentMicros != spent || u.OutOfMoney || u.CeilingMicros != spent+ahead {
+			t.Fatalf("Usage = %+v after a call that the server does not know of", u)
+		}
+		done := make(chan answer)
+		go func() {
+			for {
+				if a := b.call(1, key, hello); a.status != 429 {
+					done <- a
+					return
+				}
+			}
+		}()
+		var ceiling int64
+		eventually(t, "a call that waits", func() bool { ceiling = b.m.Usage(1).CeilingMicros; return ceiling > spent+ahead })
+		b.m.Allow(1, ceiling-1)
+		b.m.Allow(1, 0) // takes nothing back
+		b.holds(1)
+		if b.fake.calls() != before {
+			t.Fatal("a call went out for more than was allowed")
+		}
+		b.m.Allow(1, ceiling)
+		b.want(<-done, 200, "message")
+		b.holds(1)
+		if u := b.m.Usage(1); u.SpentMicros <= spent || u.SpentMicros > ceiling {
+			t.Errorf("Usage = %+v, want at most %d spent", u, ceiling)
+		}
+		if err := b.m.Shutdown(); err != nil {
+			t.Fatal(err)
+		}
+		b.start()
+		key = b.open(1, reserved)
+	}
+	b.m.Allow(1, reserved*2)
+	b.m.Allow(7, reserved) // nobody
+	b.want(b.call(1, key, hello), 200, "message")
+	if b.open(2, 0); b.m.Usage(2).CeilingMicros != 0 {
+		t.Errorf("Usage = %+v, want no ceiling above the reservation", b.m.Usage(2))
+	}
+}
+
 // TestFiftyForTheLastCall gives fifty calls the money of one that uses all of
 // it. One gets it.
 func TestFiftyForTheLastCall(t *testing.T) {

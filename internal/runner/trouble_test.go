@@ -449,8 +449,6 @@ func TestMachineGoneForGood(t *testing.T) {
 		t.Errorf("the server knows of %d micros, %d are reserved", g.ConfirmedMicros, g.ReservedMicros)
 	}
 	n.gone()
-	// All that was reserved counts as spent. Leave something for the next one.
-	n.server.Change(func(r *model.Run) { r.Limits.TaskMicros *= 2 })
 	n.boxes.Script = func(spec runner.Spec) runnertest.Script {
 		s := good(spec)
 		s.Last = func(dir string) { runnertest.CommitAll(dir, "What was there") }
@@ -463,6 +461,10 @@ func TestMachineGoneForGood(t *testing.T) {
 	}
 	if g := a.Agents[0]; g.SpentMicros != g.ReservedMicros || a.UnconfirmedMicros != g.ReservedMicros-g.ConfirmedMicros || g.ConfirmedMicros == 0 {
 		t.Errorf("nobody knows what the first agent cost, and the record says %+v", g)
+	}
+	// The run paid all of it, and the task what the lost meter let through.
+	if g := a.Agents[0]; a.UnspentMicros == 0 || g.SpentMicros-a.UnspentMicros < g.ConfirmedMicros || a.Agents[1].ReservedMicros != a.UnspentMicros {
+		t.Errorf("the task has %d of %+v left, and its next agent got %d", a.UnspentMicros, g, a.Agents[1].ReservedMicros)
 	}
 	if err := n.clean(); err != nil {
 		t.Error(err)

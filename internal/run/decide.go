@@ -643,7 +643,11 @@ func (p *pass) relaunch(a Attempt, why model.AgentPurpose, note string, check *C
 	return g
 }
 
-func (p *pass) taskMoney(a Attempt) int64 { return p.Run.Limits.TaskMicros - a.SpentMicros }
+// taskMoney is what the attempt's task may still cost. What a lost agent
+// cannot have spent is the run's loss, not the task's.
+func (p *pass) taskMoney(a Attempt) int64 {
+	return p.Run.Limits.TaskMicros - (a.SpentMicros - a.UnspentMicros)
+}
 
 // needs is the least money an attempt's next launch must get. When the last one
 // ended because its first calls did not fit into what it had, the same amount

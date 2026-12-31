@@ -144,7 +144,7 @@ func failFor(w http.ResponseWriter, a *account, err error) {
 	case errors.Is(err, errPaused):
 		fail(w, statusOverloaded, "overloaded_error", "Model calls are paused.", 30)
 	case errors.Is(err, errBusy):
-		fail(w, http.StatusTooManyRequests, "rate_limit_error", "Other calls of this launch hold the money that this one needs.", 15)
+		fail(w, http.StatusTooManyRequests, "rate_limit_error", "Other calls of this launch hold the money that this one needs, or it is not reported to the server yet.", 15)
 	case errors.Is(err, errJournal):
 		fail(w, http.StatusInternalServerError, "api_error", "The meter cannot write its journal.", final)
 	case errors.Is(err, errTooLarge):

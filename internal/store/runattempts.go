@@ -28,7 +28,7 @@ func (a *runAttempt) ended() bool { return a.EndedAt != nil }
 // attemptSelect reads attempts, aliased a, the way scanAttempt expects.
 const attemptSelect = `SELECT a.id, a.run_id, a.task_id, t.title, a.state, coalesce(a.park_reason, ''), a.note,
 	a.repo, a.branch, a.worktree, a.head_sha, a.pr_number, a.merge_sha, a.saved_at, a.restarts, a.repairs,
-	a.reruns, a.spent_micros, a.unconfirmed_micros, a.started_at, a.updated_at, a.ended_at,
+	a.reruns, a.spent_micros, a.unconfirmed_micros, a.unspent_micros, a.started_at, a.updated_at, a.ended_at,
 	a.lease_id, l.released_at IS NULL, a.budget_micros, a.reserved_micros
 	FROM run_attempts a JOIN tasks t ON t.id = a.task_id JOIN leases l ON l.id = a.lease_id `
 
@@ -37,7 +37,7 @@ func scanAttempt(row rowScanner) (*runAttempt, error) {
 	var endedAt sql.NullTime
 	if err := row.Scan(&a.ID, &a.RunID, &a.Task, &a.TaskTitle, &a.State, &a.ParkReason, &a.Note,
 		&a.Repo, &a.Branch, &a.Worktree, &a.HeadSHA, &a.PRNumber, &a.MergeSHA, &a.SavedAt, &a.Restarts, &a.Repairs,
-		&a.Reruns, &a.SpentMicros, &a.UnconfirmedMicros, &a.StartedAt, &a.UpdatedAt, &endedAt,
+		&a.Reruns, &a.SpentMicros, &a.UnconfirmedMicros, &a.UnspentMicros, &a.StartedAt, &a.UpdatedAt, &endedAt,
 		&a.leaseID, &a.leaseOpen, &a.budget, &a.reserved); err != nil {
 		return nil, err
 	}
@@ -499,7 +499,7 @@ func (s *Store) startAgent(ctx context.Context, runID, attemptID int64, in model
 		if open >= run.Limits.MaxAgents {
 			return &noAttempt{model.NoAttemptCapacity}
 		}
-		reserve := min(runLeft(run), a.budget-a.SpentMicros-a.reserved)
+		reserve := min(runLeft(run), a.budget-(a.SpentMicros-a.UnspentMicros)-a.reserved)
 		if reserve < minLaunchMicros {
 			return &noAttempt{model.NoAttemptBudget}
 		}
@@ -662,33 +662,49 @@ func chargeAgent(tx *sql.Tx, a *runAttempt, g *runAgent, spent int64) error {
 }
 
 // confirmSpend records what open launches of the run have spent for certain,
-// at most their reservations. A number below an earlier one, and one for any
-// other launch, changes nothing. The run is locked.
+// and the most they can have spent, both at most their reservations. A number
+// below an earlier one, and one for any other launch, changes nothing. The run
+// is locked.
 func confirmSpend(tx *sql.Tx, runID int64, spends []model.AgentSpend) error {
 	for _, c := range spends {
 		if _, err := tx.Exec(
-			`UPDATE run_agents g SET confirmed_micros = least($3, g.reserved_micros),
-			        spent_micros = greatest(g.spent_micros, least($3, g.reserved_micros))
+			`UPDATE run_agents g SET confirmed_micros = greatest(g.confirmed_micros, least($3, g.reserved_micros)),
+			        spent_micros = greatest(g.spent_micros, least($3, g.reserved_micros)),
+			        ceiling_micros = CASE WHEN $4 > 0 THEN least(greatest(g.ceiling_micros, $4), g.reserved_micros)
+			                              ELSE g.ceiling_micros END
 			   FROM run_attempts a
-			  WHERE a.id = g.attempt_id AND a.run_id = $1 AND g.id = $2 AND g.ended_at IS NULL AND g.confirmed_micros < $3`,
-			runID, c.Agent, c.ConfirmedMicros); err != nil {
+			  WHERE a.id = g.attempt_id AND a.run_id = $1 AND g.id = $2 AND g.ended_at IS NULL
+			    AND (g.confirmed_micros < $3 OR coalesce(g.ceiling_micros, 0) < $4)`,
+			runID, c.Agent, c.ConfirmedMicros, c.CeilingMicros); err != nil {
 			return fmt.Errorf("confirm the spend of agent %d: %w", c.Agent, err)
 		}
 	}
 	return nil
 }
 
-// settleUnknown ends a launch whose final cost nobody knows. The budget pays
-// its whole reservation, which it cannot have passed, and what is above its
-// confirmed spend is noted as unconfirmed. g and a are updated.
+// settleUnknown ends a launch whose final cost nobody knows. The run pays its
+// whole reservation, which it cannot have passed, and what is above its
+// confirmed spend is noted as unconfirmed. What is above its ceiling it cannot
+// have spent either, so that part leaves the task's own limit alone. g and a
+// are updated.
 func (s *Store) settleUnknown(tx *sql.Tx, now time.Time, a *runAttempt, g *runAgent, outcome model.AgentOutcome, eventID int64) error {
+	reported := g.SpentMicros
 	if err := chargeAgent(tx, a, g, g.ReservedMicros); err != nil {
 		return err
 	}
-	if err := tx.QueryRow(`SELECT confirmed_micros FROM run_agents WHERE id = $1`, g.ID).Scan(&g.ConfirmedMicros); err != nil {
+	var ceiling sql.NullInt64
+	if err := tx.QueryRow(`SELECT confirmed_micros, ceiling_micros FROM run_agents WHERE id = $1`, g.ID).Scan(&g.ConfirmedMicros, &ceiling); err != nil {
 		return fmt.Errorf("confirmed spend of agent %d: %w", g.ID, err)
 	}
-	return s.endAgent(tx, now, a, g, outcome, eventID)
+	if err := s.endAgent(tx, now, a, g, outcome, eventID); err != nil || !ceiling.Valid {
+		return err
+	}
+	unspent := g.ReservedMicros - max(ceiling.Int64, reported, g.ConfirmedMicros)
+	if _, err := tx.Exec(`UPDATE run_attempts SET unspent_micros = unspent_micros + $2 WHERE id = $1`, a.ID, unspent); err != nil {
+		return fmt.Errorf("unspent money of agent %d: %w", g.ID, err)
+	}
+	a.UnspentMicros += unspent
+	return MergeEventPayload(tx, eventID, map[string]any{"unspent_micros": unspent})
 }
 
 // settleAgent ends a launch whose cost is known. g and a are updated.
