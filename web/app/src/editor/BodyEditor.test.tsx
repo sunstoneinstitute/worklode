@@ -37,7 +37,7 @@ test("a source block shows its Markdown verbatim and reports edits as props.mark
   )
 })
 
-test("a heading shows its anchor and a callout its kind, read-only", async () => {
+test("a read-only heading carries its anchor as its id, and a callout shows its kind", async () => {
   await renderWithRouter(
     <BodyView
       blocks={[
@@ -46,8 +46,8 @@ test("a heading shows its anchor and a callout its kind, read-only", async () =>
       ]}
     />,
   )
-  expect(screen.getByRole("textbox", { name: "Body" })).toHaveAttribute("contenteditable", "false")
-  expect(screen.getByText("#sec-3")).toBeInTheDocument()
+  expect(screen.getByRole("document", { name: "Body" })).toHaveAttribute("contenteditable", "false")
+  expect(screen.getByRole("heading", { name: "Scope", level: 2 })).toHaveAttribute("id", "sec-3")
   expect(screen.getByText("warning")).toBeInTheDocument()
 })
 

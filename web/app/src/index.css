@@ -136,6 +136,9 @@
     --badge-fill-opacity: 80%;
     --badge-text-hue: 0%; /* 0% = plain text-base */
     --badge-text-base: var(--color-text-dark);
+    /* Text that a newer version added or removed, at 5:1 or more on its tint */
+    --added: color-mix(in srgb, var(--color-accent-success) 60%, var(--color-text-primary));
+    --removed: color-mix(in srgb, var(--color-accent-warn) 60%, var(--color-text-primary));
 
     --background: var(--color-background);
     --foreground: var(--color-text-primary);
@@ -465,6 +468,15 @@ body[data-scroll-locked] {
 .bn-field.bn-container .bn-editor {
   flex: 1;
 }
+/* A heading's anchor, written out where an edit is compared (BodyView's `anchors`) */
+.bn-anchors.bn-container [data-anchor]::after {
+  content: "#" attr(data-anchor);
+  margin-inline-start: calc(var(--spacing) * 2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: normal;
+  color: var(--muted-foreground);
+}
 .bn-container .bn-source {
   width: 100%;
   field-sizing: content;
@@ -483,6 +495,244 @@ body[data-scroll-locked] {
   padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
   border-inline-start: medium solid var(--color-highlight);
   background: var(--muted);
+}
+.bn-container .bn-callout-kind {
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+/* A body on a page: the page's text size, headings a step above it */
+.bn-view.bn-container .bn-editor {
+  font-size: var(--text-15);
+  line-height: 1.6;
+}
+.bn-view.bn-container .bn-editor :is(h1, h2, h3, h4, h5, h6) {
+  scroll-margin-top: calc(var(--spacing) * 24);
+  font-weight: 500;
+  line-height: 1.3;
+}
+.bn-view.bn-container .bn-editor h1 {
+  font-size: var(--text-22);
+}
+.bn-view.bn-container .bn-editor h2 {
+  font-size: var(--text-lg);
+}
+.bn-view.bn-container .bn-editor :is(h3, h4, h5, h6) {
+  font-size: var(--text-base);
+}
+/* BlockNote spaces blocks for editing; paragraphs read better apart */
+.bn-view .bn-block-group > .bn-block-outer:not(:first-child):not(:has(> .bn-block > [data-content-type$="ListItem"])) {
+  margin-top: calc(var(--spacing) * 2);
+}
+.bn-view.bn-container .bn-block-group .bn-block-group .bn-block-outer:not([data-prev-depth-changed])::before {
+  display: none;
+}
+.bn-view.bn-container .bn-block-content[data-content-type="checkListItem"][data-checked="true"] .bn-inline-content {
+  text-decoration: none;
+}
+/* A callout's text is its first line and the blocks nested under it: one box */
+.bn-view .bn-block:has(> [data-content-type="callout"], > .bn-changed > [data-content-type="callout"]) {
+  max-width: 75ch;
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+  border-inline-start: medium solid var(--color-highlight);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: var(--muted);
+}
+.bn-view .bn-block:has(> :not(.bn-block-group) :is([data-callout-kind="warning"], [data-callout-kind="caution"])) {
+  border-color: var(--color-accent-warn);
+}
+.bn-view.bn-container .bn-callout {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.bn-view .bn-block:has(> [data-content-type="callout"], > .bn-changed > [data-content-type="callout"]) > .bn-block-group {
+  margin-inline-start: 0;
+}
+.bn-view .bn-callout-kind {
+  text-transform: capitalize;
+}
+.bn-view .bn-callout > :last-child:has(> .ProseMirror-trailingBreak:only-child) {
+  display: none;
+}
+/* Text keeps a readable line; tables, code and diagrams take the width */
+.bn-view .bn-block-content:not([data-content-type="table"], [data-content-type="codeBlock"], [data-content-type="source"]) {
+  max-width: 75ch;
+}
+.bn-view.bn-root .bn-block-content[data-content-type="codeBlock"] {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.bn-view .bn-block-content[data-content-type="codeBlock"]:has(.bn-diagram > [data-state="drawn"]) {
+  background: none;
+}
+.bn-view .bn-block-content[data-content-type="codeBlock"] pre {
+  padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
+  font-size: 0.9em;
+}
+/* The code ends with a line break, and ProseMirror adds one to hold a caret */
+.bn-view pre .ProseMirror-trailingBreak {
+  display: none;
+}
+.bn-view.bn-container .bn-source {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* A diagram stands where its code is; the code shows when it cannot be drawn */
+.bn-view .bn-diagram {
+  width: 100%;
+  min-width: 0;
+}
+.bn-view .bn-diagram:has(> [data-state="drawn"]) > :not(.bn-drawing) {
+  display: none;
+}
+.bn-view .bn-drawing[data-state="failed"] {
+  margin-top: var(--spacing);
+  font-size: var(--text-13);
+  color: var(--muted-foreground);
+}
+.bn-view :is(.bn-drawing, pre.mermaid) {
+  overflow-x: auto;
+}
+.bn-view :is(.bn-drawing, pre.mermaid) svg {
+  max-width: 100%;
+  height: auto;
+}
+/* Markdown the editor has no block for, as the server rendered it */
+.bn-html {
+  display: flow-root;
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+}
+.bn-html > * + * {
+  margin-top: calc(var(--spacing) * 3);
+}
+.bn-html :is(ul, ol) {
+  padding-inline-start: calc(var(--spacing) * 6);
+}
+.bn-html ul {
+  list-style: disc;
+}
+.bn-html ol {
+  list-style: decimal;
+}
+.bn-html ul:has(input[type="checkbox"]) {
+  list-style: none;
+}
+.bn-html a {
+  text-decoration: underline;
+}
+.bn-html :is(code, pre, kbd, samp) {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+.bn-html pre:not(.mermaid) {
+  overflow-x: auto;
+  padding: calc(var(--spacing) * 3);
+  border-radius: var(--radius-md);
+  background: var(--muted);
+}
+.bn-html :is(th, td) {
+  padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 3);
+  border: thin solid var(--border);
+  text-align: start;
+}
+.bn-html blockquote {
+  padding-inline-start: calc(var(--spacing) * 3);
+  border-inline-start: medium solid var(--border);
+}
+.bn-html :is(img, video) {
+  max-width: 100%;
+}
+.bn-html summary {
+  cursor: pointer;
+}
+.bn-html dt {
+  font-weight: 500;
+}
+.bn-html dd {
+  padding-inline-start: calc(var(--spacing) * 4);
+}
+.bn-html aside.callout {
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+  border-inline-start: medium solid var(--color-highlight);
+  background: var(--muted);
+}
+/* What changed between two versions of a text (components/view/BodyChanges.tsx).
+   The second selectors outweigh BlockNote's own colours for <ins> and <del>. */
+:is(.bn-inserted, .bn-changes.bn-root .bn-inserted) {
+  color: var(--added);
+  background: color-mix(in srgb, var(--added) 12%, transparent);
+  text-decoration: underline;
+}
+:is(.bn-deleted, .bn-changes.bn-root .bn-deleted) {
+  color: var(--removed);
+  background: color-mix(in srgb, var(--removed) 12%, transparent);
+  text-decoration: line-through;
+}
+.bn-changed {
+  text-decoration: underline dotted;
+}
+/* A block that was added, removed or given other properties as a whole */
+:is(.bn-inserted-block, .bn-deleted-block, .bn-changed-block) {
+  display: block;
+  width: 100%;
+}
+.bn-changed-block {
+  text-decoration: none;
+}
+.bn-changes.bn-root :is(.bn-inserted-block, .bn-deleted-block) .bn-block-content,
+.bn-changes.bn-root :is(.bn-inserted-block, .bn-deleted-block) .bn-block-content :is(pre, blockquote) {
+  color: inherit;
+  background: none;
+}
+.bn-changes .bn-inserted-block :is(.bn-inline-content, .bn-html) {
+  text-decoration: underline;
+}
+.bn-changes .bn-deleted-block :is(.bn-inline-content, .bn-html) {
+  text-decoration: line-through;
+}
+.bn-changes :is(.bn-inserted-block, .bn-deleted-block) :is(img, svg, video) {
+  opacity: 0.6;
+}
+.bn-changes .bn-block-group > :is(ins, del):not(:first-child):not(:has(> .bn-block-outer > .bn-block > [data-content-type$="ListItem"])) {
+  margin-top: calc(var(--spacing) * 2);
+}
+/* BlockNote would count removed items into the numbering (body-diff.ts) */
+.bn-changes.bn-container .bn-block-content[data-number]::before {
+  content: attr(data-number) ".";
+}
+/* Few screen readers name an inserted or deleted passage, so the text says it */
+:is(.bn-inserted, .bn-deleted, .bn-changed)::before,
+:is(.bn-inserted, .bn-deleted)::after {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.bn-inserted::before {
+  content: " [added: ";
+}
+.bn-deleted::before {
+  content: " [removed: ";
+}
+:is(.bn-inserted, .bn-deleted)::after {
+  content: "] ";
+}
+.bn-changed::before {
+  content: " [" attr(data-note) "] ";
+}
+.bn-changed-block::before {
+  content: attr(data-note);
+  position: static;
+  display: block;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  font-size: var(--text-xs);
+  color: var(--muted-foreground);
 }
 .bn-container .bn-heading {
   display: flex;
