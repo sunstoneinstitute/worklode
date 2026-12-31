@@ -3,6 +3,7 @@ import { cn } from "cn"
 import { Button } from "@/components/ui/button"
 import { asSentence } from "@/lib/sentence"
 import { ActProblem } from "./act-problem"
+import { useKeptRefusal } from "./kept-refusal"
 
 /**
  * A write that asks before it acts (WL-REQ-1337). The first click turns the
@@ -52,6 +53,7 @@ export function TwoStepButton({
   const trigger = useRef<HTMLButtonElement>(null)
   const refocus = useRef(false)
   const ownReasonId = useId()
+  const { acting, refused } = useKeptRefusal(error)
 
   // Why it cannot be used now says more than why it was refused before
   if (disabledReason && error) setError(undefined)
@@ -95,6 +97,7 @@ export function TwoStepButton({
       await onConfirm()
     } catch (e) {
       setError(e instanceof Error ? e : new Error())
+      refused(e)
     }
     refocus.current = true
     setStep("idle")
@@ -145,6 +148,7 @@ export function TwoStepButton({
           className={cn(overlay && "transition-colors", step !== "idle" && "invisible max-sm:hidden")}
           onClick={() => {
             setError(undefined)
+            acting()
             setStep("armed")
           }}
         >

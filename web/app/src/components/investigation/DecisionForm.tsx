@@ -1,6 +1,6 @@
 import { useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { ActForm, TextArea, sent } from "./fields"
+import { ActForm, type ActFormHandle, TextArea } from "./fields"
 
 /**
  * One sign-off: approve what is on screen, or refuse it with a reason. The
@@ -32,7 +32,7 @@ export function DecisionForm({
 }) {
   const [note, setNote] = useState("")
   const [missing, setMissing] = useState(false)
-  const form = useRef<{ focusProblem: () => void }>(null)
+  const form = useRef<ActFormHandle>(null)
   return (
     <ActForm
       ref={form}
@@ -57,7 +57,7 @@ export function DecisionForm({
             const empty = !note.trim()
             setMissing(empty)
             if (empty) form.current?.focusProblem()
-            else void sent(onDecide("refuse", note.trim()))
+            else form.current?.send(onDecide("refuse", note.trim()))
           }}
         >
           {refuse}

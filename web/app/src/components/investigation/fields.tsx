@@ -7,14 +7,11 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
-import { ActProblem } from "@/components/view/act-problem"
-import { sentence } from "@/lib/investigation"
+import { PROBLEM_TEXT } from "@/components/view/act-problem"
+import { Refused, useKeptRefusal } from "@/components/view/kept-refusal"
 
 // The form parts of an investigation's acts: each field says what it is for,
 // and what is wrong with it, to screen readers too.
-
-/** Red enough to notice and dark enough to read, in both themes */
-export const PROBLEM_TEXT = "text-[color-mix(in_srgb,var(--color-accent-warn)_70%,var(--color-text-primary))]"
 
 interface FieldProps {
   label: string
@@ -190,19 +187,16 @@ export function Choices({
   )
 }
 
-/** Why an act was refused, in the server's own words, or that nobody knows whether it was recorded */
-export function Refused({ error }: { error: Error | null | undefined }) {
-  if (!error) return null
-  return (
-    <p role="alert" className={PROBLEM_TEXT}>
-      <ActProblem error={error} words={(reason) => `${sentence(reason)} Nothing was recorded.`} />
-    </p>
-  )
-}
-
 /** Waits for an act whose refusal shows from its `error`, so nothing is left to catch */
 export async function sent(act: unknown) {
   await Promise.resolve(act).catch(() => {})
+}
+
+export interface ActFormHandle {
+  /** Moves the focus to the first invalid field */
+  focusProblem: () => void
+  /** Waits for an act that another button of the form took */
+  send: (act: unknown) => void
 }
 
 /**
@@ -234,14 +228,19 @@ export function ActForm({
   /** Replaces the main button, for an act that asks before it is taken */
   act?: ReactNode
   children: ReactNode
-  ref?: Ref<{ focusProblem: () => void }>
+  ref?: Ref<ActFormHandle>
 }) {
   const form = useRef<HTMLFormElement>(null)
   const focusProblem = () => {
     // After the errors have rendered
     requestAnimationFrame(() => form.current?.querySelector<HTMLElement>("[aria-invalid=true], fieldset[aria-describedby] input")?.focus())
   }
-  useImperativeHandle(ref, () => ({ focusProblem }))
+  const { acting, refused } = useKeptRefusal(error)
+  const send = (act: unknown) => {
+    acting()
+    void Promise.resolve(act).catch(refused)
+  }
+  useImperativeHandle(ref, () => ({ focusProblem, send }))
   return (
     <form
       ref={form}
@@ -250,7 +249,7 @@ export function ActForm({
       onSubmit={(event: FormEvent) => {
         event.preventDefault()
         if (pending || disabled) return
-        void sent(onSubmit())
+        send(onSubmit())
         focusProblem()
       }}
       className="flex min-w-0 flex-col gap-4"

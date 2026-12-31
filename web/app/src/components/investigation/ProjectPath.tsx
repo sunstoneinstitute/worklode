@@ -6,6 +6,7 @@ import { useCloseProject, useEnterStage, useProjectStage, useSubmitters } from "
 import { useMe, useProjectCrew } from "@/api/queries"
 import { problemOf } from "@/components/view/act-problem"
 import { RefLink, linkClass } from "@/components/view/app-link"
+import { Refused } from "@/components/view/kept-refusal"
 import { Disclosure, Empty, QueryPart, Section } from "@/components/view/page"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { useHashTarget } from "@/hooks/use-hash-target"
@@ -104,7 +105,15 @@ function StageNext({ projectId, stage, onDone, ref }: StageProps & { ref: Ref<Ne
   const here = stage.stage ?? ""
   const next = stage.next ?? ""
   const enter = useEnterStage(projectId)
-  const props = { projectId, stage, onDone, enter }
+  // Kept here: somebody else's act can take a form off the page and bring it back
+  const onward = useReason(here)
+  const back = useReason(here)
+  const closing = useReason(here)
+  // A move that was refused is said beside its button while that is there
+  const tried = (enter.isError && enter.variables.stage) || undefined
+  const said = leads && (tried === next ? !stage.next_blocked : !!tried && PROJECT_STAGES.indexOf(tried) < PROJECT_STAGES.indexOf(here))
+  // It is no news to the reader who moved it
+  const props = { projectId, stage, onDone, enter, moved: enter.variables?.stage !== here || enter.isError }
 
   if (stage.closed_at) {
     return (
@@ -147,14 +156,16 @@ function StageNext({ projectId, stage, onDone, ref }: StageProps & { ref: Ref<Ne
   }
 
   return (
-    <NextStep ref={ref} title={title} mine={leads && ((!!next && !unfinished.length && !stage.next_blocked) || (!!here && !next && !stage.close_blocked))}>
-      {enter.isError && enter.variables.stage === here ? (
+    <NextStep ref={ref} title={title} refusalWords={(error) => (error === enter.error ? null : undefined)} mine={leads && ((!!next && !unfinished.length && !stage.next_blocked) || (!!here && !next && !stage.close_blocked))}>
+      {!tried || said ? null : tried === here ? (
         <p role="alert">
-          {problemOf(enter.error) === "unknown"
+          {problemOf(enter.error!) === "unknown"
             ? `The connection failed for a moment, but it was saved: the project is in ${stageLabel(here)} now.`
             : `Someone else moved the project to ${stageLabel(here)} while you had this open.`}
         </p>
-      ) : null}
+      ) : (
+        <Refused error={enter.error} />
+      )}
       {body}
       <CarriedOver stage={stage} />
       <WaitingForYou stage={stage} />
@@ -169,9 +180,8 @@ function StageNext({ projectId, stage, onDone, ref }: StageProps & { ref: Ref<Ne
       )}
       {leads ? (
         <>
-          {/* Keyed: what was typed for one stage says nothing about the next */}
-          {next ? stage.next_blocked ? null : <MoveOn key={`on ${next}`} {...props} /> : stage.close_blocked ? null : <Close {...props} />}
-          {PROJECT_STAGES.indexOf(here) > 0 ? <GoBack key={`back ${here}`} {...props} /> : null}
+          {next ? stage.next_blocked ? null : <MoveOn {...props} reason={onward} /> : stage.close_blocked ? null : <Close {...props} reason={closing} />}
+          {PROJECT_STAGES.indexOf(here) > 0 ? <GoBack {...props} reason={back} /> : null}
         </>
       ) : (
         lead && (
@@ -258,82 +268,120 @@ function WaitingForYou({ stage }: { stage: ProjectStage }) {
   )
 }
 
-type MoveProps = StageProps & { enter: ReturnType<typeof useEnterStage> }
-
-function MoveOn({ stage, onDone, enter }: MoveProps) {
-  const [reason, setReason] = useState("")
+/** A reason being written, and the stage the project was in when it was */
+function useReason(here: string) {
+  const more = useRef<HTMLDetailsElement>(null)
+  const [text, setText] = useState("")
+  const [about, setAbout] = useState(here)
   const [checked, setChecked] = useState(false)
+  return {
+    more,
+    text,
+    sent: text.trim(),
+    checked,
+    /** The project has moved since */
+    outdated: !!text.trim() && about !== here,
+    write: (value: string) => {
+      setText(value)
+      setAbout(here)
+    },
+    check: () => setChecked(true),
+    clear: () => {
+      setText("")
+      setChecked(false)
+      if (more.current) more.current.open = false
+    },
+  }
+}
+
+type Reason = ReturnType<typeof useReason>
+type MoveProps = StageProps & { enter: ReturnType<typeof useEnterStage>; moved: boolean; reason: Reason }
+
+/** Said in a form whose text was written before somebody else moved the project */
+function MovedMeanwhile({ stage, moved, reason }: MoveProps) {
+  return moved && reason.outdated ? <p role="alert">The project moved to {stageLabel(stage.stage ?? "")} while you were writing. Check that this still holds.</p> : null
+}
+
+function MoveOn(props: MoveProps) {
+  const { stage, onDone, enter, reason } = props
   const next = stage.next ?? ""
   if (!stage.needs_reason) {
     const label = stage.stage ? `Move on to ${stageLabel(next)}` : `Start ${stageLabel(next)}`
     return (
       <div>
-        <TwoStepButton confirm={label} onConfirm={() => perform(enter, { stage: next }, onDone)}>
+        <TwoStepButton key={next} confirm={label} onConfirm={() => perform(enter, { stage: next }, onDone)}>
           {label}
         </TwoStepButton>
       </div>
     )
   }
   return (
-    <More title={`Move on to ${stageLabel(next)} anyway`}>
+    <More ref={reason.more} title={`Move on to ${stageLabel(next)} anyway`}>
       <ActForm
         label={`Move on to ${stageLabel(next)}`}
         submit={`Move on to ${stageLabel(next)}`}
         pending={enter.isPending}
         error={enter.variables?.stage === next ? enter.error : null}
         onSubmit={() => {
-          setChecked(true)
-          return reason.trim() ? perform(enter, { stage: next, notes: reason.trim() }, onDone) : undefined
+          reason.check()
+          return reason.sent ? perform(enter, { stage: next, notes: reason.sent }, onDone).then(reason.clear) : undefined
         }}
       >
         <TextArea
           label="Why does the project move on with work unfinished?"
           hint="Everyone on the project can read it."
           rows={2}
-          value={reason}
-          onChange={setReason}
-          error={checked && !reason.trim() ? "Write why the project moves on anyway." : undefined}
+          value={reason.text}
+          onChange={reason.write}
+          error={reason.checked && !reason.sent ? "Write why the project moves on anyway." : undefined}
         />
+        <MovedMeanwhile {...props} />
       </ActForm>
     </More>
   )
 }
 
-function GoBack({ stage, onDone, enter }: MoveProps) {
+function GoBack(props: MoveProps) {
+  const { stage, onDone, enter, reason } = props
   const earlier = PROJECT_STAGES.slice(0, PROJECT_STAGES.indexOf(stage.stage ?? ""))
-  const [to, setTo] = useState(earlier.at(-1) ?? "")
-  const [reason, setReason] = useState("")
-  const [checked, setChecked] = useState(false)
+  // While something is written, the stage it was written for; else the one before this one
+  const [picked, setPicked] = useState("")
+  const [proposed, setProposed] = useState(earlier.at(-1) ?? "")
+  if (!reason.text && !picked && proposed !== earlier.at(-1)) setProposed(earlier.at(-1) ?? "")
+  const to = [picked, proposed].find((s) => earlier.includes(s)) ?? earlier.at(-1) ?? ""
   return (
-    <More title="Go back to an earlier stage">
+    <More ref={reason.more} title="Go back to an earlier stage">
       <ActForm
         label="Go back to an earlier stage"
         submit={`Go back to ${stageLabel(to)}`}
         pending={enter.isPending}
         error={enter.variables?.stage === to ? enter.error : null}
         onSubmit={() => {
-          setChecked(true)
-          return reason.trim() ? perform(enter, { stage: to, notes: reason.trim() }, onDone) : undefined
+          reason.check()
+          if (!reason.sent) return
+          return perform(enter, { stage: to, notes: reason.sent }, onDone).then(() => {
+            reason.clear()
+            setPicked("")
+          })
         }}
       >
-        <SelectField label="Stage" value={to} onChange={setTo} options={earlier.map((s) => ({ value: s, label: stageLabel(s) }))} />
+        <SelectField label="Stage" value={to} onChange={setPicked} options={earlier.map((s) => ({ value: s, label: stageLabel(s) }))} />
         <TextArea
           label="Why does the project go back?"
           hint="Versions and sign-offs stay as they are."
           rows={2}
-          value={reason}
-          onChange={setReason}
-          error={checked && !reason.trim() ? "Write why the project goes back." : undefined}
+          value={reason.text}
+          onChange={reason.write}
+          error={reason.checked && !reason.sent ? "Write why the project goes back." : undefined}
         />
+        <MovedMeanwhile {...props} />
       </ActForm>
     </More>
   )
 }
 
-function Close({ projectId, stage, onDone }: StageProps) {
+function Close({ projectId, stage, onDone, reason }: StageProps & { reason: Reason }) {
   const close = useCloseProject(projectId)
-  const [notes, setNotes] = useState("")
-  const [checked, setChecked] = useState(false)
   const unfinished = (stage.unfinished ?? []).length
   const questions = (stage.deliverables ?? []).flatMap((g) => g.impact ?? []).length
   const explain = <p>Closing is for good: after it nothing in the project can change, not even its Crew. Everything stays readable.</p>
@@ -356,8 +404,8 @@ function Close({ projectId, stage, onDone }: StageProps) {
       pending={close.isPending}
       error={close.error}
       onSubmit={() => {
-        setChecked(true)
-        return notes.trim() ? perform(close, notes.trim(), onDone) : undefined
+        reason.check()
+        return reason.sent ? perform(close, reason.sent, onDone) : undefined
       }}
     >
       {explain}
@@ -370,9 +418,9 @@ function Close({ projectId, stage, onDone }: StageProps) {
           .filter(Boolean)
           .join(" ")}
         rows={2}
-        value={notes}
-        onChange={setNotes}
-        error={checked && !notes.trim() ? "Write what happens to the unfinished work." : undefined}
+        value={reason.text}
+        onChange={reason.write}
+        error={reason.checked && !reason.sent ? "Write what happens to the unfinished work." : undefined}
       />
     </ActForm>
   )

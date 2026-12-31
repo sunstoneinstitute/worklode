@@ -5,6 +5,7 @@ import { useMe } from "@/api/queries"
 import { Button } from "@/components/ui/button"
 import { linkClass } from "@/components/view/app-link"
 import { Chip, type Tone } from "@/components/view/chip"
+import { KeepRefusals } from "@/components/view/kept-refusal"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { useSeenVersion } from "@/hooks/use-seen-version"
 import { type Approval, decisionNote } from "@/lib/intake"
@@ -93,63 +94,65 @@ export function DeliverablePath({
         {gate.published && gate.impact?.length ? <Chip tone="bad">Approval in doubt</Chip> : null}
       </div>
 
-      {gate.version ? <CurrentVersion gate={gate} version={current} /> : <NothingYet gate={gate} opens={opens} />}
+      <KeepRefusals>
+        {gate.version ? <CurrentVersion gate={gate} version={current} /> : <NothingYet gate={gate} opens={opens} />}
 
-      {gate.version && !current && versions.isError ? (
-        <p className="text-text-primary/75">Who submitted this version, and its link, could not be read. Reload the page to try again.</p>
-      ) : null}
+        {gate.version && !current && versions.isError ? (
+          <p className="text-text-primary/75">Who submitted this version, and its link, could not be read. Reload the page to try again.</p>
+        ) : null}
 
-      {/* Whose version it is decides whether it is news to the reader, so this waits for it */}
-      {seen.changed && current ? (
-        <div role="alert" className="flex flex-col items-start gap-2.5 rounded-card border border-divider-line/40 bg-secondary p-4">
-          <p className="font-medium">{version} came in while you had this open. Read it before you sign it off.</p>
-          <Button
-            type="button"
-            variant="outline"
-            className="px-4"
-            onClick={() => {
-              seen.markSeen()
-              settle()
-            }}
-          >
-            I have read {versionLabel(gate.version)}
-          </Button>
-        </div>
-      ) : null}
+        {/* Whose version it is decides whether it is news to the reader, so this waits for it */}
+        {seen.changed && current ? (
+          <div role="alert" className="flex flex-col items-start gap-2.5 rounded-card border border-divider-line/40 bg-secondary p-4">
+            <p className="font-medium">{version} came in while you had this open. Read it before you sign it off.</p>
+            <Button
+              type="button"
+              variant="outline"
+              className="px-4"
+              onClick={() => {
+                seen.markSeen()
+                settle()
+              }}
+            >
+              I have read {versionLabel(gate.version)}
+            </Button>
+          </div>
+        ) : null}
 
-      {gate.version
-        ? gate.impact?.map((a) => <ImpactQuestion key={a.id} question={a} gate={gate} gates={gates} built={current} closed={closed} paused={paused} onDone={settle} />)
-        : null}
+        {gate.version
+          ? gate.impact?.map((a) => <ImpactQuestion key={a.id} question={a} gate={gate} gates={gates} built={current} closed={closed} paused={paused} onDone={settle} />)
+          : null}
 
-      {gate.version && !closed ? <OpenedAgain gate={gate} /> : null}
+        {gate.version && !closed ? <OpenedAgain gate={gate} /> : null}
 
-      {gate.version ? (
-        <SignOffs gate={gate} submitter={current?.created_by ?? ""} closed={closed} paused={paused} onDone={settle} />
-      ) : null}
+        {gate.version ? (
+          <SignOffs gate={gate} submitter={current?.created_by ?? ""} closed={closed} paused={paused} onDone={settle} />
+        ) : null}
 
-      <PublishState gate={gate} live={live} closed={closed} onDone={settle} />
+        <PublishState gate={gate} live={live} closed={closed} onDone={settle} />
 
-      {gate.version && opens && !closed ? <p className="text-text-primary/75">New versions can come in once the project is back in {stageLabel(opens)}.</p> : null}
+        {gate.version && opens && !closed ? <p className="text-text-primary/75">New versions can come in once the project is back in {stageLabel(opens)}.</p> : null}
 
-      {closed || opens ? null : gate.submit_blocked ? (
-        <p>{sentence(gate.submit_blocked)}</p>
-      ) : onCrew ? (
-        <More ref={submitting} title={gate.version ? "Submit a new version" : "Submit the first version"}>
-          {gate.version && gate.sign_offs?.length ? <p className="pb-3">A new version needs every sign-off again. The ones given so far stay in the history.</p> : null}
-          <SubmitVersion
-            deliverable={id}
-            name={name}
-            needsCommit={!!gate.needs_commit}
-            onDone={() => {
-              if (submitting.current) submitting.current.open = false
-              settle()
-            }}
-          />
-        </More>
-      ) : null}
+        {closed || opens ? null : gate.submit_blocked ? (
+          <p>{sentence(gate.submit_blocked)}</p>
+        ) : onCrew ? (
+          <More ref={submitting} title={gate.version ? "Submit a new version" : "Submit the first version"}>
+            {gate.version && gate.sign_offs?.length ? <p className="pb-3">A new version needs every sign-off again. The ones given so far stay in the history.</p> : null}
+            <SubmitVersion
+              deliverable={id}
+              name={name}
+              needsCommit={!!gate.needs_commit}
+              onDone={() => {
+                if (submitting.current) submitting.current.open = false
+                settle()
+              }}
+            />
+          </More>
+        ) : null}
 
-      <WithdrawnSignOffs gate={gate} />
-      {(versions.data?.length ?? 0) > 1 ? <Earlier deliverable={id} versions={versions.data!.filter((v) => v.revision !== gate.version)} /> : null}
+        <WithdrawnSignOffs gate={gate} />
+        {(versions.data?.length ?? 0) > 1 ? <Earlier deliverable={id} versions={versions.data!.filter((v) => v.revision !== gate.version)} /> : null}
+      </KeepRefusals>
     </li>
   )
 }
@@ -510,9 +513,8 @@ function PublishState({ gate, live, closed, onDone }: { gate: PublishGate; live:
       {gate.allowed && !gate.published && !closed ? (
         <div className="flex flex-col items-start gap-2">
           <p>This version may go out. Publish it where people find it, then say so here.</p>
-          {/* Keyed, so a question about one version never turns into one about the next */}
           <TwoStepButton
-            key={gate.version}
+            subject={gate.version}
             confirm={`${sentence(versionLabel(gate.version), "")} of ${gate.name} is live now`}
             onConfirm={() => perform(report, gate.version ?? "", onDone)}
           >

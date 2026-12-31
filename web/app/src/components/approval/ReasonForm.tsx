@@ -1,7 +1,8 @@
 import { type FormEvent, useId, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { ActProblem } from "@/components/view/act-problem"
+import { ActProblem, PROBLEM_TEXT } from "@/components/view/act-problem"
+import { useKeptRefusal } from "@/components/view/kept-refusal"
 import { asSentence } from "@/lib/sentence"
 
 /**
@@ -31,17 +32,20 @@ export function ReasonForm({
   const text = typed ?? initial
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<Error>()
+  const { acting, refused } = useKeptRefusal(error)
 
   async function send(event: FormEvent) {
     event.preventDefault()
     if (sending) return
     setSending(true)
     setError(undefined)
+    acting()
     try {
       await onSubmit(text)
       setTyped(undefined)
     } catch (e) {
       setError(e instanceof Error ? e : new Error())
+      refused(e)
     }
     setSending(false)
   }
@@ -64,7 +68,7 @@ export function ReasonForm({
         }}
       />
       {error ? (
-        <p id={`${id}-error`} role="alert" className="text-[color-mix(in_srgb,var(--color-accent-warn)_70%,var(--color-text-primary))]">
+        <p id={`${id}-error`} role="alert" className={PROBLEM_TEXT}>
           <ActProblem error={error} words={asSentence} />
         </p>
       ) : null}

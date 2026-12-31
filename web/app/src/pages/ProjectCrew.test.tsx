@@ -82,6 +82,16 @@ describe("the Crew of any project", () => {
     expect(await ada.findByText(/still owns open work on this project; give it to somebody else or finish it first: task WL-2 \(Audit icon set\)/)).toBeInTheDocument()
   })
 
+  it("keeps saying why a removal was refused when the person has already left", async () => {
+    const user = userEvent.setup()
+    await renderApp("/projects/p1/crew")
+    const ada = await member("Ada Lovelace")
+    db.participants.p1 = db.participants.p1.filter((m) => m.actor !== "ada")
+    await twoSteps(user, ada, "Remove")
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Crew members" })).queryByText("Ada Lovelace")).not.toBeInTheDocument())
+    expect(within(screen.getByRole("region", { name: /Who is on it/ })).getByRole("alert")).toHaveTextContent(/Nothing was recorded\.$/)
+  })
+
   it("removes someone", async () => {
     const user = userEvent.setup()
     await renderApp("/projects/p1/crew")

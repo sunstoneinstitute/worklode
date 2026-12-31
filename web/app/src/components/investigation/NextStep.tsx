@@ -1,5 +1,6 @@
 import { type ReactNode, type Ref, useImperativeHandle, useRef } from "react"
 import { Chip } from "@/components/view/chip"
+import { KeepRefusals } from "@/components/view/kept-refusal"
 
 export interface NextStepHandle {
   /** Moves the focus here after an act, so the new state is read out */
@@ -13,12 +14,15 @@ export interface NextStepHandle {
 export function NextStep({
   title,
   mine = false,
+  refusalWords,
   children,
   ref,
 }: {
   title: string
   /** The reader is the one to act */
   mine?: boolean
+  /** Other words for a refusal whose act has left the page */
+  refusalWords?: (error: Error) => ReactNode
   children?: ReactNode
   ref?: Ref<NextStepHandle>
 }) {
@@ -38,7 +42,7 @@ export function NextStep({
           {title}
         </h2>
       </div>
-      {children}
+      <KeepRefusals words={refusalWords}>{children}</KeepRefusals>
     </section>
   )
 }
