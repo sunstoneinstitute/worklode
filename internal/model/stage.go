@@ -45,8 +45,10 @@ type ProjectStage struct {
 	Next string `json:"next"`
 	// NextBlocked says why Next cannot be entered yet, "" when it can.
 	NextBlocked string `json:"next_blocked"`
-	// NeedsReason is true when entering Next leaves work unfinished, so the
-	// lead must say why. Unfinished lists that work.
+	// NeedsReason is true when entering Next, or closing, leaves work
+	// unfinished, so the lead must say why. Unfinished lists that work: open
+	// tasks, deliverables of this stage and, at the last step, open questions
+	// whether an approval still holds.
 	NeedsReason bool     `json:"needs_reason"`
 	Unfinished  []string `json:"unfinished"`
 	// CloseBlocked says why the project cannot be closed yet, "" when it can.

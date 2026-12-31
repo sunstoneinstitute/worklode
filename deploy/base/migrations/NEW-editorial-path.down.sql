@@ -1,4 +1,5 @@
 DROP INDEX tasks_open_idx;
+DROP INDEX tasks_project_idx;
 DROP INDEX events_task_idx;
 ALTER TABLE projects
     DROP CONSTRAINT projects_closed_together,

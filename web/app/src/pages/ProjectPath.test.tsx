@@ -308,7 +308,8 @@ describe("closing", () => {
     await next("Nothing: this project is closed")
   })
 
-  it("does not offer to close while a question about a sign-off is open", async () => {
+  it("closes with a question about a sign-off open once the lead says why, and keeps it to read", async () => {
+    const user = userEvent.setup()
     signEverythingOff()
     publishEverything()
     db.tasks = db.tasks.filter((t) => t.project !== "pfas")
@@ -319,10 +320,37 @@ describe("closing", () => {
       subject_revision: `${methodology.versions.at(-1)!.revision}+${analysis.id}@v9`, created_at: "2026-12-04T10:00:00Z",
     })
     actAs("ingerid")
+    const sent = sentTo("POST", /\/close$/)
     await open()
-    const step = await next("Answer what is still open, then close the project")
+    const step = await next("Everything is published: close the project")
     expect(step.getByText(/^Methodology has an open question: do its sign-offs still hold now that Reproducible analysis has a new version/)).toBeInTheDocument()
-    expect(step.queryByRole("button", { name: "Close the project" })).not.toBeInTheDocument()
+    const why = step.getByLabelText("What happens to the unfinished work?")
+    expect(why).toHaveAccessibleDescription("Nobody can answer an open question once the project is closed. Say why it may stay open, or have it answered first.")
+    await user.click(step.getByRole("button", { name: "Close this project for good" }))
+    expect(why).toHaveAccessibleDescription(/Write what happens/)
+    await user.type(why, "The change is a typing error.")
+    await user.click(step.getByRole("button", { name: "Close this project for good" }))
+    await next("Nothing: this project is closed")
+    expect(await sent()).toEqual([{ notes: "The change is a typing error." }])
+    const question = within((await card("Methodology")).getByRole("region", { name: "Question about Reproducible analysis" }))
+    expect(question.getByText("Nobody had answered this when the project closed.")).toBeInTheDocument()
+    expect(question.queryByRole("button")).not.toBeInTheDocument()
+    expect(question.queryByRole("textbox")).not.toBeInTheDocument()
+  })
+
+  it("names what the note is for when tasks and questions are open", async () => {
+    signEverythingOff()
+    publishEverything()
+    inStage("research", "report", "story", "distribution")
+    const methodology = project.deliverables[METHODOLOGY]
+    methodology.approvals.push({
+      id: 9901, entity_kind: "deliverable", entity_id: methodology.id, review_kind: "impact", state: "awaiting", lane: "",
+      subject_revision: `v1+${project.deliverables[ANALYSIS].id}@v9`, created_at: "2026-12-04T10:00:00Z",
+    })
+    actAs("ingerid")
+    await open()
+    const why = (await next("Everything is published: close the project")).getByLabelText("What happens to the unfinished work?")
+    expect(why).toHaveAccessibleDescription(/^Closing does not finish these tasks\. .* Nobody can answer an open question once/)
   })
 })
 
@@ -532,6 +560,38 @@ describe("a change to what a deliverable is built on", () => {
     // It can still be corrected, but is no longer what everyone waits for
     expect(question.getByText("Change the explanation")).toBeInTheDocument()
     expect(step.queryByRole("link", { name: /Say what a change means/ })).not.toBeInTheDocument()
+  })
+
+  it("keeps an explanation being written when somebody else's appears, or theirs is taken away", async () => {
+    const user = userEvent.setup()
+    actAs("ingerid")
+    const { queryClient } = await open()
+    const methodology = await card("Methodology")
+    const question = within(methodology.getByRole("region", { name: "Question about Reproducible analysis" }))
+    const box = question.getByRole("textbox", { name: /^What does the change mean here/ })
+    await user.type(box, "Only the count")
+    explained("Nothing changes here.")
+    await act(() => queryClient.invalidateQueries({ queryKey: ["projects", "stage"] }))
+    expect(await question.findByText("Nothing changes here.")).toBeInTheDocument()
+    expect(box).toBeVisible()
+    expect(box).toHaveValue("Only the count")
+    expect(box).toHaveFocus()
+
+    // A newer version takes their note away: what was typed here stays, and is about the older one
+    submitAs("ingerid", ANALYSIS, HASH, "Leaves out two counties.", `https://github.com/sunstoneinstitute/pfas-no-analysis/commit/${HASH}`)
+    await act(() => queryClient.invalidateQueries({ queryKey: ["projects"] }))
+    expect(await question.findByRole("alert")).toHaveTextContent("Read what changed before you explain it.")
+    expect(question.queryByText("Nothing changes here.")).not.toBeInTheDocument()
+    expect(box).toBeVisible()
+    expect(box).toHaveValue("Only the count")
+    await user.click(question.getByRole("button", { name: "I have read what changed" }))
+    await user.click(question.getByRole("button", { name: "Save the explanation" }))
+    expect(await question.findByText("What it means here")).toBeInTheDocument()
+    // Written down, the form folds away until somebody corrects it
+    await waitFor(() => expect(box).not.toBeVisible())
+    await user.click(question.getByRole("button", { name: "Change the explanation" }))
+    expect(box).toBeVisible()
+    expect(box).toHaveValue("Only the count")
   })
 
   it("tells an approver whom the question waits for while nobody has explained the change", async () => {

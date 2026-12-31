@@ -1,8 +1,9 @@
-import { type ReactNode, useRef, useState } from "react"
+import { type ReactNode, useId, useRef, useState } from "react"
 import { perform } from "@/api/intake"
 import { useDecideVersion, useDeliverableVersions, useExplainImpact, useReportPublished, useVersionGate } from "@/api/stage"
 import { useMe } from "@/api/queries"
 import { Button } from "@/components/ui/button"
+import { linkClass } from "@/components/view/app-link"
 import { Chip, type Tone } from "@/components/view/chip"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { useSeenVersion } from "@/hooks/use-seen-version"
@@ -31,6 +32,7 @@ import { Moment } from "./Moment"
 import { More } from "./More"
 import { SubmitVersion } from "./SubmitVersion"
 import { WebLink } from "./WebLink"
+import { WithdrawnSignOffs } from "./WithdrawnSignOffs"
 import { ActForm, TextArea } from "./fields"
 import { useNames, useWho } from "./people"
 
@@ -115,8 +117,8 @@ export function DeliverablePath({
         </div>
       ) : null}
 
-      {gate.version && !closed
-        ? gate.impact?.map((a) => <ImpactQuestion key={a.id} question={a} gate={gate} gates={gates} built={current} paused={paused} onDone={settle} />)
+      {gate.version
+        ? gate.impact?.map((a) => <ImpactQuestion key={a.id} question={a} gate={gate} gates={gates} built={current} closed={closed} paused={paused} onDone={settle} />)
         : null}
 
       {gate.version && !closed ? <OpenedAgain gate={gate} /> : null}
@@ -146,6 +148,7 @@ export function DeliverablePath({
         </More>
       ) : null}
 
+      <WithdrawnSignOffs gate={gate} />
       {(versions.data?.length ?? 0) > 1 ? <Earlier deliverable={id} versions={versions.data!.filter((v) => v.revision !== gate.version)} /> : null}
     </li>
   )
@@ -310,12 +313,14 @@ function WhatChanged({ change: c, before }: { change: UpstreamChange; before?: s
  * Something this deliverable is built on changed after people approved it.
  * Whoever submitted it says what the change means here; then one of those who
  * approved it says whether that still holds, and a no opens the sign-offs again.
+ * One that was open when the project closed stays to be read.
  */
 function ImpactQuestion({
   question,
   gate,
   gates,
   built,
+  closed,
   paused,
   onDone,
 }: {
@@ -323,6 +328,7 @@ function ImpactQuestion({
   gate: PublishGate
   gates: PublishGate[]
   built: DeliverableVersion | undefined
+  closed: boolean
   /** Why nothing on this version can be decided now */
   paused: string
   onDone: () => void
@@ -385,12 +391,14 @@ function ImpactQuestion({
           </>
         ) : null}
       </div>
-      {question.note ? null : mayExplain ? (
+      {closed ? null : mayExplain ? (
         <ExplainImpact question={question} revision={seen.seen} onDone={onDone} />
-      ) : mine ? null : (
+      ) : question.note || mine ? null : (
         <p>{sentence(question.write_note?.reason ?? "")}</p>
       )}
-      {answering ? (
+      {closed ? (
+        <p>Nobody had answered this when the project closed.</p>
+      ) : answering ? (
         <DecisionForm
           label={`Does the approval of ${gate.name} still hold?`}
           approve="Yes, it still holds"
@@ -410,40 +418,69 @@ function ImpactQuestion({
           After that, {waiting} {approvers.length > 1 ? "say" : "says"} whether it still holds.
         </p>
       )}
-      {question.note && mayExplain ? (
-        <More title="Change the explanation">
-          <ExplainImpact question={question} revision={seen.seen} onDone={onDone} />
-        </More>
-      ) : null}
     </section>
   )
 }
 
-/** `revision` is the change its writer has read; the server refuses a note about an older one */
+/**
+ * What a change means here, to write or to correct. Somebody else may write it,
+ * or a newer change take it away, while this one is being written: the form
+ * stays, and with it what was typed. `revision` is the change its writer has
+ * read; the server refuses a note about an older one.
+ */
 function ExplainImpact({ question, revision, onDone }: { question: Question; revision: string; onDone: () => void }) {
   const explain = useExplainImpact()
-  const [note, setNote] = useState(question.note ?? "")
+  const id = useId()
+  const [typed, setTyped] = useState<string>()
   const [checked, setChecked] = useState(false)
+  // Open while there is no explanation, and folded away once the one saved here is on the page
+  const [open, setOpen] = useState(!question.note)
+  const [saved, setSaved] = useState(false)
+  if (!question.note && !open) setOpen(true)
+  if (question.note && saved) {
+    setSaved(false)
+    setTyped(undefined)
+    setChecked(false)
+    setOpen(false)
+  }
+  const note = typed ?? question.note ?? ""
   return (
-    <ActForm
-      label="What the change means here"
-      submit="Save the explanation"
-      pending={explain.isPending}
-      error={explain.error}
-      onSubmit={() => {
-        setChecked(true)
-        return note.trim() ? perform(explain, { id: question.id ?? 0, note: note.trim(), revision }, onDone) : undefined
-      }}
-    >
-      <TextArea
-        label="What does the change mean here?"
-        hint="Nobody can answer before this is written. For example: only one number in the table changes."
-        rows={2}
-        value={note}
-        onChange={setNote}
-        error={checked && !note.trim() ? "Write what the change means for this deliverable." : undefined}
-      />
-    </ActForm>
+    <div className="flex min-w-0 flex-col items-start gap-3">
+      {question.note ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen(!open)}
+          className={`cursor-pointer rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${linkClass}`}
+        >
+          Change the explanation
+        </button>
+      ) : null}
+      <div id={id} hidden={!open} className="w-full max-w-xl">
+        <ActForm
+          label="What the change means here"
+          submit="Save the explanation"
+          pending={explain.isPending}
+          error={explain.error}
+          onSubmit={() => {
+            setChecked(true)
+            return note.trim()
+              ? perform(explain, { id: question.id ?? 0, note: note.trim(), revision }, onDone).then(() => setSaved(true))
+              : undefined
+          }}
+        >
+          <TextArea
+            label="What does the change mean here?"
+            hint={`${question.note ? "" : "Nobody can answer before this is written. "}For example: only one number in the table changes.`}
+            rows={2}
+            value={note}
+            onChange={setTyped}
+            error={checked && !note.trim() ? "Write what the change means for this deliverable." : undefined}
+          />
+        </ActForm>
+      </div>
+    </div>
   )
 }
 

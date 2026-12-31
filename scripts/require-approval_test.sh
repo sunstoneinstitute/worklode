@@ -94,6 +94,16 @@ check refuse "asked to approve deliverable WL-DEL-3 at abc as publishers" "a rev
     "$(approvals "$(row abc approved review "" "" ',"required_role":"editors","created_by":"ann","resolving_actor":"pat"')")"
 check refuse "pat asked for this approval and gave it too" "one person did both" \
     "$(approvals "$(row abc approved review "" "" "$by_role\"pat\",\"resolving_actor\":\"pat\"")")"
+check refuse "does not say who approved deliverable WL-DEL-3" "nobody is on record as the approver" \
+    "$(approvals "$(row abc approved review "" "" "$by_role\"ann\"")")"
+check refuse "does not say who approved deliverable WL-DEL-3" "an empty approver, asked for by the system" \
+    "$(approvals "$(row abc approved review "" "" "$by_role\"worklode\",\"resolving_actor\":\"\"")")"
+check refuse "ann asked for this approval and gave it too" "one approval without an approver, one by who asked for it" \
+    "$(approvals "$(row abc approved review "" "" "$by_role\"ann\"")" "$(row abc approved review prod-2 "" "$by_role\"ann\",\"resolving_actor\":\"ann\"")")"
+check pass "is approved at abc" "asked for again and given, beside one without an approver" \
+    "$(approvals "$(row abc approved)" "$(row abc approved review prod "" "$by_role\"ann\",\"resolving_actor\":null")")"
+check pass "is approved at abc" "an extra review from GitHub by an account Worklode does not know" \
+    "$(approvals "$(row abc approved)" "$(row abc approved review extra "" ',"created_by":null,"resolving_actor":null')")"
 check refuse "extra is awaiting" "an open review beside the right one" \
     "$(approvals "$(row abc approved)" "$(row abc awaiting review extra "" ',"created_by":"ann"')")"
 check refuse "could not be read" "an answer without approvals" '{}'

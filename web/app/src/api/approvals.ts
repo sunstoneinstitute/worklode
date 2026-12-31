@@ -75,3 +75,40 @@ export function useNoteApproval(id: string, revision?: string) {
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["approvals"] }),
   })
 }
+
+/**
+ * Asks for one more sign-off on a deliverable, by hand, beside the ones the
+ * review flow asks for. The server answers with the one that is there already
+ * when the name is taken; nothing was added then, so that is a refusal here.
+ */
+export function useAddSignOff() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ deliverable, name, ...who }: { deliverable: string; name: string; role?: string; actor?: string }) => {
+      const { data, error, response } = await api.POST("/api/v1/approvals", {
+        body: { entity_kind: "deliverable", entity_id: deliverable, lane: name, ...who },
+      })
+      if (error) throw failure(error, response)
+      if (response.status === 200) throw new Error(`this deliverable already has a sign-off called “${name}”: choose another name`)
+      return data
+    },
+    onSettled: () => queryClient.invalidateQueries(),
+  })
+}
+
+/**
+ * Withdraws a sign-off that was asked for by hand (WL-REQ-1607). The approval
+ * is gone afterwards, so `onWithdrawn` runs before the page is read again.
+ */
+export function useWithdrawApproval(onWithdrawn?: () => unknown) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ id, reason }: { id: number; reason: string }) => {
+      const { data, error, response } = await api.POST("/api/v1/approvals/{id}/withdraw", { params: { path: { id: String(id) } }, body: { reason } })
+      if (error) throw failure(error, response)
+      return data
+    },
+    onSuccess: () => onWithdrawn?.(),
+    onSettled: () => queryClient.invalidateQueries(),
+  })
+}

@@ -367,6 +367,10 @@ func (p *signOffs) gate(d model.Deliverable, revision string) model.PublishGate 
 	default:
 		g.Reasons = append(g.Reasons, waiting...)
 		for _, a := range g.Impact {
+			if p.closed {
+				block("%s Nobody had said whether the sign-offs of %s still hold when the project closed.", p.upstreamChange(a.Approval), revision)
+				continue
+			}
 			first := ""
 			if a.Note == nil {
 				first = fmt.Sprintf(" First, whoever submitted %s or the project's lead or deputy writes what that means.", revision)
@@ -665,7 +669,7 @@ func builtOnVersions(tx *sql.Tx, d *flowSubject) ([]model.VersionRef, error) {
 
 // openSignOffs gives every lane of d one open sign-off on its current
 // version. The lanes are those the flow requires and any somebody added by
-// hand. d's own open questions about upstream changes are withdrawn: they
+// hand and did not withdraw. d's own open questions about upstream changes are withdrawn: they
 // asked about approvals of a version that is no longer current.
 func openSignOffs(tx *sql.Tx, now time.Time, eventID int64, d *flowSubject) error {
 	rows, err := ListApprovalsForEntity(tx, "deliverable", d.id) // newest first
@@ -727,6 +731,14 @@ func openSignOffs(tx *sql.Tx, now time.Time, eventID int64, d *flowSubject) erro
 		delete(newest, l.Lane)
 	}
 	for lane, a := range newest {
+		if !isOpen(a) {
+			if gone, err := isWithdrawn(tx, a.ID); err != nil || gone {
+				if err != nil {
+					return err
+				}
+				continue
+			}
+		}
 		if err := open(lane, a.RequiredRole, a.RequiredActor, a.CreatedBy); err != nil {
 			return err
 		}
@@ -756,9 +768,7 @@ func withdrawApproval(tx *sql.Tx, eventID int64, a *Approval, why string) error 
 	if _, err := tx.Exec(`DELETE FROM approvals WHERE id = $1`, a.ID); err != nil {
 		return fmt.Errorf("withdraw approval %d: %w", a.ID, err)
 	}
-	return LogChange(tx, a.EntityKind, a.EntityID, eventID, map[string]any{
-		"field": "approval", "op": "withdraw", "old": a.SubjectRevision, "new": why, "approval": a.ID, "lane": a.Lane,
-	})
+	return logWithdrawal(tx, eventID, a, why)
 }
 
 // askDependents opens the impact question on every deliverable built

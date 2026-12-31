@@ -551,6 +551,7 @@ func (a *applier) applyReview(tx *sql.Tx, repo string, body []byte) error {
 				Login string `json:"login"`
 			} `json:"user"`
 			State       string    `json:"state"`
+			CommitID    string    `json:"commit_id"`
 			SubmittedAt time.Time `json:"submitted_at"`
 		} `json:"review"`
 	}
@@ -576,8 +577,10 @@ func (a *applier) applyReview(tx *sql.Tx, repo string, body []byte) error {
 	}); err != nil {
 		return err
 	}
-	return a.resolveApprovalForReview(tx, repo, p.PullRequest.Number,
-		state, p.Review.User.Login, submittedAt)
+	return a.resolveApprovalForReview(tx, store.PRReview{
+		Repo: repo, Number: p.PullRequest.Number, State: state,
+		Login: p.Review.User.Login, Commit: p.Review.CommitID, At: submittedAt,
+	})
 }
 
 // prLane is the lane a PR-review approval lives in. The GitHub ingest is not
@@ -625,7 +628,8 @@ func (a *applier) reopenApproval(tx *sql.Tx, repo string, number int64, reviewer
 	if err != nil {
 		return err
 	}
-	if ap.RequiredActor == nil && reviewerLogin != "" {
+	// Whom somebody asked in Worklode is not for a request on GitHub to change.
+	if ap.RequiredActor == nil && ap.CreatedBy == nil && reviewerLogin != "" {
 		actorID, err := store.ActorIDForGitHubLogin(tx, reviewerLogin)
 		if err != nil {
 			return err
@@ -646,20 +650,20 @@ func (a *applier) reopenApproval(tx *sql.Tx, repo string, number int64, reviewer
 	return nil
 }
 
-// resolveApprovalForReview closes the open approval a review decides. Only
-// approved and changes_requested decide anything: a commented review leaves
-// the row awaiting in the table, so a late real review can still resolve it
-// (WL-REQ-118). Once the PR itself closes, WL-663's approvalPROpen hides that
-// still-awaiting row from every display reader — tasks carry no review
-// requirement by default (WL-REQ-118), so a closed PR with no review was never
-// a bypassed gate, just nothing left to act on. resolving_actor is NULL when
-// the reviewer maps to no actor. A PR with no open row, or none correlated
-// to a task, is a no-op — a correlation must never fail the delivery.
-func (a *applier) resolveApprovalForReview(tx *sql.Tx, repo string, number int64, reviewState, reviewerLogin string, at time.Time) error {
-	if reviewState != "approved" && reviewState != "changes_requested" {
+// resolveApprovalForReview gives a review's verdict to the open approvals it
+// may decide (store.ResolveByReview). Only approved and changes_requested
+// decide anything: a commented review leaves the row awaiting in the table, so
+// a late real review can still resolve it (WL-REQ-118). Once the PR itself
+// closes, WL-663's approvalPROpen hides that still-awaiting row from every
+// display reader — tasks carry no review requirement by default (WL-REQ-118),
+// so a closed PR with no review was never a bypassed gate, just nothing left
+// to act on. A PR with no open row, or none correlated to a task, is a no-op —
+// a correlation must never fail the delivery.
+func (a *applier) resolveApprovalForReview(tx *sql.Tx, review store.PRReview) error {
+	if review.State != "approved" && review.State != "changes_requested" {
 		return nil
 	}
-	pr, err := store.GetPRTx(tx, repo, number)
+	pr, err := store.GetPRTx(tx, review.Repo, review.Number)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
@@ -669,25 +673,16 @@ func (a *applier) resolveApprovalForReview(tx *sql.Tx, repo string, number int64
 	if pr.TaskID == nil {
 		return nil
 	}
-	ap, err := store.OpenApprovalForLane(tx, "pr", store.PREntityID(repo, number), prLane)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil
-	}
+	resolved, left, err := store.ResolveByReview(tx, a.st.Now(), prLane, review)
 	if err != nil {
 		return err
 	}
-	var resolvingActor *string
-	actorID, err := store.ActorIDForGitHubLogin(tx, reviewerLogin)
-	if err != nil {
-		return err
+	for range resolved {
+		a.metrics.approvalIngest("resolved")
 	}
-	if actorID != "" {
-		resolvingActor = &actorID
+	for range left {
+		a.metrics.approvalIngest("left_open")
 	}
-	if err := store.ResolveApproval(tx, ap.ID, reviewState, resolvingActor, at); err != nil {
-		return err
-	}
-	a.metrics.approvalIngest("resolved")
 	return nil
 }
 

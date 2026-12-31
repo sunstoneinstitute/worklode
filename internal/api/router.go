@@ -387,6 +387,9 @@ var routeGuards = map[string]routeGuard{
 	"GET /api/v1/approvals/{id}":         guarded(permApprovalRead),
 	"POST /api/v1/approvals/{id}/decide": guarded(permApprovalDecide),
 	"POST /api/v1/approvals/{id}/note":   sessionOnly(permApprovalNote),
+	// Taking back what the route above files. Whose it is to take back is
+	// store.CheckWithdrawal's.
+	"POST /api/v1/approvals/{id}/withdraw": guarded(permApprovalRequire),
 
 	// --- skills --------------------------------------------------------------
 	"GET /api/v1/skills":                       guardedAny(permSkillRead),

@@ -91,7 +91,7 @@ func (f *LifecycleFacts) View() *model.StageView {
 		return nil
 	}
 	v := DeriveStage(f.horizon, f.Decisions, f.Work)
-	// A recommendation the lead could not act on is no recommendation.
+	// Like an open task, an open question is for the lead to look at first.
 	v.RecommendClosure = v.RecommendClosure && v.Stage == "distribution" && f.ClosedAt.IsZero() &&
 		!slices.ContainsFunc(f.gates, func(g model.PublishGate) bool { return len(g.Impact) > 0 })
 	return &v
@@ -251,7 +251,7 @@ func (s *Store) ProjectStage(ctx context.Context, projectID string) (*model.Proj
 type stageStanding struct {
 	model.ProjectStage
 	hasStages  bool
-	openTasks  []string // the open tasks, as sentences
+	leftOpen   string // the kinds of work the close would leave open, in words
 	leadName   string
 	deputyName string
 }
@@ -308,17 +308,18 @@ func projectStage(ctx context.Context, q queryer, projectID string) (*stageStand
 		st.Next = model.Stages[i+1]
 	}
 	for _, t := range f.Work.OpenTasks {
-		st.openTasks = append(st.openTasks, fmt.Sprintf("Task %s is still open: %s", t.ID, f.titles[t.ID]))
+		st.Unfinished = append(st.Unfinished, fmt.Sprintf("Task %s is still open: %s", t.ID, f.titles[t.ID]))
 	}
-	st.Unfinished = append(st.Unfinished, st.openTasks...)
+	// From here on everything has to be live, so what is live is finished but
+	// for a question, and an open question is unfinished work of its own.
+	lastStep := st.Next == "distribution" || st.Stage == "distribution"
 	for _, g := range f.gates {
 		at := f.FlowStages[strings.ToLower(g.Name)]
 		if st.Stage == "" || at == "" || g.Allowed {
 			continue
 		}
 		if at == st.Stage {
-			// Live at the last step, it is finished but for a question: see below
-			if !(g.Published && st.Next == "distribution") {
+			if !(g.Published && lastStep) {
 				st.Unfinished = append(st.Unfinished, g.Name+" is not finished")
 			}
 		} else if slices.Index(model.Stages, at) < slices.Index(model.Stages, st.Stage) {
@@ -329,11 +330,19 @@ func projectStage(ctx context.Context, q queryer, projectID string) (*stageStand
 	if err != nil {
 		return nil, err
 	}
-	if st.Next == "distribution" {
+	if lastStep {
 		st.Unfinished = append(st.Unfinished, questions...)
-		if !st.Published {
-			st.NextBlocked = everythingLive
-		}
+	}
+	var kinds []string
+	if len(questions) > 0 {
+		kinds = append(kinds, "questions about sign-offs")
+	}
+	if len(f.Work.OpenTasks) > 0 {
+		kinds = append(kinds, "tasks")
+	}
+	st.leftOpen = strings.Join(kinds, " and ")
+	if st.Next == "distribution" && !st.Published {
+		st.NextBlocked = everythingLive
 	}
 	st.NeedsReason = len(st.Unfinished) > 0
 	switch {
@@ -341,9 +350,6 @@ func projectStage(ctx context.Context, q queryer, projectID string) (*stageStand
 		st.CloseBlocked = "A project closes from External Distribution."
 	case !st.Published:
 		st.CloseBlocked = everythingLive
-	case len(questions) > 0:
-		// Nobody can answer in a closed project
-		st.CloseBlocked = strings.Join(questions, ". ") + "."
 	}
 	return st, nil
 }

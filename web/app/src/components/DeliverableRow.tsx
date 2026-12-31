@@ -7,15 +7,11 @@ import { StateChip } from "@/components/view/chip"
 import { Row } from "@/components/view/row-list"
 import { Time } from "@/components/view/time"
 import { TwoStepButton } from "@/components/view/two-step-button"
+import { versionLabel } from "@/lib/signoffs"
 
 /** What was last reported about a deliverable; one nobody reported on is only declared */
 export function DeliverableState({ state }: { state?: string }) {
   return <StateChip state={state || "declared"} />
-}
-
-/** Stands in for what a closed project no longer offers */
-export function ClosedNote() {
-  return <p>This project is closed, so nothing here can change any more.</p>
 }
 
 /**
@@ -27,14 +23,17 @@ export function DeliverableRow({
   deliverable: d,
   states,
   marked,
-  closed,
+  version = d.version,
+  readOnly,
   children,
 }: {
   deliverable: Deliverable
   states: string[]
   marked?: boolean
-  /** The project is closed, so nothing more can be reported */
-  closed?: boolean
+  /** The version the row shows, which a report is about */
+  version?: string
+  /** The viewer cannot report on it */
+  readOnly?: boolean
   /** What the project's review flow says about it, under its name */
   children?: ReactNode
 }) {
@@ -55,7 +54,7 @@ export function DeliverableRow({
             {d.created_by ? `declared by ${d.created_by} · ` : "declared "}
             <Time value={d.created_at} />
           </p>
-          {closed ? null : <ReportControl id={d.id ?? ""} name={d.name ?? ""} states={states} />}
+          {readOnly ? null : <ReportControl id={d.id ?? ""} name={d.name ?? ""} version={version} states={states} />}
         </>
       }
     >
@@ -87,11 +86,11 @@ function Address({ label, value }: { label: string; value: string }) {
 }
 
 /** Files the state a person sees. The server may refuse it, and its words show beside the button. */
-function ReportControl({ id, name, states }: { id: string; name: string; states: string[] }) {
+function ReportControl({ id, name, version, states }: { id: string; name: string; version?: string; states: string[] }) {
   const [state, setState] = useState(states[0] ?? "")
   const report = useReportDeliverable()
   async function send() {
-    await report.mutateAsync({ id, state })
+    await report.mutateAsync({ id, state, version })
     toast.success(`Reported ${id} as ${state}`)
   }
   return (
@@ -108,7 +107,8 @@ function ReportControl({ id, name, states }: { id: string; name: string; states:
           ))}
         </SelectContent>
       </Select>
-      <TwoStepButton variant="outline" confirm={`Report ${id} as ${state}`} onConfirm={send}>
+      {/* A question about one version never turns into one about the next */}
+      <TwoStepButton key={version} variant="outline" confirm={`Report ${version ? `${versionLabel(version)} of ${id}` : id} as ${state}`} onConfirm={send}>
         Report
       </TwoStepButton>
     </div>

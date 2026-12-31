@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"net/http"
 	"reflect"
 	"strings"
 	"unicode/utf8"
@@ -18,6 +19,19 @@ func storableText(v any, tag string) error {
 		return &store.FieldError{Field: field, Msg: "This holds a character that cannot be stored. Type the text again rather than pasting it."}
 	}
 	return nil
+}
+
+// storablePath answers "not found" to every address that holds what storableText
+// refuses: nothing here can have such a name or id. It stands in front of all
+// routes, for the web and for the tools that call them in-process.
+func storablePath(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if storableText(r.URL.Path, "") != nil {
+			writeErr(w, http.StatusNotFound, "not found")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // unstorable finds the first text in v that cannot be stored, and the field

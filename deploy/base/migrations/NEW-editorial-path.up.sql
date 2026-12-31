@@ -35,6 +35,9 @@ ALTER TABLE projects
 -- The dossier revision is the newest fact recorded on an intake task.
 CREATE INDEX events_task_idx ON events ((payload ->> 'task'), id) WHERE payload ? 'task';
 
+-- Where a project stands, and the approvals it holds, start from its tasks.
+CREATE INDEX tasks_project_idx ON tasks (project_id);
+
 -- The intake list opens on the ideas whose task has not ended.
 CREATE INDEX tasks_open_idx ON tasks (id)
     WHERE deleted_at IS NULL

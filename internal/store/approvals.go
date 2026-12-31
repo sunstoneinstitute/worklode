@@ -500,12 +500,13 @@ func scanApproval(row rowScanner) (*Approval, error) {
 // 'changes_requested', both counting as open — for one lane of one entity;
 // ErrNotFound otherwise. It replaces OpenApprovalForEntity: with WL-REQ-124's
 // lanes, "the" open row of an entity is no longer a single thing. The PR
-// ingest reads lane "". ORDER BY id DESC is a deterministic tiebreak, not a
+// ingest reads lane "". An impact question is no review and never the answer.
+// ORDER BY id DESC is a deterministic tiebreak, not a
 // selector: the key keeps at most one open row per lane in practice.
 func OpenApprovalForLane(tx *sql.Tx, entityKind, entityID, lane string) (*Approval, error) {
 	a, err := scanApproval(tx.QueryRow(
 		`SELECT `+approvalColumns+` FROM approvals
-		 WHERE entity_kind = $1 AND entity_id = $2 AND lane = $3
+		 WHERE entity_kind = $1 AND entity_id = $2 AND lane = $3 AND review_kind = 'review'
 		   AND state IN ('awaiting', 'changes_requested')
 		 ORDER BY id DESC LIMIT 1`,
 		entityKind, entityID, lane))
@@ -1040,19 +1041,39 @@ func (s *Store) ListAwaitingApprovals(ctx context.Context) ([]AwaitingApproval, 
 	return s.ListApprovals(ctx, model.ApprovalListParams{State: "awaiting"})
 }
 
+// approvalInProject is true for the approvals of project $4, the ones
+// approvalProjectID says are its own. It starts from what the project holds,
+// and as an array it is found before the entity joins, so a list of one project
+// does not read every approval there is.
+const approvalInProject = `a.id = ANY(ARRAY(
+		   SELECT o.id FROM (
+		       SELECT 'deliverable' AS kind, id FROM deliverables WHERE project_id = $4
+		       UNION ALL SELECT 'task', id FROM tasks WHERE project_id = $4
+		       UNION ALL SELECT 'doc', 'doc:' || id FROM docs WHERE project_id = $4
+		       UNION ALL SELECT 'pr', opr.repo || '#' || opr.number
+		         FROM tasks ot JOIN github_pull_requests opr ON opr.task_id = ot.id WHERE ot.project_id = $4
+		   ) e JOIN approvals o ON o.entity_kind = e.kind AND o.entity_id = e.id))`
+
 // ListApprovals returns the approvals in one state, or in every state for
 // model.ApprovalStateAll, with the entity each governs, oldest first, narrowed
 // to one project or one entity. A list of open rows leaves out those whose PR
-// has closed (approvalPROpen, WL-663). The full list keeps them: a release
-// check reads it, and a review nobody finished is no approval.
+// has closed (approvalPROpen, WL-663), and the whole queue those left open in
+// a closed project, which nobody can decide any more. The full list keeps
+// them: a release check reads it, and a review nobody finished is no approval.
 func (s *Store) ListApprovals(ctx context.Context, p model.ApprovalListParams) ([]AwaitingApproval, error) {
-	rows, err := s.db.QueryContext(ctx, awaitingApprovalSelect+`
-		 WHERE (a.state = $1 OR $1 = '`+model.ApprovalStateAll+`')
-		   AND ($2 = '' OR `+approvalProjectID+` = $2)
-		   AND ($3 = '' OR a.entity_kind = $3)
-		   AND ($4 = '' OR a.entity_id = $4)
-		   AND ($1 NOT IN ('awaiting', 'changes_requested') OR `+approvalPROpen+`)
-		 ORDER BY a.created_at, a.id`, p.State, p.Project, p.EntityKind, p.EntityID)
+	where := `(a.state = $1 OR $1 = '` + model.ApprovalStateAll + `')
+		   AND ($2 = '' OR a.entity_kind = $2)
+		   AND ($3 = '' OR a.entity_id = $3)
+		   AND ($1 NOT IN ('awaiting', 'changes_requested') OR ` + approvalPROpen + `)`
+	args := []any{p.State, p.EntityKind, p.EntityID}
+	switch {
+	case p.Project != "":
+		where += ` AND ` + approvalInProject
+		args = append(args, p.Project)
+	case p.EntityID == "":
+		where += ` AND ($1 NOT IN ('awaiting', 'changes_requested') OR p.closed_at IS NULL)`
+	}
+	rows, err := s.db.QueryContext(ctx, awaitingApprovalSelect+` WHERE `+where+` ORDER BY a.created_at, a.id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list %s approvals: %w", p.State, err)
 	}
@@ -1507,7 +1528,7 @@ func DesignateRevision(tx *sql.Tx, now time.Time,
 	if err := tx.QueryRow(
 		`SELECT
 		   EXISTS (SELECT 1 FROM approvals WHERE entity_kind = $1 AND entity_id = $2
-		             AND `+designationScope+` AND state IN ('approved', 'rejected')),
+		             AND `+designationScope+` AND state IN ('approved', 'rejected') AND `+approvalNotWithdrawn+`),
 		   EXISTS (SELECT 1 FROM approvals WHERE entity_kind = $1 AND entity_id = $2
 		             AND `+designationScope+` AND subject_revision = $3)`,
 		entityKind, entityID, newRevision).Scan(&hasDecided, &boundAlready); err != nil {
@@ -1525,7 +1546,7 @@ func DesignateRevision(tx *sql.Tx, now time.Time,
 		decided, err := scanApproval(tx.QueryRow(
 			`SELECT `+approvalColumns+` FROM approvals
 			 WHERE entity_kind = $1 AND entity_id = $2 AND `+designationScope+`
-			   AND state IN ('approved', 'rejected')
+			   AND state IN ('approved', 'rejected') AND `+approvalNotWithdrawn+`
 			 ORDER BY id DESC LIMIT 1`,
 			entityKind, entityID))
 		if err != nil {

@@ -542,16 +542,25 @@ func RequirePlanAuthority(tx *sql.Tx, kind, id, by string, admin bool) error {
 		return err
 	}
 	member, err := inCrew(tx, projectID, by)
-	if err != nil || member {
+	if err != nil {
 		return err
+	}
+	return checkPlanAuthority(f, member, by, admin)
+}
+
+// checkPlanAuthority is the rule of RequirePlanAuthority on a project that is
+// open; member says whether by is in its Crew.
+func checkPlanAuthority(f *LifecycleFacts, member bool, by string, admin bool) error {
+	if admin || by == "" || member || !f.HasStages() {
+		return nil
 	}
 	return plainly(ErrForbidden, "only somebody on this project's Crew can change what it delivers and which sign-offs it needs; ask the project lead to add you")
 }
 
 // inCrew reports whether actorID is in the project's Crew.
-func inCrew(tx *sql.Tx, projectID, actorID string) (bool, error) {
+func inCrew(q queryer, projectID, actorID string) (bool, error) {
 	var member bool
-	if err := tx.QueryRow(
+	if err := q.QueryRowContext(context.Background(),
 		`SELECT EXISTS (SELECT 1 FROM project_participants WHERE project_id = $1 AND actor_id = $2)`,
 		projectID, actorID).Scan(&member); err != nil {
 		return false, fmt.Errorf("crew of project %s: %w", projectID, err)
