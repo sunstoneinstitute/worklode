@@ -29,14 +29,13 @@ type Yes struct {
 	Number   int64
 	HeadSHA  string
 	OpenedAt time.Time
-	// UpdatedAt is when anything about it changed last.
-	UpdatedAt time.Time
-	Open      bool
-	Merged    bool
-	Draft     bool
-	Armed     string // who told GitHub to merge it once its checks pass
-	Queued    bool   // it is in the merge queue, where a draft stays and merges
-	Approved  string // who approved the commit it shows now, and has not taken that back
+	OpenedBy string // the person who opened it; empty when the run did, as far as anybody can tell
+	Open     bool
+	Merged   bool
+	Draft    bool
+	Armed    string // who told GitHub to merge it once its checks pass
+	Queued   bool   // it is in the merge queue, where a draft stays and merges
+	Approved string // who approved the commit it shows now, and has not taken that back
 }
 
 // held is whether nothing merges it.
@@ -58,134 +57,93 @@ type Turned struct {
 	Draft bool
 	At    time.Time
 	By    string
-	Us    bool // the runner's login did it
+	Us    bool // the runner's login did it, or an App, which is no person
 	// Shared is whether a person acts under the runner's login too.
 	Shared bool
 }
 
-// draftMemory is how the attempt's pull request stood when the runner last knew.
-// GitHub writes down who makes one a draft. This is for where that is not
-// enough: it may come late, a person may have the runner's login, and people make
-// one a draft and then ask for work on it. The zero value is a draft that the run
-// has opened.
-type draftMemory struct {
-	How draftHow `json:"how,omitempty"`
-	// Since is what GitHub showed as the last change of the pull request then.
-	Since time.Time `json:"since,omitzero"`
-	// By is the person who has made it a draft since, as the last look showed.
-	By string `json:"by,omitempty"`
-}
-
-type draftHow string
-
-const (
-	draftOurs     draftHow = ""         // a draft of the run
-	draftDrafting draftHow = "drafting" // the run was about to make it one
-	draftAsked    draftHow = "asked"    // the run was about to make it ready
-	draftReady    draftHow = "ready"
-	draftUnknown  draftHow = "unknown" // another machine or run had it
-)
-
-// theirs is whether the draft that a pull request is now is a person's. updated is
-// its last change, and last what GitHub has written down. Where that does not fit
-// what the runner knew, a person did it.
-func (m draftMemory) theirs(updated time.Time, last Turned) bool {
-	since := last.At.After(m.Since)
-	if last.Draft && last.Us && !last.Shared && since {
-		return false
+// theirs says why a pull request is a person's, or nothing: they have opened it,
+// or have made it a draft. The run then leaves it to them, whatever else it was
+// asked, until they make it ready. mine is whether the runner has made it a draft
+// a moment ago, which only counts where a person has its login too.
+func (r *Runner) theirs(ctx context.Context, s *seen, yes Yes, mine bool) (why string, err error) {
+	if yes.OpenedBy != "" {
+		return theyOpened(yes), nil
 	}
-	switch m.How {
-	case draftUnknown:
-		return !last.At.IsZero()
-	case draftReady:
-		return updated.After(m.Since) // else the answer is an old one
-	case draftAsked:
-		return updated.After(m.Since) && since // else GitHub never got to it
-	}
-	return last.Draft && !last.Us && since
-}
-
-// theirDraft says who has made the attempt's open pull request a draft, when that
-// was a person who has not asked for work on it: they do not want it merged yet,
-// so the run leaves it to them. It is empty when it is ready, or a draft of the
-// run.
-func (r *Runner) theirDraft(ctx context.Context, s *seen, yes Yes) (string, error) {
-	was := r.st.attempt(&s.RunAttempt).Draft
-	now := was
-	if now.By = ""; !yes.Draft {
-		if was.How != draftReady || was.By != "" {
-			now.How, now.Since = draftReady, yes.UpdatedAt
-		}
-	} else {
+	was := r.st.attempt(&s.RunAttempt)
+	by, turned := "", was.Turned
+	if yes.Draft {
 		sctx, cancel := r.step(ctx)
-		defer cancel()
-		// Where GitHub gives no answer for long, what the runner knew has to do,
-		// and nobody has asked for work.
-		wait := func(what string, err error) bool {
-			key := fmt.Sprintf("%d draft %s", s.ID, what)
-			if err == nil {
-				r.worked(key)
-			}
-			return err != nil && !r.enough(key, err)
-		}
 		last, err := r.cfg.GitHub.Turned(sctx, yes.Number)
-		if wait("by", err) {
-			r.githubAway(ctx, err)
-			return "", fmt.Errorf("ask who has made #%d a draft: %w", yes.Number, err)
-		} else if err != nil {
-			last = Turned{At: r.cfg.Now()}
+		cancel()
+		r.githubAway(ctx, err)
+		if err == nil && (last.At.Before(turned) || !last.Draft && !last.At.IsZero()) {
+			err = errorString("GitHub shows a draft, and does not list yet who made it one")
 		}
-		if was.theirs(yes.UpdatedAt, last) {
-			asked, err := r.askedFor(sctx, s, yes.HeadSHA, last.At)
-			if wait("asked", err) {
-				r.githubAway(ctx, err)
-				return "", fmt.Errorf("ask whether somebody wants #%d changed: %w", yes.Number, err)
-			} else if !asked {
-				if now.By = nobodyKnows; last.By != "" && (!last.Us || last.Shared) {
-					now.By = last.By
-				}
+		key := fmt.Sprintf("%d draft", s.ID)
+		switch {
+		case err != nil && !r.enough(key, err):
+			return "", fmt.Errorf("ask who has made #%d a draft: %w", yes.Number, err)
+		case err != nil:
+			by = nobodyKnows
+		case last.Us && mine:
+			turned = last.At
+		case !last.At.IsZero() && (!last.Us || last.Shared && !last.At.Equal(turned)):
+			by = last.By
+		}
+		if err == nil {
+			r.worked(key)
+		}
+	}
+	if by != was.DraftBy || !turned.Equal(was.Turned) {
+		err = r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.DraftBy, st.Turned = by, turned })
+	}
+	if by == "" {
+		return "", err
+	}
+	return theirDraft(yes.Number, by), err
+}
+
+// warnNamed says at the start which of the tasks that the run was named for have a
+// pull request of a person. It is left to them once the run gets to it.
+func (r *Runner) warnNamed(ctx context.Context, tasks []string) {
+	var warned bool
+	if r.set(func() { warned, r.warned = r.warned, true }); warned || len(tasks) == 0 {
+		return
+	}
+	for _, p := range r.leftOpen() {
+		if !slices.Contains(tasks, p.Task) || r.skipGitHub() {
+			continue
+		}
+		sctx, cancel := r.step(ctx)
+		yes, err := r.cfg.GitHub.Yes(sctx, p.Branch, p.Number)
+		if err == nil && yes.OpenedBy != "" {
+			r.say(p.Task, theyOpened(yes)+".")
+		} else if err == nil && yes.Draft {
+			var last Turned
+			if last, err = r.cfg.GitHub.Turned(sctx, p.Number); err == nil && last.Draft && (!last.Us || last.Shared) {
+				r.say(p.Task, theirDraft(p.Number, last.By)+".")
 			}
 		}
+		cancel()
+		r.askedGitHub(ctx, "read whose the pull request of "+p.Task+" is", err)
 	}
-	if now == was {
-		return now.By, nil
-	}
-	return now.By, r.noteDraft(s, now)
+}
+
+func theyOpened(yes Yes) string {
+	return fmt.Sprintf("%s opened #%d for its branch, so a run leaves it to them", yes.OpenedBy, yes.Number)
 }
 
 // nobodyKnows is the person who made it a draft where GitHub does not say.
 const nobodyKnows = "?"
 
-func (r *Runner) noteDraft(s *seen, how draftMemory) error {
-	return r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Draft = how })
-}
-
-// askedFor is whether somebody has asked the run to go on with a pull request that
-// a person had made a draft at that time: the attempt began with it because its
-// task was named for the run, or because of a review that wants it changed, and
-// nothing was pushed since.
-func (r *Runner) askedFor(ctx context.Context, s *seen, head string, at time.Time) (bool, error) {
-	if !goesOn(&s.RunAttempt) || head != s.Earlier.HeadSHA {
-		return false, nil
-	}
-	if slices.Contains(r.current().Limits.Tasks, s.Task) && at.Before(s.StartedAt) {
-		return true, nil
-	}
-	gh, can := r.cfg.GitHub.(Reviews)
-	if !can || s.Earlier.AnsweredAt == nil || s.Earlier.Finished { // which gets no agent for that
-		return false, nil
-	}
-	now, err := gh.Standing(ctx, s.PRNumber)
-	return err == nil && now.By != "" && now.At.After(*s.Earlier.AnsweredAt), err
-}
-
-// notYet is what a person reads about a draft that is theirs.
-func notYet(number int64, by string) string {
-	who := fmt.Sprintf("a person (%s) made #%d a draft", by, number)
+// theirDraft is what a person reads about a draft that is theirs.
+func theirDraft(number int64, by string) string {
+	who := " that " + by + " made"
 	if by == nobodyKnows {
-		who = fmt.Sprintf("#%d is a draft, and GitHub does not say who made it one", number)
+		who = ", and GitHub does not say who made it one"
 	}
-	return who + ", so it is not to merge yet. For another run to go on with it, request changes on it or name its task"
+	return fmt.Sprintf("#%d is a draft%s. Make it ready if a run should go on with it", number, who)
 }
 
 // holdTries is how often the runner looks at a pull request again that does not
@@ -225,10 +183,10 @@ func (r *Runner) stands(ctx context.Context, s *seen) (Yes, error) {
 // and at a commit of the run. There is no pull request when the number is zero.
 //
 // The error is errOver when it is not open any more, which is written down then,
-// and ErrHeadMoved when it is a person's now: somebody else has pushed, or made
-// it a draft again. A RefusedError means that it does not become a draft of the
-// run now.
+// and ErrHeadMoved when it is a person's: somebody else has pushed, or theirs
+// says why. A RefusedError means that it does not become a draft of the run now.
 func (r *Runner) hold(ctx context.Context, s *seen) (yes Yes, err error) {
+	mine := false
 	for range holdTries {
 		if yes, err = r.stands(ctx, s); err != nil {
 			return yes, err
@@ -250,28 +208,26 @@ func (r *Runner) hold(ctx context.Context, s *seen) (yes Yes, err error) {
 			// run is still taken back.
 			return yes, ErrHeadMoved
 		}
-		if by, err := r.theirDraft(ctx, s, yes); err != nil {
+		if why, err := r.theirs(ctx, s, yes, mine); err != nil {
 			return yes, err
-		} else if by != "" {
+		} else if why != "" {
 			if s.PR != nil && s.PR.Number == yes.Number {
-				s.PR.NotYet = notYet(yes.Number, by)
+				s.PR.Theirs = why
 			}
 			r.forget(s.ID)
 			return yes, ErrHeadMoved
 		}
-		switch {
-		case !yes.held():
-		case st.Draft.How == draftOurs:
+		queued := yes.Queued || st.Ordered != "" // GitHub may not show yet what the run has asked for
+		if yes.held() && !queued {
 			return yes, nil
-		case st.Draft.How == draftUnknown: // and this run may go on with it
-			return yes, r.noteDraft(s, draftMemory{Since: yes.UpdatedAt})
 		}
 		r.forget(s.ID)
 		// Out of the queue first: a draft stays in it, and merges from there.
-		if yes.Queued {
+		if queued {
 			err = r.takeOut(ctx, s, yes)
 		} else if err = r.agree(s, yes); err == nil {
-			err = r.draft(ctx, s, yes)
+			err = r.setDraft(ctx, yes.Number, true)
+			mine = err == nil
 		}
 		if err != nil {
 			return yes, err
@@ -282,18 +238,6 @@ func (r *Runner) hold(ctx context.Context, s *seen) (yes Yes, err error) {
 		why = "it stays in the merge queue"
 	}
 	return yes, &RefusedError{What: fmt.Sprintf("make #%d a draft before the run pushes to it", yes.Number), Err: errors.New(why)}
-}
-
-// draft makes the pull request a draft of the run. It writes that down before, for
-// a run that ends in between.
-func (r *Runner) draft(ctx context.Context, s *seen, yes Yes) error {
-	if err := r.noteDraft(s, draftMemory{How: draftDrafting, Since: yes.UpdatedAt}); err != nil {
-		return err
-	}
-	if err := r.setDraft(ctx, yes.Number, true); err != nil {
-		return err
-	}
-	return r.noteDraft(s, draftMemory{Since: yes.UpdatedAt})
 }
 
 func (r *Runner) setDraft(ctx context.Context, number int64, draft bool) error {
@@ -454,17 +398,42 @@ func (r *Runner) lookBehind(ctx context.Context, s *seen) error {
 // mergedDraft writes down that the pull request has merged although a person had
 // made it a draft: from the merge queue, GitHub merges one.
 func (r *Runner) mergedDraft(s *seen) error {
-	st, note := r.st.attempt(&s.RunAttempt), ""
-	switch {
-	case st.Draft.By != "" && st.Draft.By != nobodyKnows:
-		note = fmt.Sprintf("A person (%s) had made #%d a draft, and it has merged since. Unless they did that themselves, look at what landed.", st.Draft.By, s.PRNumber)
-	case s.PR != nil && s.PR.Draft && st.Draft.How != draftOurs:
-		note = fmt.Sprintf("#%d was a draft when it merged, so a person may not have wanted that yet. Look at what landed.", s.PRNumber)
-	}
-	if note == "" || strings.Contains(st.Unseen, note) {
+	st := r.st.attempt(&s.RunAttempt)
+	note := allTheSame(s.PRNumber, st.DraftBy)
+	if st.DraftBy == "" || strings.Contains(st.Unseen, note) {
 		return nil
 	}
 	return r.first(s, note)
+}
+
+func allTheSame(number int64, by string) string {
+	if by == nobodyKnows {
+		by = "Somebody"
+	}
+	return fmt.Sprintf("%s had made #%d a draft, and it has merged since. Unless they did that themselves, look at what landed.", by, number)
+}
+
+// theirsMerged looks at the changes that the run has left to whoever made their
+// pull request a draft. The note of one that merges all the same, while the run
+// goes on, says so instead of that it is a draft.
+func (r *Runner) theirsMerged(ctx context.Context) {
+	for _, a := range r.current().Attempts {
+		s, by := new(seen), r.st.attempt(&a).DraftBy
+		s.RunAttempt = a
+		was := theirDraft(a.PRNumber, by)
+		if a.State != model.AttemptParked || by == "" || !strings.Contains(a.Note, was) || r.isForeign(a.Repo) {
+			continue
+		}
+		if got, err := r.standing(ctx, a.PRNumber); err != nil || got == nil || !got.Merged {
+			continue // the log says what went wrong
+		}
+		err := r.mergedDraft(s)
+		if err == nil {
+			note := sentence(allTheSame(a.PRNumber, by), strings.TrimLeft(strings.Replace(a.Note, was, "", 1), ". "))
+			err = r.patch(ctx, s, model.UpdateAttemptInput{Note: &note})
+		}
+		r.sayErr(s.Task+" merged", err)
+	}
 }
 
 // lookNow is lookBehind where something else goes on whatever it says. It reports
@@ -529,7 +498,6 @@ func (r *Runner) makeReady(ctx context.Context, s *seen) error {
 		}
 		return err
 	}
-	r.say(s.Task, fmt.Sprintf("made #%d ready to merge.", s.PR.Number))
 	return nil
 }
 
@@ -539,16 +507,29 @@ func (r *Runner) stuck(ctx context.Context, key string, err error) bool {
 	return err != nil && ctx.Err() == nil && !refused(err) && !r.githubAway(ctx, err) && r.failed(key, 3, giveUpAfter)
 }
 
-// undraft writes down that the run makes a pull request ready, and does it.
+// undraft makes a pull request ready, unless it is a person's by now: what is
+// known of it may be a while old.
 func (r *Runner) undraft(ctx context.Context, s *seen) error {
 	r.forget(s.ID)
-	if err := r.noteDraft(s, draftMemory{How: draftAsked, Since: s.PR.UpdatedAt}); err != nil {
+	yes, err := r.stands(ctx, s)
+	if err != nil {
 		return err
 	}
-	if err := r.setDraft(ctx, s.PR.Number, false); err != nil {
+	switch s.PR.Theirs, err = r.theirs(ctx, s, yes, false); {
+	case err != nil:
+		return err
+	case !yes.Open:
+		return errOver
+	case yes.HeadSHA != s.PR.HeadSHA:
+		return ErrHeadMoved
+	case s.PR.Theirs != "" || !yes.Draft:
+		return nil
+	}
+	if err := r.setDraft(ctx, yes.Number, false); err != nil {
 		return err
 	}
-	return r.noteDraft(s, draftMemory{How: draftReady, Since: s.PR.UpdatedAt})
+	r.say(s.Task, fmt.Sprintf("made #%d ready to merge.", yes.Number))
+	return r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Turned = r.cfg.Now() })
 }
 
 // handOver makes the pull request of a finished change ready for the person who
@@ -556,14 +537,16 @@ func (r *Runner) undraft(ctx context.Context, s *seen) error {
 func (r *Runner) handOver(ctx context.Context, s *seen) (still string, err error) {
 	st, pr, why := r.st.attempt(&s.RunAttempt), s.PR, ""
 	switch last := lastAgentOf(s.RunAttempt); {
-	case s.PRNumber == 0 || pr != nil && (!pr.Open || !pr.Draft):
+	case s.PRNumber == 0 || pr != nil && !pr.Open:
 		return "", nil
-	case pr != nil && pr.NotYet != "":
-		return sentence(pr.NotYet), nil
+	case pr != nil && pr.Theirs != "":
+		return pr.Theirs, nil
+	case pr != nil && !pr.Draft:
+		return "", nil
 	case pr == nil:
 		return fmt.Sprintf("#%d may still be a draft, because GitHub could not be asked how its checks do.", s.PRNumber), nil
 	case pr.HeadSHA != s.HeadSHA:
-		why = "somebody else has pushed to it"
+		why = "nobody here knows the commit that it shows"
 	case s.Change.Kept != "":
 		why = "nobody here knows whether the newest work is on it"
 	case !st.published(&s.RunAttempt) || st.Lost != nil:
@@ -576,7 +559,7 @@ func (r *Runner) handOver(ctx context.Context, s *seen) (still string, err error
 		why = "its checks have not passed"
 	default:
 		if err = r.undraft(ctx, s); err == nil {
-			return "", nil
+			return pr.Theirs, nil
 		}
 		why = "GitHub did not make it ready: " + err.Error()
 	}
@@ -596,16 +579,28 @@ func (g *GitHubREST) Turned(ctx context.Context, number int64) (out Turned, err 
 	err = g.events(ctx, number, func(e event) {
 		switch e.Event {
 		case "convert_to_draft", "ready_for_review":
-			out = Turned{Draft: e.Event == "convert_to_draft", At: e.At, By: e.Actor.Login}
+			out = Turned{Draft: e.Event == "convert_to_draft", At: e.At, By: cmp.Or(e.Actor.Login, nobodyKnows)}
 		}
 	})
-	if err != nil || out.At.IsZero() {
+	if out.Us = strings.HasSuffix(out.By, "[bot]"); err != nil || out.Us || out.At.IsZero() {
 		return out, err
 	}
 	us, err := g.whoami(ctx)
-	// Only an App has a login that nobody else can use.
-	out.Us, out.Shared = us != "" && out.By == us, !strings.HasSuffix(us, "[bot]")
+	out.Us, out.Shared = out.By == us, out.By == us
 	return out, err
+}
+
+// openedBy is the person who opened a pull request, or nobody when the runner's
+// login did, or an App.
+func (g *GitHubREST) openedBy(ctx context.Context, p *pull) (string, error) {
+	if p.User.Login == "" || strings.HasSuffix(p.User.Login, "[bot]") {
+		return "", nil
+	}
+	us, err := g.whoami(ctx)
+	if p.User.Login == us {
+		return "", err
+	}
+	return p.User.Login, err
 }
 
 // Yes says how a pull request stands. See GitHub.
@@ -615,9 +610,12 @@ func (g *GitHubREST) Yes(ctx context.Context, branch string, number int64) (Yes,
 		return Yes{}, err
 	}
 	number = p.Number
-	out := Yes{Number: number, HeadSHA: p.Head.SHA, OpenedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Open: p.State == "open", Merged: p.Merged, Draft: p.Draft}
+	out := Yes{Number: number, HeadSHA: p.Head.SHA, OpenedAt: p.CreatedAt, Open: p.State == "open", Merged: p.Merged, Draft: p.Draft}
 	if !out.Open {
 		return out, nil
+	}
+	if out.OpenedBy, err = g.openedBy(ctx, p); err != nil || out.OpenedBy != "" {
+		return out, err
 	}
 	if p.AutoMerge != nil {
 		out.Armed = orElse(p.AutoMerge.By.Login, "somebody")

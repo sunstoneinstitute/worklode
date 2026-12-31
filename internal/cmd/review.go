@@ -214,7 +214,7 @@ and the server then reads the file's blob from the task's pull request.`,
 					printRaw(cmd, raw)
 					return nil
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "replied on thread %d as %s (seq %d)\n", tid, m.Role, m.Seq)
+				cli.Fprintf(cmd.OutOrStdout(), "replied on thread %d as %s (seq %d)\n", tid, m.Role, m.Seq)
 				return nil
 			}
 			if intent == "" {
@@ -594,14 +594,14 @@ func importCritFinish(cmd *cobra.Command, id int64, anchors string) error {
 		round = got.Rounds[n-1].Round
 	}
 	w := cmd.OutOrStdout()
-	fmt.Fprintf(w, "review %d round %d (%s): %d threads opened, %d comments matched existing threads, %d resolved skipped\n",
+	cli.Fprintf(w, "review %d round %d (%s): %d threads opened, %d comments matched existing threads, %d resolved skipped\n",
 		id, round, in.Verdict, len(in.Threads), len(rep.Matched), rep.Resolved)
 	for _, line := range []struct {
 		what string
 		ids  []string
 	}{{"trimmed of heading lines", rep.Trimmed}, {"split at a section", rep.Split}, {"folded into the overall note", rep.Notes}} {
 		if len(line.ids) > 0 {
-			fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s\n", line.what, strings.Join(line.ids, "; "))
+			cli.Fprintf(cmd.ErrOrStderr(), "%s: %s\n", line.what, strings.Join(line.ids, "; "))
 		}
 	}
 	return nil
@@ -681,7 +681,7 @@ func execDesk(cmd *cobra.Command, id int64, focused bool, worktreeDir string) er
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(w, "guide: %s\n", path)
+		cli.Fprintf(w, "guide: %s\n", path)
 	}
 
 	var critArgs []string
@@ -721,7 +721,7 @@ func execDesk(cmd *cobra.Command, id int64, focused bool, worktreeDir string) er
 	crit := exec.CommandContext(ctx, critPath, critArgs...)
 	crit.Dir = critDir
 	crit.Env = deskEnv(os.Environ(), tmp, cfg, focused)
-	crit.Stdin, crit.Stdout, crit.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), w
+	crit.Stdin, crit.Stdout, crit.Stderr = cmd.InOrStdin(), cli.Raw(cmd.OutOrStdout()), cli.Raw(w)
 	runErr := crit.Run()
 
 	// crit keeps a hook's stdout to itself, so the landed rounds are read back.
@@ -733,20 +733,20 @@ func execDesk(cmd *cobra.Command, id int64, focused bool, worktreeDir string) er
 	after, _, err := c.GetReview(ctx, id)
 	switch {
 	case err != nil:
-		fmt.Fprintf(w, "could not read review %d back: %v\ndesk: %s\n", id, err, tmp)
+		cli.Fprintf(w, "could not read review %d back: %v\ndesk: %s\n", id, err, tmp)
 	case len(after.Rounds) > before:
 		fmt.Fprintln(cmd.OutOrStdout()) // crit's own output may end mid-line
 		for _, rd := range after.Rounds[before:] {
-			fmt.Fprintf(cmd.OutOrStdout(), "review %d round %d (%s) landed from crit\n", id, rd.Round, rd.Verdict)
+			cli.Fprintf(cmd.OutOrStdout(), "review %d round %d (%s) landed from crit\n", id, rd.Round, rd.Verdict)
 		}
-		fmt.Fprintf(w, "desk: %s\n", tmp)
+		cli.Fprintf(w, "desk: %s\n", tmp)
 	default:
 		if _, statErr := os.Stat(filepath.Join(tmp, "finish.json")); statErr == nil {
-			fmt.Fprintf(w, "crit finished but no round landed; re-run the import:\n  %s\n", reimport)
+			cli.Fprintf(w, "crit finished but no round landed; re-run the import:\n  %s\n", reimport)
 		} else {
-			fmt.Fprintf(w, "crit exited without finishing; nothing landed\n")
+			cli.Fprintf(w, "crit exited without finishing; nothing landed\n")
 		}
-		fmt.Fprintf(w, "desk: %s\n", tmp)
+		cli.Fprintf(w, "desk: %s\n", tmp)
 	}
 	if runErr != nil {
 		return fmt.Errorf("crit: %w", runErr)

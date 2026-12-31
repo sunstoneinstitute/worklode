@@ -251,7 +251,7 @@ func (f *fakeDriven) Run(ctx context.Context) error {
 func TestLines(t *testing.T) {
 	out := &strings.Builder{}
 	lines(out)("a note\r\nof \x1b[8man agent")
-	if got := out.String(); !strings.HasSuffix(got, " a note  of  [8man agent\n") {
+	if got := out.String(); !strings.HasSuffix(got, " a note of [8man agent\n") {
 		t.Errorf("got %q", got)
 	}
 }

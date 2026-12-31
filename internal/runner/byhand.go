@@ -35,6 +35,7 @@ func (r *Runner) look(ctx context.Context) error {
 		}
 		_, _ = r.standing(ctx, p.Number) // the log says what went wrong
 	}
+	r.theirsMerged(ctx)
 	if slices.Equal(known, r.merged()) {
 		return nil // the last beat had them
 	}

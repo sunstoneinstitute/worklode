@@ -66,7 +66,7 @@ func (h *Hub) show(pr *PullRequest) *run.PullRequest {
 	h.showed(pr)
 	events := h.listed(pr)
 	out := &run.PullRequest{
-		Number: pr.number, HeadSHA: pr.head, Open: pr.state == "open", Draft: pr.draft, Merged: pr.state == "merged", MergeSHA: pr.mergeSHA, Queue: true, OtherBase: pr.base,
+		Number: pr.number, HeadSHA: pr.head, OpenedBy: pr.opener, Open: pr.state == "open", Draft: pr.draft, Merged: pr.state == "merged", MergeSHA: pr.mergeSHA, Queue: true, OtherBase: pr.base,
 		Queued: events.queued, Dequeued: events.dequeued, Dequeues: events.dequeues, UpdatedAt: pr.updated,
 		ReviewOpen: pr.held() && !h.mute,
 	}
@@ -114,7 +114,7 @@ func (g githubPort) Yes(_ context.Context, branch string, number int64) (out run
 	g.proc.check()
 	g.h.spring(pr.task, duringAsk)
 	g.h.showed(pr)
-	out = runner.Yes{Number: pr.number, HeadSHA: pr.head, OpenedAt: pr.opened, UpdatedAt: pr.updated, Open: pr.state == "open", Merged: pr.state == "merged", Draft: pr.draft}
+	out = runner.Yes{Number: pr.number, HeadSHA: pr.head, OpenedAt: pr.opened, OpenedBy: pr.opener, Open: pr.state == "open", Merged: pr.state == "merged", Draft: pr.draft}
 	if !out.Open {
 		return out, nil
 	}
@@ -157,6 +157,9 @@ func (g githubPort) Turned(_ context.Context, number int64) (out runner.Turned, 
 	}
 	if pr := g.h.byNumber(number); pr != nil {
 		out = g.h.listed(pr).turned
+	}
+	if g.h.allDrafts {
+		out = runner.Turned{Draft: true, At: g.h.w.now, By: theRun, Us: true}
 	}
 	return out, nil
 }

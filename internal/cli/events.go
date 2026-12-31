@@ -149,7 +149,7 @@ func EventTable(w io.Writer, events []model.Event) {
 	tw := newTabwriter(w)
 	fmt.Fprintln(tw, "ID\tRECEIVED\tSOURCE\tTYPE\tEXTERNAL_ID")
 	for _, e := range events {
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", e.ID, LocalTime(e.ReceivedAt), e.Source, e.Type, e.ExternalID)
+		Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", e.ID, LocalTime(e.ReceivedAt), e.Source, e.Type, e.ExternalID)
 	}
 	tw.Flush()
 }
@@ -162,12 +162,12 @@ const eventStreamRowFmt = "%-8v  %-20v  %-10v  %-28v  %v\n"
 
 // EventStreamHeader prints the follow view's column header, once.
 func EventStreamHeader(w io.Writer) {
-	fmt.Fprintf(w, eventStreamRowFmt, "ID", "RECEIVED", "SOURCE", "TYPE", "EXTERNAL_ID")
+	Fprintf(w, eventStreamRowFmt, "ID", "RECEIVED", "SOURCE", "TYPE", "EXTERNAL_ID")
 }
 
 // EventStreamRow prints one streamed event in EventTable's column order.
 func EventStreamRow(w io.Writer, e model.Event) {
-	fmt.Fprintf(w, eventStreamRowFmt, e.ID, LocalTime(e.ReceivedAt), e.Source, e.Type, e.ExternalID)
+	Fprintf(w, eventStreamRowFmt, e.ID, LocalTime(e.ReceivedAt), e.Source, e.Type, e.ExternalID)
 }
 
 // EventSubscriberTable prints one row per subscriber: name, offsets, lag,
@@ -181,7 +181,7 @@ func EventSubscriberTable(w io.Writer, subs []model.EventSubscriberStatus) {
 		if s.HolderPID != 0 {
 			holder = strconv.FormatInt(s.HolderPID, 10)
 		}
-		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%s\t%s\n",
+		Fprintf(tw, "%s\t%d\t%d\t%d\t%s\t%s\n",
 			s.Name, s.LastReadOffset, s.LastAckedOffset, s.Lag, holder, LocalTime(s.UpdatedAt))
 	}
 	tw.Flush()

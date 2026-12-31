@@ -107,12 +107,12 @@ func newDocTransferCmd() *cobra.Command {
 func confirmDocTransfer(cmd *cobra.Command, docs []model.Doc, from, to string) bool {
 	errw := cmd.ErrOrStderr()
 	if len(docs) == 0 {
-		fmt.Fprintf(errw, "%s owns no documents in scope; nothing to transfer\n", from)
+		cli.Fprintf(errw, "%s owns no documents in scope; nothing to transfer\n", from)
 		return true
 	}
-	fmt.Fprintf(errw, "This will transfer %d document(s) from %s to %s:\n", len(docs), from, to)
+	cli.Fprintf(errw, "This will transfer %d document(s) from %s to %s:\n", len(docs), from, to)
 	for _, d := range docs {
-		fmt.Fprintf(errw, "  %s  %s\n", cli.DocRef(d), d.Title)
+		cli.Fprintf(errw, "  %s  %s\n", cli.DocRef(d), d.Title)
 	}
 	f, isFile := cmd.InOrStdin().(*os.File)
 	if jsonOut(cmd) || notTerminal(cmd) || (isFile && !term.IsTerminal(int(f.Fd()))) {

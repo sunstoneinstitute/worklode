@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
@@ -131,7 +130,7 @@ func RunPayment(l model.RunLimits) string {
 // merge, who answers for it, the tasks it would take now, and what becomes of
 // the runs in the same projects that nobody has taken up.
 func RunPlanRender(w io.Writer, l model.RunLimits, p model.RunPreview, person string, waiting []model.Run) {
-	fmt.Fprintf(w, "This run works on its own until %s.\n", LocalTime(l.ExpiresAt))
+	Fprintf(w, "This run works on its own until %s.\n", LocalTime(l.ExpiresAt))
 	for _, r := range waiting {
 		line := fmt.Sprintf("It takes the place of run %d, which %s started at %s and no night machine has taken up.",
 			r.ID, r.AuthorizedBy, LocalTime(r.CreatedAt))
@@ -175,14 +174,14 @@ func RunPlanRender(w io.Writer, l model.RunLimits, p model.RunPreview, person st
 	if len(p.Eligible) == 0 {
 		fmt.Fprint(w, "\nThere is no task it could take now.\n")
 	} else {
-		fmt.Fprintf(w, "\nIt can take %s now, in this order:\n", count(len(p.Eligible), "task"))
+		Fprintf(w, "\nIt can take %s now, in this order:\n", count(len(p.Eligible), "task"))
 		shown := slices.Clone(p.Eligible[:min(len(p.Eligible), previewLines)])
 		for i := range shown {
-			shown[i].Title = model.Markdown(oneLine(string(shown[i].Title)))
+			shown[i].Title = model.Markdown(OneLine(string(shown[i].Title)))
 		}
 		TaskTable(w, shown)
 		if more := len(p.Eligible) - len(shown); more > 0 {
-			fmt.Fprintf(w, "and %d more\n", more)
+			Fprintf(w, "and %d more\n", more)
 		}
 	}
 	var held []string
@@ -197,9 +196,9 @@ func RunPlanRender(w io.Writer, l model.RunLimits, p model.RunPreview, person st
 	if len(p.Left) == 0 {
 		return
 	}
-	fmt.Fprintf(w, "\nIt leaves out %s %s:\n", count(len(p.Left), "task"), left)
+	Fprintf(w, "\nIt leaves out %s %s:\n", count(len(p.Left), "task"), left)
 	for _, l := range leftOutLines(p.Left, true) {
-		fmt.Fprintf(w, "  %s\n", l)
+		Fprintf(w, "  %s\n", l)
 	}
 }
 
@@ -240,8 +239,9 @@ func someIDs(ids []string, most int) string {
 }
 
 // wrapAt wraps s for w's width, with indent spaces before every line but the
-// first. Off a terminal it returns s as it is.
+// first. Off a terminal s stays one line.
 func wrapAt(w io.Writer, s string, indent int) string {
+	s = OneLine(s)
 	width, ok := termWidth(w)
 	if !ok {
 		return s
@@ -271,7 +271,7 @@ func RunTable(w io.Writer, runs []model.Run) {
 
 // RunRender prints one run: its limits, its runner, and every task it took.
 func RunRender(w io.Writer, r model.Run) {
-	fmt.Fprintf(w, "run %d  %s\n", r.ID, runState(r))
+	Fprintf(w, "run %d  %s\n", r.ID, runState(r))
 	l := r.Limits
 	mayMerge := "no"
 	if l.MayMerge {
@@ -279,7 +279,7 @@ func RunRender(w io.Writer, r model.Run) {
 	}
 	runner := runNoRunner(r)
 	if r.RunnerSeenAt != nil {
-		runner = fmt.Sprintf("%s, last seen %s", oneLine(r.Runner), LocalTime(*r.RunnerSeenAt))
+		runner = fmt.Sprintf("%s, last seen %s", OneLine(r.Runner), LocalTime(*r.RunnerSeenAt))
 	}
 	for _, f := range [][2]string{
 		{"started", LocalTime(r.CreatedAt) + " by " + r.AuthorizedBy},
@@ -291,10 +291,10 @@ func RunRender(w io.Writer, r model.Run) {
 		{"agents", fmt.Sprintf("%d at a time", l.MaxAgents)},
 		{"may merge", mayMerge},
 		{"runner", runner},
-		{"note", oneLine(r.EndNote)},
+		{"note", OneLine(r.EndNote)},
 	} {
 		if f[1] != "" {
-			fmt.Fprintf(w, "  %-11s%s\n", f[0]+":", f[1])
+			Fprintf(w, "  %-11s%s\n", f[0]+":", f[1])
 		}
 	}
 	overspendRender(w, r)
@@ -313,22 +313,22 @@ func RunRender(w io.Writer, r model.Run) {
 		if a.PRNumber > 0 {
 			pr = "#" + strconv.FormatInt(a.PRNumber, 10)
 		}
-		tbl.add(a.Task, state, pr, strconv.Itoa(len(a.Agents)), upTo(a.SpentMicros, a.UnconfirmedMicros), oneLine(string(a.TaskTitle)))
+		tbl.add(a.Task, state, pr, strconv.Itoa(len(a.Agents)), upTo(a.SpentMicros, a.UnconfirmedMicros), OneLine(string(a.TaskTitle)))
 	}
 	tbl.flush(w)
 	for _, a := range r.Attempts {
 		var about []string
 		if a.Note != "" {
-			about = append(about, oneLine(a.Note))
+			about = append(about, OneLine(a.Note))
 		}
 		if a.SavedAt != "" {
-			about = append(about, "Its work is in "+oneLine(a.SavedAt)+".")
+			about = append(about, "Its work is in "+OneLine(a.SavedAt)+".")
 		}
 		if o := a.MergeOrder; o != nil && len(o.WaitsFor) > 0 {
 			about = append(about, "It may merge only after "+waitsText(o.WaitsFor)+".")
 		}
 		if len(about) > 0 {
-			fmt.Fprintf(w, "\n%s: %s\n", a.Task, strings.Join(about, " "))
+			Fprintf(w, "\n%s: %s\n", a.Task, strings.Join(about, " "))
 		}
 	}
 }
@@ -352,12 +352,12 @@ func RunStoppedRender(w io.Writer, r model.Run, changed bool) {
 	if !changed {
 		fmt.Fprint(w, "Nothing changed: ")
 	}
-	fmt.Fprintf(w, "run %d %s.\n", r.ID, runState(r))
+	Fprintf(w, "run %d %s.\n", r.ID, runState(r))
 	if !changed && open == 0 {
 		fmt.Fprintln(w, "None of its work is under way any more.")
 	}
 	if open > 0 {
-		fmt.Fprintf(w, "Its runner now ends the agents and saves the work of %s; then see: lode run report %d\n",
+		Fprintf(w, "Its runner now ends the agents and saves the work of %s; then see: lode run report %d\n",
 			count(open, "task"), r.ID)
 	}
 }
@@ -429,9 +429,9 @@ func overspendRender(w io.Writer, r model.Run) {
 	switch {
 	case r.OverspentMicros <= 0:
 	case r.Limits.OnPlan:
-		fmt.Fprintf(w, "Agents used %s more than was set aside for them: on a plan, an agent can end only after the answer that passes its limit.\n", USD(r.OverspentMicros))
+		Fprintf(w, "Agents used %s more than was set aside for them: on a plan, an agent can end only after the answer that passes its limit.\n", USD(r.OverspentMicros))
 	default:
-		fmt.Fprintf(w, "WARNING: agents spent %s more than was reserved for them. "+
+		Fprintf(w, "WARNING: agents spent %s more than was reserved for them. "+
 			"The meter is wrong: do not start another run before it is mended.\n", USD(r.OverspentMicros))
 	}
 }
@@ -470,11 +470,11 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 	if len(held) > 0 {
 		waiting = fmt.Sprintf(", %d finished and held by another task", len(held))
 	}
-	fmt.Fprintf(w, "%d landed, %d %s you%s, %s.\n", len(rep.Landed), len(needs), verb, waiting, runMoney(r))
-	fmt.Fprintf(w, "Run %d: %s.\n", r.ID, runState(r))
+	Fprintf(w, "%d landed, %d %s you%s, %s.\n", len(rep.Landed), len(needs), verb, waiting, runMoney(r))
+	Fprintf(w, "Run %d: %s.\n", r.ID, runState(r))
 	overspendRender(w, r)
 	used := 3
-	if note := oneLine(r.EndNote); note != "" {
+	if note := OneLine(r.EndNote); note != "" {
 		if c := []rune(note); len(c) > endNoteRunes {
 			note = string(c[:endNoteRunes]) + "… The whole note is in: lode run show " + strconv.FormatInt(r.ID, 10)
 		}
@@ -491,11 +491,11 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 			advice := parkedAdvice(i)
 			cut = cut || strings.Contains(advice, moreToRead)
 			back = back || strings.Contains(advice, sendBack)
-			fmt.Fprintf(w, "  %s  %s\n", i.Task, fitTitle(w, i))
+			Fprintf(w, "  %s  %s\n", i.Task, fitTitle(w, i))
 			fmt.Fprintf(w, "      %s\n", wrapAt(w, advice, 6))
 			for _, l := range byHand(i) {
 				used++
-				fmt.Fprintf(w, "      %s\n", l)
+				Fprintf(w, "      %s\n", l)
 			}
 			if at := slices.IndexFunc(groups, func(g waitGroup) bool { return g.on.Task == i.Task }); at >= 0 {
 				used += 2
@@ -510,14 +510,14 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 		}
 		if cut {
 			used++
-			fmt.Fprintf(w, "  %s The whole note is in: lode run show %d\n", moreToRead, r.ID)
+			Fprintf(w, "  %s The whole note is in: lode run show %d\n", moreToRead, r.ID)
 		}
 	}
 	if len(groups) > 0 {
 		used += 2 + 3*len(groups)
 		fmt.Fprint(w, "\nHolds up finished work\n")
 		for _, g := range groups {
-			fmt.Fprintf(w, "  %s  %s\n", g.on.Task, fitTail(w, g.on.Task, string(g.on.Title), "  ("+strings.ReplaceAll(g.on.State, "_", " ")+")"))
+			Fprintf(w, "  %s  %s\n", g.on.Task, fitTail(w, g.on.Task, string(g.on.Title), "  ("+strings.ReplaceAll(g.on.State, "_", " ")+")"))
 			fmt.Fprintf(w, "      %s\n", wrapAt(w, g.first()+" "+g.then(""), 6))
 		}
 	}
@@ -541,10 +541,10 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 			shown = shown[:room]
 		}
 		for _, i := range shown {
-			fmt.Fprintf(w, "  %s  %s\n", i.Task, fitTitle(w, i))
+			Fprintf(w, "  %s  %s\n", i.Task, fitTitle(w, i))
 		}
 		if more := len(rep.Landed) - len(shown); more > 0 {
-			fmt.Fprintf(w, "  and %d more\n", more)
+			Fprintf(w, "  and %d more\n", more)
 		}
 		if how := deployNotes(rep.Landed); how != "" {
 			fmt.Fprintf(w, "  %s\n", wrapAt(w, "Deploys: "+how+".", 2))
@@ -564,7 +564,10 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 		rest = append(rest, count(rep.LeftOver, "task")+" ready that the run did not get to.")
 	}
 	if len(rest) > 0 {
-		fmt.Fprintf(w, "\n%s\n", strings.Join(rest, "\n"))
+		fmt.Fprintln(w)
+		for _, line := range rest {
+			Fprintln(w, line)
+		}
 	}
 }
 
@@ -764,7 +767,7 @@ func fitTitle(w io.Writer, i model.RunReportItem) string {
 // fitTail is a title and what follows it, the title cut to keep the line of the
 // task inside a terminal.
 func fitTail(w io.Writer, task, text, tail string) string {
-	title := []rune(oneLine(text))
+	title := []rune(OneLine(text))
 	if width, ok := termWidth(w); ok && width > 0 {
 		if room := max(width-len(task)-4-len([]rune(tail)), 10); len(title) > room {
 			title = append(title[:room-1], '…')
@@ -783,7 +786,7 @@ func deployNotes(landed []model.RunReportItem) string {
 	of := map[string][]string{}
 	var how []string
 	for _, i := range landed {
-		note := oneLine(i.Note)
+		note := OneLine(i.Note)
 		if m := workflowDeploy.FindStringSubmatch(note); m != nil && !slices.Contains(how, "seen as success of "+m[1]) {
 			how = append(how, "seen as success of "+m[1])
 		}
@@ -818,7 +821,7 @@ const workflowChange = "It changes files under .github/workflows,"
 // commits from the bundle and, unless something in them has to go first, push
 // them. It is nothing for any other task.
 func byHand(i model.RunReportItem) []string {
-	at := keptFiles.FindStringSubmatch(printable(i.SavedAt))
+	at := keptFiles.FindStringSubmatch(Clean(i.SavedAt))
 	if at == nil || i.Reason != model.ParkReview || i.Branch == "" {
 		return nil
 	}
@@ -828,7 +831,7 @@ func byHand(i model.RunReportItem) []string {
 		}
 		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 	}
-	branch := word(oneLine(i.Branch))
+	branch := word(OneLine(i.Branch))
 	lines := []string{"Read the patch on " + at[2] + ":", "  " + at[1] + ".patch"}
 	if at[3] != "" {
 		lines = append(lines, "Older work of it is in "+at[3]+".")
@@ -857,7 +860,7 @@ const (
 // own words come in as far as there is room. It names a pull request only when
 // there is one, and has nobody merge one while newer work is beside it.
 func parkedAdvice(i model.RunReportItem) string {
-	saved, pr := printable(i.SavedAt), ""
+	saved, pr := Clean(i.SavedAt), ""
 	if i.PRNumber > 0 {
 		pr = fmt.Sprintf("#%d", i.PRNumber)
 	}
@@ -1014,7 +1017,7 @@ const sentenceRunes = 160
 // noteSentences splits a note into sentences, and says whether it had to cut
 // one that has no end.
 func noteSentences(note string) (out []string, cut bool) {
-	words := strings.Fields(printable(note))
+	words := strings.Fields(Clean(note))
 	for from, n := 0, 0; n < len(words); n++ {
 		last := n == len(words)-1
 		ends := strings.ContainsAny(words[n][len(words[n])-1:], ".!?")
@@ -1036,24 +1039,4 @@ func noteSentences(note string) (out []string, cut bool) {
 		out = append(out, s)
 	}
 	return out, cut
-}
-
-// printable drops what a terminal would obey instead of show, and makes a space
-// of every other white space than a tab and the end of a line.
-func printable(s string) string {
-	return strings.Map(func(r rune) rune {
-		switch {
-		case r == '\n' || r == '\t' || unicode.IsPrint(r):
-			return r
-		case unicode.IsSpace(r):
-			return ' '
-		}
-		return -1
-	}, s)
-}
-
-// oneLine is how a run's pages print what a task or an agent says. On a line of
-// its own such text could pass for the page's, with a command to copy.
-func oneLine(s string) string {
-	return strings.Join(strings.Fields(printable(s)), " ")
 }

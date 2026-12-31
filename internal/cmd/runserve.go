@@ -23,7 +23,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -280,6 +279,13 @@ that the run cannot make a draft gets no push. The work is then kept in a copy.
 If somebody orders the merge in the seconds of a push, and GitHub merges before
 the run can take that back, the report begins with that.
 
+A draft that a person made is theirs until somebody makes it ready again. No
+run pushes to it or merges it, also when its task is named with --task or a
+review requests changes on it. So is a pull request that a person has opened for
+the branch of a task. GitHub says who did either. With --allow-user-token a
+person and the run have the same login. The next run then also leaves alone what
+an earlier one made a draft again and did not finish.
+
 Without a merge queue, nothing tests a change together with what landed after
 its checks. The runner then rebases it and waits for its checks again, unless
 one of the two changed documents only.
@@ -451,15 +457,6 @@ func credentialVariables() func(string) string {
 	return func(name string) string { return now[name] }
 }
 
-// plain keeps what others write, such as an agent's note, from leaving its line
-// or telling the terminal something.
-func plain(c rune) rune {
-	if unicode.IsControl(c) {
-		return ' '
-	}
-	return c
-}
-
 // lines returns a function that prints one line for a thing that happened.
 // The runner's jobs call it at the same time.
 func lines(out io.Writer) func(string) {
@@ -467,7 +464,7 @@ func lines(out io.Writer) func(string) {
 	return func(line string) {
 		mu.Lock()
 		defer mu.Unlock()
-		fmt.Fprintln(out, cli.LocalTime(time.Now()), strings.Map(plain, line))
+		cli.Fprintln(out, cli.LocalTime(time.Now()), line)
 	}
 }
 

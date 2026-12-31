@@ -5,7 +5,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -32,7 +31,7 @@ func ApprovalFlowRender(w io.Writer, resp model.ApplyApprovalFlowResponse) {
 	if resp.Materialized == 1 {
 		noun = "requirement"
 	}
-	fmt.Fprintf(w, "applied %s rev %s to %s%s: %d %s materialized\n",
+	Fprintf(w, "applied %s rev %s to %s%s: %d %s materialized\n",
 		resp.Project.ApprovalFlowName, resp.Project.ApprovalFlowRev,
 		resp.Project.ID, KeySuffix(resp.Project.Key), resp.Materialized, noun)
 }

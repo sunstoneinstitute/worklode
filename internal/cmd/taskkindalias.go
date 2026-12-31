@@ -1,11 +1,11 @@
 package cmd
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/sunstoneinstitute/worklode/internal/cli"
 	"github.com/sunstoneinstitute/worklode/internal/ns"
 )
 
@@ -21,7 +21,7 @@ func warnDeprecatedTaskKind(cmd *cobra.Command, kind string) {
 	if !ok {
 		return
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "warning: task kind %q is deprecated, use %q\n", kind, current)
+	cli.Fprintf(cmd.ErrOrStderr(), "warning: task kind %q is deprecated, use %q\n", kind, current)
 }
 
 // warnDeprecatedTaskKinds warns per element of a --kind list, so a renamed

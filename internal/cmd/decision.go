@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"fmt"
-
 	"github.com/spf13/cobra"
 
 	"github.com/sunstoneinstitute/worklode/internal/cli"
@@ -110,7 +108,7 @@ func newDecisionResolveCmd() *cobra.Command {
 			// The answer that closed the task is worth one line: the row's own
 			// view says nothing about the task it just delivered.
 			if task, _, err := c.GetTask(cmd.Context(), onTask); err == nil && task.State == "merged" {
-				fmt.Fprintf(cmd.OutOrStdout(), "\n%s is merged: every question it posed is answered.\n", onTask)
+				cli.Fprintf(cmd.OutOrStdout(), "\n%s is merged: every question it posed is answered.\n", onTask)
 			}
 			return nil
 		},

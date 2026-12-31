@@ -60,11 +60,11 @@ func newLoginCmd() *cobra.Command {
 				// log in again to reach the same dead end.
 				return fmt.Errorf("%w\n\nThe login succeeded. To use the token without a keychain:\n\n  export LODE_TOKEN=%s\n", err, res.Token)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "logged in as %s (token expires %s)\n", res.ActorID, res.ExpiresAt)
+			cli.Fprintf(cmd.OutOrStdout(), "logged in as %s (token expires %s)\n", res.ActorID, res.ExpiresAt)
 			if onDisk {
 				// Never silently: this machine has no keychain, so the token is
 				// on disk and the user is entitled to know exactly where.
-				fmt.Fprintf(cmd.OutOrStdout(), "no OS keychain on this machine — token stored in %s (mode 0600)\n", tokenFile)
+				cli.Fprintf(cmd.OutOrStdout(), "no OS keychain on this machine — token stored in %s (mode 0600)\n", tokenFile)
 			}
 			return nil
 		},

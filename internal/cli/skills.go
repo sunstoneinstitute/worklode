@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -53,10 +52,10 @@ func (c *Client) SyncSkills(ctx context.Context) (model.SkillSyncReport, []byte,
 // "error:" line per per-source failure (real work can still have happened
 // alongside those, per SkillSyncReport's doc comment).
 func SkillSyncRender(w io.Writer, report model.SkillSyncReport) {
-	fmt.Fprintf(w, "synced %d skill(s): %d changed, %d deleted\n",
+	Fprintf(w, "synced %d skill(s): %d changed, %d deleted\n",
 		report.Synced, report.Changed, report.Deleted)
 	for _, e := range report.Errors {
-		fmt.Fprintf(w, "  error: %s\n", e)
+		Fprintf(w, "  error: %s\n", e)
 	}
 }
 
@@ -83,7 +82,7 @@ func skillTable(w io.Writer, skills []model.Skill, width int) {
 	name = min(name, maxSkillNameWidth)
 	desc := max(width-name-2, minSkillDescWidth)
 
-	fmt.Fprintf(w, "%-*s  %s\n", name, "NAME", "DESCRIPTION")
+	Fprintf(w, "%-*s  %s\n", name, "NAME", "DESCRIPTION")
 	for _, sk := range skills {
 		lines := wrapSkillDesc(sk.Description, desc)
 		if len(lines) == 0 {
@@ -92,13 +91,13 @@ func skillTable(w io.Writer, skills []model.Skill, width int) {
 		// A name past the cap would push its own description right and break
 		// the column; give it the row to itself instead.
 		if displayWidth(sk.Name) > name {
-			fmt.Fprintln(w, sk.Name)
+			Fprintln(w, sk.Name)
 		} else {
-			fmt.Fprintf(w, "%-*s  %s\n", name, sk.Name, lines[0])
+			Fprintf(w, "%-*s  %s\n", name, sk.Name, lines[0])
 			lines = lines[1:]
 		}
 		for _, l := range lines {
-			fmt.Fprintf(w, "%-*s  %s\n", name, "", l)
+			Fprintf(w, "%-*s  %s\n", name, "", l)
 		}
 	}
 }

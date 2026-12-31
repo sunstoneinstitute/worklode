@@ -149,9 +149,10 @@ type PullRequest struct {
 	HeadSHA string
 	Open    bool
 	Draft   bool // GitHub merges none, but for one that is in the merge queue already
-	// NotYet says why a draft is a person's, who does not want it merged yet. It
-	// is empty for a draft of the run.
-	NotYet      string
+	// OpenedBy is the person who opened it, if it was not the run. Theirs says why
+	// it is a person's, who opened it or has made it a draft.
+	OpenedBy    string
+	Theirs      string
 	Merged      bool
 	MergeSHA    string
 	Queued      bool

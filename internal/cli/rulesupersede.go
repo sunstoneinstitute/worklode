@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -24,15 +23,15 @@ func (c *Client) SupersedeRules(ctx context.Context, project string, in model.Su
 func SupersedeRender(w io.Writer, res model.SupersedeResult) {
 	for _, e := range res.Entries {
 		if len(e.New) == 0 {
-			fmt.Fprintf(w, "%s ->\n", e.Old)
+			Fprintf(w, "%s ->\n", e.Old)
 			continue
 		}
-		fmt.Fprintf(w, "%s -> %s\n", e.Old, strings.Join(e.New, ", "))
+		Fprintf(w, "%s -> %s\n", e.Old, strings.Join(e.New, ", "))
 	}
 	prefix := ""
 	if res.DryRun {
 		prefix = "dry run: "
 	}
-	fmt.Fprintf(w, "%swithdrawn %d, edges %d, tasks %d, stale plans %d\n",
+	Fprintf(w, "%swithdrawn %d, edges %d, tasks %d, stale plans %d\n",
 		prefix, res.Withdrawn, res.Edges, res.Tasks, res.StalePlans)
 }

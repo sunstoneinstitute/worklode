@@ -764,8 +764,8 @@ func (r *Runner) merge(ctx context.Context, s *seen, head string) error {
 	if s.PR == nil || head == "" {
 		return errors.New("there is no pull request to merge")
 	}
-	if err := r.lookBehind(ctx, s); err != nil {
-		return err
+	if err := r.lookBehind(ctx, s); err != nil || s.PR.Theirs != "" {
+		return err // when it is a person's now, the rules leave it to them
 	}
 	if main := s.PR.Main; main != "" {
 		// The rules allowed the merge on top of this commit. Without a merge
@@ -897,7 +897,7 @@ func (r *Runner) takeOut(ctx context.Context, s *seen, yes Yes) error {
 	// Written first, so that leaving the queue does not look like being
 	// thrown out of it.
 	number := yes.Number
-	if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.QueuedHead, st.Ordered = "", "" }); err != nil {
+	if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.QueuedHead = "" }); err != nil {
 		return err
 	}
 	sctx, cancel := r.step(ctx)
@@ -906,6 +906,9 @@ func (r *Runner) takeOut(ctx context.Context, s *seen, yes Yes) error {
 	r.githubAway(ctx, err)
 	if err != nil {
 		return fmt.Errorf("take pull request #%d out of the merge queue: %w", number, err)
+	}
+	if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Ordered = "" }); err != nil {
+		return err
 	}
 	r.forget(s.ID)
 	if s.PR != nil && s.PR.Queued {
@@ -991,10 +994,8 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 			return err
 		}
 	}
-	unqueue := s.PR != nil && s.PR.Queued
-	if s.PR == nil && s.State == model.AttemptMerging {
-		unqueue = true // GitHub is away, and it may be in the queue
-	}
+	// GitHub may not show yet that it is in the queue, and nobody looks again.
+	unqueue := s.PR != nil && s.PR.Queued || (s.PR == nil || s.PR.Open) && r.st.attempt(&s.RunAttempt).Ordered != ""
 	first := "" // what a person must not miss: the report shows one sentence
 	switch err := r.lookBehind(ctx, s); {
 	case errors.Is(err, errOver):
@@ -1036,7 +1037,7 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 		first = sentence(first, lost)
 	}
 	first = sentence(first, st.secretNote(note))
-	if strings.Contains(note, still) {
+	if s.PR != nil && s.PR.Theirs != "" && strings.Contains(note, s.PR.Theirs) {
 		still = "" // it is why the run leaves it
 	}
 	note = sentence(first, note)

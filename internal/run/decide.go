@@ -614,8 +614,8 @@ func (p *pass) unwanted(a Attempt, pr *PullRequest) string {
 		return "its pull request was closed"
 	case p.foreignHead(a, pr):
 		return pushedBy(a) + "its branch"
-	case pr.NotYet != "":
-		return pr.NotYet
+	case pr.Theirs != "":
+		return pr.Theirs
 	}
 	return p.ModelGone
 }
@@ -669,8 +669,8 @@ func (p *pass) goneFor(a Attempt, pr *PullRequest) (model.ParkReason, string) {
 		return model.ParkClosed, fmt.Sprintf("pull request #%d was closed without merging", pr.Number)
 	case pr != nil && p.foreignHead(a, pr):
 		return model.ParkTaken, pushedBy(a) + a.Branch
-	case pr != nil && pr.NotYet != "":
-		return model.ParkTaken, pr.NotYet
+	case pr != nil && pr.Theirs != "":
+		return model.ParkTaken, pr.Theirs
 	case pr != nil && pr.TakenOut && !pr.Queued:
 		return model.ParkTaken, fmt.Sprintf("somebody took pull request #%d out of the merge queue", pr.Number)
 	case pr != nil && broughtBack(a) && pr.Asked != nil && *pr.Asked != "":

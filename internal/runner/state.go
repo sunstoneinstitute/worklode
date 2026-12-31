@@ -153,10 +153,15 @@ type attemptState struct {
 	Shown string `json:"shown,omitempty"`
 	// Agreed is the last yes of a person that the run took back, or has pushed
 	// something newer after. Ordered is the commit that the run last asked GitHub
-	// to merge, written before that: any other order is a person's.
-	Agreed  *agreed     `json:"agreed,omitempty"`
-	Ordered string      `json:"ordered,omitempty"`
-	Draft   draftMemory `json:"draft,omitzero"`
+	// to merge, written before that, until GitHub has taken it out of the queue:
+	// any other order is a person's.
+	Agreed  *agreed `json:"agreed,omitempty"`
+	Ordered string  `json:"ordered,omitempty"`
+	// DraftBy is the person who has made the pull request a draft (Runner.theirs).
+	// Turned is when the run itself last made it a draft or ready. A list of
+	// events that ends before that is behind.
+	DraftBy string    `json:"draft_by,omitempty"`
+	Turned  time.Time `json:"turned,omitzero"`
 	// Moved is whether another machine had the attempt before this one.
 	Moved bool `json:"moved,omitempty"`
 	// Behind is whether an agent had finished on another machine when this runner
@@ -520,9 +525,6 @@ func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 	st := s.Attempts[a.ID]
 	if st == nil {
 		st = &attemptState{Task: a.Task, Branch: a.Branch, Moved: true}
-		if a.PRNumber != 0 {
-			st.Draft.How = draftUnknown
-		}
 		// The directory is new and the attempt is not: another runner drove it
 		// before. What that one pushed is all there is to go on.
 		if a.HeadSHA != "" {
@@ -543,7 +545,7 @@ func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 		}
 		st.Before = lostWorkspace.FindAllString(a.SavedAt, -1)
 		if a.State == model.AttemptMerging {
-			st.QueuedHead = a.HeadSHA
+			st.QueuedHead, st.Ordered = a.HeadSHA, a.HeadSHA
 		}
 		s.Attempts[a.ID] = st
 	}

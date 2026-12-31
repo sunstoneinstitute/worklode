@@ -9,6 +9,8 @@ import (
 const (
 	TheRun   = "the run"
 	Somebody = "somebody"
+	// Opener is who has opened what the run did not.
+	Opener = "carol"
 )
 
 // Landing is one merge, as GitHub did it.
@@ -28,6 +30,7 @@ type Shown struct {
 	HeadSHA              string
 	Open, Merged, Queued bool
 	Draft, ReviewOpen    bool
+	Title, OpenedBy      string // by whom, if not by the run
 	Order                string // who has ordered its merge, if anybody has
 }
 
@@ -37,7 +40,7 @@ func (h *Hub) Look() (prs []Shown, landings []Landing) {
 	defer h.mu.Unlock()
 	h.play()
 	for _, p := range h.prs {
-		s := Shown{Number: p.Number, Branch: p.branch, Base: p.OtherBase, HeadSHA: p.HeadSHA, Open: p.Open, Merged: p.Merged, Queued: p.Queued, Draft: p.Draft, ReviewOpen: p.ReviewOpen}
+		s := Shown{Number: p.Number, Branch: p.branch, Base: p.OtherBase, HeadSHA: p.HeadSHA, Open: p.Open, Merged: p.Merged, Queued: p.Queued, Draft: p.Draft, ReviewOpen: p.ReviewOpen, Title: p.title, OpenedBy: p.OpenedBy}
 		if s.Order = p.order; p.Queued {
 			s.Order = p.by
 		}

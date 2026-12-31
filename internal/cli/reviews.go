@@ -211,15 +211,15 @@ func ReviewVerdicts(r model.Review) map[string]string {
 // reviewer's current verdict, threads grouped by subject and section with
 // their quote and messages, and the rounds.
 func ReviewRender(w io.Writer, r model.Review) {
-	fmt.Fprintf(w, "review %d  %s  %s  round %d  base %s\n", r.ID, reviewSubject(r), r.State, r.Round, r.BaseRef)
-	fmt.Fprintf(w, "  opened %s by %s\n", LocalTime(r.OpenedAt), r.OpenedBy)
+	Fprintf(w, "review %d  %s  %s  round %d  base %s\n", r.ID, reviewSubject(r), r.State, r.Round, r.BaseRef)
+	Fprintf(w, "  opened %s by %s\n", LocalTime(r.OpenedAt), r.OpenedBy)
 	if r.ClosedAt != nil {
-		fmt.Fprintf(w, "  closed %s\n", LocalTime(*r.ClosedAt))
+		Fprintf(w, "  closed %s\n", LocalTime(*r.ClosedAt))
 	}
 	fmt.Fprintln(w, "\nreviewers:")
 	verdicts := ReviewVerdicts(r)
 	for _, a := range r.Reviewers {
-		fmt.Fprintf(w, "  %s  %s\n", a, verdicts[a])
+		Fprintf(w, "  %s  %s\n", a, verdicts[a])
 	}
 	fmt.Fprintln(w)
 	if r.Guide == nil {
@@ -240,7 +240,7 @@ func ReviewRender(w io.Writer, r model.Review) {
 		groups[k] = append(groups[k], t)
 	}
 	for _, k := range order {
-		fmt.Fprintf(w, "  %s\n", k)
+		Fprintf(w, "  %s\n", k)
 		for _, t := range groups[k] {
 			writeThread(w, t, "    ")
 		}
@@ -249,17 +249,17 @@ func ReviewRender(w io.Writer, r model.Review) {
 		fmt.Fprintln(w, "\nrounds:")
 	}
 	for _, rd := range r.Rounds {
-		fmt.Fprintf(w, "  %d  %s  %s  base %s  %s  %s\n", rd.Round, rd.Actor, rd.Verdict, rd.BaseRef,
+		Fprintf(w, "  %d  %s  %s  base %s  %s  %s\n", rd.Round, rd.Actor, rd.Verdict, rd.BaseRef,
 			dash(rd.Client), LocalTime(rd.SubmittedAt))
 		if rd.OverallNote != "" {
-			fmt.Fprintf(w, "     %s\n", rd.OverallNote)
+			fmt.Fprintln(w, indentLines(rd.OverallNote, "     "))
 		}
 	}
 }
 
 // ReviewThreadRender writes one thread: its anchor, quote and messages.
 func ReviewThreadRender(w io.Writer, t model.ReviewThread) {
-	fmt.Fprintf(w, "%s\n", threadSubject(t.Anchor))
+	Fprintf(w, "%s\n", threadSubject(t.Anchor))
 	writeThread(w, t, "  ")
 }
 
@@ -282,16 +282,16 @@ func threadSubject(a model.ReviewAnchor) string {
 }
 
 func writeThread(w io.Writer, t model.ReviewThread, indent string) {
-	fmt.Fprintf(w, "%sthread %d  %s  %s  by %s\n", indent, t.ID, t.Intent, t.Status, t.Author)
+	Fprintf(w, "%sthread %d  %s  %s  by %s\n", indent, t.ID, t.Intent, t.Status, t.Author)
 	if t.Anchor.Path != "" {
-		fmt.Fprintf(w, "%s  %s:%d %s  > %q\n", indent, t.Anchor.Path, t.Anchor.Line, t.Anchor.Side, t.Anchor.AnchorText)
+		Fprintf(w, "%s  %s:%d %s  > %s\n", indent, t.Anchor.Path, t.Anchor.Line, t.Anchor.Side, strconv.Quote(t.Anchor.AnchorText))
 	}
 	if t.Anchor.Quote != "" {
-		fmt.Fprintf(w, "%s  > %q  [%d,%d)\n", indent, t.Anchor.Quote, t.Anchor.ByteStart, t.Anchor.ByteEnd)
+		Fprintf(w, "%s  > %s  [%d,%d)\n", indent, strconv.Quote(t.Anchor.Quote), t.Anchor.ByteStart, t.Anchor.ByteEnd)
 	}
 	for _, m := range t.Messages {
-		fmt.Fprintf(w, "%s  %d %s (%s) %s: %s\n", indent, m.Seq, m.Author, m.Role, LocalTime(m.CreatedAt),
-			strings.ReplaceAll(strings.TrimSpace(m.Body), "\n", "\n"+indent+"    "))
+		Fprintf(w, "%s  %d %s (%s) %s: ", indent, m.Seq, m.Author, m.Role, LocalTime(m.CreatedAt))
+		fmt.Fprintln(w, strings.TrimLeft(indentLines(m.Body, indent+"    "), " "))
 	}
 }
 
@@ -299,10 +299,10 @@ func writeThread(w io.Writer, t model.ReviewThread, indent string) {
 // where it moved and by which relocation stage, or that it went obsolete.
 func ReanchorRender(w io.Writer, thread int64, path string, from, to int, stage string, moved bool) {
 	if !moved {
-		fmt.Fprintf(w, "thread %d  %s:%d  obsolete (%s)\n", thread, path, from, stage)
+		Fprintf(w, "thread %d  %s:%d  obsolete (%s)\n", thread, path, from, stage)
 		return
 	}
-	fmt.Fprintf(w, "thread %d  %s:%d -> %d  %s\n", thread, path, from, to, stage)
+	Fprintf(w, "thread %d  %s:%d -> %d  %s\n", thread, path, from, to, stage)
 }
 
 // ReviewGuideRender writes a guide: the overview, then one line per file with
@@ -312,9 +312,9 @@ func ReviewGuideRender(w io.Writer, g model.ReviewGuide) {
 	if g.Stale {
 		head += "  STALE: the author has not proposed a guide for the current round"
 	}
-	fmt.Fprintln(w, head)
+	Fprintln(w, head)
 	if g.Overview != "" {
-		fmt.Fprintf(w, "  %s\n", g.Overview)
+		fmt.Fprintln(w, indentLines(g.Overview, "  "))
 	}
 	for _, f := range g.Files {
 		mark := " "
@@ -332,13 +332,13 @@ func ReviewGuideRender(w io.Writer, g model.ReviewGuide) {
 		if len(spans) > 0 {
 			line += "  skim " + strings.Join(spans, ", ")
 		}
-		fmt.Fprintln(w, line)
+		Fprintln(w, line)
 	}
 }
 
 // GuideRefusalsRender lists the skims the server refused and the rule that fired.
 func GuideRefusalsRender(w io.Writer, refused []model.GuideRefusal) {
 	for _, r := range refused {
-		fmt.Fprintf(w, "refused skim on %s: %s\n", r.Path, r.Rule)
+		Fprintf(w, "refused skim on %s: %s\n", r.Path, r.Rule)
 	}
 }

@@ -229,7 +229,7 @@ func takenOut(_ *Facts, a *Attempt) {
 	a.State, a.PR.Dequeued, a.PR.TakenOut = model.AttemptMerging, true, true
 }
 func notYet(_ *Facts, a *Attempt) {
-	a.PR.Draft, a.PR.NotYet = true, "a person (ann) made #7 a draft"
+	a.PR.Draft, a.PR.Theirs = true, "#7 is a draft that ann made"
 }
 func lost(_ *Facts, a *Attempt) {
 	a.Change.Lost = "a file of 80 MiB; the rest is in /srv/runs/1.bundle"
@@ -949,7 +949,7 @@ func TestParkNotes(t *testing.T) {
 		{[]edit{ran("repair", "done", 1), copied}, "it is not known where its work is. Branch worklode/saved/WL-1-y may have only the work from before that agent"},
 		{[]edit{ran("repair", "done", 1), set(func(a *Attempt) { a.HeadSHA = "aaa" })}, "it is not known where its work is. Branch WL-1-x may have only the work from before that agent"},
 		{[]edit{pushed, takenOut}, "somebody took pull request #7 out of the merge queue"},
-		{[]edit{pushed, notYet}, "a person (ann) made #7 a draft"},
+		{[]edit{pushed, notYet}, "#7 is a draft that ann made"},
 		{[]edit{pushed, set(func(a *Attempt) { a.PR.HeadSHA = "fff" })}, "somebody else pushed to WL-1-x"},
 		{[]edit{pushed, set(func(a *Attempt) { a.PR.HeadSHA, a.Moved = "fff", true })}, "somebody else, or the machine that had it before this one, pushed to WL-1-x"},
 		{[]edit{broke(1_200_000, 0), set(func(a *Attempt) { a.SpentMicros = 2_800_000 })}, "the $1.20 left"},

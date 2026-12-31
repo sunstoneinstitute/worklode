@@ -56,7 +56,7 @@ func BlockerForestRender(w io.Writer, f model.BlockerForest) {
 // says so. Its plans, if any, are what block it (WL-REQ-1901).
 func BlockerTreeRender(w io.Writer, t model.BlockerTree) {
 	if len(t.Blockers) == 0 && len(t.BlockingPlans) == 0 {
-		fmt.Fprintf(w, "nothing is blocking %s\n", t.Root)
+		Fprintf(w, "nothing is blocking %s\n", t.Root)
 		return
 	}
 	blocked := slices.ContainsFunc(t.Blockers, func(n model.BlockerNode) bool {
@@ -66,12 +66,12 @@ func BlockerTreeRender(w io.Writer, t model.BlockerTree) {
 	switch {
 	case len(t.Blockers) == 0:
 	case blocked:
-		fmt.Fprintf(w, "%s is blocked by:\n", t.Root)
+		Fprintf(w, "%s is blocked by:\n", t.Root)
 	case len(t.BlockingPlans) > 0:
-		fmt.Fprintf(w, "the merge of %s is held by:\n", t.Root)
+		Fprintf(w, "the merge of %s is held by:\n", t.Root)
 		plansHeading = "and it is blocked by plans:"
 	default:
-		fmt.Fprintf(w, "%s is not blocked, but its merge is held by:\n", t.Root)
+		Fprintf(w, "%s is not blocked, but its merge is held by:\n", t.Root)
 	}
 
 	children := map[string][]model.BlockerNode{}
@@ -89,7 +89,7 @@ func BlockerTreeRender(w io.Writer, t model.BlockerTree) {
 			if n.Cycle {
 				mark += "  (cycle)"
 			}
-			fmt.Fprintf(w, "%s%s  %s  (%s)%s%s\n",
+			Fprintf(w, "%s%s  %s  (%s)%s%s\n",
 				strings.Repeat("  ", indent+1), n.ID, n.Title, n.State, edgeWords(n.Kind, n.Source), mark)
 			if again := i+1 < len(nodes) && nodes[i+1].ID == n.ID; !again && !n.Cycle {
 				walk(n.ID, indent+1)
@@ -99,9 +99,9 @@ func BlockerTreeRender(w io.Writer, t model.BlockerTree) {
 	walk(t.Root, 0)
 
 	if len(t.BlockingPlans) > 0 {
-		fmt.Fprintln(w, plansHeading)
+		Fprintln(w, plansHeading)
 		for _, p := range t.BlockingPlans {
-			fmt.Fprintf(w, "  %s  %s  (%s)\n", cmp.Or(p.Ref, p.Slug), p.Title, p.Status)
+			Fprintf(w, "  %s  %s  (%s)\n", cmp.Or(p.Ref, p.Slug), p.Title, p.Status)
 		}
 	}
 }

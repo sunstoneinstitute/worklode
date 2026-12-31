@@ -42,8 +42,8 @@ type GitHub interface {
 	// least. It is also set when there is none at all: that is no pass.
 	PullRequest(ctx context.Context, branch string, number int64) (*run.PullRequest, error)
 	// OpenPullRequest opens one for branch, as a draft, or updates the title and
-	// body of the open one. When own has had one that is not open any more, it
-	// changes nothing and returns that.
+	// body of the open one. When own has had one that is not open any more, or a
+	// person has opened the one there is, it changes nothing and returns that.
 	OpenPullRequest(ctx context.Context, branch, title, body string, own Own) (*run.PullRequest, error)
 	// Yes says how pull request number stands for a merge, or when that is zero
 	// the newest one of branch, read now. Without one it is empty.

@@ -61,7 +61,7 @@ serve takes no task or worktree argument.`,
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			return runChannel(ctx, c, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr(), interval)
+			return runChannel(ctx, c, cmd.InOrStdin(), cli.Raw(cmd.OutOrStdout()), cmd.ErrOrStderr(), interval)
 		},
 	}
 	cmd.Flags().DurationVar(&interval, "interval", 3*time.Second, "poll interval for claiming pending steering instructions")
@@ -103,7 +103,7 @@ func runChannel(ctx context.Context, c *cli.Client, in io.Reader, out io.Writer,
 	writeLine := func(v any) {
 		b, err := json.Marshal(v)
 		if err != nil {
-			fmt.Fprintf(stderr, "channel: encode: %v\n", err)
+			cli.Fprintf(stderr, "channel: encode: %v\n", err)
 			return
 		}
 		b = append(b, '\n')
@@ -204,12 +204,12 @@ type jsonrpcResponse struct {
 func handleChannelRequest(line []byte, writeLine func(any), stderr io.Writer, markReady func()) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(line, &raw); err != nil {
-		fmt.Fprintf(stderr, "channel: malformed request: %v\n", err)
+		cli.Fprintf(stderr, "channel: malformed request: %v\n", err)
 		return
 	}
 	var method string
 	if err := json.Unmarshal(raw["method"], &method); err != nil || method == "" {
-		fmt.Fprintf(stderr, "channel: request has no method: %s\n", line)
+		cli.Fprintf(stderr, "channel: request has no method: %s\n", line)
 		return
 	}
 	id, hasID := raw["id"]
@@ -293,7 +293,7 @@ func pollInstructions(ctx context.Context, c *cli.Client, interval time.Duration
 			if errors.As(err, &clientErr) && (clientErr.Status == http.StatusUnauthorized || clientErr.Status == http.StatusForbidden) {
 				return fmt.Errorf("channel: claim instructions: %w", err)
 			}
-			fmt.Fprintf(stderr, "channel: claim instructions: %v\n", err)
+			cli.Fprintf(stderr, "channel: claim instructions: %v\n", err)
 			continue
 		}
 		for _, ins := range resp.Instructions {

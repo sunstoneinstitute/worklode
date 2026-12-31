@@ -141,7 +141,7 @@ has waited for five minutes.`,
 			if started.Limits.OnPlan {
 				machine = "a night machine that is signed in to your Claude plan (lode run serve --on-plan)"
 			}
-			fmt.Fprintf(out, "\nrun %d started, %s. It does nothing until %s takes it up; lode run show %d says whether one has. Stop it with: lode run stop %d\n",
+			cli.Fprintf(out, "\nrun %d started, %s. It does nothing until %s takes it up; lode run show %d says whether one has. Stop it with: lode run stop %d\n",
 				started.ID, cli.RunPayment(started.Limits), machine, started.ID, started.ID)
 			return nil
 		},
@@ -197,7 +197,7 @@ func confirmRun(cmd *cobra.Command, l model.RunLimits) error {
 	if notTerminal(cmd) || isFile && !term.IsTerminal(int(f.Fd())) {
 		return errors.New("nobody can answer here: check the limits above and run it again with --yes")
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "\nStart this run, %s? [y/N] ", cli.RunPayment(l))
+	cli.Fprintf(cmd.ErrOrStderr(), "\nStart this run, %s? [y/N] ", cli.RunPayment(l))
 	line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return fmt.Errorf("read the answer: %w", err)

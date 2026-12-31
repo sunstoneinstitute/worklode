@@ -333,7 +333,7 @@ func newRuleEditCmd() *cobra.Command {
 			// (WL-REQ-1298); say what moves it.
 			for _, a := range rule.ArrangedIn {
 				if rule.Status == "draft" && a.RuleVersion < rule.Version {
-					fmt.Fprintf(cmd.OutOrStdout(), "\nSpecs arranging %s show this draft once you run lode rule accept %s.\n", rule.Ref, rule.Ref)
+					cli.Fprintf(cmd.OutOrStdout(), "\nSpecs arranging %s show this draft once you run lode rule accept %s.\n", rule.Ref, rule.Ref)
 					break
 				}
 			}
@@ -428,7 +428,7 @@ func newRuleLinkCmd() *cobra.Command {
 			printRaw(cmd, raw)
 			return nil
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "%s %s %s\n", args[0], t, to)
+		cli.Fprintf(cmd.OutOrStdout(), "%s %s %s\n", args[0], t, to)
 		return nil
 	}
 	return cmd
@@ -456,7 +456,7 @@ func newRuleUnlinkCmd() *cobra.Command {
 			printRaw(cmd, raw)
 			return nil
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "%s no longer %s %s\n", args[0], t, to)
+		cli.Fprintf(cmd.OutOrStdout(), "%s no longer %s %s\n", args[0], t, to)
 		return nil
 	}
 	return cmd

@@ -65,41 +65,41 @@ var ruleEdgeInverse = map[string]string{"amends": "amendedBy", "supersedes": "su
 // RuleRender is the human view of one rule: its ref and heading, status
 // and version, where it is arranged, then its text.
 func RuleRender(w io.Writer, c model.Rule) {
-	fmt.Fprintf(w, "%s  %s\n", c.Ref, c.Heading)
-	fmt.Fprintf(w, "  kind:     %s\n", c.Kind)
+	Fprintf(w, "%s  %s\n", c.Ref, c.Heading)
+	Fprintf(w, "  kind:     %s\n", c.Kind)
 	if c.ConceptIRI != "" {
-		fmt.Fprintf(w, "  concept:  %s\n", c.ConceptIRI)
+		Fprintf(w, "  concept:  %s\n", c.ConceptIRI)
 	}
-	fmt.Fprintf(w, "  status:   %s\n", c.Status)
+	Fprintf(w, "  status:   %s\n", c.Status)
 	if c.Change == "normalize" {
-		fmt.Fprintf(w, "  version:  %d (normalize)\n", c.Version)
+		Fprintf(w, "  version:  %d (normalize)\n", c.Version)
 	} else {
-		fmt.Fprintf(w, "  version:  %d\n", c.Version)
+		Fprintf(w, "  version:  %d\n", c.Version)
 	}
 	if c.Owner != "" {
-		fmt.Fprintf(w, "  owner:    %s\n", c.Owner)
+		Fprintf(w, "  owner:    %s\n", c.Owner)
 	}
 	if len(c.Tags) > 0 {
-		fmt.Fprintf(w, "  tags:     %s\n", strings.Join(c.Tags, ", "))
+		Fprintf(w, "  tags:     %s\n", strings.Join(c.Tags, ", "))
 	}
-	fmt.Fprintf(w, "  updated:  %s\n", LocalTime(c.UpdatedAt))
+	Fprintf(w, "  updated:  %s\n", LocalTime(c.UpdatedAt))
 	for _, a := range c.ArrangedIn {
-		fmt.Fprintf(w, "  arranged: %s#%s (depth %d, v%d)\n", a.DocRef, a.Anchor, a.Depth, a.RuleVersion)
+		Fprintf(w, "  arranged: %s#%s (depth %d, v%d)\n", a.DocRef, a.Anchor, a.Depth, a.RuleVersion)
 	}
 	for _, p := range c.CoveredBy {
-		fmt.Fprintf(w, "  covered:  %s (%s)\n", p.DocRef, p.Status)
+		Fprintf(w, "  covered:  %s (%s)\n", p.DocRef, p.Status)
 	}
 	for _, gt := range c.GovernedTasks {
-		fmt.Fprintf(w, "  governs:  %s %s (%s, %s, v%d)\n", gt.ID, gt.Title, gt.State, gt.Source, gt.RuleVersion)
+		Fprintf(w, "  governs:  %s %s (%s, %s, v%d)\n", gt.ID, gt.Title, gt.State, gt.Source, gt.RuleVersion)
 	}
 	for _, e := range c.Edges {
 		switch {
 		case e.From == c.Ref:
-			fmt.Fprintf(w, "  %-9s %s %s (%s)\n", e.Type+":", e.To, e.ToHeading, e.Source)
+			Fprintf(w, "  %-9s %s %s (%s)\n", e.Type+":", e.To, e.ToHeading, e.Source)
 		case ruleEdgeInverse[e.Type] != "":
-			fmt.Fprintf(w, "  %-9s %s %s (%s)\n", ruleEdgeInverse[e.Type]+":", e.From, e.FromHeading, e.Source)
+			Fprintf(w, "  %-9s %s %s (%s)\n", ruleEdgeInverse[e.Type]+":", e.From, e.FromHeading, e.Source)
 		default:
-			fmt.Fprintf(w, "  %-9s %s %s (%s, incoming)\n", e.Type+":", e.From, e.FromHeading, e.Source)
+			Fprintf(w, "  %-9s %s %s (%s, incoming)\n", e.Type+":", e.From, e.FromHeading, e.Source)
 		}
 	}
 	if c.Body != "" {
@@ -116,7 +116,7 @@ func RuleDetailRender(w io.Writer, d model.RuleDetail) {
 	RuleRender(w, d.Rule)
 	for _, r := range d.Out {
 		if r.ToKind != "rule" {
-			fmt.Fprintf(w, "  %-9s %s %s (%s)\n", "references:", r.ToRef, r.ToTitle, r.Source)
+			Fprintf(w, "  %-9s %s %s (%s)\n", "references:", r.ToRef, r.ToTitle, r.Source)
 		}
 	}
 	in := model.InlineRefs{}
@@ -133,7 +133,7 @@ func RuleDetailRender(w io.Writer, d model.RuleDetail) {
 func RuleAmendmentsRender(w io.Writer, blocks, pending []string) {
 	var b strings.Builder
 	for _, p := range pending {
-		fmt.Fprintf(&b, "\n> Pending %s (not yet effective)\n", p)
+		Fprintf(&b, "\n> Pending %s (not yet effective)\n", p)
 	}
 	for _, block := range blocks {
 		b.WriteString("\n" + block + "\n")
@@ -207,7 +207,7 @@ func RuleClosureTable(w io.Writer, c model.RuleClosure) {
 		tbl.add(m.Ref, m.Kind, strconv.Itoa(m.Words), via, m.Heading)
 	}
 	tbl.flush(w)
-	fmt.Fprintf(w, "\n%d rules, %d words\n", len(c.Members), c.Words)
+	Fprintf(w, "\n%d rules, %d words\n", len(c.Members), c.Words)
 }
 
 // RuleReferrers calls GET /api/v1/rules/{ref}/referrers.
@@ -245,7 +245,7 @@ func (c *Client) RuleLint(ctx context.Context, project string) (model.RuleLint, 
 // RuleLintRender prints `lode rule lint`: the corpus measures, rules per
 // spec, then one row per finding naming its rule.
 func RuleLintRender(w io.Writer, l model.RuleLint) {
-	fmt.Fprintf(w, "%d rules. Closure rules: median %d, p90 %d. Closure words: median %d, p90 %d.\n\n",
+	Fprintf(w, "%d rules. Closure rules: median %d, p90 %d. Closure words: median %d, p90 %d.\n\n",
 		l.Rules, l.ClosureRules.Median, l.ClosureRules.P90, l.ClosureWords.Median, l.ClosureWords.P90)
 	specs := newTable(column{header: "SPEC"}, column{header: "RULES"})
 	for _, sp := range l.Specs {

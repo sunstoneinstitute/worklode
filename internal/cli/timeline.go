@@ -22,7 +22,7 @@ func TimelineRender(w io.Writer, entries []model.TimelineEntry) {
 	tw := newTabwriter(w)
 	fmt.Fprintln(tw, "TIME\tTYPE\tSUMMARY")
 	for _, e := range entries {
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", LocalTime(e.At), e.Type, timelineSummary(e))
+		Fprintf(tw, "%s\t%s\t%s\n", LocalTime(e.At), e.Type, timelineSummary(e))
 	}
 	tw.Flush()
 }
