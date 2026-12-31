@@ -128,7 +128,7 @@ func (h *Hub) personMerges(t *taskTruth) bool {
 		return false
 	}
 	pr := h.prs[i]
-	pr.byPerson = true
+	pr.byPerson, pr.approved = true, pr.head
 	h.w.logf("a person approves pull request %d", pr.number)
 	h.arm(pr)
 	return true

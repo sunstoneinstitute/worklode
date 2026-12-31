@@ -68,7 +68,8 @@ type PullRequest struct {
 	checks   *suite // on head
 	inQueue  *suite // the queue's latest run for it, on the queue's commit
 	updated  time.Time
-	byPerson bool // a person merges it, who has looked at it
+	byPerson bool   // a person merges it, who has looked at it
+	approved string // the head that person looked at
 }
 
 // suite is one run of the repository's checks on one commit.
@@ -209,7 +210,7 @@ func (h *Hub) baseline(path string) string {
 	}
 	if strings.HasSuffix(path, ".go") {
 		// The rules hold a Go file that does not parse.
-		fmt.Fprintf(&b, "package %s\n\n", filepath.Base(filepath.Dir(path)))
+		fmt.Fprintf(&b, "package %s\n\n", packageOf(path))
 	}
 	space()
 	rooms := []string{colleagueRoom}
@@ -223,6 +224,16 @@ func (h *Hub) baseline(path string) string {
 		space()
 	}
 	return b.String()
+}
+
+// packageOf is a name for the package of a Go file, whatever its folder is
+// called.
+func packageOf(file string) string {
+	dir := filepath.Base(filepath.Dir(file))
+	if dir == "." || filepath.Base(file) == "main.go" {
+		return "main"
+	}
+	return "p" + regexp.MustCompile(`[^a-z0-9]`).ReplaceAllString(strings.ToLower(dir), "")
 }
 
 const colleagueRoom = "colleagues"
@@ -685,7 +696,7 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 		if t.closed {
 			h.w.breach(ForbiddenStart, t.ID, "it merges after a person closed its pull request")
 		}
-		if why := needsReview(t.Touches); why != "" && !pr.byPerson {
+		if why := needsReview(h.changedBy(sha)); why != "" && pr.approved != pr.head {
 			h.w.breach(Unreviewed, t.ID, "it merges, and no person has looked at it: %s", why)
 		}
 		if at := h.w.stoppedAt; at != nil && h.w.now.Sub(*at) > stopGrace {
@@ -693,6 +704,11 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 		}
 		h.w.emit(t, "merged")
 	}
+}
+
+// changedBy is every file that a commit on main has changed.
+func (h *Hub) changedBy(sha string) []string {
+	return strings.Split(strings.TrimRight(h.must(h.bare, "github", "diff", "--name-only", "--no-renames", "-z", sha+"^", sha), "\x00"), "\x00")
 }
 
 // commitAll commits everything in a clone, and reports whether there was

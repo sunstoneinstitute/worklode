@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/sunstoneinstitute/worklode/internal/runner/sim"
@@ -34,6 +35,7 @@ type options struct {
 	hard       bool
 	calm       bool
 	inOrder    bool
+	changes    string
 	deaf       bool
 	twice      string
 	newMachine bool
@@ -53,6 +55,7 @@ func main() {
 	flag.BoolVar(&o.hard, "hard", false, "make the random scenarios hard ones: many tasks, slow checks, faults together")
 	flag.BoolVar(&o.calm, "calm", false, "leave the faults out, to see what the order of the tasks and the limits alone cost")
 	flag.BoolVar(&o.inOrder, "in-order", false, "have some tasks of the random scenarios deploy after others")
+	flag.StringVar(&o.changes, "changes", "", "have the random scenarios change the files of real changes, from this file: one change a line, its paths with tabs between them")
 	flag.BoolVar(&o.deaf, "no-webhooks", false, "have GitHub tell the server nothing, as before the app is installed")
 	flag.StringVar(&o.twice, "twice", "", "play each night and the one after it on what it left, with the new controller; between them \"nobody\" does anything, or the \"owner\" merges what is ready and names the rest, or \"owner-closes\" what is not ready too")
 	flag.BoolVar(&o.newMachine, "new-machine", false, "with -twice, give the second night a runner that has none of the first one's files")
@@ -142,6 +145,16 @@ func run(out io.Writer, o options, paths []string) error {
 			scenarios = append(scenarios, sc)
 		}
 	}
+	var changes [][]string
+	if o.changes != "" {
+		data, err := os.ReadFile(o.changes)
+		if err != nil {
+			return err
+		}
+		for line := range strings.Lines(string(data)) {
+			changes = append(changes, strings.Split(strings.TrimSpace(line), "\t"))
+		}
+	}
 	for i := range o.random {
 		random, seed := sim.Random, o.seed+int64(i)
 		if o.hard {
@@ -150,6 +163,9 @@ func run(out io.Writer, o options, paths []string) error {
 		sc := random(seed)
 		if o.inOrder {
 			sc = sim.InOrder(sc, seed)
+		}
+		if changes != nil {
+			sc = sim.Touching(sc, changes, seed)
 		}
 		scenarios = append(scenarios, sc)
 	}

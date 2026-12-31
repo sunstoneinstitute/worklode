@@ -198,6 +198,24 @@ var randomLogs = map[string]string{
 	"real":  "part1_test.go:51: got 3, want 2\n--- FAIL: TestRanks (0.01s)\nFAIL\n",
 }
 
+// Touching has each task of a random night change the files of a real change,
+// drawn apart from the night itself. A change is a list of paths.
+func Touching(sc *Scenario, changes [][]string, seed int64) *Scenario {
+	g := &generator{rand.New(rand.NewPCG(uint64(seed), 0xf11e5))}
+	s := sc.clone()
+	s.ID += "-real"
+	for i := range s.Tasks {
+		s.Tasks[i].Touches = slices.Clone(pick(g, changes))
+	}
+	for i := range s.Others {
+		s.Others[i].Touches = []string{pick(g, pick(g, changes))}
+	}
+	if err := s.check(); err != nil {
+		panic(fmt.Sprintf("simulator: the generator made a bad scenario: %v", err))
+	}
+	return s
+}
+
 // WriteScenarios writes each scenario to a file of its own.
 func WriteScenarios(dir string, scenarios []*Scenario) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
