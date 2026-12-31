@@ -17,7 +17,7 @@ export function ApprovalRow({ approval, inProject = false, onDecided }: { approv
         <EntityLink approval={approval} />
         {approval.review_kind === "impact" ? <Chip tone="info">impact review</Chip> : null}
       </p>
-      <p className="flex flex-wrap gap-x-4 gap-y-1 text-13 wrap-anywhere text-text-primary/75">
+      <p className="flex flex-wrap gap-x-4 gap-y-1.5 text-13 wrap-anywhere text-text-primary/75">
         <span>
           {kindName(approval.entity_kind)} <span className="font-mono">{approval.entity_ref}</span>
         </span>
