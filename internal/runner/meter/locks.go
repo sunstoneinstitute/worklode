@@ -21,14 +21,16 @@ type LockFile struct {
 }
 
 // IsLockFile reports whether the meter reads the file with this path. It knows
-// go.sum, pnpm-lock.yaml, uv.lock, and pip's requirements files, of which it
-// takes the lines with a hash.
+// go.sum, pnpm-lock.yaml, uv.lock, and pip's requirements*.txt, of which it takes
+// the lines with a hash. Every such file must be one that run.ReviewReason
+// leaves to a person: otherwise an agent could land names of its own, and the
+// next agent could fetch them.
 func IsLockFile(p string) bool {
 	switch base := path.Base(p); base {
 	case "go.sum", "go.work.sum", "pnpm-lock.yaml", "uv.lock":
 		return true
 	default:
-		return strings.Contains(base, "requirements") && strings.HasSuffix(base, ".txt")
+		return strings.HasPrefix(base, "requirements") && strings.HasSuffix(base, ".txt")
 	}
 }
 
