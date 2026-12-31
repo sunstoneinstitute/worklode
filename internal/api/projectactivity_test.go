@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sunstoneinstitute/worklode/internal/api"
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
 func projectActivity(t *testing.T, h http.Handler, token, project, query string) model.ProjectActivityResponse {
@@ -207,5 +209,97 @@ func TestProjectActivityMetric(t *testing.T) {
 		if got := f.metric(t, name); got != want {
 			t.Errorf("%s = %v, want %v", name, got, want)
 		}
+	}
+}
+
+// TestApprovalEventsReachTheirProject: what people do with approvals and
+// deliverables is on the Activity page of the project it is about, naming the
+// thing itself, and a decision is in the Morning Brief of who works on it
+// (WL-REQ-1768, WL-REQ-1916).
+func TestApprovalEventsReachTheirProject(t *testing.T) {
+	t.Parallel()
+	st, h, session := briefMember(t) // Grace, on proj1
+	token := humanToken(t, st, "alice", "alice", []string{"user"})
+	dana := humanToken(t, st, "dana", "danah", []string{"user"})
+	task := createTaskViaAPI(t, h, token, map[string]any{"project": "proj1", "title": "Ship it", "priority": "high", "kind": "feature"})["id"].(string)
+	doc := createDocViaAPI(t, h, token, model.CreateDocInput{Project: "proj1", Kind: "spec", Number: 7, Slug: "s", Body: "# Loads\n\nBody.\n"})
+	deliverable := seedDeliverable(t, st, "proj1", "Report PDF")
+
+	entities := map[string]string{"task": task, "doc": model.DocEntityID(doc.ID), "deliverable": deliverable}
+	for kind, id := range entities {
+		a := requireApproval(t, h, token, model.RequireApprovalInput{EntityKind: kind, EntityID: id, Revision: "1"})
+		if rr := decideAPI(t, h, dana, a.ID, "approve"); rr.Code != http.StatusOK {
+			t.Fatalf("decide on a %s = %d, body %s", kind, rr.Code, rr.Body)
+		}
+	}
+	if rr := doReq(t, h, "POST", "/api/v1/deliverables/"+deliverable+"/report", dana, model.ReportDeliverableInput{State: "published"}); rr.Code != http.StatusOK {
+		t.Fatalf("report = %d, body %s", rr.Code, rr.Body)
+	}
+	if rr := doReq(t, h, "PATCH", "/api/v1/deliverables/"+deliverable, dana, map[string]any{"milestone": ""}); rr.Code != http.StatusOK {
+		t.Fatalf("patch = %d, body %s", rr.Code, rr.Body)
+	}
+
+	want := []string{
+		"Alice asked for a sign-off of the deliverable “Report PDF”",
+		"Alice asked for a sign-off of “Loads”",
+		"Alice asked for a sign-off of “Ship it”",
+		"Dana approved the deliverable “Report PDF”",
+		"Dana approved “Loads”",
+		"Dana approved “Ship it”",
+		"Dana changed the milestone of the deliverable “Report PDF”",
+		"Dana reported the deliverable “Report PDF” as published",
+	}
+	var got []string
+	for _, e := range awaitActivity(t, h, token, "proj1", "", len(want)+2).Entries {
+		if line := sentence(e); !strings.Contains(line, " created ") {
+			got = append(got, line)
+		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("activity:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	// Each event is about the thing itself, not only its project.
+	for _, e := range storeEventsOfType(t, st, "approval.decided", 3) {
+		attrs, err := st.AttributeEvents(t.Context(), []store.Event{e})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p struct {
+			Kind string `json:"entity_kind"`
+			ID   string `json:"entity_id"`
+		}
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			t.Fatal(err)
+		}
+		about := map[string]string{"task": "task " + task, "doc": fmt.Sprintf("doc %d", doc.ID), "deliverable": "project proj1"}[p.Kind]
+		if got := attrs[0].Kind + " " + attrs[0].ID; got != about || attrs[0].Project != "proj1" || p.ID != entities[p.Kind] {
+			t.Errorf("a decision on %s %s is about %s of %s, want %s of proj1", p.Kind, p.ID, got, attrs[0].Project, about)
+		}
+	}
+
+	home := pollHome(t, h, session, func(b *model.MorningBrief) bool {
+		return len(b.Groups) == 1 && len(b.Groups[0].Outcomes) == 1 && len(b.Groups[0].Outcomes[0].Entries) == 3
+	})
+	if line := home.Brief.Groups[0].Outcomes[0]; line.Label != "3 approvals decided" {
+		t.Errorf("brief says %q of %q, want 3 approvals decided", line.Label, kindTexts(home.Brief.Groups[0].Outcomes))
+	}
+}
+
+// TestImpactNoteReachesItsProject is the same for the note on an impact
+// review, which is about a pull request's task.
+func TestImpactNoteReachesItsProject(t *testing.T) {
+	t.Parallel()
+	st, h, iss := newOIDCServer(t, api.Config{})
+	session := sessionFor(t, h, iss, map[string]any{"preferred_username": "dana", "name": "Dana", "groups": []string{"user"}})
+	id, _ := seedImpactApproval(t, st, "dana")
+	if rr := sessionAPI(t, h, session, "POST", fmt.Sprintf("/api/v1/approvals/%d/note", id), model.ApprovalNoteInput{Note: "no effect here"}); rr.Code != http.StatusOK {
+		t.Fatalf("note = %d, body %s", rr.Code, rr.Body)
+	}
+	project := approvalPage(t, h, session, id).Project
+	token := humanToken(t, st, "alice", "alice", []string{"user"})
+	entries := awaitActivity(t, h, token, project, "?kind=reviews", 1).Entries
+	if len(entries) != 1 || !strings.HasPrefix(sentence(entries[0]), "Dana wrote what a change means for pull request acme/dep#") {
+		t.Errorf("activity of %s = %+v, want the note", project, entries)
 	}
 }

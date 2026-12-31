@@ -216,7 +216,10 @@ func (s *server) reportDeliverableState(ctx context.Context, source, id, state, 
 		"actor":       actor,
 		"note":        note,
 	}, func(tx *sql.Tx, eventID int64) error {
-		return store.ReportDeliverableState(tx, eventID, s.st.Now(), id, state, source, actor, note)
+		if err := store.ReportDeliverableState(tx, eventID, s.st.Now(), id, state, source, actor, note); err != nil {
+			return err
+		}
+		return store.AttributeEventToDeliverable(tx, eventID, id)
 	})
 	s.observeDeliverableReport(source, deliverableReportOutcome(err))
 	return err
@@ -288,8 +291,12 @@ func (s *server) patchDeliverable(w http.ResponseWriter, r *http.Request) {
 	err := s.recordEvent(r.Context(), "cli", "deliverable.updated", map[string]string{
 		"deliverable": id,
 		"milestone":   *req.Milestone,
+		"actor":       actorIDFrom(r),
 	}, func(tx *sql.Tx, eventID int64) error {
 		if err := store.SetDeliverableMilestone(tx, s.st.Now(), id, *req.Milestone); err != nil {
+			return err
+		}
+		if err := store.AttributeEventToDeliverable(tx, eventID, id); err != nil {
 			return err
 		}
 		return store.LogChange(tx, "deliverable", id, eventID,

@@ -117,6 +117,14 @@ func TestActivityWording(t *testing.T) {
 		{"milestone.created", "cli", `{"id":"AB-MILE-1","title":"Beta {it}","created_by":"ann"}`, project,
 			"Ann Lee added the milestone [“Beta {it}”](/projects/p/milestones#AB-MILE-1)"},
 		{"approval.decided", "cli", `{"actor":"ann","approval_id":7}`, project, "Ann Lee decided [an approval](/approvals/7)"},
+		{"approval.decided", "cli", `{"actor":"ann","approval_id":7,"decision":"approve","entity_kind":"pr","entity_id":"o/r#5"}`, task,
+			"Ann Lee approved [pull request o/r#5](/approvals/7)"},
+		{"approval.decided", "cli", `{"actor":"ann","approval_id":7,"decision":"reject","entity_kind":"doc","title":"Loads"}`, doc,
+			"Ann Lee turned down [“Loads”](/approvals/7)"},
+		{"approval.decided", "web", `{"actor":"ann","approval_id":7,"decision":"approve","review_kind":"impact","entity_kind":"doc","title":"Loads"}`, doc,
+			"Ann Lee said that the sign-offs of [“Loads”](/approvals/7) still hold"},
+		{"approval.required", "cli", `{"actor":"ann","entity_kind":"deliverable","title":"Report"}`, project,
+			"Ann Lee asked for a sign-off of the deliverable [“Report”](/projects/p/deliverables)"},
 		// A task the store no longer names keeps its id.
 		{"task.done", "cli", `{"actor":"bo"}`, model.EventAttribution{Kind: model.EventEntityTask, ID: "AB-404", Project: "p"}, "Bo Ek marked [AB-404](/tasks/AB-404) done"},
 		// A type nobody has worded still reads as words, never as data.
