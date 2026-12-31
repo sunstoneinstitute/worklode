@@ -553,7 +553,9 @@ func (r *Runner) facts(ctx context.Context, w *view) run.Facts {
 	r.st.read(func(st *state) { maps.Copy(f.Outages, st.Outages) })
 	if left := r.remember(f, nil); len(left) != len(f.Outages) {
 		for sig := range f.Outages {
-			if _, ok := left[sig]; !ok {
+			// One task alone is a merge or a rebase that was asked for, or a
+			// failure that only one change had.
+			if _, ok := left[sig]; !ok && len(f.Outages[sig].Tasks) > 1 {
 				r.say("", "The failure that several checks were repeated for is over.")
 				break
 			}
