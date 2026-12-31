@@ -34,9 +34,13 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if a := h.modelCaller(w, r); a != nil {
 			h.m.countTokens(w, r, a)
 		}
+	case strings.HasPrefix(r.URL.Path, packagesPath) && h.a != nil:
+		if a := h.proxyCaller(w, r); a != nil {
+			h.m.packages.serve(w, r, a)
+		}
 	default:
 		h.m.cfg.Metrics.refused(refusedPath)
-		fail(w, http.StatusNotFound, "not_found_error", "The meter passes on model calls and token counts only.", final)
+		fail(w, http.StatusNotFound, "not_found_error", "The meter passes on model calls and token counts, and hands out packages on an agent's socket.", final)
 	}
 }
 
