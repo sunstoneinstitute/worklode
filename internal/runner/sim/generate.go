@@ -198,6 +198,75 @@ var randomLogs = map[string]string{
 	"real":  "part1_test.go:51: got 3, want 2\n--- FAIL: TestRanks (0.01s)\nFAIL\n",
 }
 
+// heldFiles are files a person has to look at, one or more for each reason of
+// reviewPaths.
+var heldFiles = []string{
+	"deploy/base/migrations/0200_more.up.sql", "deploy/base/server.yaml", ".github/workflows/ci.yml", "docker/server.Dockerfile", "Dockerfile", "docker-compose.yml",
+	"internal/api/router.go", "internal/api/authz.go", "internal/oidc/verify.go", "internal/githubauth/app.go", "internal/tokencrypt/seal.go", "internal/secrets/store.go",
+	"internal/api/oidc_login.go", "internal/api/session.go", "internal/api/tasktoken.go", "internal/cli/login.go", "internal/cli/tokens.go", "internal/cmd/logout.go",
+	"internal/model/secrets.go", "internal/store/github_tokens.go", "internal/api/reviews.go", "internal/api/reviewgate.go", "internal/review/anchor.go",
+}
+
+// Held makes a small night around changes that a person has to look at: at the
+// start or only after a repair, next to other files, in places where colleagues
+// merge too, with approvals, and with much that goes wrong.
+func Held(seed int64) *Scenario {
+	g := &generator{rand.New(rand.NewPCG(uint64(seed), 0x4e1d))}
+	s := &Scenario{
+		Version: 1, ID: fmt.Sprintf("held-%d", seed), Source: "random, around reviews",
+		StartsAt: time.Date(2026, 12, 1, 20, 0, 0, 0, time.UTC), Hours: 4,
+		Limits: Limits{BudgetUSD: 25, MaxAgents: g.between(1, 3), PerTaskUSD: 5},
+		CI:     CI{Minutes: float64(g.between(2, 10)), Jobs: []string{"lint", "test"}},
+	}
+	free := []string{"internal/part1/part1.go", "internal/part2/part2.go", "internal/cmd/doc.go", "docs/usage.md"}
+	held := []string{pick(g, heldFiles), pick(g, heldFiles)}
+	files := func(p float64) []string {
+		var out []string
+		for range g.between(1, 3) {
+			f := pick(g, free)
+			if g.chance(p) {
+				f = pick(g, held)
+			}
+			if !slices.Contains(out, f) {
+				out = append(out, f)
+			}
+		}
+		return out
+	}
+	for n := range g.between(2, 4) {
+		length := g.between(1, 12)
+		t := Task{
+			ID: fmt.Sprintf("T%d", n+1), Title: fmt.Sprintf("Change number %d", n+1), Kind: "bug", Priority: "medium", CreatedAt: s.StartsAt.Add(-time.Hour), Plan: "none",
+			Touches: files(0.4), Work: Work{Minutes: float64(length), CostUSD: cents(float64(length) * 0.08), CommitsAt: []float64{float64(g.between(1, length))},
+				Defects: g.between(0, 2), Repair: Repair{Minutes: float64(g.between(1, 5)), CostUSD: 0.3}},
+		}
+		if g.chance(0.4) {
+			t.Work.Repair.Touches = files(0.7)
+		}
+		if n > 0 && g.chance(0.2) {
+			t.BlockedBy = []string{"T1"}
+		}
+		s.Tasks = append(s.Tasks, t)
+		if g.chance(0.25) {
+			s.Faults = append(s.Faults, Fault{Kind: PersonMerges, Task: t.ID, When: When{Task: t.ID, Event: pick(g, []string{"pr_opened", "checks_red", "checks_green"}), Nth: g.between(1, 2), DelayMin: float64(g.between(0, 20))}})
+		}
+	}
+	for range g.between(0, 4) {
+		s.Others = append(s.Others, Other{AtMin: float64(g.between(1, 90)), Touches: files(0.4)})
+	}
+	for range g.between(1, 8) {
+		f := g.fault(s)
+		if f.When.Minute != nil {
+			f.When.Minute = new(float64(g.between(0, 70)))
+		}
+		s.Faults = append(s.Faults, f)
+	}
+	if err := s.check(); err != nil {
+		panic(fmt.Sprintf("simulator: the generator made a bad scenario: %v", err))
+	}
+	return s
+}
+
 // Touching has each task of a random night change the files of a real change,
 // drawn apart from the night itself. A change is a list of paths.
 func Touching(sc *Scenario, changes [][]string, seed int64) *Scenario {
