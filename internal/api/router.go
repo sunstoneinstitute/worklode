@@ -41,8 +41,9 @@ type routeGuard struct {
 	session bool
 	// inRun lets a task-scoped token write through this route while an
 	// unattended run holds its task (WL-SPEC-86). Without it the token is
-	// refused: nobody watches that agent, so it may write what its own work
-	// needs and nothing else. Reads need no mark.
+	// refused: nobody watches that agent, so what it writes must not become
+	// instructions for another agent before a person has read it. Reads need no
+	// mark.
 	inRun bool
 }
 
@@ -270,13 +271,13 @@ var routeGuards = map[string]routeGuard{
 	// A task's blob references (WL-REQ-228). Listing is a task read; both
 	// halves of the reference graph are task writes.
 	"GET /api/v1/tasks/{id}/blobs":           guardedBound(permTaskRead),
-	"POST /api/v1/tasks/{id}/blobs":          guardedBound(permTaskWrite).alsoInRun(),
+	"POST /api/v1/tasks/{id}/blobs":          guardedBound(permTaskWrite),
 	"DELETE /api/v1/tasks/{id}/blobs/{hash}": guardedBound(permTaskWrite),
-	"PATCH /api/v1/tasks/{id}":               guardedBound(permTaskWrite).alsoInRun(),
+	"PATCH /api/v1/tasks/{id}":               guardedBound(permTaskWrite),
 	"PUT /api/v1/tasks/{id}/skills":          guardedBound(permTaskWrite),
 	"POST /api/v1/tasks/{id}/reviewers":      guardedBound(permTaskWrite),
 	"GET /api/v1/tasks/{id}/checklist":       guardedBound(permTaskRead),
-	"POST /api/v1/tasks/{id}/checklist":      guardedBound(permTaskWrite).alsoInRun(),
+	"POST /api/v1/tasks/{id}/checklist":      guardedBound(permTaskWrite),
 	"POST /api/v1/tasks/{id}/edges":          guardedBound(permTaskWrite),
 	"DELETE /api/v1/tasks/{id}/edges":        guardedBound(permTaskWrite),
 	"POST /api/v1/tasks/{id}/governed-by":    guardedBound(permTaskWrite),
@@ -292,7 +293,7 @@ var routeGuards = map[string]routeGuard{
 	// The ladder's non-escalating rungs (WL-RULE-179): a gap logged without
 	// stopping, and the fixer's start/finish. Task writes like escalate, but
 	// event-only — no lease, no edge, no task state.
-	"POST /api/v1/tasks/{id}/gap":    guardedBound(permTaskWrite).alsoInRun(),
+	"POST /api/v1/tasks/{id}/gap":    guardedBound(permTaskWrite),
 	"POST /api/v1/tasks/{id}/fix":    guardedBound(permTaskWrite),
 	"POST /api/v1/tasks/{id}/reopen": guarded(permTaskWrite),
 	// Delete and undelete are task writes like the rest (WL-REQ-117). Deliberately
@@ -488,7 +489,7 @@ var routeGuards = map[string]routeGuard{
 	// taking the lease, and it writes to the task's audit trail. It belongs
 	// with claim/renew/release/start/stop; permission to read the catalog
 	// should not imply permission to write task history.
-	"POST /api/v1/tasks/{id}/secrets-materialized": guardedBound(permTaskClaim).alsoInRun(),
+	"POST /api/v1/tasks/{id}/secrets-materialized": guardedBound(permTaskClaim),
 
 	// --- delivery ------------------------------------------------------------
 	// Reporting a merge advances tasks, so it needs the same permission the

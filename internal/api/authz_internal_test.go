@@ -204,19 +204,14 @@ func TestPublicRoutesAreAnExplicitList(t *testing.T) {
 func TestAgentWritesInARunAreAnExplicitList(t *testing.T) {
 	t.Parallel()
 	want := []string{
-		"PATCH /api/v1/tasks/{id}", // title and body only, see textOnly
 		"POST /api/v1/blobs",
 		"POST /api/v1/skills/recommend", // a read with a body
 		"POST /api/v1/tasks",            // draft follow-ups only, see mayFile
 		"POST /api/v1/tasks/{id}/agent-session",
 		"POST /api/v1/tasks/{id}/agent-session/end",
-		"POST /api/v1/tasks/{id}/blobs",
-		"POST /api/v1/tasks/{id}/checklist",
 		"POST /api/v1/tasks/{id}/claim",
-		"POST /api/v1/tasks/{id}/gap", // an event, no change to the document
 		"POST /api/v1/tasks/{id}/lease/worktree",
 		"POST /api/v1/tasks/{id}/renew",
-		"POST /api/v1/tasks/{id}/secrets-materialized",
 		"POST /otlp/v1/logs",
 	}
 	var got []string

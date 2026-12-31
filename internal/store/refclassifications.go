@@ -196,7 +196,15 @@ var typedEdgeExists = map[[2]model.NodeKind]string{
 // writer refuses (a second parent, a cycle, a rally target) is dropped with its
 // classification: the text stays a plain reference. eventID is the write's
 // event, 0 when it has none.
+//
+// The words of an agent's draft write no edge: see unreadDraft.
 func cueInlineRefs(tx *sql.Tx, from model.NodeKind, fromID, field string, version *int, text string, refs []model.InlineRef, eventID int64) error {
+	if len(refs) == 0 {
+		return nil
+	}
+	if unread, err := unreadDraft(tx, from, fromID); err != nil || unread {
+		return err
+	}
 	lines := strings.Split(text, "\n")
 	for _, r := range refs {
 		var fromDocKind, toDocKind string
@@ -247,6 +255,22 @@ func cueInlineRefs(tx *sql.Tx, from model.NodeKind, fromID, field string, versio
 		}
 	}
 	return nil
+}
+
+// unreadDraft reports whether the node is a task a sandboxed agent filed that
+// no person has published yet. A typed edge also says something of its other
+// end: "part of WL-1" would make the draft a child of WL-1, which then waits
+// for it. So the classifiers write none from such a text (WL-SPEC-86). They
+// read it again when somebody edits the published task or derives it anew.
+func unreadDraft(tx *sql.Tx, kind model.NodeKind, id string) (unread bool, err error) {
+	if kind != "task" {
+		return false, nil
+	}
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM tasks WHERE id = $1 AND state = 'draft' AND created_by = $2)`,
+		id, SandboxActor).Scan(&unread); err != nil {
+		return false, fmt.Errorf("check who filed %s: %w", id, err)
+	}
+	return unread, nil
 }
 
 // classifiedEdge records c and writes its typed edge through the edge's own
@@ -437,6 +461,9 @@ type jevRef struct {
 func JevPending(tx *sql.Tx, project string, kind model.NodeKind, id string, reclassify bool) (JevBatch, error) {
 	ctx := context.Background()
 	b := JevBatch{Node: inlineref.JevNode{Kind: kind}}
+	if unread, err := unreadDraft(tx, kind, id); err != nil || unread {
+		return b, err
+	}
 	_, fields, err := nodeFields(tx, project, kind, id)
 	if err != nil {
 		return b, err

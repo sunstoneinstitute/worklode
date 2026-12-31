@@ -140,5 +140,7 @@ CREATE TABLE run_agents (
 );
 -- A new agent starts only after the last one is settled.
 CREATE UNIQUE INDEX run_agents_one_open ON run_agents (attempt_id) WHERE ended_at IS NULL;
+-- Every request with a task token asks whether the token is a run's.
+CREATE INDEX run_agents_token ON run_agents (token_hash);
 
 COMMIT;

@@ -3,11 +3,36 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"regexp"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
+
+// programName matches what programs call themselves, their sessions and their
+// models. It has no room for a sentence.
+var programName = regexp.MustCompile(`^[A-Za-z0-9._:/@+\[\]-]{0,200}$`)
+
+// mayReport holds what an agent of an unattended run says of its session to
+// names, because the task's record is read by other agents (WL-SPEC-86). It
+// writes the refusal.
+func (s *server) mayReport(w http.ResponseWriter, r *http.Request, usage []model.SessionUsageBucket, names ...string) bool {
+	if !subjectFrom(r).inRun() {
+		return true
+	}
+	for _, b := range usage {
+		names = append(names, b.Model, b.Speed)
+	}
+	for _, name := range names {
+		if !programName.MatchString(name) {
+			s.refuseInRun(w, r, permTaskClaim, "so its agent may report its session, its version and its models by name only,"+
+				" without spaces and in at most 200 characters")
+			return false
+		}
+	}
+	return true
+}
 
 // touchAgentSession handles POST /api/v1/tasks/{id}/agent-session: record
 // that an agent session is working the task, or heartbeat an existing one.
@@ -18,6 +43,9 @@ func (s *server) touchAgentSession(w http.ResponseWriter, r *http.Request) {
 	var req model.AgentSessionInput
 	if err := readOptionalJSON(w, r, &req); err != nil {
 		writeBodyErr(w, err)
+		return
+	}
+	if !s.mayReport(w, r, req.Usage, req.Agent, req.AgentVersion, req.SessionID) {
 		return
 	}
 	buckets, err := toUsageBuckets(req.Usage)
@@ -109,6 +137,9 @@ func (s *server) endAgentSession(w http.ResponseWriter, r *http.Request) {
 	var req model.EndAgentSessionInput
 	if err := readOptionalJSON(w, r, &req); err != nil {
 		writeBodyErr(w, err)
+		return
+	}
+	if !s.mayReport(w, r, req.Usage, req.Agent, req.SessionID, req.CostCurrency) {
 		return
 	}
 	buckets, err := toUsageBuckets(req.Usage)

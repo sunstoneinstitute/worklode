@@ -2289,3 +2289,35 @@ worklode_run_spent_micros_total 1e+07
 		}
 	}
 }
+
+// TestRunOfToken: a token a run gave an agent stays the token of that run's
+// agent, also in the moment after the run has let go of the task.
+func TestRunOfToken(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	task, other := f.task(), f.task()
+	r := f.start(nil)
+	n := f.mustNext(r)
+	byHand := func(taskID string) string {
+		t.Helper()
+		token, err := f.s.CreateTaskToken(t.Context(), SandboxActor, taskID, "by hand", f.now.Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	check := func(when, token, taskID, want string) {
+		t.Helper()
+		if got, err := f.s.TokenRunProject(t.Context(), token, taskID); err != nil || got != want {
+			t.Errorf("%s: project = %q, %v, want %q", when, got, err, want)
+		}
+	}
+	mine, others := byHand(task.ID), byHand(other.ID)
+	check("the agent's token", n.TaskToken, task.ID, task.Project)
+	check("another token for a task the run holds", mine, task.ID, task.Project)
+	check("a token for a task no run holds", others, other.ID, "")
+	f.settle(r, n.Agent.ID, usd, model.AgentDone)
+	f.park(r, n.Attempt.ID, model.ParkReview)
+	check("the agent's token after the run let go", n.TaskToken, task.ID, task.Project)
+	check("another token after the run let go", mine, task.ID, "")
+}
