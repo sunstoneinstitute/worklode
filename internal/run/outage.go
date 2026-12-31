@@ -52,6 +52,9 @@ func Remember(f Facts, done []Action) map[string]Outage {
 			// rest of the workflow run.
 			o.Since = f.Now
 		}
+		if strings.HasPrefix(act.Outage, askedToRebase) && f.Now.Sub(o.LastRetry) >= rebasePause {
+			o.Since = f.Now
+		}
 		if act.Check != nil && !act.Check.FinishedAt.Before(o.Asked) {
 			o.Asked = f.Now
 		}
@@ -157,7 +160,7 @@ func (p *pass) classify(a Attempt, c Check) Verdict {
 	}
 	for name, known := range p.Outages {
 		// Another failure is what the earlier runs were repeated for.
-		seen.New = seen.New || !mine && !strings.HasPrefix(name, askedToMerge) && p.remembered(known) && slices.Contains(known.Tasks, a.Task)
+		seen.New = seen.New || !mine && !strings.HasPrefix(name, askedToMerge) && !strings.HasPrefix(name, askedToRebase) && p.remembered(known) && slices.Contains(known.Tasks, a.Task)
 	}
 	return Classify(c, a.Change.Diff, seen)
 }
