@@ -143,7 +143,7 @@ func kindArticle(kind string) string {
 // RuleRefText is the rule arm of WL-REQ-168's <KEY>-<TYPE>-<n> grammar
 // (12-spec-refactoring-design-tree.md S20, S64; WL-REQ-165): a design
 // rule's citable ref. Every kind shares one counter, so any infix resolves
-// any rule by its number: REQ and RULE. FormatRuleRef writes the kind's own.
+// any rule by its number: REQ, RULE and US. FormatRuleRef writes the kind's own.
 var RuleRefText = `(` + refkind.KeyPattern + `)-(?:` + refkind.Alternation(refkind.Rule) + `)-(\d+)`
 
 // The rule kinds (WL-REQ-165), ns.Schemes["RuleKind"]. The store mints a
@@ -155,13 +155,13 @@ const (
 	RuleKindInvariant   = "invariant"
 	RuleKindDefinition  = "definition"
 	RuleKindPrinciple   = "principle"
-	RuleKindCapability  = "capability"
+	RuleKindUserStory   = "userstory"
 	RuleKindInformative = "informative"
 )
 
 // RuleKinds are the kinds a rule may be given, in WL-REQ-1642's order; the
 // retired informative is not one of them.
-var RuleKinds = []string{RuleKindRequirement, RuleKindCatalogue, RuleKindInvariant, RuleKindDefinition, RuleKindPrinciple, RuleKindCapability}
+var RuleKinds = []string{RuleKindRequirement, RuleKindCatalogue, RuleKindInvariant, RuleKindDefinition, RuleKindPrinciple, RuleKindUserStory}
 
 // RuleKindCovered reports whether a plan covers rules of this kind: a
 // requirement or a catalogue. Every other kind is never covered and never a
@@ -170,15 +170,31 @@ func RuleKindCovered(kind string) bool {
 	return kind == RuleKindRequirement || kind == RuleKindCatalogue
 }
 
-// FormatRuleRef prints a rule's ref with the infix of its kind: REQ for a
-// covered kind, RULE for any other (WL-REQ-165). Every printed rule ref
-// goes through here, or through the store's SQL mirror of it.
-func FormatRuleRef(key string, number int64, kind string) string {
-	infix := refkind.RULE
-	if RuleKindCovered(kind) {
-		infix = refkind.REQ
+// RuleKindInfix is the infix a ref to a rule of this kind prints with: REQ for
+// a covered kind, US for a user story, RULE for any other (WL-REQ-1642).
+func RuleKindInfix(kind string) string {
+	switch {
+	case RuleKindCovered(kind):
+		return refkind.REQ
+	case kind == RuleKindUserStory:
+		return refkind.US
 	}
-	return fmt.Sprintf("%s-%s-%d", key, infix, number)
+	return refkind.RULE
+}
+
+// RuleKindName is a rule kind as text says it: "user story" for userstory, and
+// every other kind as it is stored (WL-REQ-1642).
+func RuleKindName(kind string) string {
+	if kind == RuleKindUserStory {
+		return "user story"
+	}
+	return kind
+}
+
+// FormatRuleRef prints a rule's ref with the infix of its kind. Every printed
+// rule ref goes through here, or through the store's SQL mirror of it.
+func FormatRuleRef(key string, number int64, kind string) string {
+	return fmt.Sprintf("%s-%s-%d", key, RuleKindInfix(kind), number)
 }
 
 var ruleRefPattern = regexp.MustCompile(`^` + RuleRefText + `$`)
@@ -220,7 +236,7 @@ type SectionRef struct {
 }
 
 // FindRuleRefs returns every distinct rule ref in text, in order of
-// first appearance. WL-REQ-<n> and WL-RULE-<n> with one number are the same rule.
+// first appearance. Refs whose infixes differ and numbers agree are one rule.
 func FindRuleRefs(text string) []RuleRef {
 	var out []RuleRef
 	seen := map[RuleRef]bool{}

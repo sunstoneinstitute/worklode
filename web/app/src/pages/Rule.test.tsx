@@ -36,6 +36,13 @@ test("a draft rule shows its facts, text and links", async () => {
   expect(within(versions[2]).getByRole("link", { name: "One icon set" })).toHaveAttribute("href", `${RULE}/1`)
 })
 
+test("a user story names its kind in words and keeps its own ref", async () => {
+  db.rules.push({ id: 14, ref: "WL-US-14", project: "p1", heading: "Sign in from a phone", kind: "userstory", status: "accepted" })
+  await renderApp("/projects/p1/rule/14")
+  await heading("WL-US-14: Sign in from a phone")
+  expect(within(screen.getByRole("heading", { level: 1 }).closest("header")!).getByText("user story")).toBeInTheDocument()
+})
+
 const marks = (within: Element) => [...within.querySelectorAll("ins, del")].map((el) => `${el.tagName} ${el.textContent}`)
 
 test("a draft of an accepted rule opens on its changes, and Draft shows its text alone", async () => {

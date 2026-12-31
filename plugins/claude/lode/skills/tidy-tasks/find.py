@@ -44,7 +44,7 @@ for tid, t in tasks.items():
     edges = [r["ref"] for r in rules.values() if r["ref"] in stale
              for g in r["governed_tasks"] if g["id"] == tid]
     body = set()
-    for m in re.finditer(r"\b([A-Z]+)-(REQ|RULE|DEF)-(\d+)(?:\s*(?:\.\.|–)\s*(\d+))?", text):
+    for m in re.finditer(r"\b([A-Z]+)-(REQ|RULE|US|DEF)-(\d+)(?:\s*(?:\.\.|–)\s*(\d+))?", text):
         for n in range(int(m[3]), int(m[4] or m[3]) + 1):
             if (ref := f"{m[1]}-{m[2]}-{n}") in stale:
                 body.add(ref)

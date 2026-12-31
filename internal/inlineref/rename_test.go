@@ -9,6 +9,7 @@ func TestRename(t *testing.T) {
 		{"`WL-7` is literal", "`WL-912` is literal"},
 		{`quoted "WL-7"`, `quoted "WL-912"`},
 		{"rule WL-RULE-15 here", "rule WL-REQ-2000 here"},
+		{"rule WL-US-15 here", "rule WL-REQ-2000 here"},
 		{"WL-SPEC-9#sec-3 and WL-SPEC-90", "DP-SPEC-3#sec-3 and WL-SPEC-90"},
 		{"WL-SPEC-1#rule-40", "WL-SPEC-1#rule-41"},
 		{"WL-SPEC-9#rule-40", "DP-SPEC-3#rule-40"},

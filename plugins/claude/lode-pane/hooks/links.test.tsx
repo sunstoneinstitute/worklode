@@ -12,6 +12,7 @@ const linked: [string, string][] = [
   ['WL-PLAN-176', `[WL-PLAN-176](${URL}/WL-PLAN-176)`],
   ['WL-REQ-1943', `[WL-REQ-1943](${URL}/WL-REQ-1943)`],
   ['WL-RULE-1306', `[WL-RULE-1306](${URL}/WL-RULE-1306)`],
+  ['WL-US-7', `[WL-US-7](${URL}/WL-US-7)`],
   [`AB-SPEC-8#sec-5`, `[AB-SPEC-8#sec-5](${URL}/AB-SPEC-8#sec-5)`],
   [`AB-SPEC-8#sec-5.7`, `[AB-SPEC-8#sec-5.7](${URL}/AB-SPEC-8#sec-5.7)`],
   ['(WL-12)', `([WL-12](${URL}/WL-12))`],
