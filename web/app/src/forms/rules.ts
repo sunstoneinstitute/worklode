@@ -74,15 +74,15 @@ function trimRow(row: unknown, dropped: string[]) {
 /**
  * The body: every shown field that is not locked, text trimmed, an empty one
  * as "" or [] so an edit can clear it. A `sendWhenChanged` field is left out
- * while it equals `initial`, and a readOnly row property is never sent.
+ * while it equals the `stored` one, and a readOnly row property is never sent.
  */
-export function submittedValues(layout: FormLayout, schema: FormSchema, values: FormValues, initial: FormValues, locked: Record<string, string> = {}) {
+export function submittedValues(layout: FormLayout, schema: FormSchema, values: FormValues, stored: FormValues, locked: Record<string, string> = {}) {
   const sent: FormValues = {}
   for (const item of fieldItems(layout)) {
     const { field } = item
     if (!isShown(item.showWhen, values) || field in locked) continue
     const value = values[field]
-    if (item.sendWhenChanged && JSON.stringify(value) === JSON.stringify(initial[field])) continue
+    if (item.sendWhenChanged && JSON.stringify(value) === JSON.stringify(stored[field])) continue
     const items = schema.properties[field]?.items
     if (items?.type === "object" && Array.isArray(value)) {
       const dropped = Object.entries(items.properties ?? {}).filter(([, property]) => property.readOnly).map(([key]) => key)
