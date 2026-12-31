@@ -21,6 +21,7 @@ const (
 	StepPreResearch    = "pre_research"    // record pre-research findings of this round
 	StepGate2          = "gate2"           // accept, narrow, park or stop
 	StepSignOff        = "sign_off"        // Editor and Science Lead approve the exact dossier
+	StepRefused        = "refused"         // one of them refused; that role revises, parks or closes
 	StepDone           = "done"            // promoted or killed
 )
 
@@ -31,8 +32,9 @@ type IntakeCandidate struct {
 	Idea  Idea   `json:"idea"`
 	Phase string `json:"phase"` // one of the Intake* phases
 	Step  string `json:"step"`  // one of the Step* values
-	// Round counts passes through Selection: 1 at first, one more after each
-	// editorial rejection. A round needs its own litmus test and pre-research.
+	// Round counts passes through Selection: 1 at first, one more each time the
+	// role that sent the idea back has it revised. A round needs its own litmus
+	// test and pre-research.
 	Round int       `json:"round"`
 	Gate1 *Decision `json:"gate1,omitempty"` // newest row of group gate1
 	Gate2 *Decision `json:"gate2,omitempty"` // newest row of group gate2
@@ -50,6 +52,9 @@ type IntakeCandidate struct {
 	// Signers is, for each editorial sign-off that is still to be given, who
 	// can give it. Empty once the idea has ended.
 	Signers []EditorialSigners `json:"signers"`
+	// Refusal is the sign-off that sent the idea back, while the role behind it
+	// has yet to say what happens next. Set at step refused only.
+	Refusal *IntakeRefusal `json:"refusal,omitempty"`
 	// Ended is who stopped or closed a killed idea, and why.
 	Ended *IntakeEnd `json:"ended,omitempty"`
 	// Adopters is everybody who ever adopted the idea. None of them may sign it
@@ -80,6 +85,26 @@ type IntakeEnd struct {
 	Reason string    `json:"reason"`
 }
 
+// IntakeRefusal is a refused editorial sign-off that waits for its role's next
+// move (WL-REQ-1609): whoever holds Role now revises, parks or closes the idea,
+// also when somebody else refused it.
+type IntakeRefusal struct {
+	Lane   string    `json:"lane"`
+	Role   string    `json:"role"` // the login group that takes the next step
+	By     string    `json:"by"`
+	At     time.Time `json:"at"`
+	Reason string    `json:"reason"`
+	// Parked is set once the role parked the idea. It can still revise or close it.
+	Parked *IntakeParked `json:"parked,omitempty"`
+}
+
+// IntakeParked is who parked an idea that was sent back, when and why.
+type IntakeParked struct {
+	By     string    `json:"by"`
+	At     time.Time `json:"at"`
+	Reason string    `json:"reason"`
+}
+
 // DossierFact is one recorded fact on an intake task. Revision is the
 // dossier revision the fact created.
 type DossierFact struct {
@@ -87,7 +112,7 @@ type DossierFact struct {
 	Type     string    `json:"type"` // the event type, e.g. idea.updated
 	Actor    string    `json:"actor"`
 	At       time.Time `json:"at"`
-	Reason   string    `json:"reason,omitempty"` // why, for the act that closed the idea
+	Reason   string    `json:"reason,omitempty"` // why, for the act that parked or closed the idea
 }
 
 // IntakeListParams are the query parameters of GET /api/v1/intake.
@@ -112,13 +137,15 @@ type IntakeRow struct {
 	Step  string        `json:"step"`  // one of the Step* values
 	Round int           `json:"round"`
 	// WaitsFor is the login groups the idea waits for: those of the open
-	// sign-offs. Empty while it waits for the person who adopts it.
+	// sign-offs, or the one that sent it back. Empty while it waits for the
+	// person who adopts it.
 	WaitsFor []string `json:"waits_for"`
 	// YourTurn says that the caller is one of the people who take the next step.
-	YourTurn   bool       `json:"your_turn"`
-	ChangedAt  time.Time  `json:"changed_at"`            // the newest fact in the dossier
-	PromotedTo string     `json:"promoted_to,omitempty"` // project id
-	Ended      *IntakeEnd `json:"ended,omitempty"`
+	YourTurn   bool           `json:"your_turn"`
+	ChangedAt  time.Time      `json:"changed_at"`            // the newest fact in the dossier
+	PromotedTo string         `json:"promoted_to,omitempty"` // project id
+	Refusal    *IntakeRefusal `json:"refusal,omitempty"`     // at step refused only
+	Ended      *IntakeEnd     `json:"ended,omitempty"`
 }
 
 // IntakeRowTask is the intake task of a row. Assignee is who adopted the idea,
@@ -152,6 +179,12 @@ type Gate2Input struct {
 	Picked   string          `json:"picked"`
 	Notes    string          `json:"notes,omitempty"`
 	Proposal *LaunchProposal `json:"proposal,omitempty"`
+}
+
+// ParkIntakeInput is the body of POST /api/v1/intake/{id}/park: leaving an idea
+// that Editorial Evaluation sent back where it is, for now.
+type ParkIntakeInput struct {
+	Reason string `json:"reason"`
 }
 
 // CloseIntakeInput is the body of POST /api/v1/intake/{id}/close: ending an

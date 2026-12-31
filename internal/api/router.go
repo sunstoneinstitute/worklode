@@ -523,6 +523,7 @@ var routeGuards = map[string]routeGuard{
 	"POST /api/v1/intake/{id}/gate1":     guarded(permIdeaWrite),
 	"POST /api/v1/intake/{id}/gate2":     guarded(permIdeaWrite),
 	"PUT /api/v1/intake/{id}/proposal":   guarded(permIdeaWrite),
+	"POST /api/v1/intake/{id}/park":      guarded(permIdeaWrite),
 	"POST /api/v1/intake/{id}/close":     guarded(permIdeaWrite),
 	// Versions put up for sign-off, and the gate CI and the CMS read
 	// (WL-REQ-1608).

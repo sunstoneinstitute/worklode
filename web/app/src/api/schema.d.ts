@@ -4351,6 +4351,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/intake/{id}/park": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Park an idea that Editorial Evaluation sent back */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["ParkIntakeInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IntakeCandidate"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/intake/{id}/proposal": {
         parameters: {
             query?: never;
@@ -4359,7 +4410,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Change the proposed project while the sign-offs are open */
+        /** Change the proposed project during Editorial Evaluation */
         put: {
             parameters: {
                 query?: never;
@@ -4411,7 +4462,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start Selection on an adopted idea */
+        /** Start Selection on an adopted idea, or have one that was sent back revised in a new round */
         post: {
             parameters: {
                 query?: never;
@@ -14168,6 +14219,7 @@ export interface components {
             idea?: components["schemas"]["Idea"];
             phase?: string;
             promoted_to?: string;
+            refusal?: components["schemas"]["IntakeRefusal"];
             revision?: string;
             round?: number;
             signers?: components["schemas"]["EditorialSigners"][] | null;
@@ -14183,6 +14235,21 @@ export interface components {
         IntakeListResponse: {
             candidates?: components["schemas"]["IntakeRow"][] | null;
         };
+        IntakeParked: {
+            /** Format: date-time */
+            at?: string;
+            by?: string;
+            reason?: string;
+        };
+        IntakeRefusal: {
+            /** Format: date-time */
+            at?: string;
+            by?: string;
+            lane?: string;
+            parked?: components["schemas"]["IntakeParked"];
+            reason?: string;
+            role?: string;
+        };
         IntakeRow: {
             /** Format: date-time */
             changed_at?: string;
@@ -14190,6 +14257,7 @@ export interface components {
             idea?: components["schemas"]["IntakeRowIdea"];
             phase?: string;
             promoted_to?: string;
+            refusal?: components["schemas"]["IntakeRefusal"];
             round?: number;
             step?: string;
             task?: components["schemas"]["IntakeRowTask"];
@@ -14390,6 +14458,9 @@ export interface components {
             intent?: string;
             raised_by_session?: string;
             raised_by_task?: string;
+        };
+        ParkIntakeInput: {
+            reason?: string;
         };
         ParticipantListResponse: {
             invitations?: components["schemas"]["CrewInvitation"][];

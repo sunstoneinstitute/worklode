@@ -125,7 +125,7 @@ func passGate1(t *testing.T, s *Store, task, adopter string) {
 		}); err != nil {
 		t.Fatalf("adopt %s: %v", task, err)
 	}
-	if _, err := s.StartSelection(ctx, adopter, task); err != nil {
+	if _, err := s.StartSelection(ctx, adopter, task, false); err != nil {
 		t.Fatalf("start Selection on %s: %v", task, err)
 	}
 	if _, err := s.RecordGate1(ctx, adopter, task, model.Gate1Input{Value: "yes"}); err != nil {
