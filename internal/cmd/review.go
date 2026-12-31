@@ -142,8 +142,9 @@ func newReviewShowCmd() *cobra.Command {
 		Short:       "Show a review: reviewers and their verdicts, threads, rounds",
 		Long: `Show a review: reviewers and their verdicts, threads, rounds, guide.
 
-A task's change review ends with the change's diff, read from the checkout, or
-from the task's pull request when there is none. --json leaves the diff out.`,
+A change review ends with the change's diff, read from the checkout, or from its
+pull request when there is none. --json leaves the diff out. A verdict given
+later on this machine covers the commits shown here.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := parseID(args[0], "review")
@@ -159,9 +160,12 @@ from the task's pull request when there is none. --json leaves the diff out.`,
 				return err
 			}
 			printReview(cmd, r, raw)
-			if r.Task != "" && !jsonOut(cmd) {
-				printReviewDiff(cmd, c, r)
+			if r.IsChange() && !jsonOut(cmd) {
+				if err := printReviewDiff(cmd, c, r); err != nil {
+					return err
+				}
 			}
+			recordHeads(cmd, c, r)
 			return nil
 		},
 	}
@@ -180,10 +184,10 @@ func newReviewCommentCmd() *cobra.Command {
   --intent is question, change_request or note.
   --thread replies to an existing thread instead.
 
-On a task's change review, --anchor <repo>:<path>:<additions|deletions>:<line>
+On a change review, --anchor <repo>:<path>:<additions|deletions>:<line>
 opens a thread on that line. The line's text is read from the working tree, or
 from the base_ref commit; --anchor-text supplies it when there is no checkout,
-and the server then reads the file's blob from the task's pull request.`,
+and the server then reads the file's blob from the pull request.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := parseID(args[0], "review")
@@ -224,14 +228,14 @@ and the server then reads the file's blob from the task's pull request.`,
 			if err != nil {
 				return err
 			}
-			if r.Task != "" {
+			if r.IsChange() {
 				if anchor == "" {
 					return fmt.Errorf("review %d is of a change; anchor a thread with --anchor <repo>:<path>:<additions|deletions>:<line>", id)
 				}
 				return commentOnChange(cmd, c, r, anchor, anchorText, intent, body)
 			}
 			if anchor != "" {
-				return errors.New("--anchor is for a task's change review; quote the document text with --quote")
+				return errors.New("--anchor is for a change review; quote the document text with --quote")
 			}
 			d, _, err := c.GetDoc(ctx, r.Doc)
 			if err != nil {
@@ -299,7 +303,8 @@ func newReviewResolveCmd() *cobra.Command {
 }
 
 // submitVerdict posts a reviewer round with verdict and no threads
-// (WL-REQ-1323 has no verdict route; the verdict is a field of the round).
+// (WL-REQ-1323 has no verdict route; the verdict is a field of the round). On a
+// gated change it covers the commits `lode review show` showed.
 func submitVerdict(cmd *cobra.Command, idArg, verdict string, focused bool) error {
 	id, err := parseID(idArg, "review")
 	if err != nil {
@@ -309,10 +314,20 @@ func submitVerdict(cmd *cobra.Command, idArg, verdict string, focused bool) erro
 	if err != nil {
 		return err
 	}
-	r, raw, err := c.SubmitReviewRound(cmd.Context(), id, model.ReviewRoundInput{Verdict: verdict, Client: "cli", Focused: focused})
+	r, _, err := c.GetReview(cmd.Context(), id)
 	if err != nil {
 		return err
 	}
+	seen := seenHeads(cmd, c, id)
+	heads, err := verdictHeads(r, seen)
+	if err != nil {
+		return err
+	}
+	r, raw, err := c.SubmitReviewRound(cmd.Context(), id, model.ReviewRoundInput{Verdict: verdict, Client: "cli", Focused: focused, Heads: heads})
+	if err != nil {
+		return err
+	}
+	cli.VerdictHeadsRender(cmd.ErrOrStderr(), id, heads, seen != nil)
 	printReview(cmd, r, raw)
 	return nil
 }
@@ -323,7 +338,13 @@ func newReviewApproveCmd() *cobra.Command {
 		Use:         "approve <review-id> [--focused]",
 		Annotations: remote(),
 		Short:       "Submit a reviewer round with verdict approved",
-		Args:        cobra.ExactArgs(1),
+		Long: `Submit a reviewer round with verdict approved.
+
+Where the project has a review gate, the verdict covers the pull request commits
+'lode review show' last showed on this machine. It is refused when they changed
+since. When the review was not shown here, it covers the commits Worklode has
+now, and prints them.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return submitVerdict(cmd, args[0], "approved", focused)
 		},
@@ -415,7 +436,7 @@ func newReviewSubmitCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if r.Task != "" {
+			if r.IsChange() {
 				return submitChange(cmd, c, r)
 			}
 			d, _, err := c.GetDoc(cmd.Context(), r.Doc)
@@ -492,9 +513,9 @@ func count(bs ...bool) int {
 // WL-REQ-1776): one crit finish on stdin becomes one reviewer round with
 // client crit. It reads nothing else from crit.
 func newReviewImportCmd() *cobra.Command {
-	var reviewArg, anchors string
+	var reviewArg, anchors, heads string
 	cmd := &cobra.Command{
-		Use:         "import --review <id> [--anchors <sidecar>] < result.json",
+		Use:         "import --review <id> [--anchors <sidecar>] [--heads <file>] < result.json",
 		Annotations: local(),
 		Short:       "Land a crit finish payload as a reviewer round with its open comments as threads",
 		Args:        cobra.NoArgs,
@@ -503,19 +524,21 @@ func newReviewImportCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return importCritFinish(cmd, id, anchors)
+			return importCritFinish(cmd, id, anchors, heads)
 		},
 	}
 	cmd.Flags().StringVar(&reviewArg, "review", "", "the review the crit round belongs to (crit's payload names none)")
 	cmd.Flags().StringVar(&anchors, "anchors", "", "the sidecar `lode doc show --anchors` wrote, for a document review")
+	cmd.Flags().StringVar(&heads, "heads", "", "the pull request commits `lode review exec` saved when it opened the desk, for a change review")
 	_ = cmd.MarkFlagRequired("review")
 	return cmd
 }
 
 // importCritFinish saves the payload as finish.json beside the sidecar (or in
 // the temp directory), so a failed import can be re-run from it, then maps it
-// with critjson.ToRound and posts the round.
-func importCritFinish(cmd *cobra.Command, id int64, anchors string) error {
+// with critjson.ToRound and posts the round. On a gated change it covers the
+// commits in the file headsPath, else the ones `lode review show` showed.
+func importCritFinish(cmd *cobra.Command, id int64, anchors, headsPath string) error {
 	payload, err := io.ReadAll(cmd.InOrStdin())
 	if err != nil {
 		return fmt.Errorf("read the finish payload: %w", err)
@@ -560,9 +583,12 @@ func importCritFinish(cmd *cobra.Command, id int64, anchors string) error {
 			return fmt.Errorf("doc %d is at version %d, the sidecar maps version %d: re-run lode review exec", sc.Doc, d.Version, sc.Version)
 		}
 		opts.Anchors, opts.Body = &sc, string(d.Body)
-	case rev.Task == "":
-		return fmt.Errorf("review %d is of a document: pass --anchors <sidecar>", id)
+	case !rev.IsChange():
+		return fmt.Errorf("review %d is of a %s: pass --anchors <sidecar>", id, rev.Subject)
 	default:
+		if err := oneDesk(rev); err != nil {
+			return fmt.Errorf("%w (payload saved at %s)", err, saved)
+		}
 		root, err := worktreeRoot(cmd.Context())
 		if err != nil {
 			return err
@@ -572,6 +598,26 @@ func importCritFinish(cmd *cobra.Command, id int64, anchors string) error {
 			return err
 		}
 		opts.Repo = filepath.Base(filepath.Dir(common))
+		if gated(rev) {
+			if err := checkoutHead(root, rev); err != nil {
+				return fmt.Errorf("%w (payload saved at %s)", err, saved)
+			}
+		}
+	}
+	seen := seenHeads(cmd, c, id)
+	if headsPath != "" {
+		b, err := os.ReadFile(headsPath)
+		if err != nil {
+			return err
+		}
+		seen = nil
+		if err := json.Unmarshal(b, &seen); err != nil {
+			return fmt.Errorf("decode %s: %w", headsPath, err)
+		}
+	}
+	heads, err := verdictHeads(rev, seen)
+	if err != nil {
+		return fmt.Errorf("%w (payload saved at %s)", err, saved)
 	}
 	in, rep, err := critjson.ToRound(f, opts)
 	if err != nil {
@@ -585,6 +631,7 @@ func importCritFinish(cmd *cobra.Command, id int64, anchors string) error {
 			return fmt.Errorf("%w (payload saved at %s)", err, saved)
 		}
 	}
+	in.Heads = heads
 	got, _, err := c.SubmitReviewRound(ctx, id, in)
 	if err != nil {
 		return fmt.Errorf("%w (fix the comment in crit, or re-run from %s)", err, saved)
@@ -596,6 +643,7 @@ func importCritFinish(cmd *cobra.Command, id int64, anchors string) error {
 	w := cmd.OutOrStdout()
 	fmt.Fprintf(w, "review %d round %d (%s): %d threads opened, %d comments matched existing threads, %d resolved skipped\n",
 		id, round, in.Verdict, len(in.Threads), len(rep.Matched), rep.Resolved)
+	cli.VerdictHeadsRender(cmd.ErrOrStderr(), id, heads, seen != nil)
 	for _, line := range []struct {
 		what string
 		ids  []string
@@ -628,7 +676,7 @@ func newReviewExecCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&focused, "focused", false, "declare that the guide's skims apply; the round lands with focused = true (WL-RULE-1320)")
-	cmd.Flags().StringVar(&worktreeDir, "worktree", "", "for a change: the task's worktree, when it is not the working directory")
+	cmd.Flags().StringVar(&worktreeDir, "worktree", "", "for a change: its worktree, when it is not the working directory")
 	return cmd
 }
 
@@ -645,8 +693,11 @@ func execDesk(cmd *cobra.Command, id int64, focused bool, worktreeDir string) er
 	if r.State == "closed" {
 		return fmt.Errorf("review %d is closed", id)
 	}
-	if r.Doc == 0 && r.Task == "" {
+	if r.Doc == 0 && !r.IsChange() {
 		return fmt.Errorf("review %d is of a %s: the crit desk reviews a document or a change", id, r.Subject)
+	}
+	if err := oneDesk(r); err != nil {
+		return err
 	}
 	me, _, err := c.WhoAmI(ctx)
 	if err != nil {
@@ -659,10 +710,14 @@ func execDesk(cmd *cobra.Command, id int64, focused bool, worktreeDir string) er
 
 	// Validate a change subject's worktree before writing anything.
 	critDir := ""
-	if r.Task != "" {
-		if critDir, err = deskWorktree(ctx, c, r.Task, worktreeDir); err != nil {
+	if r.IsChange() {
+		if critDir, err = deskWorktree(ctx, c, r, worktreeDir); err != nil {
 			return err
 		}
+	}
+	heads, err := verdictHeads(r, nil)
+	if err != nil {
+		return err
 	}
 
 	tmp, err := os.MkdirTemp("", fmt.Sprintf("lode-desk-%d-", id))
@@ -703,13 +758,32 @@ func execDesk(cmd *cobra.Command, id int64, focused bool, worktreeDir string) er
 		critDir, critArgs = tmp, []string{copyPath}
 	}
 
+	// What crit's finish hooks run, and what lands a finish they did not.
+	land := fmt.Sprintf("lode review import --review %d", id)
+	if sidecar != "" {
+		land += " --anchors " + shellQuote(sidecar)
+	}
+	if heads != nil {
+		b, err := json.Marshal(heads)
+		if err != nil {
+			return err
+		}
+		path := filepath.Join(tmp, "heads.json")
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			return err
+		}
+		land += " --heads " + shellQuote(path)
+		cli.VerdictHeadsRender(w, id, heads, true)
+	}
+	recordHeads(cmd, c, r)
+
 	var user []byte
 	if home, err := os.UserHomeDir(); err == nil {
 		if user, err = os.ReadFile(filepath.Join(home, ".crit.config.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
-	conf, err := deskConfig(user, id, sidecar, me.ID)
+	conf, err := deskConfig(user, land, me.ID)
 	if err != nil {
 		return err
 	}
@@ -725,11 +799,7 @@ func execDesk(cmd *cobra.Command, id int64, focused bool, worktreeDir string) er
 	runErr := crit.Run()
 
 	// crit keeps a hook's stdout to itself, so the landed rounds are read back.
-	reimport := fmt.Sprintf("lode review import --review %d", id)
-	if sidecar != "" {
-		reimport += " --anchors " + shellQuote(sidecar)
-	}
-	reimport += " < " + shellQuote(filepath.Join(tmp, "finish.json"))
+	reimport := land + " < " + shellQuote(filepath.Join(tmp, "finish.json"))
 	after, _, err := c.GetReview(ctx, id)
 	switch {
 	case err != nil:
@@ -754,10 +824,11 @@ func execDesk(cmd *cobra.Command, id int64, focused bool, worktreeDir string) er
 	return nil
 }
 
-// deskWorktree resolves the worktree crit reviews a change in: dir, else the
-// working directory, checked out on the task's branch and holding no crit
-// project config, which would take the finish hooks over (WL-REQ-1776).
-func deskWorktree(ctx context.Context, c *cli.Client, taskID, dir string) (string, error) {
+// deskWorktree resolves the worktree crit reviews r's change in: dir, else the
+// working directory, holding no crit project config, which would take the finish
+// hooks over (WL-REQ-1776). It is checked out on the task's branch, and at a
+// pull request's commit where a verdict covers that or there is no task.
+func deskWorktree(ctx context.Context, c *cli.Client, r model.Review, dir string) (string, error) {
 	if dir == "" {
 		var err error
 		if dir, err = workingDir(); err != nil {
@@ -766,16 +837,23 @@ func deskWorktree(ctx context.Context, c *cli.Client, taskID, dir string) (strin
 	}
 	root, ok := worktree.Root(dir)
 	if !ok {
-		return "", fmt.Errorf("%s is not inside a git worktree: run from the task's worktree or pass --worktree", dir)
+		return "", fmt.Errorf("%s is not inside a git worktree: run from the change's worktree or pass --worktree", dir)
 	}
-	t, _, err := c.GetTask(ctx, taskID)
-	if err != nil {
-		return "", err
+	if r.Task != "" {
+		t, _, err := c.GetTask(ctx, r.Task)
+		if err != nil {
+			return "", err
+		}
+		if branch, err := gitexec.Text(root, "rev-parse", "--abbrev-ref", "HEAD"); err != nil {
+			return "", err
+		} else if t.Branch != "" && branch != t.Branch {
+			return "", fmt.Errorf("%s is on branch %s, not task %s's branch %s: pass --worktree <dir>", root, branch, r.Task, t.Branch)
+		}
 	}
-	if branch, err := gitexec.Text(root, "rev-parse", "--abbrev-ref", "HEAD"); err != nil {
-		return "", err
-	} else if t.Branch != "" && branch != t.Branch {
-		return "", fmt.Errorf("%s is on branch %s, not task %s's branch %s: pass --worktree <dir>", root, branch, taskID, t.Branch)
+	if r.Task == "" || gated(r) {
+		if err := checkoutHead(root, r); err != nil {
+			return "", err
+		}
 	}
 	for _, p := range []string{".crit.config.json", filepath.Join(".crit", "hooks")} {
 		if _, err := os.Stat(filepath.Join(root, p)); err == nil {
@@ -786,20 +864,17 @@ func deskWorktree(ctx context.Context, c *cli.Client, taskID, dir string) (strin
 }
 
 // deskConfig is the desk's crit config: the user's (keys kept as written)
-// with author set and hooks replaced by the two finish hooks, both
-// `lode review import`. The whole hooks map is replaced, so a user hook keyed
+// with author set and hooks replaced by the two finish hooks, both running land,
+// a `lode review import`. The whole hooks map is replaced, so a user hook keyed
 // on a mode (on_finish_unresolved:diff) cannot win over the desk's.
-func deskConfig(user []byte, id int64, sidecar, author string) ([]byte, error) {
+func deskConfig(user []byte, land, author string) ([]byte, error) {
 	conf := map[string]any{}
 	if len(bytes.TrimSpace(user)) > 0 {
 		if err := json.Unmarshal(user, &conf); err != nil {
 			return nil, fmt.Errorf("read ~/.crit.config.json: %w", err)
 		}
 	}
-	hook := fmt.Sprintf("inline:lode review import --review %d", id)
-	if sidecar != "" {
-		hook += " --anchors " + shellQuote(sidecar)
-	}
+	hook := "inline:" + land
 	conf["author"] = author
 	conf["hooks"] = map[string]string{"on_finish_unresolved": hook, "on_finish_approved": hook}
 	return json.MarshalIndent(conf, "", "  ")

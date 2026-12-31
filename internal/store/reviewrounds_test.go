@@ -13,6 +13,11 @@ import (
 
 func reviewerRound(t *testing.T, s *Store, reviewID int64, in model.ReviewRoundInput, actor string) (*model.Review, error) {
 	t.Helper()
+	return castRound(t, s, reviewID, in, Reviewer{Actor: actor})
+}
+
+func castRound(t *testing.T, s *Store, reviewID int64, in model.ReviewRoundInput, by Reviewer) (*model.Review, error) {
+	t.Helper()
 	if in.Client == "" {
 		in.Client = "cli"
 	}
@@ -20,7 +25,7 @@ func reviewerRound(t *testing.T, s *Store, reviewID int64, in model.ReviewRoundI
 	_, _, err := s.RecordEvent(t.Context(), "cli", nextExt(t), "review.round", nil,
 		func(tx *sql.Tx, eventID int64) error {
 			var err error
-			r, err = SubmitReviewerRound(tx, taskTestNow, reviewID, in, actor, eventID)
+			r, err = SubmitReviewerRound(tx, taskTestNow, reviewID, in, by, eventID)
 			return err
 		})
 	return r, err

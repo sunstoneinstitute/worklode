@@ -107,3 +107,5 @@ configMapGenerator:
       - migrations/0143_deploy-depends-on.down.sql
       - migrations/0144_merge-status.up.sql
       - migrations/0144_merge-status.down.sql
+      - migrations/0145_review-gate.up.sql
+      - migrations/0145_review-gate.down.sql

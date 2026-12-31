@@ -691,6 +691,7 @@ func TestPollSetsPRAuthorEnablingSelfApprovalRefusal(t *testing.T) {
 			"created_at": "2026-07-19T09:00:00Z",
 			"updated_at": "2026-07-21T10:00:00Z",
 			"head": {"ref": "` + taskID + `-fix", "sha": "` + headSHA + `"},
+			"base": {"ref": "release"}, "draft": true,
 			"user": {"login": "octo"}
 		}`,
 		"/repos/acme/app/releases": `[]`,
@@ -708,6 +709,9 @@ func TestPollSetsPRAuthorEnablingSelfApprovalRefusal(t *testing.T) {
 	}
 	if pr.TaskID == nil || *pr.TaskID != taskID {
 		t.Fatalf("pr task_id = %v, want %s — the seeded head_ref must correlate for this test to mean anything", pr.TaskID, taskID)
+	}
+	if pr.BaseRef != "release" || !pr.Draft {
+		t.Errorf("base_ref = %q, draft = %v, want the ones GitHub has: the review gate reads them", pr.BaseRef, pr.Draft)
 	}
 	if pr.Author != "octo" {
 		t.Fatalf("author = %q, want octo — the poll engine must capture the PR author so self-approval can be refused before any webhook arrives", pr.Author)

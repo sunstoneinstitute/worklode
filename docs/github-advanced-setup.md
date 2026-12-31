@@ -185,7 +185,7 @@ send the `PUT`:
 
 ### When Worklode is down
 
-No status arrives, so merges wait once the status is required. When Worklode is
+No deploy order status arrives, so merges wait once it is required. When Worklode is
 back, it posts the statuses of the pull requests and queue commits it knows
 about. GitHub does not send again the webhooks Worklode missed, so a commit
 pushed or queued during the outage still has no status. For each one, either:
@@ -201,6 +201,103 @@ To merge while Worklode is down, a repository admin does one of these:
   The admin first checks the task's `deployDependsOn` edges by hand.
 - For a long outage, take `worklode/deploy-order` out of
   `required_status_checks` with the same `PUT`, and put it back afterwards.
+
+## The review status
+
+Worklode posts a second commit status, `worklode/review`, in the repos of a
+project whose `review_gate` setting is `advisory` or `enforce` (WL-REQ-1777). It
+goes on the head commit of every open pull request and on every merge queue
+commit. Under `advisory` it is always `success`. Under `enforce` it is:
+
+| Status | When |
+|---|---|
+| `pending` | nobody has decided yet, the change moved since the last verdict, a person must approve too (also after a person asked for changes and the author pushed), or the pull request is a draft |
+| `failure` | the reviewer or a person asked for changes, or a change request is open |
+| `success` | the change is approved at exactly these commits and base branches |
+
+Under `enforce`, Worklode also lands approved pull requests into the default
+branch: it puts them in the merge queue where there is one, and merges them
+otherwise. While other required checks are still running it turns on auto-merge,
+but only where the ruleset requires `worklode/review`. Auto-merge stays on after a
+push, and only a required status stops the new commits.
+
+A pull request that is approved and does not merge says why in `lode review
+show`, for example that it has merge conflicts. Worklode tries again after a push
+or within 10 minutes. When somebody turned off auto-merge, or the pull request left
+the merge queue, it says so too, and Worklode does not land that commit again: turn
+auto-merge on or queue it on GitHub, or push a fix.
+
+### App permissions
+
+The gate needs these repository permissions of the GitHub App. An organization
+owner approves the change after it is saved in the App's settings.
+
+| Permission | For |
+|---|---|
+| Commit statuses: write | posting the status |
+| Pull requests: write | reading pull requests and their files, auto-merge |
+| Contents: write | merging, and reading diffs |
+| Merge queues: write | queueing, unqueueing, and the `Merge group` event |
+| Workflows: write | merging a pull request that changes `.github/workflows` |
+
+The events are `Pull request`, `Merge group` and `Push`. To see what the
+installation has:
+
+```bash
+gh api orgs/<org>/installations --jq '.installations[] | {app_slug, permissions, events}'
+```
+
+When GitHub refuses the statuses of a repo, Worklode logs `review gate: post
+failed` and tries again, waiting at most 2 minutes between tries. Other repos go
+on. A refused merge is in the event log as `pr.merge_result`, with GitHub's message.
+
+### Merge queue entries
+
+A merge queue commit contains its own pull request and every one ahead of it, so
+its status is the worst of theirs:
+
+- It is `success` once all of them that have not landed are approved, each at the
+  commit that was queued.
+- It is `pending` while one of them waits for a decision, or is not known to
+  Worklode yet. GitHub drops the entry after `check_response_timeout_minutes`.
+- It is `failure` when one of them was rejected, closed, or pushed to since it was
+  queued. GitHub then takes the failed entry out and builds the ones behind it
+  again.
+
+When a pull request that Worklode queued loses its approval, Worklode takes it out
+of the queue. It leaves one that somebody else queued, and the status holds it.
+Entries that were in the queue before the gate was turned on get a status too.
+
+### Making it required
+
+Do this only once the repo's owner has said so. A repository admin makes the
+change, per repo. Before it:
+
+1. The App has the permissions above.
+2. `review_gate=advisory` has run on real pull requests, and the descriptions
+   were right.
+3. `review_gate=enforce` is set, and every open pull request has the status. Under
+   `advisory` a required status holds nothing.
+4. Where there is a merge queue, the status has been seen on a merge queue commit.
+
+Then add it to `required_status_checks` in the ruleset, with the id of Worklode's
+GitHub App as its source. Without the id, anyone who can write commit statuses can
+post a success:
+
+```json
+{"context": "worklode/review", "integration_id": <app id>}
+```
+
+To undo it, take the status out of the ruleset first. With `review_gate=off`
+Worklode posts a success on every open commit it held, and nothing on commits that
+come later, so a status that is still required would block those.
+
+### When Worklode is down
+
+No review status arrives, and the ways to merge are the ones under "When Worklode
+is down" above. When it is back, it reads the open pull requests and the merge
+queue of the gated repos from GitHub, then every 3 minutes, so nothing has to be
+redelivered.
 
 ## Checking it works
 

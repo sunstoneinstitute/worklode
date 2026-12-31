@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -124,10 +125,21 @@ func openTaskReview(tx *sql.Tx, now time.Time, in model.OpenReviewInput, actorID
 		}
 	}
 	var id int64
+	var baseRef string
+	// Worklode opens a review itself where there is a gate. Whoever opens one after
+	// that takes it over: the reviewers and the task's move are still to come.
 	err = tx.QueryRow(
-		`INSERT INTO reviews (task_id, subject, state, base_ref, round, opened_by, opened_at)
-		 VALUES ($1, 'change', 'open', $2, 0, $3, $4) RETURNING id`,
-		in.Task, in.BaseRef, actorID, ts).Scan(&id)
+		`UPDATE reviews SET opened_by = $2, opened_at = $3 WHERE task_id = $1 AND state <> 'closed' AND opened_by = $4 RETURNING id, base_ref`,
+		in.Task, actorID, ts, GateActorID).Scan(&id, &baseRef)
+	if err == nil && baseRef != in.BaseRef {
+		err = advanceReview(tx, id, in.BaseRef)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		err = tx.QueryRow(
+			`INSERT INTO reviews (task_id, subject, state, base_ref, round, opened_by, opened_at)
+			 VALUES ($1, 'change', 'open', $2, 0, $3, $4) RETURNING id`,
+			in.Task, in.BaseRef, actorID, ts).Scan(&id)
+	}
 	if isUniqueViolationOn(err, "reviews_open_task") {
 		return nil, fmt.Errorf("task %s: %w", in.Task, ErrReviewOpen)
 	}
@@ -188,19 +200,11 @@ func openTaskReview(tx *sql.Tx, now time.Time, in model.OpenReviewInput, actorID
 	return getReview(context.Background(), tx, id)
 }
 
-// ReviewTask returns the task review id is over, "" for a document or rule
-// review, or ErrNotFound. It is what a route needs to decide the task half of
-// its permission.
-func (s *Store) ReviewTask(ctx context.Context, id int64) (string, error) {
-	var task string
-	err := s.db.QueryRowContext(ctx, `SELECT coalesce(task_id, '') FROM reviews WHERE id = $1`, id).Scan(&task)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("review %d: %w", id, ErrNotFound)
-	}
-	if err != nil {
-		return "", fmt.Errorf("read review %d: %w", id, err)
-	}
-	return task, nil
+// IsChangeReview reports whether review id is of a change, or ErrNotFound. It is
+// what a route needs to decide the task half of its permission.
+func (s *Store) IsChangeReview(ctx context.Context, id int64) (bool, error) {
+	r, err := reviewRow(ctx, s.db, id)
+	return err == nil && r.IsChange(), err
 }
 
 // ReviewForTask returns the open review over taskID, or ErrNotFound.
@@ -274,14 +278,20 @@ func assignReviewTasks(tx *sql.Tx, now time.Time, reviewID, docID int64, project
 }
 
 // reviewAuthor is the actor whose replies carry role author: a document's
-// owner; for a change, the task's active lease holder, else its assignee,
-// else "".
+// owner; for a task's change, the task's active lease holder, else its assignee,
+// else ""; for a pull request with no task, the actor its GitHub author is, else "".
 func reviewAuthor(tx *sql.Tx, r *model.Review) (string, error) {
 	var author string
 	var err error
-	if r.Doc != 0 {
+	switch {
+	case r.Doc != 0:
 		err = tx.QueryRow(`SELECT coalesce(owner, '') FROM docs WHERE id = $1`, r.Doc).Scan(&author)
-	} else {
+	case r.PRNumber != 0:
+		err = tx.QueryRow(
+			`SELECT coalesce((SELECT a.id FROM github_pull_requests pr
+			                    JOIN actors a ON lower(a.github_username) = lower(pr.author)
+			                   WHERE pr.repo = $1 AND pr.number = $2 LIMIT 1), '')`, r.PRRepo, r.PRNumber).Scan(&author)
+	default:
 		err = tx.QueryRow(
 			`SELECT coalesce((SELECT actor_id FROM leases WHERE task_id = t.id AND released_at IS NULL), t.assignee, '')
 			   FROM tasks t WHERE t.id = $1`, r.Task).Scan(&author)
@@ -292,12 +302,12 @@ func reviewAuthor(tx *sql.Tx, r *model.Review) (string, error) {
 	return author, nil
 }
 
-const reviewColumns = `r.id, r.subject, coalesce(r.task_id, ''), coalesce(r.doc_id, 0), coalesce(r.rule_id, 0),
-	r.state, r.base_ref, r.round, r.opened_by, r.opened_at, r.closed_at`
+const reviewColumns = `r.id, r.subject, coalesce(r.task_id, ''), coalesce(r.pr_repo, ''), coalesce(r.pr_number, 0),
+	coalesce(r.doc_id, 0), coalesce(r.rule_id, 0), r.state, r.base_ref, r.round, r.opened_by, r.opened_at, r.closed_at`
 
 func scanReviewRow(row rowScanner) (*model.Review, error) {
 	var r model.Review
-	if err := row.Scan(&r.ID, &r.Subject, &r.Task, &r.Doc, &r.Rule,
+	if err := row.Scan(&r.ID, &r.Subject, &r.Task, &r.PRRepo, &r.PRNumber, &r.Doc, &r.Rule,
 		&r.State, &r.BaseRef, &r.Round, &r.OpenedBy, &r.OpenedAt, &r.ClosedAt); err != nil {
 		return nil, err
 	}
@@ -305,11 +315,12 @@ func scanReviewRow(row rowScanner) (*model.Review, error) {
 }
 
 // reviewRoster is the review's reviewer set: doc_reviewers for a document,
-// task_reviewers for a change, in assignment order.
+// task_reviewers for a task's change, in assignment order. A pull request with
+// no task has none.
 func reviewRoster(ctx context.Context, db rowsQueryer, r *model.Review) ([]string, error) {
 	q := `SELECT actor_id FROM doc_reviewers WHERE doc_id = $1 ORDER BY assigned_at, actor_id`
 	var arg any = r.Doc
-	if r.Subject == "change" {
+	if r.IsChange() {
 		q = `SELECT actor_id FROM task_reviewers WHERE task_id = $1 ORDER BY assigned_at, actor_id`
 		arg = r.Task
 	}
@@ -321,12 +332,14 @@ func reviewRoster(ctx context.Context, db rowsQueryer, r *model.Review) ([]strin
 }
 
 // GetReview returns one review with its roster, threads (each with its
-// messages) and rounds. A missing review is ErrNotFound.
+// messages) and rounds, and for an open review of a change its pull requests and
+// gate. A missing review is ErrNotFound.
 func (s *Store) GetReview(ctx context.Context, id int64) (*model.Review, error) {
 	return getReview(ctx, s.db, id)
 }
 
-func getReview(ctx context.Context, db rowsQueryer, id int64) (*model.Review, error) {
+// reviewRow reads a review's row alone.
+func reviewRow(ctx context.Context, db rowsQueryer, id int64) (*model.Review, error) {
 	r, err := scanReviewRow(db.QueryRowContext(ctx, `SELECT `+reviewColumns+` FROM reviews r WHERE r.id = $1`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("review %d: %w", id, ErrNotFound)
@@ -334,13 +347,22 @@ func getReview(ctx context.Context, db rowsQueryer, id int64) (*model.Review, er
 	if err != nil {
 		return nil, fmt.Errorf("get review %d: %w", id, err)
 	}
+	return r, nil
+}
+
+func getReview(ctx context.Context, db rowsQueryer, id int64) (*model.Review, error) {
+	r, err := reviewRow(ctx, db, id)
+	if err != nil {
+		return nil, err
+	}
 	if r.Reviewers, err = reviewRoster(ctx, db, r); err != nil {
 		return nil, err
 	}
 	r.Reviewers = nonNil(r.Reviewers)
 	if err := db.QueryRowContext(ctx,
 		`SELECT coalesce((SELECT payload->>'wl:reason' FROM events
-		   WHERE type = 'wl:ReviewOpened' AND payload->>'wl:subject' = $1 ORDER BY id LIMIT 1), '')`,
+		   WHERE type = 'wl:ReviewOpened' AND payload->>'wl:subject' = $1 AND payload->>'wl:reason' IS NOT NULL
+		   ORDER BY id LIMIT 1), '')`,
 		iri.CURIE(iri.Review(id))).Scan(&r.Reason); err != nil {
 		return nil, fmt.Errorf("read reason of review %d: %w", id, err)
 	}
@@ -348,19 +370,31 @@ func getReview(ctx context.Context, db rowsQueryer, id int64) (*model.Review, er
 		return nil, err
 	}
 	rows, err := db.QueryContext(ctx,
-		`SELECT review_id, round, actor_id, client, base_ref, focused, overall_note, verdict, submitted_at
-		   FROM review_rounds WHERE review_id = $1 ORDER BY round`, id)
+		`SELECT r.review_id, r.round, r.actor_id, r.client, r.base_ref, r.focused, r.overall_note, r.verdict, r.submitted_at,
+		        coalesce(r.needs_person, '{}')::text, r.self_review, `+roundHeads("r")+`
+		   FROM review_rounds r WHERE r.review_id = $1 ORDER BY r.round`, id)
 	if err != nil {
 		return nil, fmt.Errorf("load rounds of review %d: %w", id, err)
 	}
 	r.Rounds, err = collectRows(rows, fmt.Sprintf("load rounds of review %d", id), func(row rowScanner) (model.ReviewRound, error) {
 		var rd model.ReviewRound
+		var needs string
+		var heads []byte
 		err := row.Scan(&rd.Review, &rd.Round, &rd.Actor, &rd.Client, &rd.BaseRef, &rd.Focused,
-			&rd.OverallNote, &rd.Verdict, &rd.SubmittedAt)
-		return rd, err
+			&rd.OverallNote, &rd.Verdict, &rd.SubmittedAt, &needs, &rd.SelfReview, &heads)
+		if err != nil {
+			return rd, err
+		}
+		if rd.NeedsPerson, err = scanTextArray(needs); err != nil {
+			return rd, err
+		}
+		return rd, json.Unmarshal(heads, &rd.Heads)
 	})
 	if err != nil {
 		return r, err
+	}
+	if _, err := fillGates(ctx, db, []*model.Review{r}); err != nil {
+		return nil, err
 	}
 	if r.Guide, err = latestGuide(ctx, db, r.ID, r.Round); errors.Is(err, ErrNotFound) {
 		r.Guide, err = nil, nil
@@ -376,8 +410,22 @@ func reviewThreads(ctx context.Context, db rowsQueryer, reviewID int64) ([]model
 
 // ListReviews lists reviews newest-opened last, without threads or rounds.
 // Reviewer keeps the reviews whose roster names that actor; Open keeps the
-// reviews not yet closed.
+// reviews not yet closed. An open review of a change comes with its pull requests
+// and gate.
 func (s *Store) ListReviews(ctx context.Context, p model.ReviewListParams) ([]model.Review, error) {
+	return s.listReviews(ctx, p, nil)
+}
+
+// WaitingReviews is ListReviews for the open change reviews that need a verdict
+// from actorID on their current heads: person says whether a human acts in their
+// own session (WL-RULE-1321).
+func (s *Store) WaitingReviews(ctx context.Context, p model.ReviewListParams, actorID string, person bool) ([]model.Review, error) {
+	return s.listReviews(ctx, p, func(c *GateChange) (bool, error) {
+		return c.waitsFor(ctx, s.db, actorID, person)
+	})
+}
+
+func (s *Store) listReviews(ctx context.Context, p model.ReviewListParams, keep func(*GateChange) (bool, error)) ([]model.Review, error) {
 	var conds []string
 	var args []any
 	add := func(cond string, arg any) {
@@ -408,6 +456,32 @@ func (s *Store) ListReviews(ctx context.Context, p model.ReviewListParams) ([]mo
 	out, err := collectRows(rows, "list reviews", byValue(scanReviewRow))
 	if err != nil {
 		return nil, err
+	}
+	refs := make([]*model.Review, len(out))
+	for i := range out {
+		refs[i] = &out[i]
+	}
+	changes, err := fillGates(ctx, s.db, refs)
+	if err != nil {
+		return nil, err
+	}
+	if keep != nil {
+		// ponytail: up to three small queries per review that may be waiting.
+		var kept []model.Review
+		for _, r := range out {
+			c := changes[r.ID]
+			if c == nil {
+				continue
+			}
+			ok, err := keep(c)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				kept = append(kept, r)
+			}
+		}
+		out = kept
 	}
 	// ponytail: one roster query per review; batch it if review lists grow long.
 	for i := range out {
