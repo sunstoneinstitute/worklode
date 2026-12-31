@@ -210,7 +210,7 @@ var faultKinds = map[string]faultKind{
 	PersonDrafts:     {needsTask: true, optional: []string{"during"}},
 	PersonReadies:    {needsTask: true, optional: []string{"during"}},
 	PersonRedrafts:   {needsTask: true, optional: []string{"during"}},
-	PersonOpens:      {needsTask: true},
+	PersonOpens:      {needsTask: true, optional: []string{"cause"}},
 	EventsLate:       {required: []string{"minutes"}},
 	OneLogin:         {},
 	EdgeAdded:        {needsTask: true, required: []string{"after"}},
@@ -438,6 +438,9 @@ func (f *Fault) checkValues(jobs []string) error {
 		causes := []string{"flake", "infra", "real"}
 		if f.Kind == QueueReject {
 			causes = []string{"conflict", "checks"}
+		}
+		if f.Kind == PersonOpens {
+			causes = []string{opensDraft, opensReady}
 		}
 		if !slices.Contains(causes, *p.Cause) {
 			return unreadable("unknown cause", "%s: cause %q", f.Kind, *p.Cause)

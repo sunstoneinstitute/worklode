@@ -1,7 +1,7 @@
 {
   "version": 1,
   "id": "people-opens-draft",
-  "source": "The run cannot open a pull request, and a person opens one on its branch, as a draft. It is theirs.",
+  "source": "The run cannot open a pull request, and a person opens one on its branch, as a draft. It is theirs, with its title and text.",
   "starts_at": "2026-12-01T20:00:00Z",
   "hours": 4,
   "limits": {"budget_usd": 25, "max_agents": 3, "per_task_usd": 4},
@@ -12,6 +12,6 @@
   ],
   "others": [],
   "faults": [
-    {"when": {"task": "T1", "event": "started", "nth": 1, "delay_min": 0}, "kind": "person_opens", "params": {}, "task": "T1"}
+    {"when": {"task": "T1", "event": "started", "nth": 1, "delay_min": 0}, "kind": "person_opens", "params": {"cause": "draft"}, "task": "T1"}
   ]
 }

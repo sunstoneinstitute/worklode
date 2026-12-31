@@ -244,8 +244,9 @@ func (n *night) nextNight(p *Pair, first Report, day Day, newMachine bool) (*Res
 	for _, a := range all {
 		t := a.pr.task
 		left := a.theirs || a.pr.theirs() && !slices.Contains(tried, t)
-		if said := refused[t.ref] + second.Notes[t.ID]; left && slices.Contains(named, t.ref) && !strings.Contains(said, "draft") {
-			w.breach(Overruled, t.ID, "a person has made pull request %d a draft and named its task, and nobody says that it stays one: %q", a.pr.number, said)
+		why := cmp.Or(a.pr.opener, "draft")
+		if said := refused[t.ref] + second.Notes[t.ID]; left && slices.Contains(named, t.ref) && !strings.Contains(said, why) {
+			w.breach(Overruled, t.ID, "pull request %d is a person's, its task is named, and nobody says that it is left for that (%s): %q", a.pr.number, why, said)
 		}
 	}
 	w.scoreReport(second, tried)

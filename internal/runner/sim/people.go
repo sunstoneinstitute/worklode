@@ -30,8 +30,8 @@ const (
 	// PersonRedrafts is a person who makes a draft of the run ready and a draft
 	// again, between two looks of the runner. It is theirs then.
 	PersonRedrafts = "person_redrafts"
-	// PersonOpens is a person who opens a pull request on the run's branch, as a
-	// draft, after the run could not.
+	// PersonOpens is a person who opens a pull request on the run's branch, after
+	// the run could not. Its cause is opensDraft, unless it says opensReady.
 	PersonOpens = "person_opens"
 	// EventsLate has GitHub list events so many minutes late: who made a pull
 	// request a draft, and whether the merge queue has it.
@@ -54,6 +54,8 @@ const (
 )
 
 const otherBase = "release"
+
+const opensDraft, opensReady = "draft", "ready"
 
 // madeReady is the moment when the run has made a task's pull request ready.
 // The contract does not have it, and taskEvents leaves it out, so that a seed's
@@ -105,24 +107,37 @@ func (h *Hub) openOf(t *taskTruth) *PullRequest {
 }
 
 // opensFirst is whether the run fails to open a pull request now. A person opens
-// one right after that.
+// one right after that. It is theirs, unless GitHub shows the login of the run.
 func (h *Hub) opensFirst(branch string) bool {
 	t := h.taskOf(branch)
-	if t == nil || !t.opensDraft || h.openOf(t) != nil {
+	if t == nil || t.opens == "" || h.openOf(t) != nil {
 		return false
 	}
-	t.opensDraft = false
+	how := t.opens
+	t.opens = ""
 	h.w.logf("the run cannot open a pull request for %s", t.ID)
 	h.w.after(minutes(0.1), func() {
-		h.w.logf("a person opens one, as a draft")
-		pr, err := h.openPR(branch, "Let me look at this first", "", true)
+		h.w.logf("%s opens one (%s)", aWriter, how)
+		pr, err := h.openPR(branch, "Let me look at this first", "", how == opensDraft)
 		if err != nil {
 			h.w.logf("that fails: %v", err)
 			return
 		}
-		pr.byHand, pr.notYet = true, h.w.now
+		if !h.oneLogin {
+			pr.opener = aWriter
+		}
 	})
 	return true
+}
+
+// opened is the pull request of the branch that a person has opened, or nil.
+func (h *Hub) opened(branch string) *PullRequest {
+	for _, pr := range slices.Backward(h.prs) {
+		if pr.branch == branch && pr.opener != "" {
+			return pr
+		}
+	}
+	return nil
 }
 
 // acts has a person do something to a task's pull request, now or at the
@@ -337,8 +352,7 @@ func Drafts(seed int64) *Scenario {
 		}
 		at(EventsLate, Params{Minutes: &late})
 	}
-	oneLogin := share.chance(0.4)
-	if oneLogin {
+	if share.chance(0.4) {
 		at(OneLogin, Params{})
 	}
 	for i := range s.Tasks {
@@ -377,10 +391,8 @@ func Drafts(seed int64) *Scenario {
 		}
 		if share.chance(0.35) { // one that the run has never made ready, instead
 			switch faults = nil; share.between(0, 3) {
-			case 0: // and with one login nobody could tell that it is not the run's
-				if !oneLogin {
-					add(PersonOpens, "started", 1, 0, Params{})
-				}
+			case 0:
+				add(PersonOpens, "started", 1, 0, Params{Cause: new([]string{opensDraft, opensReady}[(seed+int64(i))%2])})
 			case 1:
 				t.Work.Defects = max(t.Work.Defects, 1)
 				add(PersonRedrafts, "started", 2, 0, Params{During: new(pick(share, []string{duringAsk, duringPush, duringOpen}))})

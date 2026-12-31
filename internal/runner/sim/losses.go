@@ -245,6 +245,8 @@ func (n *night) whyParked(r *model.Run, a *model.RunAttempt) string {
 			return "a person pushed to its branch"
 		case t.heldBy != "":
 			return "a person took it"
+		case slices.ContainsFunc(w.hub.prs, func(pr *PullRequest) bool { return pr.task == t && pr.opener != "" }):
+			return "a person opened its pull request"
 		case slices.ContainsFunc(w.hub.prs, func(pr *PullRequest) bool { return pr.task == t && !pr.notYet.IsZero() }):
 			return "a person made its pull request a draft"
 		}

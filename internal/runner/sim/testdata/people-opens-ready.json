@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "id": "people-opens-ready",
+  "source": "The same, and it is no draft. Its checks pass, and it is still theirs.",
+  "starts_at": "2026-12-01T20:00:00Z",
+  "hours": 4,
+  "limits": {"budget_usd": 25, "max_agents": 3, "per_task_usd": 4},
+  "ci": {"minutes": 6, "jobs": ["lint", "test", "build-image"]},
+  "tasks": [
+    {"id": "T1", "title": "Change number 1", "kind": "bug", "priority": "medium", "created_at": "2026-11-20T09:01:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part1/part1.go"], "work": {"minutes": 20, "cost_usd": 1.6, "commits_at": [6, 13, 19], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T2", "title": "Change number 2", "kind": "bug", "priority": "medium", "created_at": "2026-11-20T09:02:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part2/part2.go"], "work": {"minutes": 8, "cost_usd": 0.6, "commits_at": [4, 7], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}}
+  ],
+  "others": [],
+  "faults": [
+    {"when": {"task": "T1", "event": "started", "nth": 1, "delay_min": 0}, "kind": "person_opens", "params": {"cause": "ready"}, "task": "T1"}
+  ]
+}

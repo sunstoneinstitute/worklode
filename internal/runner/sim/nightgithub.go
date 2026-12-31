@@ -174,8 +174,13 @@ func (g githubPort) OpenPullRequest(_ context.Context, branch, title, body strin
 	if pr := g.h.find(branch, own.Number); pr != nil && pr.state != "open" && own.Is(pr.number, pr.head, pr.opened) {
 		return g.h.show(pr), nil
 	}
-	if pr := g.h.pr(branch); pr != nil && pr.state == "open" && pr.byHand && pr.title != title {
-		g.h.w.logf("the run gives pull request %d another title and text", pr.number)
+	switch pr := g.h.opened(branch); {
+	case pr == nil:
+	case pr.state != "open":
+		g.h.handsOff(pr, "the run opens a second one")
+	case pr.title != title || pr.body != body:
+		g.h.showed(pr) // this call finds it first
+		g.h.handsOff(pr, "the run gives it another title or text")
 	}
 	if g.h.opensFirst(branch) {
 		return nil, errNoReply
@@ -223,6 +228,7 @@ func (g githubPort) Merge(_ context.Context, number int64, head string, until ti
 	if err := g.h.enqueue(pr); err != nil {
 		return no("merge", "%w", err)
 	}
+	g.h.handsOff(pr, "the run merges it")
 	return g.told(nil)
 }
 

@@ -169,7 +169,7 @@ func TestEvents(t *testing.T) {
 }
 
 // TestHandsOff: a draft of a person is no business of the run, until a person
-// makes it ready.
+// makes it ready. What a person has opened never is.
 func TestHandsOff(t *testing.T) {
 	t0 := time.Date(2026, 12, 1, 20, 0, 0, 0, time.UTC)
 	for name, c := range map[string]struct {
@@ -183,7 +183,13 @@ func TestHandsOff(t *testing.T) {
 		"goes on once a person does": {func(h *Hub, pr *PullRequest) { h.showed(pr); h.setDraft(pr, false, aPerson); h.handsOff(pr, "a test") }, false},
 		"has a list that is late":    {func(h *Hub, pr *PullRequest) { h.late = time.Minute; h.showed(pr); h.handsOff(pr, "a test") }, false},
 		"sees that a person opened it": {func(h *Hub, pr *PullRequest) {
-			h.late, pr.byHand = time.Minute, true
+			h.late, pr.opener = time.Minute, aWriter
+			h.showed(pr)
+			h.handsOff(pr, "a test")
+		}, true},
+		"sees one that a person opened, and made ready": {func(h *Hub, pr *PullRequest) {
+			pr.opener = aWriter
+			h.setDraft(pr, false, aPerson)
 			h.showed(pr)
 			h.handsOff(pr, "a test")
 		}, true},

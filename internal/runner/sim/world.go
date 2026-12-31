@@ -104,9 +104,9 @@ type taskTruth struct {
 	// closed is set once a person closed its pull request. The task is out of
 	// the night from then on.
 	closed bool
-	// opensDraft has the run fail to open its next pull request, and a person
-	// open one.
-	opensDraft bool
+	// opens has the run fail to open its next pull request, and a person open
+	// one like that.
+	opens string
 	// deployedElsewhere is whether work in another repository is on dev, and
 	// orderedAt when somebody said during the night what the task deploys after.
 	deployedElsewhere bool

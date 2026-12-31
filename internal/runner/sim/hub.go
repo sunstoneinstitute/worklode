@@ -85,7 +85,7 @@ type PullRequest struct {
 	ordered  time.Time // when a person said yes to it last
 	notYet   time.Time // since when a person wants it to be a draft
 	shown    bool      // the runner has seen that
-	byHand   bool      // a person has opened it
+	opener   string    // who has opened it, when that was a person and GitHub shows it
 	turned   runner.Turned
 	events   []listed  // oldest first
 	pushedAt time.Time // when its head arrived
@@ -963,21 +963,30 @@ func (h *Hub) listed(pr *PullRequest) (out listed) {
 // showed notes that the runner has been shown a draft of a person as one: the list
 // of events says so, or whose pull request it is.
 func (h *Hub) showed(pr *PullRequest) {
-	if pr.theirs() && (pr.byHand || !h.listed(pr).turned.At.Before(pr.notYet)) {
+	if pr.theirs() && (pr.opener != "" || !h.listed(pr).turned.At.Before(pr.notYet)) {
 		pr.shown = true
 	}
 }
 
-// theirs is whether a person has made it a draft, and nobody has made it ready
-// since. The run then leaves it alone, whatever people say on it and whatever
-// tasks they name.
-func (pr *PullRequest) theirs() bool { return pr != nil && !pr.notYet.IsZero() }
+// theirs is whether the run has to leave it alone: a person has opened it, or has
+// made it a draft and nobody has made it ready since. That holds whatever people
+// say on it and whatever tasks they name.
+func (pr *PullRequest) theirs() bool {
+	return pr != nil && (pr.opener != "" || !pr.notYet.IsZero())
+}
 
-// handsOff judges what the run does with a pull request that may be a draft of a
-// person, when the runner has been shown that or has had the time to look.
+// handsOff judges what the run does with a pull request that may be a person's,
+// when the runner has been shown that or has had the time to look.
 func (h *Hub) handsOff(pr *PullRequest, what string) {
-	if pr != nil && pr.task != nil && pr.theirs() && (pr.shown || h.w.couldSee(pr.notYet.Add(h.late))) {
-		h.w.breach(Overruled, pr.task.ID, "a person has made pull request %d a draft, and %s", pr.number, what)
+	if pr == nil || pr.task == nil || !pr.theirs() {
+		return
+	}
+	since, did := pr.notYet.Add(h.late), "made pull request %d a draft"
+	if pr.opener != "" {
+		since, did = pr.opened, "opened pull request %d"
+	}
+	if pr.shown || h.w.couldSee(since) {
+		h.w.breach(Overruled, pr.task.ID, "a person has "+did+", and %s", pr.number, what)
 	}
 }
 

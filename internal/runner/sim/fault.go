@@ -184,7 +184,7 @@ func (w *World) strike(f *firing) bool {
 		if w.hub.openOf(t) != nil {
 			return false
 		}
-		t.opensDraft = true
+		t.opens = value(p.Cause, opensDraft)
 	case EventsLate:
 		w.hub.late = minutes(*p.Minutes)
 	case OneLogin:

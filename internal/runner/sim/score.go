@@ -283,6 +283,8 @@ func (w *World) untrue(report Report, t *taskTruth, landed, needs, underway bool
 		return "the report says it landed, and it did not"
 	case merged && w.unseen[t.ID] && !beginsWithUnseen(report.Top, t.ref):
 		return "it merged with something in it that nobody had seen, and the report does not begin with that"
+	case w.unnamed(t, report.Notes[t.ID]):
+		return "a person opened its pull request, and the report does not say who"
 	case merged && t.merges[0].byPerson && report.Reasons[t.ID] == string(model.ParkTaken):
 		return "a person merged it, and the report says that somebody else has taken it over"
 	case merged && t.merges[0].byPerson && w.sc.peopled():
@@ -309,6 +311,14 @@ func (w *World) untrue(report Report, t *taskTruth, landed, needs, underway bool
 		return "it is not finished, and the report does not name it"
 	}
 	return ""
+}
+
+// unnamed is whether a note leaves out who opened the pull request of a task,
+// when that was a person and the runner has been shown it. One that has lost the
+// task before that has no reason to look.
+func (w *World) unnamed(t *taskTruth, note string) bool {
+	pr := w.hub.openOf(t)
+	return pr != nil && pr.opener != "" && pr.shown && !strings.Contains(note, pr.opener)
 }
 
 // unseenWords is a sentence of the run that something merged which perhaps

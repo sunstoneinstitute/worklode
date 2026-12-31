@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -134,7 +135,7 @@ func (g githubPort) Standing(_ context.Context, number int64) (runner.Standing, 
 	if pr == nil {
 		return runner.Standing{}, no("read a pull request", "there is no #%d", number)
 	}
-	out := runner.Standing{Open: pr.state == "open", HeadSHA: pr.head, Branch: pr.branch, Own: !pr.byHand || g.h.oneLogin, Body: pr.body}
+	out := runner.Standing{Open: pr.state == "open", HeadSHA: pr.head, Branch: pr.branch, Own: pr.opener == "", Author: cmp.Or(pr.opener, theRun), Body: pr.body}
 	if !out.Open {
 		if out.Merged = pr.state == "merged"; g.h.onMain(pr.mergeSHA) {
 			out.MergeSHA = pr.mergeSHA
