@@ -13018,6 +13018,7 @@ export interface components {
         InboxItem: {
             href?: string;
             project?: string;
+            ref?: string;
             /** Format: date-time */
             since?: string;
             text?: string;
@@ -13500,6 +13501,7 @@ export interface components {
             next_before?: number;
         };
         ProjectDecision: {
+            accepts?: components["schemas"]["SentencePart"];
             answer?: components["schemas"]["DecisionAnswer"];
             context?: string;
             context_blocks?: components["schemas"]["EditorBlock"][];

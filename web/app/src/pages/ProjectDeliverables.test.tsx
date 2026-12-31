@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react"
+import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { HttpResponse, http } from "msw"
 import { describe, expect, it, vi } from "vitest"
@@ -32,15 +32,15 @@ describe("/projects/$projectId/deliverables", () => {
     expect(data).toHaveAttribute("id", "WL-DEL-1")
     expect(data).toHaveTextContent("Casualty datapackage")
     expect(data).toHaveTextContent("Verified records. One row per event.")
-    expect(data).toHaveTextContent("verified by bigquery://proj.releases.casualties")
+    expect(data).toHaveTextContent("Checked at bigquery://proj.releases.casualties")
     expect(within(data).getByRole("link", { name: "https://example.org/casualties" })).toHaveAttribute("rel", "noreferrer")
     expect(data).toHaveTextContent("published")
     expect(data).toHaveTextContent("reported 2026-10-05 10:00")
-    expect(data).toHaveTextContent("declared by stig · 2026-10-01 09:00")
+    await waitFor(() => expect(data).toHaveTextContent("declared by Stig Bakken · 2026-10-01 09:00"))
     expect(data).not.toHaveTextContent("User-reported")
 
     const launch = await row("Deliverables with no milestone")
-    expect(launch).toHaveTextContent("identified by label worklode.deliverable=WL/launch-report")
+    expect(launch).toHaveTextContent("Recognised by the label worklode.deliverable=WL/launch-report")
     expect(launch).toHaveTextContent("declareddeclared 2026-10-02 09:00")
   })
 

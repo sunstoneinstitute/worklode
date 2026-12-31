@@ -25,15 +25,20 @@ export const PROJECT_NAV_ITEMS = [
   { label: "Documents", Icon: DescriptionIcon, path: "/documents", bar: true },
   { label: "Milestones", Icon: FlagIcon, path: "/milestones", bar: true },
   { label: "Crew", Icon: GroupIcon, path: "/crew", bar: true },
-  { label: "Deliverables", Icon: InventoryIcon, path: "/deliverables" },
+  { label: "Deliverables", Icon: InventoryIcon, path: "/deliverables", also: "/deliverables/new" },
   { label: "Reviews", Icon: RateReviewIcon, path: "/reviews" },
   { label: "Decisions", Icon: GavelIcon, path: "/decisions" },
   { label: "Activity", Icon: TimelineIcon, path: "/activity" },
   { label: "Deleted", Icon: TrashIcon, path: "/deleted" },
-] as const satisfies readonly { label: string; Icon: typeof DashboardIcon; path: string; bar?: boolean; needsSpecs?: boolean }[]
+] as const satisfies readonly { label: string; Icon: typeof DashboardIcon; path: string; also?: string; bar?: boolean; needsSpecs?: boolean }[]
 
 export function projectNavItems(hasSpecs: boolean) {
   return PROJECT_NAV_ITEMS.filter((item) => hasSpecs || !("needsSpecs" in item))
+}
+
+/** isCurrent for one of a project's destinations; `base` is the project's own address */
+export function isCurrentItem(pathname: string, base: string, item: (typeof PROJECT_NAV_ITEMS)[number]) {
+  return isCurrent(pathname, base + item.path, "also" in item ? base + item.also : undefined)
 }
 
 /** The global destinations (WL-REQ-331), in bar order */

@@ -239,8 +239,8 @@ func TestDriftBoard(t *testing.T) {
 			if len(b.Frontier) != 1 || b.Frontier[0].ID != "WL-1" || !b.Frontier[0].IsCritical || b.Frontier[0].FanOut != 1 {
 				t.Errorf("frontier = %+v, want WL-1, critical, holding one task", b.Frontier)
 			}
-			if len(b.CriticalPath.Tasks) != 2 {
-				t.Errorf("critical path = %+v, want WL-1 then WL-2", b.CriticalPath)
+			if len(b.CriticalPath.Tasks) != 2 || b.CriticalPath.Tasks[0].Title == "" {
+				t.Errorf("critical path = %+v, want WL-1 then WL-2, by title", b.CriticalPath)
 			}
 			if len(b.Violations) != tc.found || len(b.StaleIntent) != tc.found || len(b.Gaps) != tc.found {
 				t.Errorf("violations %v, stale %v, gaps %v; want %d of each", b.Violations, b.StaleIntent, b.Gaps, tc.found)

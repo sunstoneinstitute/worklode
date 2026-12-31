@@ -4,7 +4,7 @@ import { useInboxIndicator } from "@/api/inbox"
 import { useProject } from "@/api/queries"
 import { InboxDot } from "@/components/InboxDot"
 import { AppLink } from "@/components/view/app-link"
-import { GLOBAL_NAV_ITEMS, isCurrent, projectNavItems } from "@/lib/project-nav"
+import { GLOBAL_NAV_ITEMS, isCurrent, isCurrentItem, projectNavItems } from "@/lib/project-nav"
 
 // Matches Figma's Mobile Components > Menu Mobile ("Open"): the global
 // destinations, and the open project's pages under its name.
@@ -71,16 +71,16 @@ function ProjectLinks({ projectId, pathname, onNavigate }: { projectId: string; 
     <div data-mobile-menu-item style={itemDelay(GLOBAL_NAV_ITEMS.length + 1)} className="flex w-full flex-col gap-5 border-t border-text-light/40 pt-8 text-text-light">
       <h2 className="text-lg font-medium">{project.data.name}</h2>
       <div className="grid grid-cols-2 gap-x-5 gap-y-4">
-        {projectNavItems(project.data.has_specs ?? false).map(({ label, Icon, path }) => (
+        {projectNavItems(project.data.has_specs ?? false).map((item) => (
           <AppLink
-            key={label}
-            href={`/projects/${projectId}${path}`}
-            aria-current={isCurrent(pathname, `/projects/${projectId}${path}`) ? "page" : undefined}
+            key={item.label}
+            href={`/projects/${projectId}${item.path}`}
+            aria-current={isCurrentItem(pathname, `/projects/${projectId}`, item) ? "page" : undefined}
             className={`${LINK} flex items-center gap-2.5 text-base`}
             onClick={onNavigate}
           >
-            <Icon size={22} />
-            {label}
+            <item.Icon size={22} />
+            {item.label}
           </AppLink>
         ))}
       </div>

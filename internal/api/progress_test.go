@@ -325,9 +325,9 @@ func TestProgressActsByViewer(t *testing.T) {
 			unplanned: "accept | plan | rally | review: WL-SPEC-67 has no reviewers yet",
 			plan:      "accept | review: WL-PLAN-1 has no reviewers yet"},
 		{name: "another reader", session: erin,
-			planned:   "accept: WL-SPEC-66 is owned by dana | rally | review",
-			unplanned: "accept: WL-SPEC-67 is owned by dana | plan | rally | review: WL-SPEC-67 has no reviewers yet",
-			plan:      "accept: WL-PLAN-1 is owned by dana | review: WL-PLAN-1 has no reviewers yet"},
+			planned:   "accept: WL-SPEC-66 is owned by Dana | rally | review",
+			unplanned: "accept: WL-SPEC-67 is owned by Dana | plan | rally | review: WL-SPEC-67 has no reviewers yet",
+			plan:      "accept: WL-PLAN-1 is owned by Dana | review: WL-PLAN-1 has no reviewers yet"},
 	} {
 		p := progressOf(t, h, "proj", tc.session)
 		spec, _ := specIn(t, p, "WL-SPEC-66")
@@ -386,7 +386,7 @@ func TestProgressActsWhenNotSignedIn(t *testing.T) {
 	})
 
 	spec, _ := specIn(t, progressOf(t, h, "proj", ""), "WL-SPEC-66")
-	if got, want := offered(spec.Acts), "accept: sign in to accept | plan: sign in to mint a planning task | "+
+	if got, want := offered(spec.Acts), "accept: sign in to accept | plan: sign in to create a planning task | "+
 		"rally: sign in to assemble a rally | review: sign in to request a review"; got != want {
 		t.Errorf("spec acts = %q; want %q", got, want)
 	}

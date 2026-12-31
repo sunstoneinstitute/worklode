@@ -71,7 +71,7 @@ export const SpecRow = memo(function SpecRow({
 
   const buttons: Record<string, { label: string; confirm: string; send: () => Promise<unknown> }> = {
     accept: { label: "Accept", confirm: `Accept ${ref}`, send: () => acts.accept(doc, doc) },
-    plan: { label: "Plan", confirm: `Mint a planning task for ${ref}`, send: () => acts.plan(doc) },
+    plan: { label: "Plan", confirm: `Create a planning task for ${ref}`, send: () => acts.plan(doc) },
     rally: {
       label: "Rally",
       confirm: `Add ${ref} to the rally`,
@@ -121,7 +121,7 @@ export const SpecRow = memo(function SpecRow({
           <CellStrip label={`Sections of ${ref}`} cells={cells} />
         </div>
         <div className="col-span-full min-w-0 text-text-primary/75 lg:col-span-1">
-          <span className="wrap-anywhere">{spec.next?.text}</span>{" "}
+          <span className="wrap-anywhere">{asSentence(spec.next?.text ?? "")}</span>{" "}
           {counts && counts.length > 0 ? (
             <span className="block">
               {counts.map(({ state = "", count }, index) => (
@@ -135,7 +135,7 @@ export const SpecRow = memo(function SpecRow({
             </span>
           ) : null}
         </div>
-        <div className="col-span-full flex flex-wrap items-center gap-1.5 lg:col-span-1 lg:justify-end">
+        <div className="col-span-full flex flex-wrap items-start gap-1.5 lg:col-span-1 lg:justify-end">
           {planning ? <AppLink href={`/tasks/${planning}`}>Planning: {planning}</AppLink> : null}
           <Offers offers={spec.acts} buttons={buttons} setNote={setNote} onSettled={keepFocus} />
         </div>
@@ -205,8 +205,9 @@ function reviewButton(projectId: string, ref: string, setNote: (note: ReactNode)
 
 /**
  * The acts the server offers, each a two-step button, refused ones with their
- * reason and, where the reader can see to it, a link to its page. What came of one goes in the row's note, which outlives a button
- * that the next read takes away.
+ * reason and, where the reader can see to it, a link to its page. What came of
+ * one goes in the row's note, which outlives a button that the next read takes
+ * away.
  */
 function Offers({
   offers,
@@ -245,6 +246,7 @@ function Offers({
         {button.label}
       </TwoStepButton>
     )
+    if (!reason) return twoStep
     return link ? (
       <span key={act} className="inline-flex flex-wrap items-center gap-x-1.5">
         {twoStep}
@@ -253,7 +255,10 @@ function Offers({
         </AppLink>
       </span>
     ) : (
-      twoStep
+      // Where the button prints its reason, the two have a line to themselves
+      <span key={act} className="max-sm:w-full">
+        {twoStep}
+      </span>
     )
   })
 }

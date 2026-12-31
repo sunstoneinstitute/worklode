@@ -104,6 +104,17 @@ describe("sorting", () => {
     expect(rowNames()).toEqual(["Write copy", "Ship export", "Audit icons"])
   })
 
+  it("sorts from the keyboard", async () => {
+    const user = userEvent.setup()
+    renderTable()
+
+    screen.getByRole("button", { name: "Task Name" }).focus()
+    await user.keyboard("{Enter}")
+    expect(rowNames()).toEqual(["Audit icons", "Ship export", "Write copy"])
+    await user.keyboard(" ")
+    expect(rowNames()).toEqual(["Write copy", "Ship export", "Audit icons"])
+  })
+
   it("clears sorting on third click", async () => {
     const user = userEvent.setup()
     renderTable()

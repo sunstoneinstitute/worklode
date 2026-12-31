@@ -26,8 +26,8 @@ function TermPage({ term }: { term: TermDetail }) {
       chips={
         <>
           <StateChip state={rule.status ?? ""} />
-          <Chip>term {term.slug}</Chip>
-          {term.instance ? <Chip>instance glossary</Chip> : null}
+          <Chip>term</Chip>
+          {term.instance ? <Chip title="This project does not define the term itself, so this is the meaning all projects share">shared glossary</Chip> : null}
         </>
       }
       meta={
@@ -37,6 +37,7 @@ function TermPage({ term }: { term: TermDetail }) {
               {rule.ref}
             </AppLink>
           </Fact>
+          <Fact label="Short name">{term.slug ? <span className="font-mono text-13 wrap-anywhere">{term.slug}</span> : null}</Fact>
           <Fact label="Concept">{rule.concept_iri ? <span className="font-mono text-13 wrap-anywhere">{rule.concept_iri}</span> : null}</Fact>
         </>
       }
@@ -44,9 +45,9 @@ function TermPage({ term }: { term: TermDetail }) {
       <Section title="Definition">
         {term.blocks?.length ? <BodyView key={term.body_sha256} blocks={term.blocks as Blocks} /> : <Empty>This term has no definition text yet.</Empty>}
       </Section>
-      <Section title="Needed by" count={neededBy.length || undefined}>
+      <Section title="Rules that use it" count={neededBy.length || undefined}>
         {neededBy.length === 0 ? (
-          <Empty>No rule needs this term.</Empty>
+          <Empty>No rule uses this term yet.</Empty>
         ) : (
           <ul className="flex flex-col gap-2">
             {neededBy.map((e) => (

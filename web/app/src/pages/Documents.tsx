@@ -52,8 +52,7 @@ export function Documents() {
               Drift board
             </AppLink>
             <p className="text-text-primary/75">
-              Architectural violations, stale intent and coverage gaps from the knowledge graph, beside the ready frontier and the critical path from
-              Worklode's own tasks.
+              Where the code and the design disagree, and which open tasks hold up the most work, over every project. Only admins see this link.
             </p>
           </aside>
         ) : null}

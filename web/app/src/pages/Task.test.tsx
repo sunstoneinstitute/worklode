@@ -128,7 +128,7 @@ describe("the task page (WL-REQ-1755)", () => {
     await renderApp("/projects/p1/chore/2")
     const decisions = await open("Decisions")
     expect(decisions.querySelector("summary")).toHaveTextContent("2, 1 open")
-    expect(decisions).toHaveTextContent("Answer: Lato. Reads better small stig 2026-10-03 09:00")
+    await waitFor(() => expect(decisions).toHaveTextContent("Answer: Lato. Reads better small Stig Bakken 2026-10-03 09:00"))
     expect(within(decisions).getByText("Not answered yet.")).toBeInTheDocument()
   })
 })

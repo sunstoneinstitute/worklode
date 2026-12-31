@@ -49,10 +49,9 @@ type FrontierTask struct {
 // CriticalPath is the `lode task critical-path` payload.
 type CriticalPath struct {
 	MaxDepth int `json:"max_depth"`
-	// Tasks are the critical tasks by depth. The rows come from the DAG, not
-	// from a task read, so Title, Project and Priority are always zero here —
-	// only ID, Depth, FanOut and IsCritical are populated. Callers wanting the
-	// other three read the task itself.
+	// Tasks are the critical tasks by depth. The rows come from the DAG, so
+	// Project, Priority and Concern are always zero here, and Title is empty for
+	// a task only the knowledge graph knows.
 	Tasks  []FrontierTask `json:"tasks"`
 	Cycles [][]string     `json:"cycles,omitempty"`
 }

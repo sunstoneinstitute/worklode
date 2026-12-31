@@ -469,6 +469,22 @@ body[data-scroll-locked] {
   70%, to { opacity: 0; }
 }
 
+/* A box that scrolls sideways is shaded at an edge it goes on past, so a
+   reader sees there is more. The two covers travel with the content and hide
+   the shade at an end that is reached. */
+.scroll-hint {
+  --scroll-cover: var(--color-background);
+  --scroll-shade: color-mix(in srgb, var(--color-text-primary) 15%, transparent);
+  background:
+    linear-gradient(to right, var(--scroll-cover) 40%, transparent) left / calc(var(--spacing) * 12) 100% no-repeat local,
+    linear-gradient(to left, var(--scroll-cover) 40%, transparent) right / calc(var(--spacing) * 12) 100% no-repeat local,
+    linear-gradient(to right, var(--scroll-shade), transparent) left / calc(var(--spacing) * 3.5) 100% no-repeat scroll,
+    linear-gradient(to left, var(--scroll-shade), transparent) right / calc(var(--spacing) * 3.5) 100% no-repeat scroll;
+}
+:is(.bg-surface, .bg-card) .scroll-hint {
+  --scroll-cover: var(--color-surface);
+}
+
 /* BlockNote (src/editor): its own palette, font and spacing replaced by ours.
    These rely on BlockNote's internal class names; recheck them when upgrading.
    [data-color-scheme] raises the specificity above BlockNote's theme rules. */

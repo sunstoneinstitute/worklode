@@ -14,14 +14,18 @@
       "url": {
         "type": "string",
         "title": "URL (optional)",
-        "description": "The address this deliverable lives at, when it is known in advance. Adding it records where to look; whether the deliverable is live is reported separately."
+        "description": "Where people will find it, if you know that already. This only records where to look. Whether it is live is reported separately."
       },
       "artifact": {
         "type": "string",
         "title": "Artifact address (optional)",
-        "description": "The catalogue address this deliverable is verified by: bigquery://, iceberg://, gs://, and so on. Its state is reported against this exact address, so copy it from the catalogue rather than typing it. An artifact address and a label are alternatives: declare one or the other, not both."
+        "description": "For a dataset or file that a data catalogue reports on: its address there, such as bigquery://, iceberg:// or gs://. Copy it from the catalogue, because reports count only for this exact address. Give an address or a label, not both."
       },
-      "label": { "type": "boolean", "title": "Identify by label (address minted at build time)" },
+      "label": {
+        "type": "boolean",
+        "title": "Use a label instead of an address",
+        "description": "For an output that gets its address only when it is built, such as a container image. Worklode makes the label, and the build puts it on the output."
+      },
       "milestone": { "type": "string", "title": "Milestone" }
     }
   },

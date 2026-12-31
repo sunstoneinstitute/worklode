@@ -4,6 +4,7 @@ import { type Deliverable, useReportDeliverable } from "@/api/planning"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { AppLink } from "@/components/view/app-link"
 import { StateChip } from "@/components/view/chip"
+import { People } from "@/components/view/names"
 import { Row } from "@/components/view/row-list"
 import { Time } from "@/components/view/time"
 import { TwoStepButton } from "@/components/view/two-step-button"
@@ -33,7 +34,12 @@ export function DeliverableRow({ deliverable: d, states, marked }: { deliverable
           ) : null}
           {d.reported_provenance === "user_reported" ? <p className="text-text-primary/75">User-reported</p> : null}
           <p className="text-text-primary/75">
-            {d.created_by ? `declared by ${d.created_by} · ` : "declared "}
+            declared{" "}
+            {d.created_by ? (
+              <>
+                by <People ids={[d.created_by]} /> ·{" "}
+              </>
+            ) : null}
             <Time value={d.created_at} />
           </p>
           <ReportControl id={d.id ?? ""} name={d.name ?? ""} states={states} />
@@ -45,8 +51,8 @@ export function DeliverableRow({ deliverable: d, states, marked }: { deliverable
         <span className="font-mono text-xs leading-5">{d.id}</span>
       </p>
       {d.description ? <p className="max-w-prose wrap-anywhere whitespace-pre-line">{d.description}</p> : null}
-      {d.artifact ? <Address label="verified by" value={d.artifact} /> : null}
-      {d.label ? <Address label="identified by label" value={d.label} /> : null}
+      {d.artifact ? <Address label="Checked at" value={d.artifact} /> : null}
+      {d.label ? <Address label="Recognised by the label" value={d.label} /> : null}
       {d.url ? (
         <p className="wrap-anywhere">
           <AppLink href={d.url} rel="noreferrer">

@@ -28,6 +28,7 @@ export function DataTable<T>({
   users = [],
   pickableUsers,
   title,
+  titleAs,
   titleIcon,
   toolbarActions,
   onChange,
@@ -156,6 +157,7 @@ export function DataTable<T>({
       <DataTableToolbar
         table={table}
         title={title}
+        titleAs={titleAs}
         titleIcon={titleIcon}
         toolbarActions={toolbarActions}
         addRow={addRow}
@@ -206,21 +208,29 @@ export function DataTable<T>({
                         .join(" ")}
                     >
                       <span className="flex items-center gap-2.5 text-sm font-semibold text-text-primary">
-                        {flexRender(header.column.columnDef.header, header.getContext())}
                         {canSort ? (
-                          <span
-                            data-sort-state={sortState || "none"}
-                            className={
-                              sortState === "asc"
-                                ? "text-highlight"
-                                : sortState === "desc"
-                                  ? "rotate-180 text-highlight"
-                                  : "text-text-primary"
-                            }
+                          // Its click reaches the header cell, which sorts; the button is there for the keyboard
+                          <button
+                            type="button"
+                            className="flex cursor-pointer items-center gap-2.5 rounded-sm"
                           >
-                            <SwapVerticalIcon size={20} />
-                          </span>
-                        ) : null}
+                            {flexRender(header.column.columnDef.header, header.getContext())}
+                            <span
+                              data-sort-state={sortState || "none"}
+                              className={
+                                sortState === "asc"
+                                  ? "text-highlight"
+                                  : sortState === "desc"
+                                    ? "rotate-180 text-highlight"
+                                    : "text-text-primary"
+                              }
+                            >
+                              <SwapVerticalIcon size={20} />
+                            </span>
+                          </button>
+                        ) : (
+                          flexRender(header.column.columnDef.header, header.getContext())
+                        )}
                         {header.column.getCanFilter() ? (
                           <ColumnFilter
                             column={header.column}

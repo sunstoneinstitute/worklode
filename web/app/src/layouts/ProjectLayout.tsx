@@ -3,6 +3,7 @@ import { Outlet, useParams } from "@tanstack/react-router"
 import { HttpError, useProject } from "@/api/queries"
 import { ProjectToolbar } from "@/components/ProjectToolbar"
 import { LoadError } from "@/components/ui/load-state"
+import { AppLink } from "@/components/view/app-link"
 import { Main } from "@/components/view/main"
 import { NotFound } from "@/pages/NotFound"
 
@@ -50,5 +51,16 @@ export function ProjectFrame({ projectId, children }: { projectId: string | unde
 
 function Toolbar({ projectId }: { projectId: string }) {
   const project = useProject(projectId)
-  return <ProjectToolbar projectId={projectId} projectName={project.data?.name ?? ""} hasSpecs={project.data?.has_specs} />
+  const name = project.data?.name ?? ""
+  return (
+    <>
+      <ProjectToolbar projectId={projectId} projectName={name} hasSpecs={project.data?.has_specs} />
+      {/* The toolbar has no room on a narrow window, so the project's name stands here */}
+      <nav aria-label="Breadcrumb" className="px-5 pt-5 text-13 wrap-anywhere text-text-primary lg:hidden">
+        <AppLink href="/projects">Projects</AppLink>
+        {" / "}
+        <AppLink href={`/projects/${encodeURIComponent(projectId)}`}>{name}</AppLink>
+      </nav>
+    </>
+  )
 }

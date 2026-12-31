@@ -7,6 +7,7 @@ import { LoadingBlock } from "@/components/ui/load-state"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { AppLink, RefLink, linkClass } from "@/components/view/app-link"
 import { Chip, StateChip } from "@/components/view/chip"
+import { People, ProjectLink } from "@/components/view/names"
 import { Disclosure, Empty, Fact, Page, QueryPage, QueryPart } from "@/components/view/page"
 import { Time } from "@/components/view/time"
 import { TwoStepButton } from "@/components/view/two-step-button"
@@ -79,15 +80,15 @@ function TaskView({ task }: { task: TaskPage }) {
       meta={
         <>
           <Fact label="Project">
-            <AppLink href={base}>{project}</AppLink>
+            <ProjectLink id={project} />
           </Fact>
           {task.milestone ? (
             <Fact label="Milestone">
               <AppLink href={`${base}/milestones`}>{task.milestone}</AppLink> {task.milestone_title}
             </Fact>
           ) : null}
-          <Fact label="Assigned to">{task.assignee}</Fact>
-          <Fact label="Reviewers">{reviewers.join(", ")}</Fact>
+          <Fact label="Assigned to">{task.assignee ? <People ids={[task.assignee]} /> : null}</Fact>
+          <Fact label="Reviewers">{reviewers.length ? <People ids={reviewers} /> : null}</Fact>
           <Fact label="Due">{task.due}</Fact>
           <Fact label="Concern">{task.concern}</Fact>
           {task.plan ? (
@@ -111,7 +112,7 @@ function TaskView({ task }: { task: TaskPage }) {
           <Fact label="Skills">{(task.skills ?? []).join(", ")}</Fact>
           <Fact label="Secrets">{(task.secrets ?? []).join(", ")}</Fact>
           <span>
-            <span className="text-text-primary/60">Created</span> <Time value={task.created_at} /> by {task.created_by}
+            <span className="text-text-primary/60">Created</span> <Time value={task.created_at} /> by <People ids={[task.created_by]} />
           </span>
           <Fact label="Updated">
             <Time value={task.updated_at} />
@@ -168,13 +169,13 @@ function Notices({ task, deleted }: { task: TaskPage; deleted: string }) {
     <ul className={list}>
       {task.tombstone ? (
         <li>
-          <Chip tone="bad">deleted</Chip> Deleted <Time value={task.tombstone.deleted_at} /> by {task.tombstone.deleted_by}. It can be restored from the{" "}
+          <Chip tone="bad">deleted</Chip> Deleted <Time value={task.tombstone.deleted_at} /> by <People ids={[task.tombstone.deleted_by]} />. It can be restored from the{" "}
           <AppLink href={deleted}>deleted items</AppLink>.{task.tombstone.justification ? ` Reason: ${task.tombstone.justification}` : ""}
         </li>
       ) : null}
       {lease ? (
         <li>
-          <strong className="font-medium">Claimed by</strong> {lease.actor_id} until <Time value={lease.expires_at} />
+          <strong className="font-medium">Claimed by</strong> <People ids={[lease.actor_id]} /> until <Time value={lease.expires_at} />
           {lease.worktree ? (
             <>
               {" "}
@@ -451,7 +452,7 @@ function Decisions({ task }: { task: TaskPage }) {
                 <strong className="font-medium">Answer:</strong> {[(d.answer.picked ?? []).join(", "), d.answer.value, d.answer.freetext].filter(Boolean).join(". ")}
                 {d.answer.notes ? `. ${d.answer.notes}` : ""}{" "}
                 <span className={quiet}>
-                  {d.decided_by} <Time value={d.decided_at} />
+                  <People ids={[d.decided_by]} /> <Time value={d.decided_at} />
                 </span>
               </p>
             ) : (
@@ -515,7 +516,12 @@ function Sessions({ task }: { task: TaskPage }) {
               <span className="font-medium">{AGENTS[s.agent ?? ""] ?? (s.agent || "agent")}</span>
               {s.agent_version ? <span className={quiet}>{s.agent_version}</span> : null}
               <span>
-                {task.lease?.actor_id}, started <Time value={s.started_at} age />
+                {task.lease ? (
+                  <>
+                    <People ids={[task.lease.actor_id]} />,{" "}
+                  </>
+                ) : null}
+                started <Time value={s.started_at} age />
                 {s.ended_at ? null : (
                   <>
                     , last seen <Time value={s.last_seen_at} age />

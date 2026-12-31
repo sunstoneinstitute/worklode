@@ -51,6 +51,9 @@ func (s *server) listProjectDecisions(w http.ResponseWriter, r *http.Request) {
 		if d.Decide != nil && !d.Decide.Allowed {
 			d.Decide.Reason = answerRefusal(row, sub)
 		}
+		if doc := row.Accepting; doc != nil {
+			d.Accepts = &model.SentencePart{Text: doc.FormatRef(), URL: docPath(*doc)}
+		}
 		for _, field := range []struct {
 			body   model.Markdown
 			blocks *[]model.EditorBlock

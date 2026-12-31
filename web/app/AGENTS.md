@@ -200,6 +200,8 @@ writing markup of your own:
   handing it those. It is marked `aria-current` only when the caller passes it:
   a navigation entry does, a mention of the open page does not (WL-REQ-331).
   `RefLink` links a bare ref.
+- `names.tsx`: `People` and `ProjectLink`, for a person or project the server
+  names by id only. A page never shows the bare id where it knows the name.
 - `chip.tsx`: `StateChip` for any stored state word, `EvidenceChip` for how a
   state is known, `Chip` for other labels.
 - `fact-card.tsx`: `FactCard`, one fact on its own card under a quiet heading.

@@ -81,6 +81,10 @@ type ProjectDecision struct {
 	Decider       string `json:"decider,omitempty"`
 	DeciderName   string `json:"decider_name,omitempty"`
 	DecidedByName string `json:"decided_by_name,omitempty"`
+	// Accepts is the draft document the question asks to accept, set for the one
+	// a rally poses (WL-REQ-1337): an answer records the decision and leaves the
+	// document a draft.
+	Accepts *SentencePart `json:"accepts,omitempty"`
 	// HoldsUp are the tasks that cannot go on until this one closes.
 	HoldsUp []string `json:"holds_up,omitempty"`
 	// Decide says whether the caller may answer an open question now, by the
