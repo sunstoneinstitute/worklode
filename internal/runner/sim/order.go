@@ -79,7 +79,7 @@ func (s *Scenario) ordered() bool {
 
 // waitsFor is what a task may not merge before, and that is not in place.
 func (t *taskTruth) waitsFor() []string {
-	return slices.DeleteFunc(slices.Clone(t.DeployAfter), func(id string) bool { return t.world.inPlace(t.world.tasks[id]) })
+	return slices.DeleteFunc(t.world.sc.mergesAfter(t.Task), func(id string) bool { return t.world.inPlace(t.world.tasks[id]) })
 }
 
 func (w *World) inPlace(b *taskTruth) bool {

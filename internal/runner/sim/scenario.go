@@ -89,7 +89,8 @@ type Task struct {
 	Touches            []string  `json:"touches"`
 	Work               Work      `json:"work"`
 
-	// DeployAfter and Elsewhere are for practice nights (order.go).
+	// DeployAfter, Elsewhere and Parent are for practice nights (order.go).
+	Parent      string     `json:"parent,omitempty"`
 	DeployAfter []string   `json:"deploy_after,omitempty"`
 	Elsewhere   *Elsewhere `json:"elsewhere,omitempty"`
 }
@@ -309,6 +310,9 @@ func (s *Scenario) check() error {
 		if err := s.Tasks[i].checkOrder(tasks); err != nil {
 			return err
 		}
+	}
+	if err := s.checkParents(); err != nil {
+		return err
 	}
 	for _, o := range s.Others {
 		if o.AtMin < 0 {

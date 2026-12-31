@@ -35,6 +35,7 @@ type World struct {
 	hub     *Hub
 	agents  []*Agent
 	ctl     controller
+	deaf    bool // the server has no webhooks
 	faults  []*firing
 	netLoss map[string]time.Time // service: until when calls to it fail
 	lost    map[string]int       // service: how many replies are still to be lost

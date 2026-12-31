@@ -60,6 +60,7 @@ const (
 
 func newBackend(w *World, opt Options) (*backend, error) {
 	b := &backend{w: w, clock: w.Now, untold: opt.Mutant == NoEligibility, unordered: opt.Mutant == NoOrder, deaf: opt.NoWebhooks}
+	w.deaf = opt.NoWebhooks
 	st, drop, err := store.OpenScratchStore()
 	if err != nil {
 		return nil, err
@@ -133,8 +134,12 @@ func (b *backend) setUp() error {
 				}
 			}
 		}
+		parent := ""
+		if t.Parent != "" {
+			parent = b.w.tasks[t.Parent].ref
+		}
 		made, _, err := b.admin.CreateTask(ctx, model.CreateTaskInput{
-			Project: project, Title: model.Markdown(title), Body: "What to do.", Priority: t.Priority, Kind: t.Kind,
+			Project: project, Title: model.Markdown(title), Body: "What to do.", Priority: t.Priority, Kind: t.Kind, Parent: parent,
 		})
 		if err != nil {
 			return fmt.Errorf("create a %s: %w", t.Kind, err)

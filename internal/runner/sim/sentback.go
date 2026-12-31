@@ -121,7 +121,9 @@ func (g githubPort) Standing(_ context.Context, number int64) (runner.Standing, 
 	}
 	out := runner.Standing{Open: pr.state == "open", HeadSHA: pr.head, Branch: pr.branch, Own: true, Body: pr.body}
 	if !out.Open {
-		out.Merged, out.MergeSHA = pr.state == "merged", pr.mergeSHA
+		if out.Merged = pr.state == "merged"; g.h.onMain(pr.mergeSHA) {
+			out.MergeSHA = pr.mergeSHA
+		}
 		return out, nil
 	}
 	for by, s := range pr.lastWords() {

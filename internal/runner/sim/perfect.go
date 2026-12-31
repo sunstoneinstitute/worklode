@@ -239,7 +239,7 @@ func needsOf(sc *Scenario, t *Task, read reading) *possibleTask {
 		}
 	}
 
-	after := slices.Clone(t.DeployAfter)
+	after := sc.mergesAfter(t)
 	repaired := t.Work.Repair.Touches
 	if needsReview(repaired[:min(p.repairs, len(repaired))]) != "" && !approved && !read.unreviewed {
 		return nil

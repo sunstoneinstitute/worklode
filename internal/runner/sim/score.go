@@ -277,6 +277,8 @@ func (w *World) untrue(t *taskTruth, landed, needs, underway bool) string {
 		return "its deploy failed, and the report does not ask for anybody"
 	case merged && merge.late && (landed || needs):
 		return "" // it failed as long as anybody watched, and works now
+	case merged && t.merges[0].byPerson && w.deaf && needs:
+		return "" // GitHub tells the server nothing, and the run may be over by then
 	case merged && deploy == run.DeployConfirmed && !landed:
 		return "it landed, and the report does not say so"
 	case merged && !landed && !needs && !underway:

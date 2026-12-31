@@ -39,13 +39,16 @@ const (
 	// DayNamed has the owner name every task with an open pull request for the
 	// next run, some with a word on what to change.
 	DayNamed Day = "sent-back-named"
+	// DayReviews has a person merge by hand what waits for a review, and leave
+	// the rest to the next run, without naming anything (byhand.go).
+	DayReviews Day = "reviews"
 )
 
 // answers is whether people write on the pull requests.
 func (d Day) answers() bool { return d == DaySentBack || d == DayNamed }
 
 // Days are all of them.
-var Days = []Day{DayNobody, DayOwner, DayCloses, DaySentBack, DayNamed}
+var Days = []Day{DayNobody, DayOwner, DayCloses, DaySentBack, DayNamed, DayReviews}
 
 // How a first night leaves a task that did not land.
 const (
@@ -128,9 +131,18 @@ func (n *night) nextNight(p *Pair, first Report, day Day, newMachine bool) (*Res
 	}
 	var all []answered
 	var named []string
-	if err := n.passDay(day, func() { all, named = n.answerAll(day) }); err != nil {
+	evening := func() {}
+	if err := n.passDay(day, func() {
+		if day == DayReviews {
+			evening = n.reviewAll(n.b.deaf)
+		} else {
+			all, named = n.answerAll(day)
+		}
+	}); err != nil {
 		return nil, err
 	}
+	evening()
+	ready := n.waiting()
 	for i := range p.Fates {
 		f := &p.Fates[i]
 		switch t := w.tasks[f.Task]; {
@@ -139,11 +151,11 @@ func (n *night) nextNight(p *Pair, first Report, day Day, newMachine bool) (*Res
 			p.ByOwner++
 		case f.Left == leftPeople:
 			f.Became = fateStays
-		case day != DayNobody && !day.answers():
+		case day != DayNobody && day != DayReviews && !day.answers():
 			named = append(named, t.ref)
 		}
 	}
-	if day != DayNobody && day != DaySentBack && len(named) == 0 {
+	if day != DayNobody && day != DaySentBack && day != DayReviews && len(named) == 0 {
 		for i := range p.Fates {
 			p.Fates[i].Became = cmp.Or(p.Fates[i].Became, fateStays)
 		}
@@ -182,6 +194,9 @@ func (n *night) nextNight(p *Pair, first Report, day Day, newMachine bool) (*Res
 	}
 	p.Spent = w.spent
 	answers := n.judgeAnswers(all, agents, prs, prompts)
+	if day == DayReviews {
+		n.judgeWaiting(ready, agents)
+	}
 	var tried []*taskTruth
 	for i := range p.Fates {
 		f := &p.Fates[i]
@@ -240,11 +255,11 @@ func (n *night) passDay(day Day, answer func()) error {
 		w.logf("a colleague mends dev")
 		w.hub.mergeOther([]string{"README.md"})
 	}
-	if day.answers() {
+	if day.answers() || day == DayReviews {
 		answer()
 	}
 	for _, pr := range w.hub.prs {
-		if day == DayNobody || day.answers() || pr.state != "open" || pr.task == nil {
+		if day == DayNobody || day == DayReviews || day.answers() || pr.state != "open" || pr.task == nil {
 			continue
 		}
 		err := errors.New("its checks have not passed")
