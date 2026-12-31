@@ -32,8 +32,7 @@ const (
 // A run counts from its first task on, not from when a person started it: one
 // that had to wait for this cap begins hours later, and its money is spent then.
 //
-// Each way of paying has a cap of its own. A run that no runner has driven yet
-// may become either, and counts for both.
+// Each way of paying has a cap of its own, and counts its own runs.
 type nightCap struct {
 	micros int64
 	onPlan bool                // the runs are paid by a plan, and not with a key
@@ -90,7 +89,7 @@ func (n *nightCap) recent(ctx context.Context, c *cli.Client, projects []string,
 		}
 		for _, run := range list.Runs {
 			r := nightRun{Run: run, began: n.began[run.ID]}
-			if run.OnPlan != nil && *run.OnPlan != n.onPlan {
+			if run.Limits.OnPlan != n.onPlan {
 				continue
 			}
 			if seen[r.ID] || over(run) || r.State == model.RunEnded && r.money() == 0 {

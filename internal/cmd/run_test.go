@@ -15,11 +15,11 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-// fakeRunServer answers what `lode run` asks for, and keeps the bodies of the
-// writes.
-func fakeRunServer(t *testing.T) (starts, stops *[]string) {
+// fakeRunServer answers what `lode run` asks for. It keeps the bodies of the
+// starts, and in more those of the stops and the queries of the previews.
+func fakeRunServer(t *testing.T) (starts, more *[]string) {
 	t.Helper()
-	starts, stops = &[]string{}, &[]string{}
+	starts, more = &[]string{}, &[]string{}
 	run := model.Run{ID: 7, State: model.RunActive, AuthorizedBy: "ada", Limits: model.RunLimits{BudgetMicros: 40_000_000}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -28,14 +28,17 @@ func fakeRunServer(t *testing.T) (starts, stops *[]string) {
 		case "GET /api/v1/whoami":
 			out = model.WhoAmI{ID: "ada"}
 		case "GET /api/v1/runs/preview":
+			*more = append(*more, r.URL.RawQuery)
 			out = model.RunPreview{Eligible: []model.Task{{ID: "COW-1", Title: "Do it"}}, Left: []model.RunLeftOut{}}
 		case "GET /api/v1/runs":
 			out = model.RunListResponse{Runs: []model.Run{run}}
 		case "POST /api/v1/runs":
 			*starts = append(*starts, string(body))
-			out = run
+			started := run
+			started.Limits.OnPlan = strings.Contains(string(body), `"on_plan":true`)
+			out = started
 		case "POST /api/v1/runs/7/stop":
-			*stops = append(*stops, string(body))
+			*more = append(*more, string(body))
 			if run.State != model.RunEnded {
 				run.State, run.EndReason, run.EndedAt = model.RunEnded, model.RunEndStopped, new(time.Now())
 			}
@@ -55,7 +58,7 @@ func fakeRunServer(t *testing.T) (starts, stops *[]string) {
 	t.Setenv("LODE_TOKEN", "wl_test")
 	t.Setenv("LODE_PROJECT", "cow")
 	t.Setenv("HOME", t.TempDir())
-	return starts, stops
+	return starts, more
 }
 
 // lodeRun runs `lode run <args>` with stdin as the answer to a prompt.
@@ -106,6 +109,9 @@ func TestRunStartSendsEveryLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if strings.Contains((*starts)[0], "on_plan") || !strings.Contains(errw, "billed per token") {
+		t.Errorf("nobody asked for a plan, and it sent %s and said\n%s", (*starts)[0], errw)
+	}
 	var in model.StartRunInput
 	if err := json.Unmarshal([]byte((*starts)[0]), &in); err != nil {
 		t.Fatal(err)
@@ -125,6 +131,29 @@ func TestRunStartSendsEveryLimit(t *testing.T) {
 	}
 	if !strings.Contains(errw, "$12.50 in all") {
 		t.Errorf("the limits are not shown with --json:\n%s", errw)
+	}
+}
+
+// TestRunStartOnPlan: who starts a run says that it draws on their plan, and is
+// asked with those words. The server hears of it before the preview.
+func TestRunStartOnPlan(t *testing.T) {
+	starts, previews := fakeRunServer(t)
+	for plan, want := range map[bool]string{true: "counted at list price on your Claude plan, not billed", false: "billed per token"} {
+		*starts, *previews = nil, nil
+		args := []string{"start", "--project", "cow", "--budget", "40", "--for", "8h"}
+		if plan {
+			args = append(args, "--on-plan")
+		}
+		out, errw, err := lodeRun(strings.NewReader("y\n"), args...)
+		if err != nil || len(*starts) != 1 || strings.Contains((*starts)[0], `"on_plan":true`) != plan {
+			t.Fatalf("on a plan %t: %v, it sent %v", plan, err, *starts)
+		}
+		if len(*previews) != 1 || strings.Contains((*previews)[0], "on_plan=true") != plan {
+			t.Errorf("on a plan %t: it asked for the preview %v", plan, *previews)
+		}
+		if !strings.Contains(out, want) || !strings.Contains(errw, "Start this run, "+want+"? [y/N]") {
+			t.Errorf("on a plan %t: it said\n%s\n%s", plan, out, errw)
+		}
 	}
 }
 
@@ -214,10 +243,12 @@ func TestRunCommandsAgainstTheAPI(t *testing.T) {
 	if _, err := runLode(t, "run", "show"); err == nil || !strings.Contains(err.Error(), "has had no run") {
 		t.Errorf("show before any run: %v", err)
 	}
-	lode("started", "start", "--budget", "20", "--for", "2h", "--yes")
-	if _, err := runLode(t, "run", "start", "--budget", "20", "--for", "2h", "--yes"); err == nil {
-		t.Error("a second run started in the same project")
-	}
+	lode("billed per token. It does nothing until", "start", "--budget", "20", "--for", "2h", "--yes")
+	// Nobody has taken it up, so the next one takes its place.
+	lode("It takes the place of run 1, which alice started at ", "start", "--budget", "20", "--for", "2h", "--on-plan", "--yes")
+	lode("none yet: it waits for a night machine that is signed in to the Claude plan of alice", "show")
+	lode("ended: replaced", "list")
+	lode("It takes the place of run 2, ", "start", "--budget", "20", "--for", "2h", "--yes")
 	lode("by alice", "show")
 	lode("active", "list", "--live")
 
@@ -235,6 +266,9 @@ func TestRunCommandsAgainstTheAPI(t *testing.T) {
 		t.Fatalf("next = %+v, %v, want %s", n, err, ready.ID)
 	}
 	lode("1 task still under way: "+ready.ID, "report")
+	if _, err := runLode(t, "run", "start", "--budget", "20", "--for", "2h", "--yes"); err == nil || !strings.Contains(err.Error(), "still under way") {
+		t.Errorf("a second run started beside one that is driven: %v", err)
+	}
 
 	// The runner ends the run for lack of money while the agent still works. A
 	// person's stop reaches it without naming the run.

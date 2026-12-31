@@ -69,7 +69,7 @@ func (s *Store) RunReport(ctx context.Context, runID int64) (*model.RunReport, e
 		return cmp.Compare(slices.Index(parkOrder, a.Reason), slices.Index(parkOrder, b.Reason))
 	})
 
-	left, err := eligibleForRun(ctx, s.db, runTakes{run: run.ID, limits: run.Limits})
+	left, err := eligibleForRun(ctx, s.db, takesOf(run))
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +110,7 @@ func (s *Store) namedNotTaken(ctx context.Context, run *model.Run) ([]model.RunL
 	if len(run.Limits.Tasks) == 0 {
 		return out, nil
 	}
-	cands, err := runCandidates(ctx, s.db, runTakes{run: run.ID, limits: run.Limits}, "")
+	cands, err := runCandidates(ctx, s.db, takesOf(run), "")
 	if err != nil {
 		return nil, err
 	}

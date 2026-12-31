@@ -269,7 +269,7 @@ func (s *Store) startNext(ctx context.Context, runID int64, in model.NextAttempt
 			return err
 		}
 		sent := sentBack(open, in.SentBack)
-		takes := runTakes{run: runID, limits: run.Limits, sentBack: slices.Collect(maps.Keys(sent))}
+		takes := takesOf(run, slices.Collect(maps.Keys(sent))...)
 		ranked, err := eligibleForRun(ctx, tx, takes)
 		if err != nil {
 			return err

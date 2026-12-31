@@ -59,7 +59,7 @@ func (f *runFixture) start(change func(*model.RunLimits)) *model.Run {
 	if err != nil {
 		f.Fatalf("StartRun: %v", err)
 	}
-	if r, err = f.s.RunnerBeat(f.Context(), r.ID, model.RunnerInput{Runner: "r1"}); err != nil {
+	if r, err = f.s.RunnerBeat(f.Context(), r.ID, model.RunnerInput{Runner: "r1", OnPlan: l.OnPlan}); err != nil {
 		f.Fatalf("take over: %v", err)
 	}
 	return r
@@ -257,12 +257,15 @@ func TestOneRunPerProject(t *testing.T) {
 		if err == nil {
 			wins++
 		} else {
-			wantErr(t, "second start", err, ErrRunExists)
+			wantErr(t, "a start beside another", err, ErrRunExists)
 		}
 	}
-	if wins != 1 {
-		t.Fatalf("%d of 10 starts succeeded, want 1", wins)
+	if live := f.count(`SELECT count(*) FROM runs WHERE live`); wins == 0 || live != 1 {
+		t.Fatalf("%d of 10 starts succeeded, and %d runs are live, want one", wins, live)
 	}
+	f.exec(`UPDATE runs SET epoch = 1, runner = 'r1' WHERE live`)
+	_, err := f.s.StartRun(t.Context(), "stig", in)
+	wantErr(t, "a start while a runner drives one", err, ErrRunExists)
 
 	f.start(func(l *model.RunLimits) { l.Projects = []string{"other"} }) // another project is free
 	runs, err := f.s.ListRuns(t.Context(), model.RunListParams{Project: "horndb", Live: true})
@@ -275,8 +278,8 @@ func TestOneRunPerProject(t *testing.T) {
 	if _, err := f.s.StartRun(t.Context(), "stig", in); err != nil {
 		t.Errorf("start after the first ended: %v", err)
 	}
-	if runs, _ = f.s.ListRuns(t.Context(), model.RunListParams{}); len(runs) != 3 || runs[0].State != model.RunActive || runs[2].State != model.RunEnded {
-		t.Errorf("ListRuns = %+v, want three, newest first", runs)
+	if runs, _ = f.s.ListRuns(t.Context(), model.RunListParams{}); len(runs) != wins+2 || runs[0].State != model.RunActive || runs[2].State != model.RunEnded {
+		t.Errorf("ListRuns = %+v, want %d, newest first", runs, wins+2)
 	}
 }
 
@@ -384,7 +387,7 @@ func TestRunEligibility(t *testing.T) {
 	}
 	f.exec(`UPDATE tasks SET human_only = true WHERE id = $1`, other.ID)
 
-	p, err := f.s.PreviewRun(t.Context(), f.limits())
+	p, err := f.s.PreviewRun(t.Context(), "stig", f.limits())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +415,7 @@ func TestRunEligibility(t *testing.T) {
 	// Naming a task does not make it eligible here, and says why it is not.
 	l := f.limits()
 	l.Tasks = []string{ok.ID, other.ID}
-	if p, err = f.s.PreviewRun(t.Context(), l); err != nil {
+	if p, err = f.s.PreviewRun(t.Context(), "stig", l); err != nil {
 		t.Fatal(err)
 	}
 	left := []model.RunLeftOut{{Task: ok.ID, Reason: runRefusals["held"]}, {Task: other.ID, Reason: runRefusals["human-only"]}}
@@ -439,7 +442,7 @@ func TestRunLeavesWhatAnAgentFiled(t *testing.T) {
 		t.Helper()
 		l := f.limits()
 		l.Tasks = tasks
-		p, err := f.s.PreviewRun(t.Context(), l)
+		p, err := f.s.PreviewRun(t.Context(), "stig", l)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -561,7 +564,7 @@ func TestRunLeavesUnsavedWork(t *testing.T) {
 			id := f.task().ID
 			tc.do(f, id)
 			mustState(t, f.s, id, "ready")
-			p, err := f.s.PreviewRun(t.Context(), f.limits())
+			p, err := f.s.PreviewRun(t.Context(), "stig", f.limits())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -594,7 +597,7 @@ func TestRunNeedsOneRepository(t *testing.T) {
 	if err := f.s.AddRepo(t.Context(), "horndb", "sunstone/second"); err != nil {
 		t.Fatal(err)
 	}
-	p, err := f.s.PreviewRun(t.Context(), f.limits())
+	p, err := f.s.PreviewRun(t.Context(), "stig", f.limits())
 	if err != nil || len(p.Eligible) != 0 || p.Left[0].Reason != runRefusals["repository"] {
 		t.Errorf("preview = %+v, %v, want the task left out for its repositories", p, err)
 	}
@@ -616,7 +619,7 @@ func TestParkedTaskWaitsForAPerson(t *testing.T) {
 		byTask[n.Attempt.Task] = reason
 		mustState(t, f.s, n.Attempt.Task, "ready")
 	}
-	p, err := f.s.PreviewRun(t.Context(), f.limits())
+	p, err := f.s.PreviewRun(t.Context(), "stig", f.limits())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -633,7 +636,7 @@ func TestParkedTaskWaitsForAPerson(t *testing.T) {
 	for id := range byTask {
 		named.Tasks = append(named.Tasks, id)
 	}
-	if p, err = f.s.PreviewRun(t.Context(), named); err != nil || len(p.Eligible) != len(parkReasons) {
+	if p, err = f.s.PreviewRun(t.Context(), "stig", named); err != nil || len(p.Eligible) != len(parkReasons) {
 		t.Errorf("%d named tasks eligible, %v, want all %d", len(p.Eligible), err, len(parkReasons))
 	}
 	// The same run never takes a task twice.
@@ -675,14 +678,6 @@ func TestRunnerTakeover(t *testing.T) {
 
 	// Every call of the runner that was replaced is refused.
 	ctx := t.Context()
-	if got, err := f.s.GetRun(ctx, r.ID); err != nil || got.OnPlan == nil || *got.OnPlan {
-		t.Errorf("the way it is paid = %+v, %v", got, err)
-	}
-	_, err = f.s.RunnerBeat(ctx, r.ID, model.RunnerInput{Runner: "r2", OnPlan: true})
-	wantErr(t, "the same runner, now on a plan", err, ErrRunConflict)
-	if !strings.Contains(err.Error(), "is paid with a key, and runner r2 would pay by a subscription") {
-		t.Errorf("the refusal says %v", err)
-	}
 	_, err = beat("r1", 1)
 	wantErr(t, "old heartbeat", err, ErrNotRunner)
 	_, err = beat("r1", 2)

@@ -302,10 +302,15 @@ func (n *nightStory) must(err error) {
 	}
 }
 
-// task is a ready task whose agent follows the script.
+// task is a ready task whose agent follows the script. On a plan, only what the
+// owner of the plan filed is taken.
 func (n *nightStory) task(title, body, script string) model.Task {
 	n.t.Helper()
-	task, _, err := n.admin.CreateTask(n.ctx, model.CreateTaskInput{
+	by := n.admin
+	if n.onPlan() {
+		by = n.person
+	}
+	task, _, err := by.CreateTask(n.ctx, model.CreateTaskInput{
 		Project: "night", Title: model.Markdown(title), Priority: "high", Kind: "bug",
 		Body: model.Markdown(body + "\n\n```standin\n" + script + "\n```\n"),
 	})
@@ -313,12 +318,15 @@ func (n *nightStory) task(title, body, script string) model.Task {
 	return task
 }
 
+// onPlan is whether the story's nights draw on ann's subscription.
+func (n *nightStory) onPlan() bool { return len(n.pays) > 0 }
+
 // run is one that a person started.
 func (n *nightStory) run(merge bool) model.Run {
 	n.t.Helper()
 	run, _, err := n.person.StartRun(n.ctx, model.StartRunInput{PolicyVersion: rules.PolicyVersion, Limits: model.RunLimits{
 		Projects: []string{"night"}, MaxAgents: 2, BudgetMicros: 20_000_000, TaskMicros: 5_000_000,
-		ExpiresAt: time.Now().Add(time.Hour), MaxRestarts: 1, MaxRepairs: 1, MayMerge: merge,
+		ExpiresAt: time.Now().Add(time.Hour), MaxRestarts: 1, MaxRepairs: 1, MayMerge: merge, OnPlan: n.onPlan(),
 	}})
 	n.must(err)
 	return run

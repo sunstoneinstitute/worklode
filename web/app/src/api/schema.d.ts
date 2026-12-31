@@ -7051,6 +7051,7 @@ export interface paths {
                     project?: string[];
                     kind?: string[];
                     task?: string[];
+                    on_plan?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -12546,7 +12547,6 @@ export interface components {
             /** Format: int64 */
             id?: number;
             limits?: components["schemas"]["RunLimits"];
-            on_plan?: null | boolean;
             open_attempts?: number;
             /** Format: int64 */
             overspent_micros?: number;
@@ -12638,6 +12638,7 @@ export interface components {
             max_repairs?: number;
             max_restarts?: number;
             may_merge?: boolean;
+            on_plan?: boolean;
             projects?: string[] | null;
             /** Format: int64 */
             task_micros?: number;

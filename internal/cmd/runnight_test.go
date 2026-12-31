@@ -271,7 +271,7 @@ func TestRunServeByTheServersClock(t *testing.T) {
 // its own, and leaves the others to a runner of their kind.
 func TestRunServeCountsOneWayOfPaying(t *testing.T) {
 	n, _, _, start := serviceBed(t)
-	paid := func(onPlan bool) func(*model.Run) { return func(r *model.Run) { r.OnPlan = &onPlan } }
+	paid := func(onPlan bool) func(*model.Run) { return func(r *model.Run) { r.Limits.OnPlan = onPlan } }
 	n.add(1, budget(400*usd, spent(400*usd, time.Hour), paid(true)))
 	n.add(2, budget(10*usd, paid(true)))
 	n.add(3, budget(10*usd, spent(10*usd, time.Hour), paid(false)))
@@ -283,7 +283,7 @@ func TestRunServeCountsOneWayOfPaying(t *testing.T) {
 	if got := s.drove(); !slices.Equal(got, []string{"5"}) || n.state(2) != model.RunActive {
 		t.Errorf("it drove %v\n%s", got, s.story())
 	}
-	for _, want := range []string{"Run 2 is skipped: run 2 draws on the subscription of ", "Run 4 is skipped: its budget is $41.00, and of the $50.00 for one night (--max-budget) run 3 spent or may still spend $10.00."} {
+	for _, want := range []string{"Run 2 is skipped: run 2 was started to draw on the Claude plan of ", "Run 4 is skipped: its budget is $41.00, and of the $50.00 for one night (--max-budget) run 3 spent or may still spend $10.00."} {
 		if strings.Count(s.story(), want) != 1 {
 			t.Errorf("it does not say once %q:\n%s", want, s.story())
 		}

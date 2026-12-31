@@ -256,7 +256,7 @@ Flags: --server
   Flags: --allow-starter, --allow-user-token, --author, --claude, --claude-dir, --credentials-dir, --deploy-workflow, --effort, --environment, --git-url, --github-app, --github-repo, --github-url, --image, --interval, --leave-agents, --max-budget, --max-output-tokens, --max-plan-budget, --metrics-listen, --model, --on-plan, --parallel, --provider-url, --sandbox, --sandbox-cpus, --sandbox-disk-free-gib, --sandbox-disk-gib, --sandbox-memory-gib, --sandbox-pids, --state-dir, --stop-timeout
 - `lode run show` — Show a run's limits, money and tasks (default: the current project's newest run)
 - `lode run start` — Start an unattended run, after showing what it may do and asking you
-  Flags: --agents, --budget, --for, --kind, --merge, --preview, --project, --repairs, --restarts, --task, --task-budget, --yes
+  Flags: --agents, --budget, --for, --kind, --merge, --on-plan, --preview, --project, --repairs, --restarts, --task, --task-budget, --yes
 - `lode run stop` — Stop a run now: no agent starts and nothing merges after it (default: the current project's live run)
   Flags: --note
 

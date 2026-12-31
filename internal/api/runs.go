@@ -84,7 +84,7 @@ func (s *server) previewRun(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	preview, err := s.st.PreviewRun(r.Context(), model.RunLimits{Projects: p.Projects, Kinds: p.Kinds, Tasks: p.Tasks})
+	preview, err := s.st.PreviewRun(r.Context(), actorIDFrom(r), model.RunLimits{Projects: p.Projects, Kinds: p.Kinds, Tasks: p.Tasks, OnPlan: p.OnPlan})
 	answer(s, w, http.StatusOK, preview, err)
 }
 

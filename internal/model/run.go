@@ -25,6 +25,9 @@ const (
 	RunEndBudget  RunEndReason = "budget"  // what is left of it, or of the plan, is not enough for another agent
 	RunEndExpired RunEndReason = "expired" // its time is up
 	RunEndIdle    RunEndReason = "idle"    // nothing is ready and nothing is under way
+	// RunEndReplaced is a run that no runner had taken up when somebody started
+	// the next one. EndNote says which.
+	RunEndReplaced RunEndReason = "replaced"
 )
 
 // RunLimits are the bounds a person sets before a run starts (WL-REQ-1346).
@@ -44,6 +47,12 @@ type RunLimits struct {
 	// MayMerge lets the run merge a change that needs no review (WL-REQ-1325).
 	// When false, every change stops as an open pull request.
 	MayMerge bool `json:"may_merge"`
+	// OnPlan is how the run is paid for, which its starter says and nobody
+	// changes. True draws on the starter's own Claude subscription: every amount
+	// is then at list price and nobody is billed for it, and the run takes only
+	// tasks that its starter filed, is assigned to, or named in Tasks. False is
+	// billed per token. A runner drives only runs of its own kind.
+	OnPlan bool `json:"on_plan,omitempty"`
 }
 
 // Run is one unattended run.
@@ -78,11 +87,6 @@ type Run struct {
 	Runner       string     `json:"runner,omitempty"`
 	Epoch        int64      `json:"epoch"`
 	RunnerSeenAt *time.Time `json:"runner_seen_at,omitempty"`
-	// OnPlan is whether the agents draw on the subscription of AuthorizedBy.
-	// Then every amount is at list price and nobody is billed for it. The first
-	// runner says it, and it never changes. Nil until then.
-	OnPlan *bool `json:"on_plan,omitempty"`
-
 	// OpenAttempts counts the tasks the run still holds, also when it has
 	// ended. A list of runs has it too, and carries no Attempts.
 	OpenAttempts int          `json:"open_attempts"`
@@ -341,6 +345,8 @@ type RunPreviewParams struct {
 	Projects []string `query:"project,omitempty"`
 	Kinds    []string `query:"kind,omitempty"`
 	Tasks    []string `query:"task,omitempty"`
+	// OnPlan previews a run on the caller's own Claude subscription.
+	OnPlan bool `query:"on_plan,omitempty"`
 }
 
 // StartRunInput is the body of POST /api/v1/runs. Only a person may send it.
@@ -385,8 +391,8 @@ type EndRunInput struct {
 type RunnerInput struct {
 	Runner string `json:"runner"`
 	Epoch  int64  `json:"epoch"`
-	// OnPlan is Run.OnPlan. It counts when the runner takes the run over, and
-	// one that pays the other way is refused.
+	// OnPlan is whether this runner's agents draw on a person's subscription.
+	// Unless it is RunLimits.OnPlan, the call is refused.
 	OnPlan bool `json:"on_plan,omitempty"`
 	// Agents says what the open agents have spent so far. It is all anybody
 	// knows of their cost when the runner never comes back.

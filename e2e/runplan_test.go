@@ -19,9 +19,9 @@ import (
 // planLogin is a made-up token of claude setup-token.
 const planLogin = "sk-ant-oat01-MadeUpForThisTest0000000000000000000000"
 
-// onPlan has the story's runners draw on ann's subscription. Claude Code is a
+// signIn has the story's runners draw on ann's subscription. Claude Code is a
 // stand-in on this machine, and there is no key.
-func onPlan(n *nightStory) plantest.Claude {
+func signIn(n *nightStory) plantest.Claude {
 	n.t.Helper()
 	claude, err := plantest.Install(n.t.TempDir())
 	n.must(err)
@@ -43,7 +43,7 @@ func (n *nightStory) answers(plain, in, out int64) int64 {
 // its own use there changes neither its money nor the report.
 func TestPlanLands(t *testing.T) {
 	n := newNightStory(t)
-	claude := onPlan(n)
+	claude := signIn(n)
 	forged := `{"agent":"claude-code","session_id":"mine","usage":[{"day":"2026-01-02","model":"` + n.price.Model + `","speed":"standard","output_tokens":900000000}]}`
 	task := n.task("Say hello", "Greet the world.", `write docs/hello.txt hello\n
 sh env | tr _- .. >docs/env.txt
@@ -52,23 +52,29 @@ sleep 4
 commit Say hello
 call 200 1000
 result {"outcome": "done", "title": "Say hello", "body": "It greets the world."}`)
+	others, _, err := n.admin.CreateTask(n.ctx, model.CreateTaskInput{Project: "night", Title: "Not ann's", Priority: "critical", Kind: "bug", Body: "It stays."})
+	n.must(err)
 	run := n.run(true)
+
+	// A runner with a key may not have it, though it comes first, and does
+	// nothing to it.
+	pays, key := n.pays, filepath.Join(n.creds, "provider-key")
+	n.pays = nil
+	n.must(os.WriteFile(key, []byte("provider-key"), 0o600))
+	if err := n.serve(run.ID).Wait(); err == nil || !strings.Contains(n.out.String(), "was started to draw on the Claude plan of ann, and this runner is billed per token") {
+		t.Errorf("a runner with a key took the run: %v", err)
+	}
+	if r, _, err := n.person.GetRun(n.ctx, run.ID); err != nil || r.Epoch != 0 || !r.Limits.OnPlan {
+		t.Errorf("a runner with a key left %+v, %v", r, err)
+	}
+	n.pays = pays
+	n.must(os.Remove(key))
 
 	first := n.serve(run.ID)
 	n.saw("docs/forged.txt", filepath.Join(n.state, "live.log"))
 	time.Sleep(time.Second)
 	n.must(first.Process.Signal(syscall.SIGKILL))
 	_ = first.Wait()
-
-	// A runner with a key may not have it now, and does nothing to it.
-	pays, key := n.pays, filepath.Join(n.creds, "provider-key")
-	n.pays = nil
-	n.must(os.WriteFile(key, []byte("provider-key"), 0o600))
-	if err := n.serve(run.ID).Wait(); err == nil || !strings.Contains(n.out.String(), "draws on the subscription of ann, and this runner pays with a key") {
-		t.Errorf("a runner with a key took the run: %v", err)
-	}
-	n.pays = pays
-	n.must(os.Remove(key))
 
 	if err := n.serve(run.ID).Wait(); err != nil {
 		t.Fatalf("lode run serve: %v", err)
@@ -81,6 +87,9 @@ result {"outcome": "done", "title": "Say hello", "body": "It greets the world."}
 	n.must(err)
 	if len(report.Landed) != 1 || report.Landed[0].Task != task.ID || report.Run.EndReason != model.RunEndIdle || report.Run.ReservedMicros != 0 {
 		t.Fatalf("the report says %+v", report)
+	}
+	if left, _, err := n.person.GetTask(n.ctx, others.ID); err != nil || left.State != "ready" || report.LeftOver != 0 {
+		t.Errorf("somebody else's task is %s, %v, and %d are left over", left.State, err, report.LeftOver)
 	}
 	// It looks at the task, takes six steps with a tool, and says that it is
 	// done. The runner's death may cost one answer more.
@@ -147,7 +156,7 @@ result {"outcome": "done", "title": "Say hello", "body": "It greets the world."}
 // The agent waits in its sandbox and goes on once the limit resets.
 func TestPlanWaits(t *testing.T) {
 	n := newNightStory(t)
-	claude := onPlan(n)
+	claude := signIn(n)
 	n.task("Count", "Count to three.", `append docs/count.txt 1\n
 append docs/count.txt 2\n
 append docs/count.txt 3\n
@@ -176,7 +185,7 @@ result {"outcome": "done", "title": "Count", "body": "It counts."}`)
 // up, and one whose answers could be billed. The first keeps the work.
 func TestPlanEnds(t *testing.T) {
 	n := newNightStory(t)
-	claude := onPlan(n)
+	claude := signIn(n)
 	n.task("Count", "Count to three.", `append docs/count.txt 1\n
 commit Count
 append docs/count.txt 2\n

@@ -201,14 +201,14 @@ func (s *Server) RunnerBeat(_ context.Context, id int64, in model.RunnerInput) (
 	}
 	return call(s, "server.RunnerBeat", epoch, func() (model.Run, error) {
 		now := s.Clock.Now()
+		if s.run.Limits.OnPlan != in.OnPlan {
+			return s.run, errConflict
+		}
 		if in.Epoch == 0 {
 			if s.run.Runner != in.Runner && s.run.RunnerSeenAt != nil && now.Sub(*s.run.RunnerSeenAt) <= 30*time.Minute {
 				return s.run, errNotRunner
 			}
-			if s.run.OnPlan != nil && *s.run.OnPlan != in.OnPlan {
-				return s.run, errConflict
-			}
-			s.run.Runner, s.run.OnPlan = in.Runner, &in.OnPlan
+			s.run.Runner = in.Runner
 			s.run.Epoch++
 		}
 		s.run.RunnerSeenAt = &now

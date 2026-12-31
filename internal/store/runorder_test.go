@@ -71,7 +71,7 @@ func TestRunMergesInDeployOrder(t *testing.T) {
 	f := newRunFixture(t)
 	dep, pre, other := f.task(), f.task(), f.task()
 	f.edge(dep, pre, "deployDependsOn")
-	p, err := f.s.PreviewRun(t.Context(), f.limits())
+	p, err := f.s.PreviewRun(t.Context(), "stig", f.limits())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestNextRunMergesWhatWaited(t *testing.T) {
 	}
 	why := func(task string) string {
 		t.Helper()
-		p, err := f.s.PreviewRun(t.Context(), f.limits())
+		p, err := f.s.PreviewRun(t.Context(), "stig", f.limits())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -582,7 +582,7 @@ func TestParentsEdgesHoldARun(t *testing.T) {
 			}
 			l := f.limits()
 			only(f.dep)(&l)
-			p, err := f.s.PreviewRun(t.Context(), l)
+			p, err := f.s.PreviewRun(t.Context(), "stig", l)
 			if err != nil || !same(p.WaitsFor[f.dep.ID]) {
 				t.Errorf("the preview says %+v, %v; want %+v", p, err, want)
 			}

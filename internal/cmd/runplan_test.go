@@ -26,6 +26,7 @@ func TestRunServeOnAPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := &serveNight{server: runnertest.NewServer(&runnertest.Calls{}, runnertest.NewClock(), runnertest.Limits())}
+	n.server.Change(func(r *model.Run) { r.Limits.OnPlan = true })
 	n.server.Stop()
 	srv := httptest.NewServer(n)
 	defer srv.Close()
@@ -116,7 +117,7 @@ func TestRunServeWithoutTheLogin(t *testing.T) {
 	if err := claude.Set(map[string]any{"status": map[string]any{"authMethod": "api_key", "apiKeySource": "somewhere"}}); err != nil {
 		t.Fatal(err)
 	}
-	n.add(3, func(r *model.Run) { r.AuthorizedBy = "alice" })
+	n.add(3, func(r *model.Run) { r.AuthorizedBy, r.Limits.OnPlan = "alice", true })
 	s.until("refusal", func() bool {
 		return strings.Contains(s.story(), "Trouble: Claude Code found an API key on this machine")
 	})

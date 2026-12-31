@@ -19,7 +19,9 @@ type onPlan struct {
 func (p *onPlan) Plan() runner.PlanState { return p.state }
 
 func newPlanNight(t *testing.T, script func(runner.Spec) runnertest.Script, tasks ...string) (*night, *onPlan) {
-	n := newNight(t, runnertest.Limits(), script, tasks...)
+	l := runnertest.Limits()
+	l.OnPlan = true
+	n := newNight(t, l, script, tasks...)
 	p := &onPlan{Meter: n.meter}
 	n.cfg.Meter = p
 	return n, p
@@ -137,24 +139,24 @@ func TestPlanStopsTheRun(t *testing.T) {
 	}
 }
 
-// TestOneWayOfPaying refuses a run that a runner of the other kind began,
+// TestOneWayOfPaying refuses a run that was started to be paid another way,
 // before anything is done with it.
 func TestOneWayOfPaying(t *testing.T) {
 	for name, tc := range map[string]struct {
-		began bool
-		want  string
+		onPlan bool
+		want   string
 	}{
-		"a plan's run, with a key":  {true, "draws on the subscription of ann, and this runner pays with a key: drive it with lode run serve --on-plan"},
-		"a key's run, on a plan":    {false, "is paid with a key, and this runner draws on a subscription: drive it with lode run serve without --on-plan"},
-		"a plan's run, it is ended": {true, "draws on the subscription of ann"},
+		"a plan's run, with a key":  {true, "was started to draw on the Claude plan of ann, and this runner is billed per token: it waits for lode run serve --on-plan"},
+		"a key's run, on a plan":    {false, "was started to be billed per token, and this runner draws on a subscription: it waits for lode run serve without --on-plan"},
+		"a plan's run, it is ended": {true, "was started to draw on the Claude plan of ann"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			n, _ := newPlanNight(t, good, "WL-1")
-			if tc.began {
+			if tc.onPlan {
 				n.cfg.Meter = n.meter
 			}
 			n.server.Change(func(r *model.Run) {
-				r.OnPlan, r.AuthorizedBy = new(tc.began), "ann"
+				r.Limits.OnPlan, r.AuthorizedBy = tc.onPlan, "ann"
 				if strings.Contains(name, "ended") {
 					r.State, r.EndReason = model.RunEnded, model.RunEndStopped
 				}

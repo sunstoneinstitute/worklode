@@ -8,6 +8,7 @@ import (
 	"io"
 	"math/big"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,9 +48,19 @@ func newRunStartCmd() *cobra.Command {
 A run takes ready tasks, one after the other, until its time is up, its money
 is gone or nothing is left to do. --budget and --for are required: they are the
 most it can cost you. You answer for what it does, so an agent cannot start
-one. Nothing happens until a runner drives the run.`,
+one.
+
+A run is billed per token. With --on-plan it draws on your own Claude
+subscription: the budget is then counted at list price, and nobody is billed for
+it. Such a run takes only tasks that you filed, are assigned to, or name with
+--task.
+
+Nothing happens until a night machine of the same kind (lode run serve, with or
+without --on-plan) takes the run up. A run that none has taken up ends when
+somebody starts the next one in the project.`,
 		Example: `  lode run start --budget 40 --for 8h --preview
   lode run start --budget 40 --for 8h --agents 3 --merge
+  lode run start --budget 200 --for 8h --on-plan
   lode run start --budget 5 --for 2h --task WL-7 --task WL-12`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -86,7 +97,7 @@ one. Nothing happens until a runner drives the run.`,
 					return err
 				}
 			}
-			plan, raw, err := c.PreviewRun(ctx, model.RunPreviewParams{Projects: l.Projects, Kinds: l.Kinds, Tasks: l.Tasks})
+			plan, raw, err := c.PreviewRun(ctx, model.RunPreviewParams{Projects: l.Projects, Kinds: l.Kinds, Tasks: l.Tasks, OnPlan: l.OnPlan})
 			if err != nil {
 				return err
 			}
@@ -98,17 +109,21 @@ one. Nothing happens until a runner drives the run.`,
 			if err != nil {
 				return err
 			}
+			replaces, err := waitingRuns(ctx, c, l.Projects)
+			if err != nil {
+				return err
+			}
 			// With --json, standard output is for the run alone.
 			out := cmd.OutOrStdout()
 			if jsonOut(cmd) {
 				out = cmd.ErrOrStderr()
 			}
-			cli.RunPlanRender(out, l, plan, me.ID)
+			cli.RunPlanRender(out, l, plan, me.ID, replaces)
 			if preview {
 				return nil
 			}
 			if !yes {
-				if err := confirmRun(cmd); err != nil {
+				if err := confirmRun(cmd, l); err != nil {
 					return err
 				}
 			}
@@ -120,8 +135,12 @@ one. Nothing happens until a runner drives the run.`,
 				printRaw(cmd, raw)
 				return nil
 			}
-			fmt.Fprintf(out, "\nrun %d started; it does nothing until a runner drives it. Stop it with: lode run stop %d\n",
-				started.ID, started.ID)
+			machine := "a night machine that pays per token (lode run serve)"
+			if started.Limits.OnPlan {
+				machine = "a night machine that is signed in to your Claude plan (lode run serve --on-plan)"
+			}
+			fmt.Fprintf(out, "\nrun %d started, %s. It does nothing until %s takes it up; lode run show %d says whether one has. Stop it with: lode run stop %d\n",
+				started.ID, cli.RunPayment(started.Limits), machine, started.ID, started.ID)
 			return nil
 		},
 	}
@@ -136,6 +155,7 @@ one. Nothing happens until a runner drives the run.`,
 	f.IntVar(&l.MaxRestarts, "restarts", 2, "restarts of a task's agent after it crashed or hung")
 	f.IntVar(&l.MaxRepairs, "repairs", 2, "repairs of a task whose checks failed")
 	f.BoolVar(&l.MayMerge, "merge", false, "let it merge a change that passes its checks and needs no review")
+	f.BoolVar(&l.OnPlan, "on-plan", false, "draw on your own Claude subscription, at list price and not billed; without it the run is billed per token")
 	f.BoolVar(&yes, "yes", false, "start without asking")
 	f.BoolVar(&preview, "preview", false, "show the limits and the tasks, and start nothing")
 	cmd.MarkFlagsMutuallyExclusive("yes", "preview")
@@ -170,12 +190,12 @@ func parseUSD(flag, s string) (int64, error) {
 // confirmRun asks the person to agree to what was just printed (WL-REQ-1346).
 // Without a terminal nobody can answer, so it refuses: a run costs money, and
 // unlike other prompts of this CLI no answer is not a yes.
-func confirmRun(cmd *cobra.Command) error {
+func confirmRun(cmd *cobra.Command, l model.RunLimits) error {
 	f, isFile := cmd.InOrStdin().(*os.File)
 	if notTerminal(cmd) || isFile && !term.IsTerminal(int(f.Fd())) {
 		return errors.New("nobody can answer here: check the limits above and run it again with --yes")
 	}
-	fmt.Fprint(cmd.ErrOrStderr(), "\nStart this run? [y/N] ")
+	fmt.Fprintf(cmd.ErrOrStderr(), "\nStart this run, %s? [y/N] ", cli.RunPayment(l))
 	line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return fmt.Errorf("read the answer: %w", err)
@@ -185,6 +205,23 @@ func confirmRun(cmd *cobra.Command) error {
 		return nil
 	}
 	return errors.New("not started")
+}
+
+// waitingRuns returns the runs of the projects that nobody has taken up. They
+// end when another one starts there.
+func waitingRuns(ctx context.Context, c *cli.Client, projects []string) (out []model.Run, err error) {
+	for _, p := range projects {
+		live, _, err := c.ListRuns(ctx, model.RunListParams{Project: p, Live: true})
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range live.Runs {
+			if r.Epoch == 0 && !slices.ContainsFunc(out, func(o model.Run) bool { return o.ID == r.ID }) {
+				out = append(out, r)
+			}
+		}
+	}
+	return out, nil
 }
 
 // runArg is the run a command is about: the one named, or else the current

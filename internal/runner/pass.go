@@ -506,17 +506,17 @@ func CheckPolicy(r model.Run, version string) error {
 		r.ID, r.PolicyVersion, version, r.ID)
 }
 
-// CheckPayment says why a runner may not drive a run that another one began: it
-// pays its agents in another way. That holds for one that has ended too: only a
-// runner of the same kind can tell what its last agents used.
+// CheckPayment says why a runner may not drive a run: it would not pay the
+// agents as the person said who started it. That holds for one that has ended
+// too: only a runner of the same kind can tell what its last agents used.
 func CheckPayment(r model.Run, onPlan bool) error {
 	switch {
-	case r.OnPlan == nil || *r.OnPlan == onPlan:
+	case r.Limits.OnPlan == onPlan:
 		return nil
 	case onPlan:
-		return fmt.Errorf("run %d is paid with a key, and this runner draws on a subscription: drive it with lode run serve without --on-plan", r.ID)
+		return fmt.Errorf("run %d was started to be billed per token, and this runner draws on a subscription: it waits for lode run serve without --on-plan", r.ID)
 	}
-	return fmt.Errorf("run %d draws on the subscription of %s, and this runner pays with a key: drive it with lode run serve --on-plan", r.ID, r.AuthorizedBy)
+	return fmt.Errorf("run %d was started to draw on the Claude plan of %s, and this runner is billed per token: it waits for lode run serve --on-plan", r.ID, r.AuthorizedBy)
 }
 
 // finished reports whether the run has ended and nothing of it is left here.
