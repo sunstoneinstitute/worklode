@@ -531,13 +531,13 @@ func (a *activityEvent) variant() string {
 		}
 	case "idea.finding_recorded":
 		return a.str("kind")
-	case "intake.selection_started":
-		if round, _ := a.at("round").(float64); round > 1 {
-			return "again"
-		}
 	case "approval.withdrawn":
 		if a.str("withdrawn", "reason") != "" {
 			return "by_hand"
+		}
+	case "intake.selection_started":
+		if round, _ := a.at("round").(float64); round > 1 {
+			return "again"
 		}
 	case "approval.decided":
 		switch decision := a.str("decision"); {
