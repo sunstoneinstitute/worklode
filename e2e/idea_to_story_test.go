@@ -797,12 +797,39 @@ func TestIdeaSentBackAndStopped(t *testing.T) {
 		t.Fatalf("a rejection created project %s", out.PromotedTo)
 	}
 
-	// Round two starts with a new litmus test, and the first one's findings
-	// and approval do not count for it.
-	c := s.at(i, model.IntakeSelection, model.StepLitmus, 2)
+	// The Science Lead said no, so what happens next is the Science Lead's to
+	// say: not the adopter's, nor the Editor's who had approved.
+	c := s.at(i, model.IntakeEditorial, model.StepRefused, 1)
 	if len(c.Approvals) != 2 {
 		t.Errorf("sign-offs after the rejection = %+v, want both kept as history", c.Approvals)
 	}
+	if r := c.Refusal; r == nil || r.Role != "science-leads" || r.By != "sofia" || r.Reason != "One gauge per harbour is not enough." || r.Parked != nil {
+		t.Errorf("refusal = %+v", r)
+	}
+	why := map[string]string{"reason": "Two more gauges arrive in January."}
+	const turn = "The Science Lead sent this back. The Science Lead says what happens next: revise, park or close."
+	for _, who := range []string{"lena", "wanda", "emil"} {
+		for _, act := range []string{"/selection", "/park", "/close"} {
+			s.refused(http.StatusForbidden, turn, who, "POST", intake+act, why)
+		}
+	}
+	s.refused(http.StatusForbidden, turn, "lena", "POST", intake+"/gate1", yes)
+	s.waits("sofia", i, true)
+	s.waits("lena", i, false)
+	s.ok("sofia", "POST", intake+"/park", why, nil)
+	c = s.at(i, model.IntakeEditorial, model.StepRefused, 1)
+	if p := c.Refusal.Parked; p == nil || p.By != "sofia" || p.Reason != why["reason"] {
+		t.Errorf("parked = %+v", p)
+	}
+	s.waits("sofia", i, true)
+
+	// Round two starts with a new litmus test, and the first one's findings
+	// and approval do not count for it.
+	s.ok("sofia", "POST", intake+"/selection", nil, nil)
+	s.at(i, model.IntakeSelection, model.StepLitmus, 2)
+	s.waits("sofia", i, false)
+	s.waits("lena", i, true)
+	s.refused(http.StatusConflict, "Gate 2", "sofia", "POST", intake+"/close", why)
 	s.refused(http.StatusConflict, "litmus test for this round", "lena", "POST", intake+"/gate1", yes)
 	s.refused(http.StatusConflict, "already", "emil", "POST", decidePath(given), approve(given))
 	s.ok("lena", "POST", idea+"/litmus-tests", map[string]any{"date": "2026-11-01", "summary": "Three gauges per harbour."}, nil)
@@ -817,7 +844,18 @@ func TestIdeaSentBackAndStopped(t *testing.T) {
 		t.Errorf("project after the second round = %+v", st)
 	}
 
-	// The other idea ends at Gate 2, with its trace.
+	// Another idea is closed by the role that refused it.
+	i = s.pitch("Who still uses the slipways?")
+	s.toGate2(i)
+	s.ok("lena", "POST", "/intake/"+i.Task+"/gate2", accept("SLIP"), nil)
+	s.decide("emil", s.editorial(i, "editorial/editor"), "reject", "The boat club told this story.")
+	s.at(i, model.IntakeEditorial, model.StepRefused, 1)
+	s.ok("emil", "POST", "/intake/"+i.Task+"/close", map[string]string{"reason": "Told already."}, nil)
+	if c = s.at(i, model.IntakeKilled, model.StepDone, 1); c.Ended == nil || c.Ended.By != "emil" || c.Ended.Reason != "Told already." || c.Refusal != nil {
+		t.Errorf("closed idea = ended %+v, refusal %+v", c.Ended, c.Refusal)
+	}
+
+	// The last idea ends at Gate 2, with its trace.
 	i = s.pitch("Do lighthouses still matter?")
 	idea, intake = "/ideas/"+i.ID, "/intake/"+i.Task
 	s.toGate2(i)
@@ -849,6 +887,26 @@ func TestIdeaSentBackAndStopped(t *testing.T) {
 	s.ok("otto", "GET", "/projects", nil, &all)
 	if len(all.Projects) != 2 {
 		t.Errorf("projects = %+v, want the intake and %s", all.Projects, project)
+	}
+}
+
+// waits checks whether an idea waits for somebody: in their inbox and on the
+// intake list.
+func (s *storyTest) waits(who string, i model.Idea, want bool) {
+	s.Helper()
+	var inbox model.InboxResponse
+	s.ok(who, "GET", "/inbox", nil, &inbox)
+	found := false
+	for _, b := range inbox.Buckets {
+		if b.Label == "Work assigned to you" {
+			found = slices.ContainsFunc(b.Items, func(it model.InboxItem) bool { return strings.HasPrefix(it.Text, i.Task+" ") })
+		}
+	}
+	var list model.IntakeListResponse
+	s.ok(who, "GET", "/intake", nil, &list)
+	at := slices.IndexFunc(list.Candidates, func(c model.IntakeRow) bool { return c.Task.ID == i.Task })
+	if at < 0 || list.Candidates[at].YourTurn != want || found != want {
+		s.Errorf("%s: in the inbox %v, listed %+v; want it to wait for them: %v", who, found, list.Candidates, want)
 	}
 }
 

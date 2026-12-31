@@ -89,9 +89,12 @@ export const investigations = new Map<string, Investigation>()
 /** An act the process does not allow; the handler answers it as the server does */
 export class Refusal extends Error {
   status: number
-  constructor(status: number, message: string) {
+  /** The message by the field it is about, when the server names one */
+  fields?: Record<string, string>
+  constructor(status: number, message: string, field?: string) {
     super(message)
     this.status = status
+    if (field) this.fields = { [field]: message }
   }
 }
 

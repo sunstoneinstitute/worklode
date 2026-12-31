@@ -23,6 +23,8 @@ export interface Candidate {
   /** Oldest first; the API answers newest first */
   approvals: Approval[]
   facts: Schemas["DossierFact"][]
+  /** Who parked it, when and why, while it waits for the role that sent it back */
+  parked?: Schemas["IntakeParked"]
   /** Who ended it, when and why */
   ended?: Schemas["IntakeEnd"]
   promotedTo?: string
@@ -53,10 +55,21 @@ function openGate(c: Candidate, group: string) {
 
 export function stepOf(c: Candidate) {
   if (c.stage === "promoted" || c.stage === "killed") return "done"
-  if (c.stage === "editorial") return "sign_off"
+  if (c.stage === "editorial") return refusedBy(c) ? "refused" : "sign_off"
   if (c.stage === "idea") return c.task.assignee ? "start_selection" : "adopt"
   if (openGate(c, "gate2")) return c.researchRound === c.round ? "gate2" : "pre_research"
   return c.litmusRound === c.round ? "gate1" : "litmus"
+}
+
+/** The sign-off that sent the idea back, while its role has yet to say what happens next */
+function refusedBy(c: Candidate): Approval | undefined {
+  if (c.stage !== "editorial" || c.approvals.some(isOpen)) return undefined
+  return c.approvals.findLast((a) => a.state === "rejected" || a.state === "changes_requested")
+}
+
+function refusal(c: Candidate): Schemas["IntakeRefusal"] | undefined {
+  const a = refusedBy(c)
+  return a && { lane: a.lane, role: a.required_role ?? "", by: a.resolving_actor ?? "", at: a.resolved_at ?? "", reason: a.decision_note ?? "", parked: c.parked }
 }
 
 export function toCandidate(c: Candidate): Schemas["IntakeCandidate"] {
@@ -76,32 +89,38 @@ export function toCandidate(c: Candidate): Schemas["IntakeCandidate"] {
     facts: c.facts,
     promoted_to: c.promotedTo,
     signers: signers(c),
+    refusal: refusal(c),
     ended: c.ended,
   }
 }
 
 /** What the intake list says about it to the signed-in person */
 export function toRow(c: Candidate): Schemas["IntakeRow"] {
-  const { task, idea: i, phase, step, round, facts, promoted_to, ended } = toCandidate(c)
-  const open = step === "sign_off" ? c.approvals.filter(isOpen) : []
-  const mine = step === "sign_off" ? !involved(c).has(me()) && open.some((a) => db.me.groups?.includes(a.required_role ?? "")) : step !== "adopt" && step !== "done" && task?.assignee === me()
+  const { task, idea: i, phase, step, round, facts, promoted_to, refusal, ended } = toCandidate(c)
+  const waitsFor = refusal ? [refusal.role ?? ""] : step === "sign_off" ? c.approvals.filter(isOpen).map((a) => a.required_role ?? "") : []
+  const mine = waitsFor.length ? waitsFor.some(iHold) && (!!refusal || !involved(c).has(me())) : step !== "adopt" && step !== "done" && task?.assignee === me()
   return {
     task: { id: task?.id, assignee: task?.assignee },
     idea: { id: i?.id, title: i?.title, author: i?.author, shared: i?.shared },
     phase,
     step,
     round,
-    waits_for: open.map((a) => a.required_role ?? ""),
+    waits_for: waitsFor,
     your_turn: mine,
     changed_at: facts?.at(-1)?.at,
     promoted_to,
+    refusal,
     ended,
   }
 }
 
+function iHold(role: string) {
+  return !!db.me.groups?.includes(role)
+}
+
 /** The approvals already given on the dossier as it stands */
 function given(c: Candidate) {
-  return c.stage === "editorial" ? c.approvals.filter((a) => a.state === "approved" && a.subject_revision === revisionOf(c)) : []
+  return stepOf(c) === "sign_off" ? c.approvals.filter((a) => a.state === "approved" && a.subject_revision === revisionOf(c)) : []
 }
 
 /** Everybody who takes part in the idea and so cannot give a sign-off */
@@ -135,7 +154,7 @@ function pose(c: Candidate, group: "gate1" | "gate2") {
 /** Records a fact; while Editorial Evaluation looks at the dossier, that moves its version */
 export function recordFact(c: Candidate, type: string, actor = me(), at = new Date().toISOString()) {
   c.facts.push({ revision: `ev${(lastEvent += 3)}`, type, actor, at })
-  if (c.stage !== "editorial") return
+  if (stepOf(c) !== "sign_off") return
   const revision = revisionOf(c)
   for (const l of LANES) {
     const rows = c.approvals.filter((a) => a.lane === l.lane)
@@ -196,8 +215,34 @@ export function assign(c: Candidate, assignee: string) {
   recordFact(c, "task.assigned")
 }
 
-/** Whoever starts Selection on a person's pitch takes it on; an agent's pitch has to be adopted first */
+/** Whose move it is on an idea that was sent back, as the server says it */
+function notYourMove(back: Approval) {
+  const [the, one] = back.required_role === "editors" ? ["The Editor", "An Editor"] : ["The Science Lead", "The Science Lead"]
+  return new Refusal(403, `${the} sent this back. ${one} says what happens next: revise, park or close.`)
+}
+
+/** Only the role that sent the idea back moves it, whoever holds it now */
+function mustMove(back: Approval) {
+  if (!iHold(back.required_role ?? "")) throw notYourMove(back)
+}
+
+/**
+ * Whoever starts Selection on a person's pitch takes it on; an agent's pitch has to be adopted first.
+ * On an idea that was sent back it starts the next round.
+ */
 export function startSelection(c: Candidate) {
+  const back = refusedBy(c)
+  if (back) {
+    mustMove(back)
+    c.stage = "selection"
+    c.round += 1
+    c.parked = undefined
+    recordFact(c, "intake.selection_started")
+    pose(c, "gate1")
+    return
+  }
+  mustBeWritable(c)
+  if (c.round > 1) throw new Refusal(409, "Selection has already started on this idea.")
   const author = db.ideas.find((i) => i.id === c.idea)?.author
   if (!c.task.assignee && db.crew.some((p) => p.actor === author)) assign(c, me())
   mustAdopt(c)
@@ -219,7 +264,14 @@ export function recordLitmus(c: Candidate, input: Schemas["CreateLitmusTestInput
   return test
 }
 
+/** Nobody answers a gate while the idea waits for the role that sent it back */
+function mustNotBeRefused(c: Candidate) {
+  const back = refusedBy(c)
+  if (back) throw notYourMove(back)
+}
+
 export function answerGate1(c: Candidate, input: Schemas["Gate1Input"]) {
+  mustNotBeRefused(c)
   mustAdopt(c)
   const row = openGate(c, "gate1")
   if (!row || c.stage !== "selection") throw new Refusal(409, "Gate 1 is not open")
@@ -251,6 +303,7 @@ export function checkProposal(p: LaunchProposal | undefined) {
 }
 
 export function answerGate2(c: Candidate, input: Schemas["Gate2Input"]) {
+  mustNotBeRefused(c)
   mustAdopt(c)
   const row = openGate(c, "gate2")
   if (!row) throw new Refusal(409, "Gate 2 is not open")
@@ -285,13 +338,31 @@ function kill(c: Candidate, reason: string) {
   c.task.state = "abandoned"
 }
 
-/** The adopter ends an idea that was sent back, and so may whoever holds the role that sent it back */
-export function closeCandidate(c: Candidate, reason: string) {
-  const back = c.approvals.findLast((a) => a.state === "rejected")
-  if (!back || !(db.me.groups ?? []).includes(back.required_role ?? "")) mustAdopt(c)
+/** Refuses parking or closing by anybody but the role that sent the idea back, and on any other idea */
+function mustBeSentBack(c: Candidate, done: string, atGate2: string) {
   mustBeWritable(c)
-  if (c.stage !== "selection" || c.round < 2) throw new Refusal(409, "only an idea that Editorial Evaluation sent back can be ended here: use Stop at Gate 2")
-  if (!reason.trim()) throw new Refusal(422, "say why the idea ends here")
+  const back = refusedBy(c)
+  if (back) return mustMove(back)
+  if (c.stage === "editorial") throw new Refusal(409, `The Editor and the Science Lead are deciding on this idea. It can be ${done} if one of them sends it back.`)
+  throw new Refusal(409, `Only an idea that the Editor or the Science Lead sent back can be ${done} here. Any other is ${done} at Gate 2, where the person who adopted it answers ${atGate2}.`)
+}
+
+/** The role that sent the idea back leaves it where it is, for now */
+export function parkCandidate(c: Candidate, reason: string) {
+  if (!reason.trim()) throw new Refusal(422, "Say why you are parking this idea.", "reason")
+  mustBeSentBack(c, "parked", "park")
+  if (c.parked?.reason === reason.trim()) return
+  recordFact(c, "intake.parked")
+  c.parked = { by: me(), at: new Date().toISOString(), reason: reason.trim() }
+  c.facts.at(-1)!.reason = c.parked.reason
+}
+
+/** The role that sent the idea back ends it */
+export function closeCandidate(c: Candidate, reason: string) {
+  if (!reason.trim()) throw new Refusal(422, "Say why you are closing this idea.", "reason")
+  mustBeSentBack(c, "closed", "stop")
+  recordFact(c, "intake.closed")
+  c.facts.at(-1)!.reason = reason.trim()
   kill(c, reason)
 }
 
@@ -313,11 +384,10 @@ export function decideEditorial(c: Candidate, a: Approval, input: Schemas["Decid
   if (input.verdict !== "approve" && !input.note?.trim()) throw new Refusal(422, "say why")
 
   if (input.verdict !== "approve") {
+    // The first refusal decides whose move it is: nobody is asked for the other one any more
     resolve(a, input.verdict === "reject" ? "rejected" : "changes_requested", input.note)
     c.approvals = c.approvals.filter((x) => !isOpen(x))
-    c.stage = "selection"
-    c.round += 1
-    pose(c, "gate1")
+    c.parked = undefined
     return undefined
   }
   const both = current.some((x) => x.lane !== a.lane && x.state === "approved")
