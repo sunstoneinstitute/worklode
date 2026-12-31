@@ -615,8 +615,11 @@ type RunReportItem struct {
 	WaitsFor []MergeWait `json:"waits_for"`
 	// Gate is what the review gate says of its pull request now, or nil when its
 	// project has none.
-	Gate        *RunGate `json:"gate,omitempty"`
-	SpentMicros int64    `json:"spent_micros"`
+	Gate *RunGate `json:"gate,omitempty"`
+	// DeployFailed names the environments, dev or prod, to which the deployment of
+	// its merged change failed, with nothing newer deployed there since.
+	DeployFailed []string `json:"deploy_failed,omitempty"`
+	SpentMicros  int64    `json:"spent_micros"`
 	// UnconfirmedMicros is this task's part of Run.UnconfirmedMicros.
 	UnconfirmedMicros int64 `json:"unconfirmed_micros,omitempty"`
 }

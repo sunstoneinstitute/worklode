@@ -12816,6 +12816,7 @@ export interface components {
         };
         RunReportItem: {
             branch?: string;
+            deploy_failed?: string[];
             gate?: components["schemas"]["RunGate"];
             note?: string;
             /** Format: int64 */

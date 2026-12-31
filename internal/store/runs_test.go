@@ -1204,6 +1204,71 @@ func TestRunReport(t *testing.T) {
 	}
 }
 
+// TestReportSaysWhatIsNotDeployed: a change that merged after its run let go of it,
+// and whose deployment failed, needs a person until something that contains it is
+// deployed. So do the reports of the runs after it.
+func TestReportSaysWhatIsNotDeployed(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	f.task()
+	r := f.start(nil)
+	n := f.mustNext(r)
+	f.settle(r, n.Agent.ID, usd, model.AgentDone)
+	f.update(r, n.Attempt.ID, model.UpdateAttemptInput{State: new(model.AttemptParked), ParkReason: new(model.ParkWaits), PRNumber: new(int64(7)), Note: new("it waits for its review")})
+	f.end(r)
+	later := f.start(nil)
+	f.end(later)
+	merged := strings.Repeat("e", 40)
+	putPR(t, f.s, n.Attempt.Task, prHead(runRepo, 7, headA), func(pr *PullRequest) {
+		pr.State, pr.MergeSHA, pr.MergedAt = "merged", &merged, f.now
+	})
+	if err := transition(t, f.s, *f.now, n.Attempt.Task, "in_review", "merged"); err != nil {
+		t.Fatal(err)
+	}
+	deployed := func(sha string, failed bool, after time.Duration) {
+		t.Helper()
+		if err := f.s.Tx(t.Context(), func(tx *sql.Tx) error {
+			if _, err := AppendMainCommit(tx, runRepo, sha, *f.now); err != nil {
+				return err
+			}
+			return RecordDeployResult(tx, DeployResult{Repo: runRepo, Environment: "dev", SHA: sha, Failed: failed, At: f.now.Add(after)})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report := func(r *model.Run) *model.RunReport {
+		t.Helper()
+		rep, err := f.s.RunReport(t.Context(), r.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+	fine := func(when string) {
+		t.Helper()
+		if rep := report(r); len(rep.NeedsYou) != 0 || len(rep.Landed) != 1 || rep.Landed[0].DeployFailed != nil {
+			t.Errorf("%s: report = %+v, want it landed", when, rep)
+		}
+		if rep := report(later); len(rep.StillOpen) != 0 {
+			t.Errorf("%s: the next report has %+v open", when, rep.StillOpen)
+		}
+	}
+	fine("merged")
+	deployed(merged, true, 0)
+	rep := report(r)
+	if len(rep.Landed) != 0 || len(rep.NeedsYou) != 1 {
+		t.Fatalf("not deployed: report = %+v, want it to need a person", rep)
+	}
+	if i := rep.NeedsYou[0]; i.Reason != model.ParkDeploy || !slices.Equal(i.DeployFailed, []string{"dev"}) || i.Note != "" {
+		t.Errorf("not deployed: item = %+v", i)
+	}
+	if rep := report(later); !slices.Equal(rep.StillOpen, []model.RunLeftBefore{{Run: r.ID, Task: n.Attempt.Task}}) {
+		t.Errorf("not deployed: the next report has %+v open", rep.StillOpen)
+	}
+	deployed(strings.Repeat("f", 40), false, time.Minute)
+	fine("the next commit is deployed")
+}
+
 // TestReportSaysWhyANamedTaskWasNotTaken: a person who named a task finds it in
 // the report, whatever became of it.
 func TestReportSaysWhyANamedTaskWasNotTaken(t *testing.T) {

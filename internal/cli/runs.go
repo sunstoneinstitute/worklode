@@ -963,6 +963,9 @@ func parkedAdvice(i model.RunReportItem) string {
 	switch i.Reason {
 	case model.ParkDeploy:
 		lead, do = "It merged, and the deploy to dev failed", either("Look at the deploy of "+pr+" first.", "Look at the deploy to dev first.")
+		if len(i.DeployFailed) > 0 {
+			lead = "Merged, its deploy to " + strings.Join(i.DeployFailed, " and ") + " failed"
+		}
 	case model.ParkReview:
 		lead, note, do = "It needs your review", goesOn, publish
 		if pr != "" && !partly {

@@ -486,6 +486,21 @@ func TestReportSaysWhoseReview(t *testing.T) {
 	wantAll(t, renderRun(func(w io.Writer) { RunRender(w, r) }), "\nWL-1: Review: Waits for a review by bot (lode review show 31).\n")
 }
 
+// TestReportSaysWhatIsNotDeployed: a change that merged and did not get deployed
+// needs the person, whoever merged it.
+func TestReportSaysWhatIsNotDeployed(t *testing.T) {
+	t.Parallel()
+	items := reportItems(3, model.ParkDeploy)
+	items[0].Note, items[0].DeployFailed = "", []string{"dev"}
+	items[1].Note, items[1].DeployFailed = "", []string{"dev", "prod"}
+	items[2].Note, items[2].DeployFailed = "the deploy job failed: no pod came up", []string{"dev"}
+	got := renderRun(func(w io.Writer) { RunReportRender(w, model.RunReport{Run: testRun(), NeedsYou: items}) })
+	wantAll(t, got, "0 landed, 3 need you, $",
+		"      Merged, its deploy to dev failed. Look at the deploy of #100 first.\n",
+		"      Merged, its deploy to dev and prod failed. Look at the deploy of #101 first.\n",
+		"      The deploy job failed: no pod came up. Look at the deploy of #102 first.\n")
+}
+
 // TestReportSaysWhereTheRestIs: a note that was cut is still to be found.
 func TestReportSaysWhereTheRestIs(t *testing.T) {
 	t.Parallel()

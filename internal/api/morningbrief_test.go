@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -302,6 +303,49 @@ func TestAssembleMorningBrief(t *testing.T) {
 				Boundary: 3,
 				Order:    order1,
 				Projects: proj1,
+			},
+			check: func(t *testing.T, got *ui.MorningBriefView) {
+				if got != nil {
+					t.Errorf("got %+v, want nil", got)
+				}
+			},
+		},
+		{
+			// failed-deploy: what Worklode landed and did not get deployed is first,
+			// with no new event at all, and what a person merged is not here.
+			name: "failed-deploy",
+			in: morningBriefInputs{
+				Boundary: 3,
+				Order:    order1,
+				Projects: proj1,
+				Awaiting: map[string]int{"proj1": 1},
+				FailedDeploys: []store.FailedDeploy{
+					{Repo: "a/b", Number: 7, Task: "WL-1", Project: "proj1", Environment: "dev", Ours: true},
+					{Repo: "a/b", Number: 8, Project: "proj1", Environment: "prod", Ours: true},
+					{Repo: "a/b", Number: 9, Task: "WL-2", Project: "proj1", Environment: "dev"},
+					{Repo: "x/y", Number: 1, Task: "XX-1", Project: "not-theirs", Environment: "dev", Ours: true},
+				},
+			},
+			check: func(t *testing.T, got *ui.MorningBriefView) {
+				if got == nil || len(got.Groups) != 1 {
+					t.Fatalf("got %+v, want one group", got)
+				}
+				want := []ui.MorningBriefItem{
+					{Text: "WL-1 merged, its deploy to dev failed", Href: "/tasks/WL-1"},
+					{Text: "a/b#8 merged, its deploy to prod failed", Href: "https://github.com/a/b/pull/8"},
+					{Text: "1 approval awaiting you", Href: "/reviews"},
+				}
+				if n := got.Groups[0].NeedsYou; !slices.Equal(n, want) {
+					t.Errorf("NeedsYou = %+v, want %+v", n, want)
+				}
+			},
+		},
+		{
+			// failed-deploy-elsewhere: it is in no project of this page.
+			name: "failed-deploy-elsewhere",
+			in: morningBriefInputs{
+				Boundary: 3, Order: order1, Projects: proj1,
+				FailedDeploys: []store.FailedDeploy{{Task: "XX-1", Project: "not-theirs", Environment: "dev", Ours: true}},
 			},
 			check: func(t *testing.T, got *ui.MorningBriefView) {
 				if got != nil {

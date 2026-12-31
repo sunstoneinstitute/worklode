@@ -342,6 +342,12 @@ func (s *server) homePage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		failedDeploys, err := s.st.FailedDeploys(ctx)
+		if err != nil {
+			s.webStoreErr(w, err)
+			return
+		}
+
 		order := make([]string, len(cards))
 		for i, c := range cards {
 			order[i] = c.ProjectID
@@ -356,6 +362,7 @@ func (s *server) homePage(w http.ResponseWriter, r *http.Request) {
 			Projects:      projectsByID,
 			Awaiting:      in.Awaiting,
 			Assigned:      assigned,
+			FailedDeploys: failedDeploys,
 			KeyToProject:  keyToProject,
 			RepoToProject: repoToProject,
 		})
