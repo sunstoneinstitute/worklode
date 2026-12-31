@@ -127,6 +127,8 @@ type Origin interface {
 
 // Remote is an Origin for the pretend git.
 type Remote struct {
+	NoDelete bool // GitHub refuses to delete a branch
+
 	mu       sync.Mutex
 	main     []Commit
 	branches map[string]Work
@@ -503,7 +505,7 @@ func (r *Repo) SavedCopies(context.Context) (names []string, err error) {
 }
 
 // DropLanded is for runner.LandedCopies.
-func (r *Repo) DropLanded(_ context.Context, branch, head, _ string) (dropped, left []string, err error) {
+func (r *Repo) DropLanded(_ context.Context, branch, head, _ string) (out runner.Dropped, err error) {
 	err = r.do("repo.DropLanded", func() error {
 		r.Remote.mu.Lock()
 		defer r.Remote.mu.Unlock()
@@ -516,16 +518,20 @@ func (r *Repo) DropLanded(_ context.Context, branch, head, _ string) (dropped, l
 		for _, c := range saved.Commits {
 			for file, text := range c.Files {
 				if !slices.ContainsFunc(landed, func(l Commit) bool { got, ok := l.Files[file]; return ok && got == text }) {
-					left = []string{name}
+					out.More = []string{name}
 					return nil
 				}
 			}
 		}
+		if r.Remote.NoDelete {
+			out.Stuck, out.Why = []string{name}, "its credential may not (403)"
+			return nil
+		}
 		delete(r.Remote.branches, name)
-		dropped = []string{name}
+		out.Gone = []string{name}
 		return nil
 	})
-	return dropped, left, err
+	return out, err
 }
 
 // Pack is for runner.Repo.

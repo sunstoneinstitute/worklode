@@ -59,6 +59,9 @@ type state struct {
 	Outages map[string]run.Outage `json:"outages,omitempty"`
 	// Full is when the disk of this machine had no room for a sandbox.
 	Full *span `json:"full,omitempty"`
+	// Stuck are copies of work that landed after its run, and that GitHub does
+	// not let the runner delete.
+	Stuck []string `json:"stuck,omitempty"`
 }
 
 // launch is an agent the server has paid for, until its sandbox is removed.

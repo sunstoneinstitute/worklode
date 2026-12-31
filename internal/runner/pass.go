@@ -136,7 +136,8 @@ type Runner struct {
 	wake       chan struct{}
 	wg         sync.WaitGroup
 	// Whether the copies on GitHub were listed, and the branches of those that
-	// nobody has looked at yet. Only a pass uses them.
+	// nobody has looked at yet. Only the job that is called sweeping uses them,
+	// and a pass while there is none.
 	copiesListed bool
 	oldBranches  []string
 
@@ -932,8 +933,10 @@ func (r *Runner) work(ctx context.Context, attempt int64, live bool, fn func(con
 		if last != nil {
 			<-last.done // both write the same files
 		}
-		r.sem <- struct{}{}
-		defer func() { <-r.sem }()
+		if attempt != sweeping { // that takes no attempt's place
+			r.sem <- struct{}{}
+			defer func() { <-r.sem }()
+		}
 		if jctx.Err() == nil && !r.isFenced() {
 			kept(jctx)
 		}

@@ -821,14 +821,15 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 		if in.SavedAt, err = r.keepRest(ctx, s); err != nil {
 			return err
 		}
-		var left []string
-		if in.SavedAt, left, err = r.dropLanded(ctx, s, in.SavedAt); err != nil {
+		var copies Dropped
+		if in.SavedAt, copies, err = r.dropLanded(ctx, s, in.SavedAt); err != nil {
 			return err
 		}
 		note = sentence(r.st.attempt(&s.RunAttempt).leftNote(true), note)
-		if left = slices.DeleteFunc(left, func(name string) bool { return strings.Contains(note, name) }); len(left) > 0 {
+		if left := slices.DeleteFunc(copies.More, func(name string) bool { return strings.Contains(note, name) }); len(left) > 0 {
 			note = sentence("Work that did not land is in "+strings.Join(left, " and ")+".", note)
 		}
+		note = sentence(note, stuckNote(copies.Stuck))
 		if note != "" {
 			in.Note = &note
 			r.say(s.Task, note)
@@ -1091,6 +1092,7 @@ func (r *Runner) end(ctx context.Context, act run.Action) {
 			act.Note = sentence(act.Note, fmt.Sprintf("The disk of %s was too full to start an agent, first at %s and last at %s.",
 				hostname(), s.Full.From.UTC().Format("15:04"), s.Full.To.UTC().Format("15:04 UTC")))
 		}
+		act.Note = sentence(act.Note, stuckNote(s.Stuck))
 	})
 	in := model.EndRunInput{Epoch: r.epochNow(), Reason: act.End, Note: act.Note}
 	if cur, err = r.cfg.Server.EndRun(ctx, r.cfg.RunID, in); err != nil {

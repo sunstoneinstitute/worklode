@@ -297,13 +297,13 @@ func (p repoPort) SavedCopies(ctx context.Context) ([]string, error) {
 }
 
 // DropLanded passes on that copies go once their task has landed.
-func (p repoPort) DropLanded(ctx context.Context, branch, head, merge string) (dropped, left []string, err error) {
+func (p repoPort) DropLanded(ctx context.Context, branch, head, merge string) (runner.Dropped, error) {
 	p.proc.check()
 	if l, ok := p.Repo.(runner.LandedCopies); ok {
 		p.proc.acted = true
 		return l.DropLanded(ctx, branch, head, merge)
 	}
-	return nil, nil, nil
+	return runner.Dropped{}, nil
 }
 
 // push pushes, and loses the answer when a lost reply is due: the hook ends
