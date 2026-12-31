@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent, { type UserEvent } from "@testing-library/user-event"
 import { http, HttpResponse } from "msw"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { shaOf } from "@/mocks/as-read"
 import { db } from "@/mocks/db"
 import { type Investigation, enterStage, investigations, newApproval, submitVersion } from "@/mocks/investigation"
 import { server } from "@/mocks/node"
@@ -796,6 +797,60 @@ describe("a change to what a deliverable is built on", () => {
     await act(() => queryClient.invalidateQueries({ queryKey: ["projects", "stage"] }))
     await user.click(await question.findByRole("button", { name: "I have read what changed" }))
     await user.click(question.getByRole("button", { name: "Yes, it still holds" }))
+    expect(await methodology.findByText("Ready to publish")).toBeInTheDocument()
+  })
+
+  it("takes no answer to an explanation that somebody changed, until the reader has read the new one", async () => {
+    const user = userEvent.setup()
+    const read = explained()
+    actAs("jonas")
+    const { queryClient } = await open()
+    const methodology = await card("Methodology")
+    const question = within(methodology.getByRole("region", { name: "Question about Reproducible analysis" }))
+    const yes = () => question.getByRole("button", { name: "Yes, it still holds" })
+    const sent = sentTo("POST", /\/approvals\/\d+\/decide$/)
+    await user.type(question.getByRole("textbox", { name: "Note" }), "Fine by me.")
+    explained("Table 2 loses two rows.")
+    await user.click(yes())
+    expect(await question.findByText(/^Nothing was decided, because somebody wrote or changed the note on what this change means after you read it\./)).toBeInTheDocument()
+    expect(read.state).toBe("awaiting")
+    const held = async (words: string) => {
+      expect(await question.findByText(words)).toBeInTheDocument()
+      expect(question.getByText("Somebody changed what it means here while you had this open. Read it before you answer.")).toBeInTheDocument()
+      expect(yes()).toBeDisabled()
+      expect(question.getByRole("textbox", { name: "Note" })).toHaveValue("Fine by me.")
+      await user.click(question.getByRole("button", { name: "I have read what changed" }))
+      expect(question.getByRole("heading", { level: 4 })).toHaveFocus()
+      expect(yes()).toBeEnabled()
+    }
+    await held("Table 2 loses two rows.")
+
+    // One that comes in by itself holds the answer before it is sent
+    explained("Table 2 loses three rows.")
+    await act(() => queryClient.invalidateQueries({ queryKey: ["projects", "stage"] }))
+    await held("Table 2 loses three rows.")
+    await user.click(yes())
+    expect(await methodology.findByText("Ready to publish")).toBeInTheDocument()
+    expect(await sent()).toEqual(["Only the count in section 2 moves.", "Table 2 loses three rows."].map((note) => expect.objectContaining({ note_sha256: shaOf(note) })))
+  })
+
+  it("asks nobody to read their own explanation, or the first one, before they answer", async () => {
+    const user = userEvent.setup()
+    actAs("ingerid")
+    db.me.groups = ["science-leads"]
+    const { queryClient } = await open()
+    const methodology = await card("Methodology")
+    const question = within(methodology.getByRole("region", { name: "Question about Reproducible analysis" }))
+    const yes = () => question.findByRole("button", { name: "Yes, it still holds" })
+    const theirs = explained("Table 2 loses two rows.")
+    await act(() => queryClient.invalidateQueries({ queryKey: ["projects", "stage"] }))
+    expect(await yes()).toBeEnabled()
+    await user.type(question.getByRole("textbox", { name: /^What does the change mean here/ }), " No more than that.")
+    await user.click(question.getByRole("button", { name: "Save the explanation" }))
+    await waitFor(() => expect(theirs.note).toBe("Table 2 loses two rows. No more than that."))
+    expect(await question.findByText(theirs.note!, { selector: "blockquote" })).toBeInTheDocument()
+    expect(question.queryByText(/while you had this open/)).not.toBeInTheDocument()
+    await user.click(await yes())
     expect(await methodology.findByText("Ready to publish")).toBeInTheDocument()
   })
 

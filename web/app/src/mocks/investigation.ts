@@ -109,6 +109,7 @@ export function versionMoved(a: Approval) {
 
 const NOTE_OUTDATED = "nothing was recorded, because there was another change after you read about this one"
 const NOTE_OVERTAKEN = "nothing was recorded, because somebody wrote or changed this note after you read it"
+export const NOTE_CHANGED = "somebody wrote or changed the note on what this change means after you read it"
 
 /** The hash of an impact review's note, of the empty text while there is none */
 export const noteSha = (a: Pick<Approval, "note">) => shaOf(a.note ?? "")
@@ -470,6 +471,7 @@ export function decideVersion(inv: Investigation, d: MockDeliverable, a: Approva
     if (a.state !== "awaiting") throw new Refusal(409, "this approval has already been decided")
     const refused = answerRefusal(inv, d, a)
     if (refused) throw new Refusal(refused.startsWith("only someone") ? 403 : 409, refused)
+    if (input.note_sha256 !== noteSha(a)) throw Object.assign(new Refusal(409, `nothing was decided, because ${NOTE_CHANGED}`), { changed: a.entity_id })
   } else {
     if (a.required_actor && a.required_actor !== me()) throw new Refusal(403, "this sign-off waits for the reviewer it names, and that is somebody else")
     if (!holds(a.required_role)) throw new Refusal(403, "deciding this approval needs a role you do not hold")

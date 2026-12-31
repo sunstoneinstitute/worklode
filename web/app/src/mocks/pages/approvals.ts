@@ -1,7 +1,7 @@
 import { HttpResponse, http } from "msw"
 import type { components } from "@/api/schema"
 import { refuseChanged } from "../as-read"
-import { investigationApproval, investigations, noteSha, noteUnseen } from "../investigation"
+import { NOTE_CHANGED, investigationApproval, investigations, noteSha, noteUnseen } from "../investigation"
 import type { Ok } from "../typed"
 
 type Detail = Ok<"/api/v1/approvals/{id}", "get">
@@ -87,6 +87,8 @@ function find(id: unknown) {
   return approvals.rows.find((a) => String(a.id) === id)
 }
 
+/** The row as the server gives it: an impact review with the hash of its note */
+const shown = (a: Detail): Detail => (a.review_kind === "impact" ? { ...a, note_sha256: noteSha(a) } : a)
 const isOpen = (a: Detail) => a.state === "awaiting" || a.state === "changes_requested"
 const refuse = (error: string, status: number) => HttpResponse.json({ error }, { status })
 
@@ -96,7 +98,7 @@ export const handlers = [
     const state = query.get("state") || "awaiting"
     const project = query.get("project")
     if (investigations.has(project ?? "")) return // signoffsbyhand.ts
-    const body: Ok<"/api/v1/approvals", "get"> = { approvals: approvals.rows.filter((a) => (state === "all" || a.state === state) && (!project || a.project === project)) }
+    const body: Ok<"/api/v1/approvals", "get"> = { approvals: approvals.rows.filter((a) => (state === "all" || a.state === state) && (!project || a.project === project)).map(shown) }
     return HttpResponse.json(body)
   }),
 
@@ -104,18 +106,19 @@ export const handlers = [
     const found = find(params.id)
     if (!found && investigationApproval(String(params.id))) return
     if (!found) return refuse("not found", 404)
-    const body: Detail = { ...found, note_sha256: found.review_kind === "impact" ? noteSha(found) : undefined, history: approvals.rows.filter((a) => a.entity_id === found.entity_id).reverse() }
+    const body: Detail = { ...shown(found), history: approvals.rows.filter((a) => a.entity_id === found.entity_id).reverse() }
     return HttpResponse.json(body)
   }),
 
   http.post("/api/v1/approvals/:id/decide", async ({ params, request }) => {
-    const { verdict, note, revision, text_sha256 } = (await request.clone().json()) as components["schemas"]["DecideApprovalInput"]
+    const { verdict, note, revision, text_sha256, note_sha256 } = (await request.clone().json()) as components["schemas"]["DecideApprovalInput"]
     const found = find(params.id)
     if (!found) return // the dossier and version sign-offs of intake.ts and stage.ts
     if (!isOpen(found)) return refuse("this approval has already been decided", 409)
     if (!revision) return refuse("say which version you are deciding on", 422)
     if (revision !== found.subject_revision) return refuseChanged("decided", found.entity_ref!, found.entity_kind === "pr" ? `${found.entity_ref} got new commits after you read it` : "the version under review changed after you read it")
     if (text_sha256 !== found.text_sha256) return refuseChanged("decided", found.entity_ref!)
+    if (note_sha256 !== shown(found).note_sha256) return refuseChanged("decided", found.entity_id!, NOTE_CHANGED)
     if (verdict !== "approve" && !note?.trim()) return refuse("say why in a note: the author needs it to know what to do next", 422)
     found.state = verdict === "approve" ? "approved" : verdict === "reject" ? "rejected" : "changes_requested"
     found.waiting_on = undefined

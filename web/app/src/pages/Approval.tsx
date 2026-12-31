@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { useParams } from "@tanstack/react-router"
 import { type ApprovalDetail, type ApprovalHistoryEntry, useApproval, useNoteApproval } from "@/api/approvals"
 import { HttpError } from "@/api/queries"
@@ -35,6 +36,8 @@ export function Approval() {
 
 function ApprovalBody({ detail, loading }: { detail: ApprovalDetail; loading: boolean }) {
   const impact = detail.review_kind === "impact"
+  /** The impact note the viewer sent from this page: they have read that one */
+  const [ownNote, setOwnNote] = useState<string>()
   const name = detail.title || detail.entity_ref || ""
   return (
     <Page
@@ -99,9 +102,9 @@ function ApprovalBody({ detail, loading }: { detail: ApprovalDetail; loading: bo
           </p>
         ) : null}
       </div>
-      <Decision detail={detail} loading={loading} />
+      <Decision detail={detail} loading={loading} ownNote={ownNote} />
       <ApprovalWithdrawal approval={detail} />
-      {impact ? <ImpactNote detail={detail} loading={loading} /> : null}
+      {impact ? <ImpactNote detail={detail} loading={loading} onSend={setOwnNote} /> : null}
       <Section title="Decision history" count={detail.history?.length}>
         <RowList label="Decision history">
           {(detail.history ?? []).map((entry) => (
@@ -126,7 +129,7 @@ function ApprovalBody({ detail, loading }: { detail: ApprovalDetail; loading: bo
   )
 }
 
-function Decision({ detail, loading }: { detail: ApprovalDetail; loading: boolean }) {
+function Decision({ detail, loading, ownNote }: { detail: ApprovalDetail; loading: boolean; ownNote?: string }) {
   const open = detail.state === "awaiting" || detail.state === "changes_requested"
   const decided = !!detail.resolved_at || !!detail.resolving_actor
   const by = detail.resolving_actor_name || detail.resolving_actor
@@ -157,7 +160,7 @@ function Decision({ detail, loading }: { detail: ApprovalDetail; loading: boolea
       ) : (
         <p>Not decided yet.{waitsFor(detail) ? ` Waiting for ${waitsFor(detail)}.` : ""}</p>
       )}
-      {open ? <Acts detail={detail} loading={loading} /> : null}
+      {open ? <Acts detail={detail} loading={loading} ownNote={ownNote} /> : null}
     </Section>
   )
 }
@@ -166,8 +169,8 @@ function Decision({ detail, loading }: { detail: ApprovalDetail; loading: boolea
  * What the viewer can do here: decide an impact review, or their own work
  * where that is allowed. Any other decision is made in the Reviews queue.
  */
-function Acts({ detail, loading }: { detail: ApprovalDetail; loading: boolean }) {
-  if (detail.review_kind === "impact" || detail.decide?.self_review || !detail.subject_revision) return <ApprovalDecision approval={detail} follow={loading} />
+function Acts({ detail, loading, ownNote }: { detail: ApprovalDetail; loading: boolean; ownNote?: string }) {
+  if (detail.review_kind === "impact" || detail.decide?.self_review || !detail.subject_revision) return <ApprovalDecision approval={detail} follow={loading} ownNote={ownNote} />
   if (detail.decide?.allowed === false) return <p>{asSentence(detail.decide.reason ?? "you cannot decide this approval")}</p>
   if (detail.state !== "awaiting") return null
   return (
@@ -177,7 +180,7 @@ function Acts({ detail, loading }: { detail: ApprovalDetail; loading: boolean })
   )
 }
 
-function ImpactNote({ detail, loading }: { detail: ApprovalDetail; loading: boolean }) {
+function ImpactNote({ detail, loading, onSend }: { detail: ApprovalDetail; loading: boolean; onSend: (note: string) => void }) {
   // The review stays open while what it is built on changes again. A note goes
   // with the change its writer read, and the server refuses it for a later one.
   // It also goes with the note that stands above the form: the server refuses it
@@ -186,6 +189,7 @@ function ImpactNote({ detail, loading }: { detail: ApprovalDetail; loading: bool
   const note = useNoteApproval(String(detail.id))
   const refused = detail.write_note?.allowed === false ? detail.write_note.reason : undefined
   async function save(text: string) {
+    onSend(text)
     try {
       await note.mutateAsync({ note: text, revision, note_sha256: detail.note_sha256 })
     } catch (error) {

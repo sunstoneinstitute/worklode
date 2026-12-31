@@ -40,6 +40,12 @@ export function ApprovalRow({ approval, inProject = false, loading, onDecided }:
           History
         </AppLink>
       </p>
+      {/* The answer to an impact review judges this */}
+      {approval.review_kind === "impact" && approval.note ? (
+        <p className="max-w-prose wrap-anywhere whitespace-pre-wrap">
+          <span className="font-medium">What the change means here:</span> {approval.note}
+        </p>
+      ) : null}
     </Row>
   )
 }

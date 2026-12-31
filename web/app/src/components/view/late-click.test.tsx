@@ -1,14 +1,18 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider, useMutation } from "@tanstack/react-query"
 import userEvent from "@testing-library/user-event"
+import { http } from "msw"
 import { useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { ApprovalDecision } from "@/components/approval/ApprovalDecision"
 import { ReasonForm } from "@/components/approval/ReasonForm"
 import { DecisionForm } from "@/components/investigation/DecisionForm"
 import { ActForm } from "@/components/investigation/fields"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { AIM } from "@/hooks/use-aimed"
 import { useSeenVersion } from "@/hooks/use-seen-version"
+import { refuseChanged, shaOf } from "@/mocks/as-read"
+import { server } from "@/mocks/node"
 import { TwoStepButton } from "./two-step-button"
 
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }))
@@ -308,6 +312,42 @@ describe("a click that was on its way before the act was there", () => {
     click("Save")
     expect(save).toHaveBeenCalledExactlyOnceWith("Mine")
     await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled())
+  })
+
+  it("does not answer an impact review whose note came in just before", async () => {
+    const sent: unknown[] = []
+    let answer = () => {}
+    server.use(
+      http.post("/api/v1/approvals/5/decide", async ({ request }) => {
+        sent.push(((await request.json()) as { note_sha256?: string }).note_sha256)
+        await new Promise<void>((resolve) => (answer = resolve))
+        return refuseChanged("decided", "acme/site#8")
+      }),
+    )
+    const client = new QueryClient()
+    const about = (note: string) => (
+      <QueryClientProvider client={client}>
+        <ApprovalDecision approval={{ id: 5, review_kind: "impact", state: "awaiting", subject_revision: "1", note, note_sha256: shaOf(note), decide: { allowed: true } }} />
+      </QueryClientProvider>
+    )
+    const { rerender } = render(about("Old"))
+    later()
+    click("Confirm decision holds")
+    later()
+    click("Confirm")
+    await waitFor(() => expect(sent).toHaveLength(1))
+    rerender(about("New"))
+    answer()
+    await screen.findByRole("alert")
+    click("Confirm decision holds")
+    expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument()
+    later()
+    click("Confirm decision holds")
+    later()
+    click("Confirm")
+    await waitFor(() => expect(sent).toEqual([shaOf("Old"), shaOf("New")]))
+    answer()
+    await waitFor(() => expect(screen.getByRole("button", { name: "Confirm decision holds" })).toBeInTheDocument())
   })
 
   it("does not send a reason or say yes in a dialog", async () => {

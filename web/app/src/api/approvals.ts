@@ -33,9 +33,9 @@ export function useApproval(id: string) {
   })
 }
 
-/** What a decision sends: the verdict, why, and the version and the text it is about */
+/** What a decision sends: the verdict, why, and what it is about: the version, a document's text, and the note of an impact review */
 function decideBody(approval: Approval, verdict: Verdict, note: string): components["schemas"]["DecideApprovalInput"] {
-  return { verdict, note: note.trim() || undefined, revision: approval.subject_revision, text_sha256: approval.text_sha256 }
+  return { verdict, note: note.trim() || undefined, revision: approval.subject_revision, text_sha256: approval.text_sha256, note_sha256: approval.note_sha256 }
 }
 
 /**

@@ -294,6 +294,41 @@ describe("/reviews", () => {
     await waitFor(() => expect(approvals.rows[0]).toMatchObject({ state: "rejected", decision_note: "Not ours" }))
   })
 
+  it("shows the note an impact review's answer is about, and takes no answer to one that somebody changed", async () => {
+    const user = userEvent.setup()
+    const { queryClient } = await renderApp("/reviews")
+    const row = (await rows("Waiting on you"))[1]
+    expect(row).toHaveTextContent("What the change means here: The column is ignored here. Look at the header.")
+    approvals.rows[4].note = "Two columns are read here."
+    await act(() => queryClient.invalidateQueries({ queryKey: ["approvals"] }))
+    await waitFor(() => expect(row).toHaveTextContent("Two columns are read here."))
+    const holds = async () => {
+      await user.click(within(row).getByRole("button", { name: "Confirm decision holds" }))
+      await user.click(within(row).getByRole("button", { name: "Confirm" }))
+    }
+    await holds()
+    expect(await within(row).findByRole("alert")).toHaveTextContent("Nothing was decided, because somebody wrote or changed the note on what this change means after you read it. The page now has the newest version.")
+    expect(approvals.rows[4].state).toBe("awaiting")
+    await holds()
+    await waitFor(() => expect(approvals.rows[4].state).toBe("approved"))
+  })
+
+  it("takes an answer to an impact review's first note when it comes in after the page was opened", async () => {
+    const user = userEvent.setup()
+    const { note, decide } = approvals.rows[4]
+    Object.assign(approvals.rows[4], { note: undefined, decide: { allowed: false, reason: "Nobody has written yet what this change means." } })
+    const { queryClient } = await renderApp("/reviews")
+    const row = (await rows("Waiting on you"))[1]
+    expect(row).toHaveTextContent("Nobody has written yet what this change means.")
+    expect(row).not.toHaveTextContent("What the change means here")
+    Object.assign(approvals.rows[4], { note, decide })
+    await act(() => queryClient.invalidateQueries({ queryKey: ["approvals"] }))
+    await waitFor(() => expect(row).toHaveTextContent("The column is ignored here."))
+    await user.click(within(row).getByRole("button", { name: "Confirm decision holds" }))
+    await user.click(within(row).getByRole("button", { name: "Confirm" }))
+    await waitFor(() => expect(approvals.rows[4].state).toBe("approved"))
+  })
+
   it("says so when nothing waits, and offers a retry when the queue cannot be read", async () => {
     approvals.rows = []
     const { unmount } = await renderApp("/reviews")

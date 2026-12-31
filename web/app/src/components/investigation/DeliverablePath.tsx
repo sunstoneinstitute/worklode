@@ -355,6 +355,9 @@ function ImpactQuestion({
   const { version: loaded, failed } = useUpstreamVersion(upstream?.deliverable, upstream?.revision)
   // One question stays open while what it is about moves on to newer versions
   const seen = useSeenVersion(question.subject_revision ?? "")
+  // The answer judges the explanation. The first one, and one the reader wrote here, is no news to them.
+  const [own, setOwn] = useState<string>()
+  const explanation = useSeenVersion(question.note ?? "", (since) => !since || !question.note || question.note === own)
   const approvers = approversOf(gate)
   const mine = approvers.includes(me.id ?? "")
   const mayAnswer = !!question.decide?.allowed
@@ -371,22 +374,26 @@ function ImpactQuestion({
   if (!mayAnswer) wait = asSentence(question.decide?.reason ?? "")
   else if (failed) wait = `You can answer once ${versionLabel(upstream?.revision)} of the ${upstreamName.toLowerCase()} has been read.`
   else if (!loaded) wait = `${newer} is loading. You can answer once it is on screen.`
-  else if (seen.changed) wait = "Read what changed first, then answer."
+  else if (seen.changed || explanation.changed) wait = "Read what changed first, then answer."
   const waiting = list(approvers.map(name)) || "someone who approved it"
+  let news = ""
+  if (loaded && seen.changed && (mayAnswer || mayExplain)) news = `${newer} came in while you had this open. Read what changed before you ${mayAnswer ? "answer" : "explain it"}.`
+  else if (!seen.changed && explanation.changed && mayAnswer) news = "Somebody changed what it means here while you had this open. Read it before you answer."
   return (
     <section aria-label={`Question about ${upstreamName}`} className="flex min-w-0 flex-col gap-3 rounded-card border border-divider-line/40 bg-secondary p-4">
       <h4 ref={heading} tabIndex={-1} className="font-medium outline-none">
         {title}
       </h4>
-      {(mayAnswer || mayExplain) && seen.changed && loaded ? (
+      {news ? (
         <div role="alert" className="flex flex-col items-start gap-2.5">
-          <p className="font-medium">{newer} came in while you had this open. Read what changed before you {mayAnswer ? "answer" : "explain it"}.</p>
+          <p className="font-medium">{news}</p>
           <Button
             type="button"
             variant="outline"
             className="px-4"
             onClick={() => {
               seen.markSeen()
+              explanation.markSeen()
               heading.current?.focus()
             }}
           >
@@ -404,7 +411,7 @@ function ImpactQuestion({
         ) : null}
       </div>
       {closed ? null : mayExplain ? (
-        <ExplainImpact question={question} revision={seen.seen} onDone={onDone} />
+        <ExplainImpact question={question} revision={seen.seen} onSend={setOwn} onDone={onDone} />
       ) : question.note || mine ? null : (
         <p>{asSentence(question.write_note?.reason ?? "")}</p>
       )}
@@ -418,7 +425,7 @@ function ImpactQuestion({
           refuseHint="Needed when it does not hold: say what has to be checked. Every sign-off on this version then opens again."
           pending={decide.isPending}
           paused={paused || wait}
-          onDecide={(verdict, note) => perform(decide, { id: question.id ?? 0, verdict: verdict === "approve" ? "approve" : "request_changes", note, revision: question.subject_revision }, onDone)}
+          onDecide={(verdict, note) => perform(decide, { id: question.id ?? 0, verdict: verdict === "approve" ? "approve" : "request_changes", note, revision: question.subject_revision, note_sha256: question.note_sha256 }, onDone)}
         />
       ) : mine ? (
         <p>{asSentence(question.decide?.reason ?? "")}</p>
@@ -440,7 +447,18 @@ function ImpactQuestion({
  * read; the server refuses a note about an older one, and one that would
  * replace a note which is not on the page yet.
  */
-function ExplainImpact({ question, revision, onDone }: { question: Question; revision: string; onDone: (free: FreeFocus) => void }) {
+function ExplainImpact({
+  question,
+  revision,
+  onSend,
+  onDone,
+}: {
+  question: Question
+  revision: string
+  /** Gets the note as it is sent, so the page knows it for the reader's own when it comes back */
+  onSend: (note: string) => void
+  onDone: (free: FreeFocus) => void
+}) {
   const explain = useExplainImpact()
   const id = useId()
   const box = useRef<HTMLTextAreaElement>(null)
@@ -481,9 +499,10 @@ function ExplainImpact({ question, revision, onDone }: { question: Question; rev
           pending={explain.isPending}
           onSubmit={() => {
             setChecked(true)
-            return note.trim()
-              ? perform(explain, { id: question.id ?? 0, note: note.trim(), revision, note_sha256: question.note_sha256 }, onDone).then(() => setSaved(true))
-              : undefined
+            const text = note.trim()
+            if (!text) return
+            onSend(text)
+            return perform(explain, { id: question.id ?? 0, note: text, revision, note_sha256: question.note_sha256 }, onDone).then(() => setSaved(true))
           }}
         >
           <TextArea

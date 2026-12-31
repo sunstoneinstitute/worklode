@@ -327,8 +327,11 @@ hold the decision instead (`useSeenVersion`) until the reader says that they rea
 the change. A text that several people may write, an impact note, goes with the
 hash of the one that stands above its form, or of none (`note_sha256`), so
 nobody replaces words they have not seen. `Overtaken` says beside the form when
-somebody else's came in, and what was typed stays. The mocks refuse an act that
-does not say what it is about (`src/mocks/as-read.ts`).
+somebody else's came in, and what was typed stays. The answer to an impact
+review judges that note, so it sends the same hash, and every place that takes
+the answer shows the note. The viewer's own note, sent from the same page,
+counts as read. The mocks refuse an act that does not say what it is about
+(`src/mocks/as-read.ts`).
 
 Show a missing fact as missing. A panel with no data is left out or says so in
 one line ("None."), and a page never makes up a count, a state or a record that

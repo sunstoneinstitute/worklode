@@ -42,11 +42,30 @@ const IMPACT: Act[] = [
  * that has moved on the server refuses, and says what changed.
  * `follow` takes what stands now: while the page still loads, and always on one
  * that shows the text itself.
+ *
+ * The answer to an impact review judges its note, which the page shows. It goes
+ * with the note that stood there first, also when another came in since. One
+ * that the viewer wrote here (`ownNote`) they have read.
  */
-export function ApprovalDecision({ approval, atEnd, follow = false, onDecided }: { approval: Approval; atEnd?: boolean; follow?: boolean; onDecided?: () => void }) {
+export function ApprovalDecision({
+  approval,
+  atEnd,
+  follow = false,
+  ownNote,
+  onDecided,
+}: {
+  approval: Approval
+  atEnd?: boolean
+  follow?: boolean
+  ownNote?: string
+  onDecided?: () => void
+}) {
   const decide = useDecideApproval()
   // Until there is a version nobody has read one, and the first is what they read
   const [read, takeNewest] = useAsRead(approval, follow || !approval.subject_revision)
+  // Nobody can answer before there is a note, so the first one is what they read
+  const [noteRead, takeNewestNote] = useAsRead(approval.note_sha256, follow || !approval.note)
+  const note_sha256 = approval.note && approval.note === ownNote ? approval.note_sha256 : noteRead
   const [asking, setAsking] = useState<Act | null>(null)
   // Cancelling the form puts focus back on the button that opened it
   const [cancelled, setCancelled] = useState<Verdict>()
@@ -63,9 +82,12 @@ export function ApprovalDecision({ approval, atEnd, follow = false, onDecided }:
   async function send(act: Act, note?: string) {
     const { subject_revision, text_sha256 } = read
     try {
-      await decide.mutateAsync({ approval: { ...approval, subject_revision, text_sha256 }, verdict: act.verdict, note })
+      await decide.mutateAsync({ approval: { ...approval, subject_revision, text_sha256, note_sha256 }, verdict: act.verdict, note })
     } catch (error) {
-      if (error instanceof HttpError && error.changed) takeNewest()
+      if (error instanceof HttpError && error.changed) {
+        takeNewest()
+        takeNewestNote()
+      }
       throw error
     }
     toast.success(`${act.done} ${what}`)
@@ -101,7 +123,7 @@ export function ApprovalDecision({ approval, atEnd, follow = false, onDecided }:
           ) : (
             <TwoStepButton
               key={act.verdict}
-              subject={read.subject_revision}
+              subject={`${read.subject_revision} ${note_sha256 ?? ""}`}
               variant={act.ask ? "outline" : "default"}
               confirm={`${act.label === "Approve" ? "Approve" : "Confirm the decision on"} ${what}`}
               disabledReason={refused}
