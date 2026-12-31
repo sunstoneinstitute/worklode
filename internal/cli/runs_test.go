@@ -452,6 +452,29 @@ func TestReportSaysWhereTheRestIs(t *testing.T) {
 	}
 }
 
+// TestReportSaysWhatHoldsForTheRun: the note on the whole run is above the
+// tasks, and a long one does not push them off the screen.
+func TestReportSaysWhatHoldsForTheRun(t *testing.T) {
+	t.Parallel()
+	r := testRun()
+	report := func() string {
+		return renderRun(func(w io.Writer) {
+			RunReportRender(w, model.RunReport{Run: r, NeedsYou: reportItems(1, model.ParkCrashed)})
+		})
+	}
+	if got := report(); strings.Contains(got, "Note:") {
+		t.Errorf("there is no note:\n%s", got)
+	}
+	r.EndNote = "The disk was too full."
+	if got := report(); !strings.Contains(got, "its time was up.\nNote: The disk was too full.\n\nNeeds you\n") {
+		t.Errorf("the note is not at the top:\n%s", got)
+	}
+	r.EndNote = strings.Repeat("The disk was too full. ", 100)
+	if got := report(); len(got) > 1500 || strings.Count(got, "lode run show 12") != 1 {
+		t.Errorf("a long note is not cut, or it does not say where the rest is:\n%s", got)
+	}
+}
+
 // TestRunPlanRender covers what WL-REQ-1346 wants a person to see first.
 func TestRunPlanRender(t *testing.T) {
 	t.Parallel()
@@ -493,7 +516,7 @@ func TestRunPagesKeepToTheirLines(t *testing.T) {
 		"lode run show": {func(w io.Writer) { RunRender(w, r) }, 4},
 		"lode run report": {func(w io.Writer) {
 			RunReportRender(w, model.RunReport{Run: r, NeedsYou: append(needs, waits...), Landed: landed})
-		}, 6},
+		}, 7},
 		"lode run start": {func(w io.Writer) {
 			RunPlanRender(w, r.Limits, model.RunPreview{Eligible: []model.Task{{ID: "WL-1", Title: bad}}}, "ada")
 		}, 1},

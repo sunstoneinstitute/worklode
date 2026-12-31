@@ -382,6 +382,7 @@ func overspendRender(w io.Writer, r model.Run) {
 const (
 	reportHeight = 30
 	minLanded    = 3
+	endNoteRunes = 700 // of the note on the whole run, which is about nine lines
 )
 
 // RunReportRender prints the morning report: the result in one line, then what
@@ -414,6 +415,14 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 	fmt.Fprintf(w, "Run %d: %s.\n", r.ID, runState(r))
 	overspendRender(w, r)
 	used := 3
+	if note := oneLine(r.EndNote); note != "" {
+		if c := []rune(note); len(c) > endNoteRunes {
+			note = string(c[:endNoteRunes]) + "… The whole note is in: lode run show " + strconv.FormatInt(r.ID, 10)
+		}
+		note = wrapAt(w, "Note: "+note, 2)
+		used += 1 + strings.Count(note, "\n")
+		fmt.Fprintln(w, note)
+	}
 
 	if len(needs) > 0 {
 		fmt.Fprint(w, "\nNeeds you\n")
