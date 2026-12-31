@@ -79,6 +79,9 @@ type serveOptions struct {
 	stop         stopOptions
 	metricsAt    string // where the metrics are served; empty is nowhere
 	metrics      runMetrics
+	// night says why a run without a task yet does not fit into the night. It is
+	// nil with a run's number.
+	night func(context.Context, *cli.Client, model.Run) error
 
 	// Only tests change these.
 	gitURL, githubURL string
@@ -110,10 +113,20 @@ A run it has to refuse is named once and skipped. It reads its credentials
 again for each run.
 
 Whoever may start runs on the server decides what such a runner spends. So it
-needs --max-budget, the most that one run may cost, and takes the runs of
-everybody unless --allow-starter names who may start them here. A run with a
-larger budget, or by somebody else, is skipped. With a number both are optional,
-and hold when they are given.
+needs --max-budget, the most that the runs of one night may cost together, and
+takes the runs of everybody unless --allow-starter names who may start them
+here. A run by somebody else is skipped. So is one whose budget, on top of what
+the runs of the last 20 hours have spent, is more than --max-budget. The runner
+says once when it can be taken.
+
+The 20 hours of a run begin with its first task, not when a person started it. A
+run that is not over counts with its whole budget, however long ago it began.
+Every run in the projects that work in --github-repo counts, whichever machine
+drove it, by the server's records. Without them no run begins. One that has
+begun goes on.
+
+With a number both flags are optional. --max-budget is then the most that this
+one run may cost, whatever others have spent.
 
 The runner holds the credentials that no agent may see. Each one comes from
 one of three places: a variable, a file that the same variable with _FILE after
@@ -165,13 +178,24 @@ do more than its task allows.
 
 Unfinished work is kept on GitHub, in branches below worklode/saved/. In a
 repository with a workflow that runs on every push, let it leave them out:
-branches-ignore: ['worklode/saved/**']. Every commit that the runner pushes ends
-with the line Worklode-Run and the run's number, and so does every pull request
-it opens.
+branches-ignore: ['worklode/saved/**']. Such a copy is deleted once its task has
+landed, if every version of every file in it is part of what landed. Any other
+copy stays, and the run's report names it. Every commit that the runner pushes
+ends with the line Worklode-Run and the run's number, and so does every pull
+request it opens.
+
+A review that requests changes sends a pull request that a run opened back: the
+next run gives its task to an agent again. The agent is told what people have
+written there since the last push of a run, by whom and when, if they may write
+to the repository. When GitHub does not tell the runner who may, nobody counts.
 
 A repository that names no required checks gets the careful reading: a change
 merges once every check of its newest commit has passed and none has started
 for a minute. When no check appears within ten minutes, it is left to a person.
+
+Without a merge queue, nothing tests a change together with what landed after
+its checks. The runner then rebases it and waits for its checks again, unless
+one of the two changed documents only.
 
 With --metrics-listen it serves Prometheus metrics at /metrics: how its agents,
 its tasks and its calls to the model came out, what they cost, and whether a
@@ -202,7 +226,7 @@ need the model.`,
 			}
 			if len(args) == 0 {
 				if o.maxBudget == 0 {
-					return errors.New("without a number it drives runs that others start: say with --max-budget what one of them may cost at most, in USD")
+					return errors.New("without a number it drives runs that others start: say with --max-budget what those of one night may cost together, in USD")
 				}
 				return runServe(cmd, o)
 			}
@@ -225,7 +249,7 @@ need the model.`,
 	f.StringVar(&o.effort, "effort", "", "the agents' reasoning effort (default: the model's own)")
 	f.IntVar(&o.outputTokens, "max-output-tokens", 32_000, "the longest answer an agent may ask the model for; each call holds back the money for it")
 	f.StringVar(&o.author, "author", "", `who the agents' commits are by, as "Name <address>" (required)`)
-	f.StringVar(&maxBudget, "max-budget", "", "drive no run with a larger budget than this, in USD, e.g. 50 (required without a number)")
+	f.StringVar(&maxBudget, "max-budget", "", "the most that the runs of one night, 20 hours, may cost together, in USD, e.g. 40 (required without a number; with one, the most that run may cost)")
 	f.StringArrayVar(&o.starters, "allow-starter", nil, "drive only runs that this person started, by the name lode run show prints; may be repeated")
 	f.StringVar(&o.providerURL, "provider-url", "https://api.anthropic.com", "the model provider's address")
 	f.StringVar(&o.credentials, "credentials-dir", "", "directory with the credential files (default $CREDENTIALS_DIRECTORY)")
@@ -501,6 +525,15 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	if err != nil {
 		return nil, err
 	}
+	fits := o.night == nil
+	admit := func(r model.Run) error {
+		err := o.admit(r)
+		if err == nil && !fits && len(r.Attempts) == 0 {
+			err = o.night(ctx, c, r)
+			fits = err == nil
+		}
+		return err
+	}
 	launcher, err := newLauncher(o, runDir, s.meter.SocketDir)
 	if err != nil {
 		s.close()
@@ -510,13 +543,13 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 		RunID: o.runID, StateDir: o.stateDir, Repository: o.githubRepo,
 		Server: &closedServer{Server: c, url: cfg.ServerURL}, GitHub: gh, Repo: repo, Launcher: launcher, Meter: s.meter,
 		Decide: rules.Decide, Remember: rules.Remember, Review: rules.ReviewReason, PRText: prText, Secrets: secrets,
-		PolicyVersion: rules.PolicyVersion, Admit: o.admit,
-		Prompt: func(p model.AgentPurpose, a model.RunAttempt, check *rules.Check) (string, error) {
+		PolicyVersion: rules.PolicyVersion, Admit: admit,
+		Prompt: func(p model.AgentPurpose, a model.RunAttempt, check *rules.Check, want *rules.Requests) (string, error) {
 			main, err := repo.DefaultBranch(ctx)
 			if err != nil {
 				return "", err
 			}
-			return prompt.For(prompt.Input{Purpose: p, Task: a.Task, Branch: a.Branch, DefaultBranch: "origin/" + main, Check: check})
+			return prompt.For(prompt.Input{Purpose: p, Task: a.Task, Branch: a.Branch, DefaultBranch: "origin/" + main, Check: check, Requests: want})
 		},
 		Env: agentEnv(o, agentServer, author),
 		Log: say, Metrics: o.metrics.runner, Parallel: o.parallel, Interval: o.interval,

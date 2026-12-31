@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -126,7 +127,7 @@ func RunPlanRender(w io.Writer, l model.RunLimits, p model.RunPreview, person st
 		merges = "yes, a change that passes its checks and needs no review; whatever the repository deploys on a merge is deployed then"
 	}
 	tasks := "any ready task that needs no person, and first the pull requests of earlier runs on which somebody " +
-		"who may write to the repository requests changes"
+		"who may write to the repository requests changes, or that only waited for another task"
 	if len(l.Tasks) > 0 {
 		tasks = "only " + strings.Join(l.Tasks, ", ")
 	}
@@ -155,6 +156,15 @@ func RunPlanRender(w io.Writer, l model.RunLimits, p model.RunPreview, person st
 		if more := len(p.Eligible) - len(shown); more > 0 {
 			fmt.Fprintf(w, "and %d more\n", more)
 		}
+	}
+	var held []string
+	for _, t := range p.Eligible {
+		if on := p.WaitsFor[t.ID]; len(on) > 0 {
+			held = append(held, t.ID+" (after "+waitIDs(on)+")")
+		}
+	}
+	if len(held) > 0 {
+		fmt.Fprintf(w, "\n%s\n", wrapAt(w, "These can merge only after another task: "+someIDs(held, 6)+".", 0))
 	}
 	if len(p.Left) == 0 {
 		return
@@ -278,6 +288,9 @@ func RunRender(w io.Writer, r model.Run) {
 		if a.SavedAt != "" {
 			about = append(about, "Its work is in "+printable(a.SavedAt)+".")
 		}
+		if o := a.MergeOrder; o != nil && len(o.WaitsFor) > 0 {
+			about = append(about, "It may merge only after "+waitsText(o.WaitsFor)+".")
+		}
 		if len(about) > 0 {
 			fmt.Fprintf(w, "\n%s: %s\n", a.Task, strings.Join(about, " "))
 		}
@@ -373,20 +386,28 @@ const (
 // as counts (WL-REQ-1768).
 func RunReportRender(w io.Writer, rep model.RunReport) {
 	r := rep.Run
-	var needs, goesOn []model.RunReportItem
+	var needs, held, goesOn []model.RunReportItem
 	for _, i := range rep.NeedsYou {
-		if nextRunTakes(i) {
+		switch {
+		case nextRunTakes(i):
 			goesOn = append(goesOn, i)
-		} else {
+		case onlyWaits(i):
+			held = append(held, i)
+		default:
 			needs = append(needs, i)
 		}
 	}
+	groups := waitGroups(held)
 
 	verb := "need"
 	if len(needs) == 1 {
 		verb = "needs"
 	}
-	fmt.Fprintf(w, "%d landed, %d %s you, %s.\n", len(rep.Landed), len(needs), verb, runMoney(r))
+	waiting := ""
+	if len(held) > 0 {
+		waiting = fmt.Sprintf(", %d finished and held by another task", len(held))
+	}
+	fmt.Fprintf(w, "%d landed, %d %s you%s, %s.\n", len(rep.Landed), len(needs), verb, waiting, runMoney(r))
 	fmt.Fprintf(w, "Run %d: %s.\n", r.ID, runState(r))
 	overspendRender(w, r)
 	used := 3
@@ -401,6 +422,15 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 			back = back || strings.Contains(advice, sendBack)
 			fmt.Fprintf(w, "  %s  %s\n", i.Task, fitTitle(w, i))
 			fmt.Fprintf(w, "      %s\n", wrapAt(w, advice, 6))
+			for _, l := range byHand(i) {
+				used++
+				fmt.Fprintf(w, "      %s\n", l)
+			}
+			if at := slices.IndexFunc(groups, func(g waitGroup) bool { return g.on.Task == i.Task }); at >= 0 {
+				used += 2
+				fmt.Fprintf(w, "      %s\n", wrapAt(w, groups[at].then(i.Repo), 6))
+				groups = slices.Delete(groups, at, at+1)
+			}
 		}
 		if back {
 			used += 2 // it takes two lines on a terminal
@@ -410,6 +440,14 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 		if cut {
 			used++
 			fmt.Fprintf(w, "  %s The whole note is in: lode run show %d\n", moreToRead, r.ID)
+		}
+	}
+	if len(groups) > 0 {
+		used += 2 + 3*len(groups)
+		fmt.Fprint(w, "\nHolds up finished work\n")
+		for _, g := range groups {
+			fmt.Fprintf(w, "  %s  %s\n", g.on.Task, fitTail(w, g.on.Task, string(g.on.Title), "  ("+strings.ReplaceAll(g.on.State, "_", " ")+")"))
+			fmt.Fprintf(w, "      %s\n", wrapAt(w, g.first()+" "+g.then(""), 6))
 		}
 	}
 	if len(rep.NotTaken) > 0 {
@@ -437,15 +475,8 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 		if more := len(rep.Landed) - len(shown); more > 0 {
 			fmt.Fprintf(w, "  and %d more\n", more)
 		}
-		// How somebody knows that they arrived, where that is not plain.
-		of := map[string][]string{}
-		for _, i := range rep.Landed {
-			if i.Note != "" {
-				of[i.Note] = append(of[i.Note], i.Task)
-			}
-		}
-		for _, note := range slices.Sorted(maps.Keys(of)) {
-			fmt.Fprintf(w, "  %s\n", wrapAt(w, strings.Join(of[note], ", ")+": "+note, 2))
+		if how := deployNotes(rep.Landed); how != "" {
+			fmt.Fprintf(w, "  %s\n", wrapAt(w, "Deploys: "+how+".", 2))
 		}
 	}
 
@@ -454,7 +485,7 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 		rest = append(rest, fmt.Sprintf("%s still under way: %s.", count(len(rep.Underway), "task"), reportIDs(rep.Underway)))
 	}
 	if len(goesOn) > 0 {
-		rest = append(rest, fmt.Sprintf("%s not finished, which the next run goes on with: %s.",
+		rest = append(rest, fmt.Sprintf("The next run goes on by itself with %s: %s.",
 			count(len(goesOn), "task"), reportIDs(goesOn)))
 	}
 	// Of a run that is narrowed to named tasks, NotTaken has said it already.
@@ -485,13 +516,125 @@ func stillOpen(left []model.RunLeftBefore) string {
 	return fmt.Sprintf("Still open from earlier runs: %s (%s).", count(len(left), "task"), strings.TrimPrefix(s, "; "))
 }
 
-// nextRunTakes reports whether a parked task needs nobody: it stopped for a
-// reason outside itself, and it has no open pull request to keep the next run
-// away.
+// onlyWaits reports whether a parked task is finished and needs nothing but
+// the tasks that hold its merge.
+func onlyWaits(i model.RunReportItem) bool {
+	return i.Reason == model.ParkWaits && len(i.WaitsFor) > 0 && i.PRNumber > 0 && i.SavedAt == ""
+}
+
+// waitGroup is a task that holds up finished work, and that work in an order in
+// which it can merge.
+type waitGroup struct {
+	on    model.MergeWait
+	items []model.RunReportItem
+}
+
+// waitGroups puts each finished change under the first task that holds it. When
+// that one is finished too and waits itself, both are under what holds that.
+func waitGroups(held []model.RunReportItem) (groups []waitGroup) {
+	placed := map[string]bool{}
+	var place func(i model.RunReportItem)
+	place = func(i model.RunReportItem) {
+		if placed[i.Task] {
+			return
+		}
+		placed[i.Task] = true
+		for _, w := range i.WaitsFor {
+			if at := slices.IndexFunc(held, func(o model.RunReportItem) bool { return o.Task == w.Task }); at >= 0 {
+				place(held[at])
+			}
+		}
+		on := i.WaitsFor[0]
+		at := slices.IndexFunc(groups, func(g waitGroup) bool {
+			return g.on.Task == on.Task || slices.ContainsFunc(g.items, func(o model.RunReportItem) bool { return o.Task == on.Task })
+		})
+		if at < 0 {
+			at = len(groups)
+			groups = append(groups, waitGroup{on: on})
+		}
+		groups[at].items = append(groups[at].items, i)
+	}
+	for _, i := range held {
+		place(i)
+	}
+	return groups
+}
+
+// first says what has to happen to the task before what waits for it can merge.
+func (g waitGroup) first() string {
+	merged := slices.Contains([]string{"merged", "deployed_dev", "deployed_prod", "released"}, g.on.State)
+	switch {
+	case g.on.Needs == model.NeedsLook:
+		return "It has merged, but Worklode has heard of no deploy of its repository. Look whether it is deployed."
+	case g.on.Needs == model.NeedsDeploy && merged:
+		return "It has merged and has to be deployed first."
+	case g.on.Needs == model.NeedsDeploy:
+		return "It has to be merged and deployed first."
+	case merged:
+		return "It has merged, but not all of it is on the default branch. Look at its pull requests."
+	}
+	return "It has to be merged first."
+}
+
+// then names what can merge after the task, short for a pull request in repo.
+func (g waitGroup) then(repo string) string {
+	names, order := make([]string, len(g.items)), ""
+	for n, i := range g.items {
+		pr := fmt.Sprintf("#%d", i.PRNumber)
+		if i.Repo != repo {
+			pr = i.Repo + pr
+		}
+		// Nothing more is to say of a task that only has to merge and comes before.
+		also := slices.DeleteFunc(slices.Clone(i.WaitsFor), func(w model.MergeWait) bool {
+			if slices.ContainsFunc(g.items[:n], func(o model.RunReportItem) bool { return o.Task == w.Task }) {
+				order = " in this order"
+				return w.Needs == model.NeedsMerge
+			}
+			return w.Task == g.on.Task && w.Needs != model.NeedsDeploy
+		})
+		names[n] = pr + " (" + i.Task
+		if len(also) > 0 {
+			names[n] += ", once " + waitsText(also)
+		}
+		names[n] += ")"
+	}
+	who := ", or let the next run do it"
+	if g.on.Needs == model.NeedsLook {
+		who = "" // it cannot tell either
+	}
+	return "After that merge" + order + " " + strings.Join(names, ", ") + who + "."
+}
+
+// waitsText says when a merge that waits for ws is free, as in "WL-1 is merged
+// and WL-2 is deployed".
+func waitsText(ws []model.MergeWait) string {
+	parts := make([]string, len(ws))
+	for i, w := range ws {
+		parts[i] = w.Task + " is " + string(w.Needs)
+		if w.Needs == model.NeedsLook {
+			parts[i] = "somebody has looked whether " + w.Task + " is deployed"
+		}
+	}
+	return strings.Join(parts, " and ")
+}
+
+func waitIDs(ws []model.MergeWait) string {
+	ids := make([]string, len(ws))
+	for i, w := range ws {
+		ids[i] = w.Task
+	}
+	return strings.Join(ids, " and ")
+}
+
+// nextRunTakes reports whether a parked task needs nobody. Either it stopped for
+// a reason outside itself, and has no open pull request to keep the next run
+// away, or it is finished and what held its merge is out of the way.
 func nextRunTakes(i model.RunReportItem) bool {
 	switch i.Reason {
 	case model.ParkBudget, model.ParkStopped, model.ParkOutage:
 		return i.PRNumber == 0
+	case model.ParkWaits:
+		return len(i.WaitsFor) == 0 && i.PRNumber > 0 && i.SavedAt == ""
 	}
 	return false
 }
@@ -511,14 +654,90 @@ func fitTitle(w io.Writer, i model.RunReportItem) string {
 	if i.PRNumber > 0 {
 		tail += fmt.Sprintf(", %s#%d", i.Repo, i.PRNumber)
 	}
-	tail += ")"
-	title := []rune(string(i.Title))
+	return fitTail(w, i.Task, string(i.Title), tail+")")
+}
+
+// fitTail is a title and what follows it, the title cut to keep the line of the
+// task inside a terminal.
+func fitTail(w io.Writer, task, text, tail string) string {
+	title := []rune(text)
 	if width, ok := termWidth(w); ok && width > 0 {
-		if room := max(width-len(i.Task)-4-len([]rune(tail)), 10); len(title) > room {
+		if room := max(width-len(task)-4-len([]rune(tail)), 10); len(title) > room {
 			title = append(title[:room-1], '…')
 		}
 	}
 	return string(title) + tail
+}
+
+// workflowDeploy is how the rules of a run note that GitHub showed them no
+// deployment, and a workflow's success stood in for it (internal/run/deploy.go).
+var workflowDeploy = regexp.MustCompile(`(?i)the workflow (\S+) succeeded, and that counts as its deploy to dev\.?`)
+
+// deployNotes says in one line how somebody knows that the landed tasks arrived,
+// where that is not plain.
+func deployNotes(landed []model.RunReportItem) string {
+	of := map[string][]string{}
+	var how []string
+	for _, i := range landed {
+		if m := workflowDeploy.FindStringSubmatch(i.Note); m != nil && !slices.Contains(how, "seen as success of "+m[1]) {
+			how = append(how, "seen as success of "+m[1])
+		}
+		if rest := strings.Trim(printable(workflowDeploy.ReplaceAllString(i.Note, "")), " ."); rest != "" {
+			of[rest] = append(of[rest], i.Task)
+		}
+	}
+	for _, note := range slices.Sorted(maps.Keys(of)) {
+		how = append(how, strings.Join(of[note], ", ")+": "+note)
+	}
+	return strings.Join(how, "; ")
+}
+
+// These are the runner's words for a change that no machine may push
+// (internal/runner/carry.go). Where they change and these do not, the report
+// shows the note as it is and leaves the push out.
+var (
+	// keptFiles names the files that hold the work: base.bundle, for git fetch,
+	// and base.patch, for reading. Older work can be somewhere else.
+	keptFiles = regexp.MustCompile(`^(.+?)\.bundle and \.patch on (\S+)(?: and (.+))?$`)
+	// patchAdvice is what the note says to do. The lines of byHand say it better.
+	patchAdvice = regexp.MustCompile(`(If the \.patch file is good|Revoke that if it is real), git fetch \S+ from the \.bundle file, ` +
+		`(?:take it out of every commit, and )?push it (?:and open its pull request|to #\d+, which is older)\.?`)
+)
+
+// workflowChange begins the note of a change that is good to push as it is, if
+// a person finds nothing in it.
+const workflowChange = "It changes files under .github/workflows,"
+
+// byHand is what a person does with a finished change that is only in files on
+// the runner's machine, in lines to copy as they are: read the patch, take the
+// commits from the bundle and, unless something in them has to go first, push
+// them. It is nothing for any other task.
+func byHand(i model.RunReportItem) []string {
+	at := keptFiles.FindStringSubmatch(printable(i.SavedAt))
+	if at == nil || i.Reason != model.ParkReview || i.Branch == "" {
+		return nil
+	}
+	word := func(s string) string {
+		if strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./%:@+=-") == "" {
+			return s
+		}
+		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	}
+	branch := word(printable(i.Branch))
+	lines := []string{"Read the patch on " + at[2] + ":", "  " + at[1] + ".patch"}
+	if at[3] != "" {
+		lines = append(lines, "Older work of it is in "+at[3]+".")
+	}
+	fetch := []string{"  git fetch origin", "  git fetch " + word(at[1]+".bundle") + " " + branch + ":" + branch}
+	if !strings.HasPrefix(i.Note, workflowChange) {
+		return append(append(lines, "To mend it there, in a clone of "+i.Repo+":"), fetch...)
+	}
+	lines = append(append(lines, "If it is good, run there, in a clone of "+i.Repo+":"), fetch...)
+	lines = append(lines, "  git push origin "+branch)
+	if i.PRNumber > 0 {
+		return append(lines, fmt.Sprintf("That brings #%d up to date.", i.PRNumber))
+	}
+	return append(lines, "  gh pr create --head "+branch+" --fill")
 }
 
 // moreToRead stands in a task's lines where its note was cut, and sendBack
@@ -632,10 +851,26 @@ func parkedAdvice(i model.RunReportItem) string {
 		if partly {
 			do = publish
 		}
+	case model.ParkWaits:
+		lead, note, do = "It is finished, and had to wait for another task", dropped, publish
 	default:
 		lead, note, do = "The run left it to you ("+string(i.Reason)+")", goesOn, either("Look at "+pr+".", goOn)
 	}
 
+	room := 1 // for a second sentence of the note
+	if where != "" {
+		room = 0
+	}
+	if byHand(i) != nil {
+		// Its lines follow, and say where the work is and what to do with it.
+		do, where, room = "", "", 3
+		i.Note = patchAdvice.ReplaceAllStringFunc(i.Note, func(s string) string {
+			if strings.HasPrefix(s, "Revoke") {
+				return "Revoke that if it is real, and take it out of every commit before you push."
+			}
+			return ""
+		})
+	}
 	said, more := noteSentences(i.Note)
 	first := lead + "."
 	switch {
@@ -652,12 +887,11 @@ func parkedAdvice(i model.RunReportItem) string {
 			first = strings.ToUpper(first[:1]) + first[1:]
 		}
 	}
-	room := 1 // for a second sentence of the note
-	if where != "" {
-		room = 0
-	}
 	if len(said) > room {
 		said, more = said[:room], true
+	}
+	if len(i.WaitsFor) > 0 && pr != "" && i.Reason != model.ParkClosed && i.Reason != model.ParkTaken {
+		do += " It may merge only after " + waitsText(i.WaitsFor) + "."
 	}
 	parts := append([]string{first}, said...)
 	if more {

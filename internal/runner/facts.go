@@ -280,8 +280,20 @@ func (r *Runner) pullRequestFacts(ctx context.Context, s *seen) {
 		cancel()
 		r.askedGitHub(ctx, "read the pull request of "+s.Task, err)
 		r.shown(ctx, s, err)
+		var asked *string
+		if err == nil && pr != nil && pr.Open && s.Earlier != nil && s.Earlier.Finished {
+			// Its agents are not told of it, so no push answers it.
+			asked, err = r.wanted(ctx, s)
+			r.askedGitHub(ctx, "read what people want of "+s.Task, err)
+			if refused(err) {
+				err = nil // nobody can look
+			}
+			if err != nil {
+				p = nil // without that the rules may not merge it, nor give it up
+			}
+		}
 		if err == nil {
-			p = &poll{pr: pr, at: now}
+			p = &poll{pr: pr, asked: asked, at: now}
 			r.set(func() { r.polls[s.ID] = p })
 		}
 	}
@@ -295,6 +307,7 @@ func (r *Runner) pullRequestFacts(ctx context.Context, s *seen) {
 		return
 	}
 	pr := *p.pr
+	pr.Asked = p.asked
 	pr.Checks = slices.Clone(pr.Checks)
 	r.reconcile(ctx, s, &pr)
 	s.PR = &pr
@@ -429,6 +442,12 @@ func (r *Runner) changeFacts(ctx context.Context, s *seen, look bool) {
 	if !look || s.State == model.AttemptMerged {
 		return
 	}
+	if st.Save.Agent == 0 && !finished(&s.RunAttempt) {
+		// All that is known here is a commit on GitHub, from another machine or
+		// an earlier run, and the last agent did not finish. Another one goes on
+		// from it, and what that makes of it is looked at.
+		return
+	}
 	if err := r.lookAt(ctx, s, st); err != nil {
 		s.unknown = "nobody has looked at what it changes yet"
 		r.sayErr(s.Task+" diff", err)
@@ -498,6 +517,7 @@ func (r *Runner) lookAt(ctx context.Context, s *seen, st attemptState) error {
 	case len(st.Result.Doubts) > 0:
 		why = sentence(why, st.doubt())
 	}
+	why = goesOnReview(&s.RunAttempt, st, why)
 	s.Change.Review = why
 	return r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Review, st.ReviewedSHA = why, sha })
 }

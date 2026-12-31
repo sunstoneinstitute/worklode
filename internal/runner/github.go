@@ -60,6 +60,7 @@ type GitHubREST struct {
 	repo    *repoFacts
 	logs    map[int64]string
 	holds   map[[2]string]bool // whether the first commit contains the second
+	writers map[string]writer  // who may write to the repository
 	login   string             // who the token acts as, once it was asked for
 }
 
@@ -100,7 +101,7 @@ func NewGitHub(cfg GitHubConfig) (*GitHubREST, error) {
 	}
 	return &GitHubREST{
 		cfg: cfg, owner: owner, path: "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name),
-		cache: map[string]cached{}, logs: map[int64]string{}, holds: map[[2]string]bool{},
+		cache: map[string]cached{}, logs: map[int64]string{}, holds: map[[2]string]bool{}, writers: map[string]writer{},
 	}, nil
 }
 
@@ -333,6 +334,7 @@ func (g *GitHubREST) facts(ctx context.Context) (repoFacts, error) {
 // branchRules is what the rulesets ask of a change to the default branch.
 type branchRules struct {
 	queue    bool
+	strict   bool // a pull request has to be on top of the newest default branch
 	required []requiredCheck
 	methods  []string // allowed merge methods; empty when the rules name none
 	at       time.Time
@@ -359,6 +361,7 @@ func (g *GitHubREST) branchRules(ctx context.Context) (branchRules, error) {
 		Type       string `json:"type"`
 		Parameters struct {
 			Checks  []requiredCheck `json:"required_status_checks"`
+			Strict  bool            `json:"strict_required_status_checks_policy"`
 			Methods []string        `json:"allowed_merge_methods"`
 		} `json:"parameters"`
 	}
@@ -370,6 +373,7 @@ func (g *GitHubREST) branchRules(ctx context.Context) (branchRules, error) {
 				r.queue = true
 			case "required_status_checks":
 				r.required = append(r.required, x.Parameters.Checks...)
+				r.strict = r.strict || x.Parameters.Strict
 			case "pull_request":
 				r.methods = x.Parameters.Methods
 			}
@@ -470,14 +474,32 @@ func (g *GitHubREST) PullRequest(ctx context.Context, branch string) (*run.PullR
 		}
 		pr.ChecksDone = pr.ChecksDone && g.cfg.Now().Sub(last) >= settleTime
 	}
+	base := url.PathEscape(p.Base.Ref)
+	if pr.Queue = rules.queue; !pr.Queue && pr.ChecksDone {
+		if pr.Main, err = g.DefaultBranchHead(ctx); err != nil {
+			return nil, err
+		}
+		base = pr.Main
+	}
 	var cmp struct {
 		BehindBy int `json:"behind_by"`
 	}
 	// The second page leaves out the files, which nobody here reads.
-	if err := g.get(ctx, g.path+"/compare/"+url.PathEscape(p.Base.Ref)+"..."+pr.HeadSHA+"?per_page=1&page=2", &cmp); err != nil {
+	if err := g.get(ctx, g.path+"/compare/"+base+"..."+pr.HeadSHA+"?per_page=1&page=2", &cmp); err != nil {
 		return nil, err
 	}
 	pr.Behind = cmp.BehindBy > 0
+	// GitHub says "behind" only where a rule asks for more, also one of the older
+	// kind that the runner may not read.
+	pr.Outdated = !pr.Queue && (p.MergeableState == "behind" || rules.strict && pr.Behind)
+	if pr.Main != "" {
+		pr.Since = []string{}
+		if pr.Behind {
+			if pr.Since, err = g.changedSince(ctx, pr.HeadSHA, pr.Main); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if !pr.ReviewOpen {
 		if pr.ReviewOpen, err = g.changesAsked(ctx, pr.Number); err != nil {
 			return nil, err
@@ -693,10 +715,41 @@ func (g *GitHubREST) Merge(ctx context.Context, number int64, headSHA string, un
 		return ErrHeadMoved
 	case http.StatusMethodNotAllowed:
 		if strings.Contains(err.Error(), "Base branch was modified") {
-			return errors.New("the default branch moved while GitHub merged") // the next pass tries again
+			// No refusal. The next look shows what landed, and the rules say
+			// after a minute whether to ask again or to rebase first.
+			return errors.New("the default branch moved while GitHub merged")
 		}
 	}
 	return err
+}
+
+// maxCompared is the most files that GitHub lists between two commits.
+const maxCompared = 300
+
+// changedSince returns the files that changed on the way to main since head left
+// it, with the old names of renames. Nil means that they are too many to tell.
+func (g *GitHubREST) changedSince(ctx context.Context, head, main string) ([]string, error) {
+	var cmp struct {
+		Files []struct {
+			Name string `json:"filename"`
+			Old  string `json:"previous_filename"`
+		} `json:"files"`
+	}
+	// All files are on the first page, whatever its size.
+	if err := g.get(ctx, g.path+"/compare/"+head+"..."+main+"?per_page=1", &cmp); err != nil {
+		return nil, err
+	}
+	if len(cmp.Files) >= maxCompared {
+		return nil, nil
+	}
+	out := []string{}
+	for _, f := range cmp.Files {
+		out = append(out, f.Name)
+		if f.Old != "" {
+			out = append(out, f.Old)
+		}
+	}
+	return out, nil
 }
 
 func (g *GitHubREST) mergeMethod(ctx context.Context, rules branchRules) (string, error) {

@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
@@ -123,6 +126,7 @@ func TestNextRunMergesWhatWaited(t *testing.T) {
 	t.Parallel()
 	f := newRunFixture(t)
 	pre := f.task()
+	f.s.metrics = newStoreMetrics(prometheus.NewRegistry())
 	f.exec(`UPDATE tasks SET human_only = true WHERE id = $1`, pre.ID)
 	_, left := f.leftPR(model.ParkWaits)
 	dep := &model.Task{ID: left.Task}
@@ -176,6 +180,9 @@ func TestNextRunMergesWhatWaited(t *testing.T) {
 	again, err := f.s.NextAttempt(t.Context(), r.ID, in)
 	if err != nil || again.Attempt == nil || again.Attempt.ID != a.ID || again.Agent != nil {
 		t.Errorf("the same request again = %+v, %v; want attempt %d", again, err, a.ID)
+	}
+	if got := testutil.ToFloat64(f.s.metrics.runs.ops.WithLabelValues("next", "finished")); got != 2 {
+		t.Errorf("counted %v answers with a finished change, want 2", got)
 	}
 	if got := f.run(r.ID); got.ReservedMicros != 0 {
 		t.Errorf("%d reserved for a change that is finished", got.ReservedMicros)
@@ -271,10 +278,33 @@ func TestRunWaitsAsTheMergeStatusDoes(t *testing.T) {
 			w.deploy(there, "dev", "old")
 			w.landed(w.pre, there)
 		}, model.NeedsDeploy, false},
-		"elsewhere, deployed":          {true, func(w world) { w.landed(w.pre, there); w.deploy(there, "dev", w.pre.ID) }, "", false},
-		"elsewhere, deploy unheard of": {true, func(w world) { w.deploys(); w.landed(w.pre, there) }, model.NeedsLook, true},
-		"elsewhere, closed by hand":    {true, func(w world) { w.deploys(); walkTo(t, w.s, w.pre.ID, "completed") }, "", false},
-		"elsewhere, but merged here":   {true, func(w world) { w.deploys(); w.landed(w.pre, here) }, "", false},
+		"in two repositories, and one is not deployed": {false, func(w world) {
+			w.land("", there, "old")
+			w.deploy(there, "dev", "old")
+			w.landed(w.pre, here)
+			w.land(w.pre.ID, there, "there")
+		}, model.NeedsDeploy, false},
+		"in two repositories, and both are fine": {false, func(w world) {
+			w.landed(w.pre, here)
+			w.land(w.pre.ID, there, "there")
+			w.deploy(there, "dev", "there")
+		}, "", false},
+		"a parent with a child elsewhere that is not deployed": {false, func(w world) {
+			w.land("", there, "old")
+			w.deploy(there, "dev", "old")
+			w.landed(w.child(), here)
+			w.landed(w.child(), there)
+		}, model.NeedsDeploy, false},
+		"a parent with a child elsewhere, deploy unheard of": {false, func(w world) {
+			w.deploys()
+			w.landed(w.child(), there)
+		}, model.NeedsLook, true},
+		"a parent elsewhere, its child completed by hand":   {true, func(w world) { w.deploys(); walkTo(t, w.s, w.child().ID, "completed") }, "", false},
+		"a parent that is abandoned with its children open": {false, func(w world) { w.child(); walkTo(t, w.s, w.pre.ID, "abandoned") }, "", false},
+		"elsewhere, deployed":                               {true, func(w world) { w.landed(w.pre, there); w.deploy(there, "dev", w.pre.ID) }, "", false},
+		"elsewhere, deploy unheard of":                      {true, func(w world) { w.deploys(); w.landed(w.pre, there) }, model.NeedsLook, true},
+		"elsewhere, closed by hand":                         {true, func(w world) { w.deploys(); walkTo(t, w.s, w.pre.ID, "completed") }, "", false},
+		"elsewhere, but merged here":                        {true, func(w world) { w.deploys(); w.landed(w.pre, here) }, "", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -327,4 +357,44 @@ func TestRunWaitsAsTheMergeStatusDoes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestMergeOrderNamesAllWork: all work below a prerequisite goes before the
+// change, except what a completed or abandoned task satisfies.
+func TestMergeOrderNamesAllWork(t *testing.T) {
+	t.Parallel()
+	f := newRunFixture(t)
+	dep, parent, child, grandchild, gone, below, single := f.task(), f.task(), f.task(), f.task(), f.task(), f.task(), f.task()
+	f.edge(dep, parent, "deployDependsOn")
+	f.edge(dep, single, "deployDependsOn")
+	f.edge(child, parent, "childOf")
+	f.edge(grandchild, child, "childOf")
+	f.edge(gone, parent, "childOf")
+	f.edge(below, gone, "childOf")
+	r := f.start(only(dep))
+	id := f.mustNext(r).Attempt.ID
+	names := func() string {
+		t.Helper()
+		for _, a := range f.run(r.ID).Attempts {
+			if a.ID == id {
+				return strings.Join(a.MergeOrder.After, " ")
+			}
+		}
+		return "no attempt"
+	}
+	want := func(when string, tasks ...*model.Task) {
+		t.Helper()
+		var ids []string
+		for _, k := range tasks {
+			ids = append(ids, k.ID)
+		}
+		if got := names(); got != strings.Join(ids, " ") {
+			t.Errorf("%s: after %q, want %q", when, got, strings.Join(ids, " "))
+		}
+	}
+	want("at first", parent, child, grandchild, gone, below, single)
+	walkTo(t, f.s, gone.ID, "abandoned")
+	want("one child is abandoned", parent, child, grandchild, single)
+	walkTo(t, f.s, single.ID, "completed")
+	want("a prerequisite is completed", parent, child, grandchild)
 }

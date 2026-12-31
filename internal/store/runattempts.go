@@ -218,11 +218,12 @@ func (s *Store) NextAttempt(ctx context.Context, runID int64, in model.NextAttem
 	if err != nil {
 		return nil, err
 	}
-	outcome = "ok"
 	out = &model.NextAttemptResponse{Attempt: &l.attempt.RunAttempt, TaskToken: l.token}
-	if l.agent != nil {
-		out.Agent = &l.agent.RunAgent
+	if l.agent == nil {
+		outcome = "finished"
+		return out, nil
 	}
+	outcome, out.Agent = "ok", &l.agent.RunAgent
 	return out, nil
 }
 

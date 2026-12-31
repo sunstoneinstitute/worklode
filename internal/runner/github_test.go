@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -51,6 +52,7 @@ func newHub(t *testing.T) *hub {
 			"GET " + repoPath + "/commits/" + headSHA + "/statuses":            `[]`,
 			"GET " + repoPath + "/commits/" + headSHA + "/check-suites":        `{"check_suites":[]}`,
 			"GET " + repoPath + "/compare/main..." + headSHA:                   `{"behind_by":0}`,
+			"GET " + repoPath + "/compare/" + mainSHA + "..." + headSHA:        `{"behind_by":0}`,
 			"GET " + repoPath + "/issues/7/events":                             `[]`,
 			"GET " + repoPath + "/branches/main":                               `{"commit":{"sha":"` + mainSHA + `"}}`,
 			"GET " + repoPath + "/actions/runs?event=merge_group&per_page=100": `{"workflow_runs":[]}`,
@@ -417,12 +419,10 @@ func TestPullRequestStates(t *testing.T) {
 		change func(h *hub)
 		ok     func(p *run.PullRequest) bool
 	}{
-		"open":     {`"state":"open"`, nil, func(p *run.PullRequest) bool { return p.Open && !p.Behind && !p.ReviewOpen && !p.Conflicting }},
-		"merged":   {`"state":"closed","merged":true,"merge_commit_sha":"abc"`, nil, func(p *run.PullRequest) bool { return p.Merged && !p.Open && p.MergeSHA == "abc" }},
-		"closed":   {`"state":"closed","merge_commit_sha":"abc"`, nil, func(p *run.PullRequest) bool { return !p.Merged && !p.Open && p.MergeSHA == "" }},
-		"conflict": {`"state":"open","mergeable_state":"dirty"`, nil, func(p *run.PullRequest) bool { return p.Conflicting }},
-		"behind": {`"state":"open"`, func(h *hub) { h.reply["GET "+repoPath+"/compare/main..."+headSHA] = `{"behind_by":3}` },
-			func(p *run.PullRequest) bool { return p.Behind }},
+		"open":             {`"state":"open"`, nil, func(p *run.PullRequest) bool { return p.Open && !p.Behind && !p.ReviewOpen && !p.Conflicting }},
+		"merged":           {`"state":"closed","merged":true,"merge_commit_sha":"abc"`, nil, func(p *run.PullRequest) bool { return p.Merged && !p.Open && p.MergeSHA == "abc" }},
+		"closed":           {`"state":"closed","merge_commit_sha":"abc"`, nil, func(p *run.PullRequest) bool { return !p.Merged && !p.Open && p.MergeSHA == "" }},
+		"conflict":         {`"state":"open","mergeable_state":"dirty"`, nil, func(p *run.PullRequest) bool { return p.Conflicting }},
 		"review asked for": {`"state":"open","requested_reviewers":[{"login":"ann"}]`, nil, func(p *run.PullRequest) bool { return p.ReviewOpen }},
 		"changes asked for": {`"state":"open"`, func(h *hub) {
 			h.reply["GET "+repoPath+"/pulls/7/reviews"] = `[{"state":"APPROVED","user":{"login":"ann"}},{"state":"CHANGES_REQUESTED","user":{"login":"ann"}},{"state":"COMMENTED","user":{"login":"ann"}}]`
@@ -439,6 +439,48 @@ func TestPullRequestStates(t *testing.T) {
 			}
 			if pr := h.pr(h.client("")); !tc.ok(pr) {
 				t.Errorf("got %+v", pr)
+			}
+		})
+	}
+}
+
+// TestWhatLandedSince reads what the rules need to merge on old checks, or not.
+func TestWhatLandedSince(t *testing.T) {
+	const strict = `[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":true,"required_status_checks":[{"context":"test"}]}}]`
+	many := "[" + strings.Repeat(`{"filename":"x"},`, 299) + `{"filename":"x"}]`
+	for name, tc := range map[string]struct {
+		rules, state, files string // no files: the change is not behind
+		running             bool
+		want                run.PullRequest
+	}{
+		"on top of main":           {rules: strict, want: run.PullRequest{Main: mainSHA, Since: []string{}}},
+		"behind":                   {rules: requires("test"), files: `[{"filename":"a.go"},{"filename":"b.go","previous_filename":"c.go"}]`, want: run.PullRequest{Behind: true, Main: mainSHA, Since: []string{"a.go", "b.go", "c.go"}}},
+		"behind, by empty commits": {rules: requires("test"), files: `[]`, want: run.PullRequest{Behind: true, Main: mainSHA, Since: []string{}}},
+		"behind by too much":       {rules: requires("test"), files: many, want: run.PullRequest{Behind: true, Main: mainSHA}},
+		"a ruleset wants it new":   {rules: strict, files: `[{"filename":"a.go"}]`, want: run.PullRequest{Behind: true, Outdated: true, Main: mainSHA, Since: []string{"a.go"}}},
+		"an older rule wants it":   {rules: requires("test"), state: "behind", files: `[{"filename":"a.go"}]`, want: run.PullRequest{Behind: true, Outdated: true, Main: mainSHA, Since: []string{"a.go"}}},
+		"its checks still run":     {rules: requires("test"), files: `[{"filename":"a.go"}]`, running: true, want: run.PullRequest{Behind: true}},
+		"a merge queue":            {rules: strings.Replace(strict, "[{", `[{"type":"merge_queue","parameters":{"merge_method":"SQUASH"}},{`, 1), files: `[{"filename":"a.go"}]`, want: run.PullRequest{Behind: true, Queue: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHub(t)
+			h.reply["GET "+repoPath+"/rules/branches/main"] = tc.rules
+			h.reply["GET "+repoPath+"/commits/"+headSHA+"/check-runs"] = jobs(job(1, "test", "success", 5))
+			if tc.running {
+				h.reply["GET "+repoPath+"/commits/"+headSHA+"/check-runs"] = jobs(job(1, "test", "", 5))
+			}
+			if tc.state != "" {
+				h.reply["GET "+repoPath+"/pulls/7"] = strings.Replace(pullBody(`"state":"open"`), `"mergeable_state":"clean"`, fmt.Sprintf(`"mergeable_state":%q`, tc.state), 1)
+			}
+			if tc.files != "" {
+				h.reply["GET "+repoPath+"/compare/main..."+headSHA] = `{"behind_by":2}`
+				h.reply["GET "+repoPath+"/compare/"+mainSHA+"..."+headSHA] = `{"behind_by":2}`
+				h.reply["GET "+repoPath+"/compare/"+headSHA+"..."+mainSHA] = `{"files":` + tc.files + `}`
+			}
+			pr := h.pr(h.client(""))
+			got := run.PullRequest{Behind: pr.Behind, Queue: pr.Queue, Outdated: pr.Outdated, Main: pr.Main, Since: pr.Since}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got  %+v\nwant %+v", got, tc.want)
 			}
 		})
 	}

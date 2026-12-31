@@ -696,6 +696,23 @@ func (r *Runner) merge(ctx context.Context, s *seen, head string) error {
 	if s.PR == nil || head == "" {
 		return errors.New("there is no pull request to merge")
 	}
+	if main := s.PR.Main; main != "" {
+		// The rules allowed the merge on top of this commit. Without a merge
+		// queue nothing else notices that another change landed since.
+		sctx, cancel := r.step(ctx)
+		now, err := r.cfg.GitHub.DefaultBranchHead(sctx)
+		cancel()
+		r.githubAway(ctx, err)
+		if err != nil {
+			r.forget(s.ID)
+			return fmt.Errorf("read the default branch before the merge: %w", err)
+		}
+		if now != main {
+			r.forget(s.ID)
+			r.say(s.Task, "the default branch has moved since the last look. Looking again before the merge.")
+			return nil
+		}
+	}
 	if ok, err := r.mayStart(ctx, s.ID); err != nil || !ok {
 		return err
 	}
@@ -804,7 +821,15 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 		if in.SavedAt, err = r.keepRest(ctx, s); err != nil {
 			return err
 		}
-		if note = sentence(r.st.attempt(&s.RunAttempt).leftNote(true), note); note != "" {
+		var left []string
+		if in.SavedAt, left, err = r.dropLanded(ctx, s, in.SavedAt); err != nil {
+			return err
+		}
+		note = sentence(r.st.attempt(&s.RunAttempt).leftNote(true), note)
+		if left = slices.DeleteFunc(left, func(name string) bool { return strings.Contains(note, name) }); len(left) > 0 {
+			note = sentence("Work that did not land is in "+strings.Join(left, " and ")+".", note)
+		}
+		if note != "" {
 			in.Note = &note
 			r.say(s.Task, note)
 		}
@@ -987,7 +1012,9 @@ func (r *Runner) keepElsewhere(ctx context.Context, a *model.RunAttempt) (string
 // pushCopy is the part of keepElsewhere that needs GitHub.
 func (r *Runner) pushCopy(ctx context.Context, a *model.RunAttempt) (string, error) {
 	st := r.st.attempt(a)
-	if st.Save == nil || (!st.Save.Changed && st.Save.Snapshot == "" && st.Save.Other == 0) {
+	// What is on the pull request needs no copy, and neither does no work.
+	same := st.Save != nil && st.Save.SHA == a.HeadSHA && a.PRNumber != 0
+	if st.Save == nil || ((!st.Save.Changed || same) && st.Save.Snapshot == "" && st.Save.Other == 0) {
 		return st.places(), nil
 	}
 	if st.Place != "" && st.PlaceOf == st.Save.key() {
@@ -1225,6 +1252,7 @@ func (r *Runner) save(ctx context.Context, a model.RunAttempt, box Status) error
 	err = r.st.update(func(s *state) {
 		st := s.forAttempt(&a)
 		st.Save = &save{Saved: saved, Agent: box.AgentID, At: at}
+		st.Answered = st.Answered || saved.Added && st.Requests != nil
 		l := s.Launches[box.AgentID]
 		if l != nil {
 			l.LiveTries = 0
@@ -1286,6 +1314,8 @@ func (st *attemptState) hear(box Status) {
 		if next.Body == "" {
 			next.Body = old.Body
 		}
+	} else if st.EarlierDoubt != "" {
+		next.Doubts = []string{st.EarlierDoubt}
 	}
 	if n := strings.TrimSpace(next.Note); n != "" && next.Outcome == model.AgentDone && !slices.Contains(next.Doubts, n) {
 		next.Doubts = append(next.Doubts, n)

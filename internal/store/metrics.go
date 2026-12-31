@@ -821,7 +821,7 @@ func newRunMetrics(reg prometheus.Registerer) *runMetrics {
 	m := &runMetrics{
 		ops: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "worklode_run_operations_total",
-			Help: "Unattended-run writes by op (start|takeover|beat|next|agent|report|attempt|end|sweep) and outcome (ok|none|refused|error). none is an answer that started nothing.",
+			Help: "Unattended-run writes by op (start|takeover|beat|next|agent|report|attempt|end|sweep) and outcome (ok|none|finished|refused|error). none is an answer that started nothing, finished a change that needed no agent.",
 		}, []string{"op", "outcome"}),
 		attemptsEnded: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "worklode_run_attempts_ended_total",
@@ -864,8 +864,8 @@ func (m *storeMetrics) runOp(op string, err error) {
 	}
 }
 
-// runStart counts an ask for a paid agent: outcome says whether one started
-// when err is nil.
+// runStart counts an ask for a paid agent: when err is nil, outcome says whether
+// one started, or was not needed.
 func (m *storeMetrics) runStart(op, outcome string, err error) {
 	if m == nil {
 		return

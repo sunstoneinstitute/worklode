@@ -21,7 +21,10 @@ type githubPort struct {
 	proc *process
 }
 
-var _ runner.GitHub = githubPort{}
+var (
+	_ runner.GitHub  = githubPort{}
+	_ runner.Reviews = githubPort{}
+)
 
 // ask starts a call: nil when it goes through.
 func (g githubPort) ask() error {
@@ -62,7 +65,7 @@ func (g githubPort) PullRequest(_ context.Context, branch string) (*run.PullRequ
 func (h *Hub) show(pr *PullRequest) *run.PullRequest {
 	queued := slices.Contains(h.queue, pr)
 	out := &run.PullRequest{
-		Number: pr.number, HeadSHA: pr.head, Open: pr.state == "open", Merged: pr.state == "merged", MergeSHA: pr.mergeSHA,
+		Number: pr.number, HeadSHA: pr.head, Open: pr.state == "open", Merged: pr.state == "merged", MergeSHA: pr.mergeSHA, Queue: true,
 		Queued: queued, Dequeued: !queued && pr.dequeued != "", Dequeues: pr.dequeues, UpdatedAt: pr.updated,
 	}
 	if out.Open {
@@ -265,6 +268,42 @@ func (p repoPort) TakeUp(ctx context.Context, branch, sha string) error {
 		return t.TakeUp(ctx, branch, sha)
 	}
 	return nil
+}
+
+// Standing says how a pull request does. Nobody requests changes in a scenario.
+func (g githubPort) Standing(_ context.Context, number int64) (runner.Standing, error) {
+	if err := g.ask(); err != nil {
+		return runner.Standing{}, err
+	}
+	pr := g.h.byNumber(number)
+	if pr == nil {
+		return runner.Standing{}, no("read a pull request", "there is no #%d", number)
+	}
+	return runner.Standing{Open: pr.state == "open", HeadSHA: pr.head, Branch: pr.branch, Own: true, Body: pr.body}, nil
+}
+
+// Comments returns none: nobody writes any in a scenario.
+func (g githubPort) Comments(context.Context, int64, time.Time) ([]run.Comment, int, error) {
+	return nil, 0, g.ask()
+}
+
+// SavedCopies passes on the question.
+func (p repoPort) SavedCopies(ctx context.Context) ([]string, error) {
+	p.proc.check()
+	if l, ok := p.Repo.(runner.LandedCopies); ok {
+		return l.SavedCopies(ctx)
+	}
+	return nil, nil
+}
+
+// DropLanded passes on that copies go once their task has landed.
+func (p repoPort) DropLanded(ctx context.Context, branch, head, merge string) (dropped, left []string, err error) {
+	p.proc.check()
+	if l, ok := p.Repo.(runner.LandedCopies); ok {
+		p.proc.acted = true
+		return l.DropLanded(ctx, branch, head, merge)
+	}
+	return nil, nil, nil
 }
 
 // push pushes, and loses the answer when a lost reply is due: the hook ends

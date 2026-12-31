@@ -92,8 +92,9 @@ type Config struct {
 	// Admit says why this machine does not drive a run that has not ended, by
 	// limits of its own. Optional.
 	Admit func(model.Run) error
-	// Prompt is what an agent is told to do.
-	Prompt func(p model.AgentPurpose, a model.RunAttempt, check *run.Check) (string, error)
+	// Prompt is what an agent is told to do. want is what people wrote on the
+	// pull request it goes on with, or nil.
+	Prompt func(p model.AgentPurpose, a model.RunAttempt, check *run.Check, want *run.Requests) (string, error)
 	// Env is Spec.Env for a launch with this task token and meter key.
 	Env func(taskToken, meterKey string) map[string]string
 
@@ -134,45 +135,52 @@ type Runner struct {
 	sem        chan struct{}
 	wake       chan struct{}
 	wg         sync.WaitGroup
+	// Whether the copies on GitHub were listed, and the branches of those that
+	// nobody has looked at yet. Only a pass uses them.
+	copiesListed bool
+	oldBranches  []string
 
-	mu       sync.Mutex // guards what follows
-	epoch    int64
-	run      model.Run
-	runAt    time.Time // when the server was asked for it
-	fencedBy string
-	draining bool
-	halting  bool
-	leaving  bool
-	paused   bool
-	cut      bool
-	reopened bool // whether the meter was opened for what the last runner left
-	lastBeat time.Time
-	health   map[run.Service]*health
-	polls    map[int64]*poll
-	deploys  map[int64]*deploy
-	diffs    map[int64]*diffOf
-	main     mainFailures
-	asked    run.Facts      // what the rules were last asked with
-	opened   map[int64]bool // the agents this process's meter serves
-	troubles map[string]*trouble
-	busy     map[int64]*job
-	stale    map[int64]*job // the attempts that were busy when this pass began to look
-	said     map[string]string
-	lastNext model.NoAttemptReason
-	nextAt   time.Time
-	neutral  neutral
-	turn     int             // whose pull request is asked for first
-	ready    bool            // whether GitHub has said that it lets the runner work
-	readyAt  time.Time       // when it was asked last
-	hidden   map[int64]error // the attempts whose pull request GitHub refuses to show
-	noRoom   bool            // whether the last sandbox to start found no room on the disk
-	fullAt   time.Time       // and when that was
+	mu        sync.Mutex // guards what follows
+	epoch     int64
+	run       model.Run
+	runAt     time.Time              // when the server was asked for it
+	left      []model.RunPullRequest // what earlier runs left to a person
+	standings map[int64]*standing    // and how that does, by number
+	fencedBy  string
+	draining  bool
+	halting   bool
+	leaving   bool
+	paused    bool
+	cut       bool
+	reopened  bool // whether the meter was opened for what the last runner left
+	lastBeat  time.Time
+	health    map[run.Service]*health
+	polls     map[int64]*poll
+	deploys   map[int64]*deploy
+	diffs     map[int64]*diffOf
+	main      mainFailures
+	asked     run.Facts      // what the rules were last asked with
+	opened    map[int64]bool // the agents this process's meter serves
+	troubles  map[string]*trouble
+	busy      map[int64]*job
+	stale     map[int64]*job // the attempts that were busy when this pass began to look
+	said      map[string]string
+	lastNext  model.NoAttemptReason
+	nextAt    time.Time
+	neutral   neutral
+	turn      int             // whose pull request is asked for first
+	ready     bool            // whether GitHub has said that it lets the runner work
+	readyAt   time.Time       // when it was asked last
+	hidden    map[int64]error // the attempts whose pull request GitHub refuses to show
+	noRoom    bool            // whether the last sandbox to start found no room on the disk
+	fullAt    time.Time       // and when that was
 }
 
 // poll is what GitHub last said about an attempt's pull request.
 type poll struct {
-	pr *run.PullRequest
-	at time.Time
+	pr    *run.PullRequest
+	asked *string // see run.PullRequest.Asked
+	at    time.Time
 }
 
 // diffOf is the change a branch made at one commit.
@@ -254,7 +262,7 @@ func New(cfg Config) (*Runner, error) {
 		health: map[run.Service]*health{
 			run.ServiceGitHub: {}, run.ServiceWorklode: {}, run.ServiceModel: {},
 		},
-		polls: map[int64]*poll{}, deploys: map[int64]*deploy{}, diffs: map[int64]*diffOf{},
+		polls: map[int64]*poll{}, standings: map[int64]*standing{}, deploys: map[int64]*deploy{}, diffs: map[int64]*diffOf{},
 		troubles: map[string]*trouble{}, busy: map[int64]*job{}, said: map[string]string{}, opened: map[int64]bool{}, hidden: map[int64]error{},
 	}
 	r.starts, r.stopStarts = context.WithCancel(context.Background())
@@ -357,6 +365,7 @@ func (r *Runner) Run(ctx context.Context) error {
 //  4. Gather the facts, finishing what a killed runner left half done.
 //  5. Decide, and carry it out.
 //  6. Start the launches that are paid for and have no sandbox yet.
+//  7. Look at one copy that an earlier run left on GitHub.
 func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -442,6 +451,7 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	actions := r.allowed(w, r.decide(r.facts(ctx, w)))
 	r.carryOut(ctx, w, actions)
 	r.goOn(ctx, w)
+	r.oldCopies(ctx, w)
 	if r.isFenced() {
 		return false, r.leave(ctx)
 	}
@@ -498,7 +508,7 @@ func (r *Runner) beat(ctx context.Context) error {
 		r.cfg.Meter.Allow(s.Agent, s.CeilingMicros)
 	}
 	r.set(func() {
-		r.epoch = got.Epoch
+		r.epoch, r.left = got.Epoch, got.PullRequests
 		r.lastBeat = r.cfg.Now()
 	})
 	r.reached()
