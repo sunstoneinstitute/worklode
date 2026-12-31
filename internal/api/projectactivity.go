@@ -134,6 +134,10 @@ var activityLines = map[string]activityLine{
 	"rule.edited":                    {by: "edited {it}"},
 	"rule.updated":                   {by: "changed the details of {it}", plain: "The details of {it} were changed"},
 	"rule.accepted":                  {by: "accepted {it}"},
+	"rule.linked":                    {by: "linked {it} to {to}"},
+	"rule.unlinked":                  {by: "unlinked {it} from {to}"},
+	"rule.superseded":                {by: "withdrew {it}", plain: "{it} was withdrawn"},
+	"rule.superseded:several":        {by: "withdrew {it} and other rules", plain: "{it} and other rules were withdrawn"},
 	"document.registered":            {by: "added the file {name}", plain: "The file {name} was added"},
 	"document.updated":               {by: "changed the file {name}", plain: "The file {name} was changed"},
 	"document.removed":               {by: "removed the file {name}", plain: "The file {name} was removed"},
@@ -497,6 +501,10 @@ func (a *activityEvent) variant() string {
 			return "cleared"
 		}
 		return "ticked"
+	case "rule.superseded":
+		if entries, _ := a.at("resolved").([]any); len(entries) > 1 {
+			return "several"
+		}
 	case "pull_request.closed":
 		if merged, _ := a.at("pull_request", "merged").(bool); merged {
 			return "merged"
