@@ -5,6 +5,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -202,6 +203,63 @@ func lockImpactReview(tx *sql.Tx, id int64) (*Approval, error) {
 		return nil, fmt.Errorf("%w: approval %d is not an impact review", ErrInvalidInput, id)
 	}
 	return a, nil
+}
+
+// openQuestions words every impact question on the publish gates of one
+// project, each as a sentence without its full stop: what changed under which
+// deliverable, and who says whether its sign-offs still hold.
+func openQuestions(ctx context.Context, q queryer, gates []model.PublishGate) ([]string, error) {
+	var ids []int64
+	var who []string
+	called := map[string]string{}
+	for _, g := range gates {
+		called[g.Deliverable] = g.Name
+		for _, i := range g.Impact {
+			ids = append(ids, i.ID)
+		}
+		for _, a := range g.SignOffs {
+			if a.State == "approved" && a.ResolvingActor != nil {
+				who = append(who, *a.ResolvingActor)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	facts, err := decisionFacts(ctx, q, "", ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.QueryContext(ctx, `SELECT id, coalesce(nullif(display_name, ''), id) FROM actors WHERE id = ANY($1)`, who)
+	if err != nil {
+		return nil, fmt.Errorf("who signed off: %w", err)
+	}
+	names, err := groupRows(rows, "who signed off", func(r rowScanner) (id, name string, err error) {
+		err = r.Scan(&id, &name)
+		return id, name, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, g := range gates {
+		var approvers []string
+		for _, a := range g.SignOffs {
+			if a.State == "approved" && a.ResolvingActor != nil && !slices.Contains(approvers, names[*a.ResolvingActor][0]) {
+				approvers = append(approvers, names[*a.ResolvingActor][0])
+			}
+		}
+		for _, i := range g.Impact {
+			_, upstream, revision := splitImpactRevision(i.SubjectRevision)
+			s := fmt.Sprintf("%s has an open question: do its sign-offs still hold now that %s has a new version (%s)? ",
+				g.Name, cmp.Or(called[upstream], upstream), revision)
+			if !noted(&i.Approval) {
+				s += "First, " + facts[i.ID].note.writers() + " writes what that changes, then "
+			}
+			out = append(out, s+anyOf(approvers)+" answers it")
+		}
+	}
+	return out, nil
 }
 
 // SetImpactNote records actorID's note on an open impact review: what the

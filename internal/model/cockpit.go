@@ -171,7 +171,8 @@ type CockpitProjection struct {
 	CanonicalURL      string                `json:"canonical_url"`
 	Project           CockpitProject        `json:"project"`
 	Mode              CockpitMode           `json:"mode"`
-	Rally             *CockpitRally         `json:"rally"` // nil when no rally is active
+	Stage             *StageView            `json:"stage,omitempty"` // absent for a project that did not come from an idea
+	Rally             *CockpitRally         `json:"rally"`           // nil when no rally is active
 	PinnedFocus       *Focus                `json:"pinned_focus"`
 	RankingFocus      []string              `json:"ranking_focus"`
 	NextDecision      *CockpitDecision      `json:"next_decision"`

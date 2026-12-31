@@ -108,6 +108,13 @@ func (e *signoffEnv) refused(code int, method, path, token string, body any, wor
 	}
 }
 
+// enter takes the project into a stage as its lead.
+func (e *signoffEnv) enter(stage string) {
+	e.t.Helper()
+	e.want(http.StatusOK, "POST", "/api/v1/projects/heat/stage", e.crew,
+		model.EnterStageInput{Stage: stage, Notes: "moving on"}, nil)
+}
+
 func (e *signoffEnv) close() {
 	e.t.Helper()
 	seedEvent(e.t, e.st, "close-heat", func(tx *sql.Tx, _ int64) error {
@@ -266,6 +273,7 @@ func commit(n int) string { return fmt.Sprintf("%040x", n) }
 // research submits and signs off the three research deliverables.
 func (e *signoffEnv) research() {
 	e.t.Helper()
+	e.enter("research")
 	e.submit(dataset, "2026-01")
 	e.submit(analysis, commit(1))
 	e.signOff(analysis, "v1")
@@ -284,6 +292,7 @@ func TestDeliverableLife(t *testing.T) {
 	if g.Allowed || g.Version != "" || len(g.SignOffs) != 3 || !strings.Contains(g.Reasons[0], "No version") {
 		t.Errorf("gate before the first version = %+v", g)
 	}
+	e.enter("report")
 	v := e.submit(report, "draft-1")
 	if v.N != 1 || v.Revision != "v1" || v.CreatedBy != "cora" || v.Ref != "draft-1" {
 		t.Errorf("first version = %+v", v)
@@ -374,6 +383,7 @@ func TestDeliverableLife(t *testing.T) {
 func TestNoSignOffRequired(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
+	e.enter("research")
 	e.refused(http.StatusConflict, "POST", e.reportPath(dataset), e.crew,
 		model.ReportDeliverableInput{State: "published"}, "No version has been submitted")
 	e.submit(dataset, "2026-01")
@@ -391,6 +401,8 @@ func TestSubmitVersionRefusals(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
 
+	e.refused(http.StatusConflict, "POST", e.versionsPath(dataset), e.crew, aVersion("d1"), "research stage", "lead")
+	e.enter("research")
 	e.refused(http.StatusForbidden, "POST", e.versionsPath(dataset), e.person["journalists"], aVersion("d1"), "Crew")
 	e.refused(http.StatusNotFound, "POST", "/api/v1/deliverables/HEAT-DEL-99/versions", e.crew, aVersion("d1"))
 	e.refused(http.StatusConflict, "POST", e.versionsPath(analysis), e.crew, aVersion(commit(1)), dataset, "no version yet")
@@ -417,8 +429,12 @@ func TestSubmitVersionRefusals(t *testing.T) {
 	e.signOff(analysis, "v1")
 	e.submit(methodology, "m1")
 	e.signOff(methodology, "v1")
+	e.refused(http.StatusConflict, "POST", e.versionsPath(report), e.crew, aVersion("r1"), "report stage")
+	e.enter("report")
 	e.submit(report, "r1")
-	e.submit(dataset, "d2")
+	e.submit(dataset, "d2") // later stages are fine
+	e.enter("research")
+	e.refused(http.StatusConflict, "POST", e.versionsPath(report), e.crew, aVersion("r2"), "report stage")
 
 	e.close()
 	e.refused(http.StatusConflict, "POST", e.versionsPath(dataset), e.crew, aVersion("d3"), "closed")
@@ -439,6 +455,7 @@ func TestSubmitVersionRefusals(t *testing.T) {
 func TestDecideVersionRefusals(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
+	e.enter("research")
 	e.submit(dataset, "d1")
 
 	waiting := e.row(analysis, "analysis/peer", "")
@@ -496,6 +513,7 @@ func TestNamedReviewerDecides(t *testing.T) {
 	noor := humanToken(t, e.st, "noor", "noorh", []string{"user"})
 	e.want(http.StatusOK, "POST", "/api/v1/projects/heat/approval-flow", e.admin,
 		model.ApplyApprovalFlowInput{Name: "story", Reviewers: map[string]string{"analysis/peer": "noor"}}, nil)
+	e.enter("research")
 	e.submit(dataset, "d1")
 	e.submit(analysis, commit(1))
 	a := e.row(analysis, "analysis/peer", "v1")
@@ -517,8 +535,10 @@ func TestUpstreamChangeAsksOnlyDependents(t *testing.T) {
 	st, h, iss := newOIDCServer(t, api.Config{})
 	e := newSignoffEnvOn(t, st, h, seedActor(t, st, "alice", "human", "Alice", true))
 	e.research()
+	e.enter("report")
 	e.submit(report, "r1")
 	e.signOff(report, "v1")
+	e.enter("story")
 	e.submit(story, "s1")
 	e.approve(story, "story/editor", "v1")
 	before := map[string][]model.AwaitingApproval{}
@@ -617,6 +637,52 @@ func sameRow(a, b model.AwaitingApproval) bool {
 	return a.ID == b.ID && a.State == b.State && a.SubjectRevision == b.SubjectRevision
 }
 
+// TestStageWithAnOpenQuestion: whether a sign-off still holds is unfinished
+// work like an open task. The lead takes the project on by saying what happens
+// to it (WL-REQ-1602).
+func TestStageWithAnOpenQuestion(t *testing.T) {
+	t.Parallel()
+	e := newSignoffEnv(t)
+	live := func(name, revision string) {
+		t.Helper()
+		e.signOff(name, revision)
+		e.publish(name, "")
+	}
+	e.enter("research")
+	e.submit(dataset, "d1")
+	live(dataset, "v1")
+	e.submit(analysis, commit(1))
+	live(analysis, "v1")
+	e.submit(methodology, "m1")
+	live(methodology, "v1")
+	e.enter("report")
+	e.submit(report, "r1")
+	live(report, "v1")
+	e.enter("story")
+	e.submit(story, "s1")
+	live(story, "v1")
+
+	// The report is signed off and live, and then changes under the story.
+	e.submit(report, "r2")
+	live(report, "v2")
+	const asks = "Story + social has an open question: do its sign-offs still hold now that Scientific report has a new version (v2)? "
+	first := asks + "First, cora writes what that changes, then "
+	stage := func() model.ProjectStage {
+		t.Helper()
+		var ps model.ProjectStage
+		e.want(http.StatusOK, "GET", "/api/v1/projects/heat/stage", e.crew, nil, &ps)
+		return ps
+	}
+	at := stage()
+	if !at.Published || at.NextBlocked != "" || !at.NeedsReason || len(at.Unfinished) != 1 || !strings.HasPrefix(at.Unfinished[0], first) {
+		t.Fatalf("before External Distribution = %+v", at)
+	}
+	go4it := model.EnterStageInput{Stage: "distribution"}
+	e.refused(http.StatusUnprocessableEntity, "POST", "/api/v1/projects/heat/stage", e.crew, go4it, "say why", asks)
+	go4it.Notes = "The newsletter goes out today."
+	e.want(http.StatusOK, "POST", "/api/v1/projects/heat/stage", e.crew, go4it, nil)
+}
+
 // TestQuestionEndsWithItsVersion: a dependent's new version is built on the
 // new upstream, so the question about the old one goes.
 func TestQuestionEndsWithItsVersion(t *testing.T) {
@@ -655,6 +721,7 @@ func TestWebhookPublishWithoutSignOffs(t *testing.T) {
 		t.Errorf("gate = %+v", g)
 	}
 
+	e.enter("research")
 	e.submit(dataset, "d1")
 	e.submit(analysis, commit(1))
 	e.webhook(analysis, "published", commit(1))
@@ -705,6 +772,7 @@ func TestWebhookPublishWithoutSignOffs(t *testing.T) {
 func TestEmittersOwnVersionNumber(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
+	e.enter("research")
 	e.submit(dataset, "d1")
 	// A clock with whole seconds, as Worklode's own prober has, says when it was
 	// to the second: v1 was there.
@@ -780,6 +848,7 @@ func TestMilestoneCountsOnlyPublished(t *testing.T) {
 				one.Progress.DeliverablesLive, all.Milestones[0].Progress.DeliverablesLive, want)
 		}
 	}
+	e.enter("research")
 	e.submit(dataset, "d1")
 	e.submit(analysis, commit(1))
 	e.webhook(analysis, "published", commit(1))
@@ -794,6 +863,7 @@ func TestMilestoneCountsOnlyPublished(t *testing.T) {
 func TestReportRefusals(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
+	e.enter("research")
 	e.submit(dataset, "d1")
 	e.submit(dataset, "d2")
 	in := func(state, version string) model.ReportDeliverableInput {
@@ -833,6 +903,7 @@ func TestReportRefusals(t *testing.T) {
 func TestAmbiguousVersionName(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
+	e.enter("research")
 	e.submit(dataset, "v2")
 	e.submit(dataset, "fixed")
 	if g := e.gate(dataset, "v2"); g.Allowed || !strings.Contains(g.Reasons[0], "another") {
@@ -872,6 +943,7 @@ func TestAdhocApprovalCannotForge(t *testing.T) {
 	// flow's.
 	in.Revision = ""
 	e.want(http.StatusCreated, "POST", path, e.crew, in, nil)
+	e.enter("research")
 	e.submit(dataset, "d1")
 	e.submit(analysis, commit(1))
 	legal := e.row(analysis, "legal", "v1")
@@ -890,6 +962,7 @@ func TestAdhocApprovalCannotForge(t *testing.T) {
 func TestSignOffAddedByHand(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
+	e.enter("research")
 	e.submit(dataset, "d1")
 	in := model.RequireApprovalInput{EntityKind: "deliverable", EntityID: e.id[dataset], Lane: "legal", Role: "editors"}
 	e.refused(http.StatusForbidden, "POST", "/api/v1/approvals", e.person["editors"], in, "only somebody on this project's Crew")
@@ -1056,6 +1129,7 @@ func TestUnknownReviewerIsNamed(t *testing.T) {
 func TestTextNobodyCanStore(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
+	e.enter("research")
 	const bad = "a\x00b"
 	for _, c := range []struct {
 		path  string
@@ -1064,6 +1138,7 @@ func TestTextNobodyCanStore(t *testing.T) {
 	}{
 		{e.versionsPath(dataset), model.SubmitVersionInput{Ref: bad}, "ref"},
 		{e.versionsPath(dataset), model.SubmitVersionInput{Ref: "d1", Note: bad}, "note"},
+		{"/api/v1/projects/heat/stage", model.EnterStageInput{Stage: "report", Notes: bad}, "notes"},
 		{"/api/v1/approvals", model.RequireApprovalInput{EntityKind: "deliverable", EntityID: e.id[dataset], Lane: bad}, "lane"},
 		{"/api/v1/projects/heat/approval-flow", model.ApplyApprovalFlowInput{Name: "story",
 			Reviewers: map[string]string{"analysis/peer": bad}}, "reviewers"},
@@ -1095,6 +1170,7 @@ func TestAddressNobodyCanHave(t *testing.T) {
 			{"GET", "/api/v1/tasks/" + id, nil},
 			{"PATCH", "/api/v1/tasks/" + id, map[string]any{"title": "x"}},
 			{"GET", "/api/v1/projects/" + id, nil},
+			{"GET", "/api/v1/projects/" + id + "/stage", nil},
 			{"POST", "/api/v1/projects/" + id + "/deliverables", model.CreateDeliverableInput{Name: "x"}},
 			{"GET", "/api/v1/deliverables/" + id + "/publish-gate", nil},
 			{"POST", "/api/v1/deliverables/" + id + "/versions", aVersion("d1")},
@@ -1113,6 +1189,7 @@ func TestAddressNobodyCanHave(t *testing.T) {
 func TestSignOffsOnTheActivityPage(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
+	e.enter("research")
 	e.submit(dataset, "d1")
 	e.publish(dataset, "")
 	e.submit(analysis, commit(1))
@@ -1270,6 +1347,7 @@ func TestDecideVersionFromTheWebApp(t *testing.T) {
 	t.Parallel()
 	st, h, iss := newOIDCServer(t, api.Config{})
 	e := newSignoffEnvOn(t, st, h, seedActor(t, st, "alice", "human", "Alice", true))
+	e.enter("research")
 	e.submit(dataset, "d1")
 	e.submit(analysis, commit(1))
 	id := e.row(analysis, "analysis/peer", "v1").ID
@@ -1340,7 +1418,8 @@ func TestSignoffMetrics(t *testing.T) {
 	t.Parallel()
 	st, h, admin, token := newTestServerWithAdmin(t)
 	e := newSignoffEnvOn(t, st, h, token)
-	e.refused(http.StatusConflict, "POST", e.versionsPath(analysis), e.crew, aVersion(commit(1)))
+	e.refused(http.StatusConflict, "POST", e.versionsPath(dataset), e.crew, aVersion("d1"))
+	e.enter("research")
 	e.gate(dataset, "")
 	e.submit(dataset, "d1")
 	e.gate(dataset, "")
@@ -1409,6 +1488,7 @@ const signoffRaces = 20
 func TestSignoffRaces(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
+	e.enter("research")
 	e.submit(dataset, "d0")
 	e.submit(analysis, commit(1))
 	e.signOff(analysis, "v1")

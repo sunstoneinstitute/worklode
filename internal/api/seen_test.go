@@ -600,6 +600,7 @@ func TestSignOffKnowsTheEarlierDecision(t *testing.T) {
 	if err := st.UpsertHumanActor(t.Context(), "ana", "Ana Lund", false, "anah", "", []string{"user", "analysis-reviewers"}); err != nil {
 		t.Fatal(err)
 	}
+	e.enter("research")
 	e.submit(dataset, "d1")
 	version, recorded := 0, 0
 	for _, first := range []struct{ verdict, note, says, own string }{
@@ -614,13 +615,18 @@ func TestSignOffKnowsTheEarlierDecision(t *testing.T) {
 		// Every place that gives the sign-off for deciding says what stands on it.
 		var page model.ApprovalDetail
 		e.want(http.StatusOK, "GET", fmt.Sprintf("/api/v1/approvals/%d", read.ID), ana, nil, &page)
+		var stage model.ProjectStage
+		e.want(http.StatusOK, "GET", "/api/v1/projects/heat/stage", ana, nil, &stage)
 		places := map[string]string{"list": read.DecisionSHA256, "page": page.DecisionSHA256}
-		for _, a := range e.gate(analysis, "").SignOffs {
-			if a.ID == read.ID {
-				places["gate"] = a.DecisionSHA256
+		for name, g := range map[string]model.PublishGate{"gate": e.gate(analysis, ""), "stage": stage.Deliverables[slices.IndexFunc(stage.Deliverables,
+			func(g model.PublishGate) bool { return g.Name == analysis })]} {
+			for _, a := range g.SignOffs {
+				if a.ID == read.ID {
+					places[name] = a.DecisionSHA256
+				}
 			}
 		}
-		if len(places) != 3 {
+		if len(places) != 4 {
 			t.Fatalf("the sign-off is only in %v", places)
 		}
 		for name, sha := range places {
@@ -693,6 +699,7 @@ func TestImpactAnswerKnowsTheEarlierOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	sol, dora := e.person["science-leads"], e.person["domain-experts"]
+	e.enter("research")
 	e.submit(dataset, "d1")
 	e.submit(analysis, commit(1))
 	e.signOff(analysis, "v1")
@@ -836,6 +843,7 @@ func TestSignOffOpenedAgainIsAnotherQuestion(t *testing.T) {
 		e.explain(e.impact(methodology, "awaiting")[0].ID)
 		wantOK(t, "the impact answer", decide(who, e.impact(methodology, "awaiting")[0].Approval, "request_changes", why))
 	}
+	e.enter("research")
 	e.submit(dataset, "d1")
 	e.submit(analysis, commit(1))
 	e.signOff(analysis, "v1")
@@ -918,6 +926,7 @@ func TestDecisionOnAnApprovalThatIsGone(t *testing.T) {
 			return doReq(t, h, "POST", decidePath(a.ID), who, decision(verdict, note, a))
 		}
 		e.research()
+		e.enter("report")
 		e.submit(report, "r1")
 		e.signOff(report, "v1")
 		// Two changes ask about the report at once, and one answer settles both.

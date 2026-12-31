@@ -47,6 +47,7 @@ func (e *signoffEnv) lanes(name string) []string {
 func TestWithdrawSignOff(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
+	e.enter("research")
 	e.submit(dataset, "d1")
 
 	// Given on the first version, asked again on the second.
@@ -68,7 +69,7 @@ func TestWithdrawSignOff(t *testing.T) {
 	if lanes := e.lanes(dataset); !slices.Equal(lanes, []string{"legal@v1:approved"}) {
 		t.Errorf("rows after the withdrawal = %v", lanes)
 	}
-	for from, g := range map[string]model.PublishGate{"publish gate": e.gate(dataset, "")} {
+	for from, g := range map[string]model.PublishGate{"publish gate": e.gate(dataset, ""), "stage": e.gateInStage(dataset)} {
 		if !g.Allowed || len(g.SignOffs) != 0 || len(g.Withdrawn) != 1 || g.Withdrawn[0].Reason != got.Reason {
 			t.Errorf("%s after the withdrawal = %+v", from, g)
 		}
@@ -106,6 +107,7 @@ func TestWithdrawSignOff(t *testing.T) {
 func TestWithdrawBeforeAVersion(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
+	e.enter("research")
 	early := e.ask(dataset, "", "", e.crew)
 	e.want(http.StatusOK, "POST", withdrawPath(early.ID), e.admin, model.WithdrawApprovalInput{Reason: "a mistake"}, nil)
 	e.submit(dataset, "d1")
@@ -121,6 +123,7 @@ func TestWithdrawBeforeAVersion(t *testing.T) {
 func TestWithdrawAfterARefusal(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
+	e.enter("research")
 	why := model.WithdrawApprovalInput{Reason: "Eddie cannot judge this"}
 	for i, c := range []struct{ verdict, state, says string }{
 		{"request_changes", "changes_requested", "changes were asked for, and that stays with this version. Submit a new version: it asks for this sign-off again"},
@@ -168,6 +171,7 @@ func TestWithdrawAfterARefusal(t *testing.T) {
 func TestWithdrawRefusals(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
+	e.enter("research")
 	why := model.WithdrawApprovalInput{Reason: "no longer needed"}
 	refuse := func(code int, a model.Approval, token string, words ...string) {
 		t.Helper()
@@ -293,7 +297,7 @@ func TestWhoMayAddASignOff(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
 	want := []string{"editors", "science-leads", "domain-experts", "analysis-reviewers", "journalists", "report-buddies"}
-	for from, g := range map[string]model.PublishGate{"publish gate": e.gate(dataset, "")} {
+	for from, g := range map[string]model.PublishGate{"publish gate": e.gate(dataset, ""), "stage": e.gateInStage(dataset)} {
 		for _, role := range want {
 			if !slices.Contains(g.FlowRoles, role) {
 				t.Errorf("%s: roles %v lack %s", from, g.FlowRoles, role)
@@ -409,6 +413,7 @@ func TestWithdrawAfterARefusalOnOtherKinds(t *testing.T) {
 func TestWithdrawOnTheActivityPage(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
+	e.enter("research")
 	e.submit(dataset, "d1")
 	a := e.ask(dataset, "legal", "editors", e.crew)
 	e.want(http.StatusOK, "POST", withdrawPath(a.ID), e.crew, model.WithdrawApprovalInput{Reason: "The lawyers signed."}, nil)
@@ -459,6 +464,7 @@ func TestWithdrawMetrics(t *testing.T) {
 func TestWithdrawRaces(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
+	e.enter("research")
 	why := model.WithdrawApprovalInput{Reason: "done"}
 	for i := range signoffRaces {
 		at := e.submit(dataset, fmt.Sprintf("a%d", i)).Revision

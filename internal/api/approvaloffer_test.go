@@ -104,6 +104,7 @@ func TestVersionOfferMatchesDecide(t *testing.T) {
 		}
 	}
 
+	e.enter("research")
 	check(e.row(analysis, "analysis/peer", "").ID, map[string]string{"ana": "no version has been chosen"})
 	e.submit(dataset, "d1")
 	if err := st.UpsertHumanActor(t.Context(), "cora", "cora", false, "corah", "", []string{"user", "analysis-reviewers"}); err != nil {
@@ -157,6 +158,7 @@ func TestReviewsPageOffersWhatDecideAccepts(t *testing.T) {
 	t.Parallel()
 	st, h, iss := newOIDCServer(t, api.Config{})
 	e := newSignoffEnvOn(t, st, h, seedActor(t, st, "alice", "human", "Alice", true))
+	e.enter("research")
 	e.submit(dataset, "d1")
 	e.submit(analysis, commit(1))
 	id := e.row(analysis, "analysis/peer", "v1").ID

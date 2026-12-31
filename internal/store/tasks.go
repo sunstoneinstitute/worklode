@@ -190,6 +190,9 @@ var containerForbiddenStates = map[string]bool{
 // the roll-up earns those states from its children (WL-REQ-90). The roll-up
 // itself goes through Transition, which stays open to them.
 func ManualTransition(tx *sql.Tx, now time.Time, taskID, target string, eventID int64) error {
+	if err := RefuseStageTask(tx, taskID); err != nil {
+		return err
+	}
 	cur, err := TaskState(tx, taskID)
 	if err != nil {
 		return err
@@ -621,6 +624,9 @@ func checkKindRetag(tx *sql.Tx, id, kind string) error {
 // An idea in intake is ErrProcess: its title and body are the idea's, so they
 // change there. A system rewrite of one uses writeTaskFields.
 func UpdateTaskFields(tx *sql.Tx, now time.Time, id string, title, body *model.Markdown, priority, concern *string, secretNames *[]string, needsDecomposition, humanOnly *bool, kind, milestone, due *string) error {
+	if err := RefuseStageTask(tx, id); err != nil {
+		return err
+	}
 	if err := refuseIntakeTask(tx, id); err != nil {
 		return err
 	}

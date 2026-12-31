@@ -7542,6 +7542,88 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/v1/projects/{id}/stage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read where an investigation stands and what its lead or deputy may do next */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectStage"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Enter a stage (the project lead or their deputy) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["EnterStageInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectStage"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/summary": {
         parameters: {
             query?: never;
@@ -13131,6 +13213,7 @@ export interface components {
             ranking_focus?: string[] | null;
             repositories?: components["schemas"]["Repository"][] | null;
             secondary_concerns?: components["schemas"]["SecondaryConcern"][] | null;
+            stage?: components["schemas"]["StageView"];
             waiting_documents?: components["schemas"]["WaitingDocument"][];
             work?: components["schemas"]["CockpitWork"];
         };
@@ -14081,6 +14164,10 @@ export interface components {
             output_tokens?: null | number;
             session_id?: string;
             usage?: components["schemas"]["SessionUsageBucket"][] | null;
+        };
+        EnterStageInput: {
+            notes?: string;
+            stage?: string;
         };
         EntityEdge: {
             /** Format: date-time */
@@ -15074,6 +15161,22 @@ export interface components {
         ProjectSettingsInput: {
             [key: string]: unknown;
         };
+        ProjectStage: {
+            carryover?: string[] | null;
+            deliverables?: components["schemas"]["PublishGate"][] | null;
+            deputy?: string;
+            history?: components["schemas"]["StageDecision"][] | null;
+            lead?: string;
+            needs_reason?: boolean;
+            next?: string;
+            next_blocked?: string;
+            project?: string;
+            published?: boolean;
+            recommend_closure?: boolean;
+            seeded_by?: string;
+            stage?: string;
+            unfinished?: string[] | null;
+        };
         ProjectSummary: {
             awaiting_review?: components["schemas"]["SummaryItem"][] | null;
             past_due?: components["schemas"]["SummaryItem"][] | null;
@@ -15788,6 +15891,18 @@ export interface components {
             sections?: components["schemas"]["ProgressSection"][] | null;
             status?: string;
             title?: string;
+        };
+        StageDecision: {
+            /** Format: date-time */
+            decided_at?: string;
+            reason?: string;
+            stage?: string;
+        };
+        StageView: {
+            carryover?: string[] | null;
+            history?: components["schemas"]["StageDecision"][] | null;
+            recommend_closure?: boolean;
+            stage?: string;
         };
         SubmitVersionInput: {
             note?: string;
