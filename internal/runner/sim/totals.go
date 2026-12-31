@@ -24,6 +24,8 @@ type Totals struct {
 	Lost       int
 	Spent      int64
 	SpentWell  int64
+	HalfDone   int
+	SpentHalf  int64
 	Budget     int64
 	WorstOver  int64
 	Landed     int
@@ -75,6 +77,8 @@ func (t *Totals) Add(r *Result) {
 	t.Lost += r.Lost
 	t.Spent += r.Spent
 	t.SpentWell += r.SpentWell
+	t.HalfDone += r.HalfDone
+	t.SpentHalf += r.SpentHalf
 	t.Budget += r.Budget
 	t.WorstOver = max(t.WorstOver, r.Over)
 	t.Landed += r.Landed
@@ -149,6 +153,7 @@ func PrintTotals(out io.Writer, totals ...*Totals) {
 	}
 	row("spent", func(t *Totals) string { return fmt.Sprintf("$%.2f of $%.2f", usd(t.Spent), usd(t.Budget)) })
 	row("spent on what landed", func(t *Totals) string { return fmt.Sprintf("$%.2f", usd(t.SpentWell)) })
+	row("tasks left half done, and spent on them", func(t *Totals) string { return fmt.Sprintf("%d, $%.2f", t.HalfDone, usd(t.SpentHalf)) })
 	row("not scored: merged unfinished", func(t *Totals) string { return fmt.Sprint(t.Unfinished) })
 	row("not scored: tasks over their own limit", func(t *Totals) string { return fmt.Sprint(t.OverTask) })
 	row("not scored: most agents at once", func(t *Totals) string { return fmt.Sprint(t.MostAgents) })

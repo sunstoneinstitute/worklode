@@ -53,12 +53,16 @@ type Result struct {
 	Lost       int // of them, nowhere to be found
 	Spent      int64
 	SpentWell  int64 // of it, on tasks that landed
-	Budget     int64
-	Over       int64 // the most the spend was over the budget
-	Landed     int
-	Perfect    int
-	Otherwise  []int  // Perfect by each of otherReadings
-	Losses     []Loss // what a perfect night lands and this one did not
+	// HalfDone counts the tasks that cost money and left neither a landed
+	// change nor a finished one in a pull request, and SpentHalf is that money.
+	HalfDone  int
+	SpentHalf int64
+	Budget    int64
+	Over      int64 // the most the spend was over the budget
+	Landed    int
+	Perfect   int
+	Otherwise []int  // Perfect by each of otherReadings
+	Losses    []Loss // what a perfect night lands and this one did not
 	// Hit, Missed and Never count the faults: a missed one found nothing to
 	// hit, and the moment of the last kind never came.
 	Hit, Missed, Never int
@@ -114,6 +118,9 @@ func (w *World) score(name string, report Report) *Result {
 		}
 		if len(t.merges) > 0 {
 			r.SpentWell += cost
+		} else if cost > 0 && !w.hub.readyFor(t) {
+			r.HalfDone++
+			r.SpentHalf += cost
 		}
 		if cost > micros(w.sc.Limits.PerTaskUSD)+costSlack {
 			r.OverTask++
@@ -123,6 +130,15 @@ func (w *World) score(name string, report Report) *Result {
 	r.Losses = w.lossesOf()
 	r.Findings, r.Trace = w.found, w.trace
 	return r
+}
+
+// readyFor reports whether a pull request holds the whole of a task's change,
+// with no check that failed.
+func (h *Hub) readyFor(t *taskTruth) bool {
+	return slices.ContainsFunc(h.prs, func(pr *PullRequest) bool {
+		return pr.task == t && h.work(pr.head, t).finished(t.lines) &&
+			!slices.ContainsFunc(pr.checks.jobs, func(j *job) bool { return j.conclusion == "failure" })
+	})
 }
 
 // scoreLostWork looks for every line written tonight: on main or another
