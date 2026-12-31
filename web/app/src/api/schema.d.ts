@@ -4019,6 +4019,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/intake/{id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close an idea that Editorial Evaluation sent back */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["CloseIntakeInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IntakeCandidate"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/intake/{id}/gate1": {
         parameters: {
             query?: never;
@@ -4121,6 +4172,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/intake/{id}/park": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Park an idea that Editorial Evaluation sent back */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["ParkIntakeInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IntakeCandidate"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/intake/{id}/proposal": {
         parameters: {
             query?: never;
@@ -4181,7 +4283,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start Selection on an adopted idea */
+        /** Start Selection on an adopted idea, or have one that was sent back revised in a new round */
         post: {
             parameters: {
                 query?: never;
@@ -12558,6 +12660,9 @@ export interface components {
             lease?: components["schemas"]["Lease"];
             stale_plan?: string;
         };
+        CloseIntakeInput: {
+            reason?: string;
+        };
         CockpitAgentSession: {
             actor?: components["schemas"]["ActorSummary"];
             agent?: string;
@@ -13426,6 +13531,7 @@ export interface components {
             actor?: string;
             /** Format: date-time */
             at?: string;
+            reason?: string;
             revision?: string;
             type?: string;
         };
@@ -13844,11 +13950,18 @@ export interface components {
             by?: string;
             reason?: string;
         };
+        IntakeParked: {
+            /** Format: date-time */
+            at?: string;
+            by?: string;
+            reason?: string;
+        };
         IntakeRefusal: {
             /** Format: date-time */
             at?: string;
             by?: string;
             lane?: string;
+            parked?: components["schemas"]["IntakeParked"];
             reason?: string;
             role?: string;
         };
@@ -14044,6 +14157,9 @@ export interface components {
             intent?: string;
             raised_by_session?: string;
             raised_by_task?: string;
+        };
+        ParkIntakeInput: {
+            reason?: string;
         };
         ParticipantListResponse: {
             invitations?: components["schemas"]["CrewInvitation"][];

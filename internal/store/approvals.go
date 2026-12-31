@@ -1299,11 +1299,20 @@ func (s *Store) HasInboxItems(ctx context.Context, actorID string) (bool, error)
 			UNION ALL
 
 			-- WL-REQ-1769 buckets 4-5: active-state work assigned to or created by
-			-- the actor
-			SELECT 1 FROM tasks t
-			 WHERE t.deleted_at IS NULL
+			-- the actor. An idea that was sent back waits for the role that did so
+			-- and not for its adopter (WL-REQ-1609)
+			SELECT 1 FROM tasks own
+			 WHERE own.deleted_at IS NULL
+			   AND own.state IN ('ready', 'in_progress', 'in_review')
+			   AND (own.created_by = $1
+			        OR own.assignee = $1 AND NOT EXISTS (SELECT 1`+intakeSentBackFrom+` AND t.id = own.id))
+
+			UNION ALL
+
+			-- WL-REQ-1769 bucket 4: ideas sent back by a role the actor holds
+			SELECT 1`+intakeSentBackFrom+`
 			   AND t.state IN ('ready', 'in_progress', 'in_review')
-			   AND (t.assignee = $1 OR t.created_by = $1)
+			   AND (SELECT coalesce(groups @> to_jsonb(r.required_role), false) FROM actors WHERE id = $1)
 
 			UNION ALL
 
