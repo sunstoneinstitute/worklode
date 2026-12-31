@@ -20,7 +20,7 @@ const (
 	StepPreResearch    = "pre_research"    // record pre-research findings of this round
 	StepGate2          = "gate2"           // accept, narrow, park or stop
 	StepSignOff        = "sign_off"        // Editor and Science Lead approve the exact dossier
-	StepRefused        = "refused"         // one of them refused
+	StepRefused        = "refused"         // one of them refused; that role revises, parks or closes
 	StepDone           = "done"            // killed
 )
 
@@ -31,8 +31,9 @@ type IntakeCandidate struct {
 	Idea  Idea   `json:"idea"`
 	Phase string `json:"phase"` // one of the Intake* phases
 	Step  string `json:"step"`  // one of the Step* values
-	// Round is the pass through Selection the idea is in, 1 at first. A round
-	// needs its own litmus test and pre-research.
+	// Round counts passes through Selection: 1 at first, one more each time the
+	// role that sent the idea back has it revised. A round needs its own litmus
+	// test and pre-research.
 	Round int       `json:"round"`
 	Gate1 *Decision `json:"gate1,omitempty"` // newest row of group gate1
 	Gate2 *Decision `json:"gate2,omitempty"` // newest row of group gate2
@@ -49,9 +50,10 @@ type IntakeCandidate struct {
 	// Signers is, for each editorial sign-off that is still to be given, who
 	// can give it. Empty once the idea has ended.
 	Signers []EditorialSigners `json:"signers"`
-	// Refusal is the sign-off that sent the idea back. Set at step refused only.
+	// Refusal is the sign-off that sent the idea back, while the role behind it
+	// has yet to say what happens next. Set at step refused only.
 	Refusal *IntakeRefusal `json:"refusal,omitempty"`
-	// Ended is who stopped a killed idea, and why.
+	// Ended is who stopped or closed a killed idea, and why.
 	Ended *IntakeEnd `json:"ended,omitempty"`
 	// Adopters is everybody who ever adopted the idea. None of them may sign it
 	// off; Signers already leaves them out, so the wire does not carry it.
@@ -73,19 +75,29 @@ type Person struct {
 	DisplayName string `json:"display_name"`
 }
 
-// IntakeEnd is the act that ended an idea: a stop at Gate 2. Reason is "" when
-// nobody wrote one.
+// IntakeEnd is the act that ended an idea: a stop at Gate 2
+// or a close after it was sent back. Reason is "" when nobody wrote one.
 type IntakeEnd struct {
 	By     string    `json:"by"`
 	At     time.Time `json:"at"`
 	Reason string    `json:"reason"`
 }
 
-// IntakeRefusal is a refused editorial sign-off (WL-REQ-1609). The idea now
-// belongs to whoever holds Role.
+// IntakeRefusal is a refused editorial sign-off that waits for its role's next
+// move (WL-REQ-1609): whoever holds Role now revises, parks or closes the idea,
+// also when somebody else refused it.
 type IntakeRefusal struct {
 	Lane   string    `json:"lane"`
-	Role   string    `json:"role"` // the login group the sign-off asked for
+	Role   string    `json:"role"` // the login group that takes the next step
+	By     string    `json:"by"`
+	At     time.Time `json:"at"`
+	Reason string    `json:"reason"`
+	// Parked is set once the role parked the idea. It can still revise or close it.
+	Parked *IntakeParked `json:"parked,omitempty"`
+}
+
+// IntakeParked is who parked an idea that was sent back, when and why.
+type IntakeParked struct {
 	By     string    `json:"by"`
 	At     time.Time `json:"at"`
 	Reason string    `json:"reason"`
@@ -98,6 +110,7 @@ type DossierFact struct {
 	Type     string    `json:"type"` // the event type, e.g. idea.updated
 	Actor    string    `json:"actor"`
 	At       time.Time `json:"at"`
+	Reason   string    `json:"reason,omitempty"` // why, for the act that parked or closed the idea
 }
 
 // Gate1Input is the body of POST /api/v1/intake/{id}/gate1. Value is yes, no
@@ -116,6 +129,18 @@ type Gate2Input struct {
 	Picked   string          `json:"picked"`
 	Notes    string          `json:"notes,omitempty"`
 	Proposal *LaunchProposal `json:"proposal,omitempty"`
+}
+
+// ParkIntakeInput is the body of POST /api/v1/intake/{id}/park: leaving an idea
+// that Editorial Evaluation sent back where it is, for now.
+type ParkIntakeInput struct {
+	Reason string `json:"reason"`
+}
+
+// CloseIntakeInput is the body of POST /api/v1/intake/{id}/close: ending an
+// idea that Editorial Evaluation sent back.
+type CloseIntakeInput struct {
+	Reason string `json:"reason"`
 }
 
 // LaunchProposal is the project an approved idea becomes.
