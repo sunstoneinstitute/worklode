@@ -35,7 +35,7 @@ func TestSignOffAskedForDuringAPush(t *testing.T) {
 	go func() {
 		var revision string
 		if err := s.Tx(t.Context(), func(tx *sql.Tx) (err error) {
-			revision, err = AdhocApprovalRevision(tx, "pr", "acme/site#7", model.ApprovalLaneByHand, "")
+			revision, err = AdhocApprovalRevision(tx, "pr", "acme/site#7", model.ApprovalLaneByHand, "", "")
 			return err
 		}); err != nil {
 			t.Error(err)

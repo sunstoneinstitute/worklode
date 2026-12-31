@@ -237,8 +237,12 @@ func ReviewDecisionSHA256(a *Approval, reopenedBy int64) string {
 
 // AlreadyDecidedError stops a decision that its decider recorded already, as
 // when the answer to it got lost and they sent it again. Approval is the row as
-// it stands. Nothing is written a second time.
-type AlreadyDecidedError struct{ Approval *Approval }
+// it stands, and PromotedTo the project that the decision created, "" for none.
+// Nothing is written a second time.
+type AlreadyDecidedError struct {
+	Approval   *Approval
+	PromotedTo string
+}
 
 func (e *AlreadyDecidedError) Error() string { return "you already made this decision" }
 
@@ -250,7 +254,14 @@ func checkRepeated(tx *sql.Tx, a *Approval, in DecideInput) error {
 		deref(a.ResolvingActor) != in.ActorID || state != a.State || strings.TrimSpace(in.Note) != deref(a.DecisionNote) {
 		return nil
 	}
-	return &AlreadyDecidedError{Approval: a}
+	again := &AlreadyDecidedError{Approval: a}
+	if IsEditorialSignOff(a) {
+		var err error
+		if again.PromotedTo, err = promotedBy(tx, a.EntityID, in.ActorID); err != nil {
+			return err
+		}
+	}
+	return again
 }
 
 // checkReviewSeen refuses a decision on a, locked, that would replace an

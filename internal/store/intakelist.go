@@ -36,6 +36,9 @@ const intakeListSelect = `SELECT i.id, i.title, i.author, to_char(i.shared_at AT
 		t.id, coalesce(t.assignee, ''), t.state,
 		EXISTS (SELECT 1 FROM idea_findings f WHERE f.idea = i.id AND f.round = i.round AND f.kind = 'litmus'),
 		EXISTS (SELECT 1 FROM idea_findings f WHERE f.idea = i.id AND f.round = i.round AND f.kind = 'pre_research'),
+		coalesce((SELECT g.from_id FROM entity_edges g
+			WHERE g.rel = 'seeded_by' AND g.from_kind = 'project' AND g.to_kind = 'task' AND g.to_id = i.task
+			ORDER BY g.created_at LIMIT 1), ''),
 		(SELECT jsonb_agg(jsonb_build_object('group', d."group", 'answer', d.answer, 'decided_by', d.decided_by, 'decided_at', d.decided_at)
 		                  ORDER BY d.position, d.id)
 		   FROM decisions d WHERE d.task_id = i.task AND d."group" IN ('gate1', 'gate2')),
@@ -59,8 +62,8 @@ const intakeListSelect = `SELECT i.id, i.title, i.author, to_char(i.shared_at AT
 	WHERE i.deleted_at IS NULL AND t.deleted_at IS NULL`
 
 // ListIntake returns the shared ideas that still wait for something, or with
-// ended those that were stopped, each with its place in the pipeline, the
-// newest shared first. caller, who holds groups, is whose turn
+// ended those that became projects or were stopped, each with its place in the
+// pipeline, the newest shared first. caller, who holds groups, is whose turn
 // YourTurn is about.
 func (s *Store) ListIntake(ctx context.Context, caller string, groups []string, ended bool) ([]model.IntakeRow, error) {
 	rows, err := s.db.QueryContext(ctx, intakeListQuery(ended))
@@ -84,7 +87,7 @@ func scanIntakeRow(r rowScanner) (*intakeState, error) {
 	var fact int64
 	var f model.DossierFact
 	if err := r.Scan(&c.Idea.ID, &c.Idea.Title, &c.Idea.Author, &c.Idea.Shared, &c.Round,
-		&c.Task.ID, &c.Task.Assignee, &c.Task.State, &c.litmus, &c.preResearch,
+		&c.Task.ID, &c.Task.Assignee, &c.Task.State, &c.litmus, &c.preResearch, &c.PromotedTo,
 		&gates, &approvals, &adopters, &parked, &fact, &f.Type, &f.Actor, &f.At, &f.Reason); err != nil {
 		return nil, err
 	}
@@ -113,7 +116,7 @@ func (c *intakeState) row(caller string, groups []string) model.IntakeRow {
 		Task:  model.IntakeRowTask{ID: c.Task.ID, Assignee: c.Task.Assignee},
 		Idea:  model.IntakeRowIdea{ID: c.Idea.ID, Title: c.Idea.Title, Author: c.Idea.Author, Shared: c.Idea.Shared},
 		Phase: c.Phase, Step: c.Step, Round: c.Round, WaitsFor: []string{},
-		ChangedAt: c.Facts[len(c.Facts)-1].At, Refusal: c.Refusal, Ended: c.Ended,
+		ChangedAt: c.Facts[len(c.Facts)-1].At, PromotedTo: c.PromotedTo, Refusal: c.Refusal, Ended: c.Ended,
 	}
 	switch c.Step {
 	case model.StepAdopt, model.StepDone:

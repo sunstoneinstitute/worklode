@@ -10,6 +10,27 @@
     { "lane": "methodology/domain-expert", "entity_kind": "deliverable", "target": "Methodology", "role": "domain-experts" },
     { "lane": "report/buddy", "entity_kind": "deliverable", "target": "Scientific report", "role": "report-buddies" },
     { "lane": "report/expert", "entity_kind": "deliverable", "target": "Scientific report", "role": "domain-experts" },
-    { "lane": "report/journalist", "entity_kind": "deliverable", "target": "Scientific report", "role": "journalists" }
+    { "lane": "report/journalist", "entity_kind": "deliverable", "target": "Scientific report", "role": "journalists" },
+    { "lane": "story/editor", "entity_kind": "deliverable", "target": "Story + social", "role": "editors" },
+    { "lane": "story/expert", "entity_kind": "deliverable", "target": "Story + social", "role": "domain-experts" },
+    { "lane": "story/data-scientist", "entity_kind": "deliverable", "target": "Story + social", "role": "data-scientists" },
+    { "lane": "story/publisher", "entity_kind": "deliverable", "target": "Story + social", "role": "publishers" }
+  ],
+  "milestones": [
+    {
+      "title": "Internal review",
+      "deliverables": [
+        { "name": "Dataset / data product", "stage": "research" },
+        { "name": "Reproducible analysis", "stage": "research", "built_on": ["Dataset / data product"] },
+        { "name": "Methodology", "stage": "research", "built_on": ["Reproducible analysis"] },
+        { "name": "Scientific report", "stage": "report", "built_on": ["Reproducible analysis", "Methodology"] }
+      ]
+    },
+    {
+      "title": "Publication",
+      "deliverables": [
+        { "name": "Story + social", "stage": "story", "built_on": ["Scientific report"] }
+      ]
+    }
   ]
 }

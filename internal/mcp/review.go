@@ -316,5 +316,9 @@ func (s *server) decide(ctx context.Context, c *cli.Client, row model.AwaitingAp
 	if err != nil {
 		return nil, err
 	}
-	return say(fmt.Sprintf("Recorded %s on approval %s.", strings.ReplaceAll(got.State, "_", " "), strconv.FormatInt(got.ID, 10)), nil), nil
+	answer := fmt.Sprintf("Recorded %s on approval %s.", strings.ReplaceAll(got.State, "_", " "), strconv.FormatInt(got.ID, 10))
+	if got.PromotedTo != "" {
+		answer += fmt.Sprintf(" It created project %s.", got.PromotedTo)
+	}
+	return say(answer, nil), nil
 }

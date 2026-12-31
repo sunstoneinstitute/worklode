@@ -1,4 +1,4 @@
-// intake.go serves the path of a shared idea (WL-REQ-1609,
+// intake.go serves the path from a shared idea to a project (WL-REQ-1609,
 // WL-REQ-1610): the candidate list, one candidate's dossier, and the acts of
 // Selection. The two editorial sign-offs are decided on
 // POST /api/v1/approvals/{id}/decide like every other approval.
@@ -168,7 +168,7 @@ func (s *server) closeIntake(w http.ResponseWriter, r *http.Request) {
 // idea passes them.
 var intakeActions = []string{intakeCaptured, intakeAdopted, intakeSelectionStarted,
 	intakeGate1Recorded, intakeGate2Recorded, intakeProposalChanged, intakeSentBack,
-	intakeParked, intakeRevised, intakeKilled}
+	intakeParked, intakeRevised, intakePromoted, intakeKilled}
 
 const (
 	intakeCaptured         = "captured"
@@ -180,6 +180,7 @@ const (
 	intakeSentBack         = "sent_back"
 	intakeParked           = "parked"
 	intakeRevised          = "revised"
+	intakePromoted         = "promoted"
 	intakeKilled           = "killed"
 )
 
@@ -193,8 +194,11 @@ func (s *server) observeIntake(action string) {
 
 // observeEditorialDecision counts what a recorded decision did to an idea.
 // Decisions on anything else count nothing.
-func (s *server) observeEditorialDecision(a *model.Approval) {
-	if store.IsEditorialSignOff(a) && a.State != "approved" {
+func (s *server) observeEditorialDecision(a *model.Approval, promotedTo string) {
+	switch {
+	case promotedTo != "":
+		s.observeIntake(intakePromoted)
+	case store.IsEditorialSignOff(a) && a.State != "approved":
 		s.observeIntake(intakeSentBack)
 	}
 }

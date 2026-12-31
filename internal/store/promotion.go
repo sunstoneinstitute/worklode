@@ -1,6 +1,8 @@
-// promotion.go is who may sign an idea's dossier off, and what their decision
-// does to the idea (WL-REQ-1609, WL-REQ-1610). A refusal ends the round and
-// leaves the idea with the role that refused.
+// promotion.go is what an editorial sign-off sets in motion (WL-REQ-1609,
+// WL-REQ-1610). The last approval on the current dossier creates the project
+// in the transaction that records the approval, so either both exist or
+// neither does. A refusal ends the round and leaves the idea with the role that
+// refused.
 package store
 
 import (
@@ -11,6 +13,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
@@ -131,26 +134,32 @@ func editorialLanes(flows []model.ApprovalFlow) []model.ApprovalRequirement {
 		func(r model.ApprovalRequirement) bool { return !strings.HasPrefix(r.Lane, editorialLane) })
 }
 
-// afterDossierDecision writes a decision into the idea's record, and ends the
-// round when it is a refusal.
-func afterDossierDecision(tx *sql.Tx, a *Approval, in DecideInput) error {
+// afterDossierDecision promotes the idea when every sign-off stands on the
+// current dossier, and ends the round when one refuses. It returns the id of the
+// project it created, "" for none.
+func afterDossierDecision(tx *sql.Tx, a *Approval, in DecideInput) (string, error) {
 	c, err := lockIntake(tx, a.EntityID)
 	if errors.Is(err, ErrNotFound) {
-		return nil
+		return "", nil
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	fields := map[string]any{"task": c.Task.ID, "lane": a.Lane, "revision": a.SubjectRevision, "round": c.Round}
 	if in.EventID != 0 {
 		if err := MergeEventPayload(tx, in.EventID, fields); err != nil {
-			return err
+			return "", err
 		}
 	}
-	if a.State == "approved" {
-		return nil
+	if a.State != "approved" {
+		return "", withdrawSignOffs(tx, c, a, in)
 	}
-	return withdrawSignOffs(tx, c, a, in)
+	for _, other := range currentSignOffs(&c.IntakeCandidate) {
+		if other.State != "approved" {
+			return "", nil
+		}
+	}
+	return promoteIdea(tx, c, in)
 }
 
 // withdrawSignOffs takes back the sign-offs nobody gave yet when a refuses the
@@ -175,3 +184,139 @@ func withdrawSignOffs(tx *sql.Tx, c *intakeState, a *Approval, in DecideInput) e
 
 // promotedProjectID is the id of the project a proposal becomes.
 func promotedProjectID(p *model.LaunchProposal) string { return strings.ToLower(p.Key) }
+
+// promoteIdea creates the project the dossier proposes, with everything the
+// story flow asks of it, and closes the intake task. Any error rolls back the
+// approval that brought it here too.
+func promoteIdea(tx *sql.Tx, c *intakeState, in DecideInput) (string, error) {
+	p := c.Idea.Proposal
+	if p == nil {
+		return "", intakeRefusal(ErrProcess, "This idea proposes no project yet, so there is nothing to create. The adopter has to add it to the dossier.")
+	}
+	if err := checkProposal(tx, p); err != nil {
+		var fe *FieldError
+		if errors.As(err, &fe) {
+			return "", intakeRefusal(ErrProcess, "The proposed project cannot be created. %s The adopter has to correct the proposal.", fe.Msg)
+		}
+		return "", err
+	}
+	flow := MatchFlow(in.Flows, storyLabels)
+	if flow == nil {
+		return "", intakeRefusal(ErrProcess, "This Worklode has no approval flow for stories, so the project cannot be created. An administrator has to add one first.")
+	}
+
+	id := promotedProjectID(p)
+	// checkProposal looked, but only the insert decides between two
+	// promotions that want one key.
+	if err := CreateProjectTx(tx, id, p.Name, p.Key); errors.Is(err, ErrKeyTaken) || errors.Is(err, ErrProjectExists) {
+		return "", keyTaken(p.Key)
+	} else if err != nil {
+		return "", err
+	}
+	eventID, err := InsertEventTx(tx, in.Now, "cli", eventIntakePromoted, map[string]any{
+		"task": c.Task.ID, "idea": c.Idea.ID, "project": id, "revision": c.Revision, "actor": in.ActorID,
+	})
+	if err != nil {
+		return "", err
+	}
+	if err := SetProjectMetadata(tx, id, storyLabels, "bounded"); err != nil {
+		return "", err
+	}
+	if _, err := insertEntityEdge(tx, in.Now, CreateEntityEdgeInput{
+		FromKind: "project", From: id, ToKind: "task", To: c.Task.ID, Rel: "seeded_by", CreatedBy: in.ActorID,
+	}); err != nil {
+		return "", err
+	}
+	snap := model.ApprovalFlowSnapshot{Flow: *flow}
+	if err := SetProjectApprovalFlow(tx, id, snap); err != nil {
+		return "", err
+	}
+	if err := createFlowMilestones(tx, in.Now, id, *flow, p); err != nil {
+		return "", err
+	}
+	if _, err := MaterializeForProject(tx, in.Now, id, snap); err != nil {
+		return "", err
+	}
+	if err := createCrew(tx, in.Now, id, p, in.ActorID); err != nil {
+		return "", err
+	}
+	return id, endIntakeTask(tx, in.Now, c, "merged", eventID)
+}
+
+// promotedBy is the id of the project that actor's sign-off made of the idea of
+// an intake task, "" when it made none.
+func promotedBy(q queryer, task, actor string) (string, error) {
+	var id string
+	err := q.QueryRowContext(context.Background(),
+		`SELECT from_id FROM entity_edges
+		  WHERE rel = 'seeded_by' AND from_kind = 'project' AND to_kind = 'task' AND to_id = $1 AND created_by = $2
+		  ORDER BY created_at LIMIT 1`, task, actor).Scan(&id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("project made of %s: %w", task, err)
+	}
+	return id, nil
+}
+
+// createFlowMilestones creates the milestones the flow lists and their
+// deliverables, owned by the flow rather than by whoever approved last. The
+// first milestone is due at the internal review and the last at publication.
+// Each deliverable declares a label, so CI and the CMS can report on it by name.
+func createFlowMilestones(tx *sql.Tx, now time.Time, projectID string, flow model.ApprovalFlow, p *model.LaunchProposal) error {
+	for i, fm := range flow.Milestones {
+		m, err := CreateMilestone(tx, now, projectID, fm.Title, i+1, FlowActorID)
+		if err != nil {
+			return err
+		}
+		due := ""
+		switch i {
+		case len(flow.Milestones) - 1:
+			due = p.PublicationDue
+		case 0:
+			due = p.ReviewDue
+		}
+		if due != "" {
+			if _, err := tx.Exec(`UPDATE milestones SET due_on = $2::date WHERE id = $1`, m.ID, due); err != nil {
+				return fmt.Errorf("set the date of milestone %s: %w", m.ID, err)
+			}
+		}
+		for _, d := range fm.Deliverables {
+			if _, err := CreateDeliverable(tx, now, DeliverableInput{
+				ProjectID: projectID, Name: d.Name, MilestoneID: m.ID, CreatedBy: FlowActorID, Label: true,
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// createCrew adds the proposed Crew. The lead holds the lead flag on their
+// first role, "member" when the proposal gives them none.
+func createCrew(tx *sql.Tx, now time.Time, projectID string, p *model.LaunchProposal, by string) error {
+	leads := []model.ProposedMember{}
+	others := []model.ProposedMember{}
+	for _, m := range p.Crew {
+		if m.Actor == p.Lead {
+			leads = append(leads, m)
+		} else {
+			others = append(others, m)
+		}
+	}
+	if len(leads) == 0 {
+		leads = append(leads, model.ProposedMember{Actor: p.Lead, Role: ParticipantRoles()[0]})
+	}
+	for i, m := range append(leads, others...) {
+		lead := i == 0
+		eventID, err := InsertEventTx(tx, now, "cli", "crew.member_added", map[string]any{
+			"project": projectID, "actor": m.Actor, "roles": []string{m.Role},
+			"lead": lead, "deputy": false, "by": by,
+		})
+		if err != nil {
+			return err
+		}
+		if err := AddParticipant(tx, now, projectID, m.Actor, m.Role, lead, false, by, eventID); err != nil {
+			return err
+		}
+	}
+	return nil
+}

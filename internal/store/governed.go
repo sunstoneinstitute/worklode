@@ -65,11 +65,12 @@ func lockRow(tx *sql.Tx, table, id string) error {
 	return nil
 }
 
-// AfterGovernedDecision applies what a recorded decision sets in motion. Both
-// decide surfaces call it after DecideApproval, in the same transaction.
-func AfterGovernedDecision(tx *sql.Tx, a *Approval, in DecideInput) error {
+// AfterGovernedDecision applies what a recorded decision sets in motion and
+// returns the id of the project it created, "" when it created none. Both
+// decide handlers call it after DecideApproval, in the same transaction.
+func AfterGovernedDecision(tx *sql.Tx, a *Approval, in DecideInput) (string, error) {
 	if IsEditorialSignOff(a) {
 		return afterDossierDecision(tx, a, in)
 	}
-	return nil
+	return "", nil
 }

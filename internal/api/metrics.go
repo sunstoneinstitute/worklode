@@ -424,7 +424,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	}, []string{"op"})
 	s.intakeFlow = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_intake_flow_total",
-		Help: "Steps ideas took through intake (WL-REQ-1609), by action (" +
+		Help: "Steps ideas took from intake to a project (WL-REQ-1609), by action (" +
 			strings.Join(intakeActions, ", ") + ").",
 	}, []string{"action"})
 	s.planBudgetChecks = prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -870,7 +870,8 @@ func (s *server) observeMilestoneChange(action string, err error) {
 	outcome := "ok"
 	switch {
 	case err == nil:
-	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrInvalidInput):
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrInvalidInput),
+		errors.Is(err, store.ErrProjectClosed):
 		outcome = "rejected"
 	default:
 		outcome = "error"
@@ -1161,8 +1162,8 @@ func approvalDecisionOutcome(err error) string {
 		return "repeated"
 	case errors.Is(err, store.ErrNotFound):
 		return "not_found"
-	case errors.Is(err, store.ErrApprovalResolved), errors.Is(err, store.ErrStaleRevision),
-		errors.As(err, new(*store.ChangedError)):
+	case errors.Is(err, store.ErrApprovalResolved), errors.Is(err, store.ErrKeyTaken),
+		errors.Is(err, store.ErrStaleRevision), errors.As(err, new(*store.ChangedError)):
 		return "conflict"
 	case errors.Is(err, store.ErrSelfApproval):
 		return "refused_self"

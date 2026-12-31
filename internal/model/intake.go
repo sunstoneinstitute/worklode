@@ -8,6 +8,7 @@ const (
 	IntakeIdea      = "idea"      // shared, nobody has adopted it
 	IntakeSelection = "selection" // adopted; Gate 1, pre-research and Gate 2
 	IntakeEditorial = "editorial" // Gate 2 passed; Editor and Science Lead decide
+	IntakePromoted  = "promoted"  // both approved; the project exists
 	IntakeKilled    = "killed"    // stopped; the trace is kept
 )
 
@@ -21,7 +22,7 @@ const (
 	StepGate2          = "gate2"           // accept, narrow, park or stop
 	StepSignOff        = "sign_off"        // Editor and Science Lead approve the exact dossier
 	StepRefused        = "refused"         // one of them refused; that role revises, parks or closes
-	StepDone           = "done"            // killed
+	StepDone           = "done"            // promoted or killed
 )
 
 // IntakeCandidate is one shared idea's intake task with its place in the
@@ -46,7 +47,8 @@ type IntakeCandidate struct {
 	// decision proves which dossier the approver saw.
 	Revision string `json:"revision"`
 	// Facts are what the dossier is made of, oldest first.
-	Facts []DossierFact `json:"facts"`
+	Facts      []DossierFact `json:"facts"`
+	PromotedTo string        `json:"promoted_to,omitempty"` // project id
 	// Signers is, for each editorial sign-off that is still to be given, who
 	// can give it. Empty once the idea has ended.
 	Signers []EditorialSigners `json:"signers"`
@@ -75,7 +77,7 @@ type Person struct {
 	DisplayName string `json:"display_name"`
 }
 
-// IntakeEnd is the act that ended an idea: a stop at Gate 2
+// IntakeEnd is the act that ended an idea without a project: a stop at Gate 2
 // or a close after it was sent back. Reason is "" when nobody wrote one.
 type IntakeEnd struct {
 	By     string    `json:"by"`
@@ -115,8 +117,8 @@ type DossierFact struct {
 
 // IntakeListParams are the query parameters of GET /api/v1/intake.
 type IntakeListParams struct {
-	// Ended lists the ideas that were stopped, in place of those that still wait
-	// for something.
+	// Ended lists the ideas that became projects or were stopped, in place of
+	// those that still wait for something.
 	Ended bool `query:"ended,omitempty"`
 }
 
@@ -139,10 +141,11 @@ type IntakeRow struct {
 	// person who adopts it.
 	WaitsFor []string `json:"waits_for"`
 	// YourTurn says that the caller is one of the people who take the next step.
-	YourTurn  bool           `json:"your_turn"`
-	ChangedAt time.Time      `json:"changed_at"`        // the newest fact in the dossier
-	Refusal   *IntakeRefusal `json:"refusal,omitempty"` // at step refused only
-	Ended     *IntakeEnd     `json:"ended,omitempty"`
+	YourTurn   bool           `json:"your_turn"`
+	ChangedAt  time.Time      `json:"changed_at"`            // the newest fact in the dossier
+	PromotedTo string         `json:"promoted_to,omitempty"` // project id
+	Refusal    *IntakeRefusal `json:"refusal,omitempty"`     // at step refused only
+	Ended      *IntakeEnd     `json:"ended,omitempty"`
 }
 
 // IntakeRowTask is the intake task of a row. Assignee is who adopted the idea,

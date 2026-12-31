@@ -143,7 +143,7 @@ func (s *server) requireApproval(w http.ResponseWriter, r *http.Request) {
 		}
 		// The same call answers "does it exist" (ErrNotFound -> 404) and
 		// "what revision does the requirement bind to".
-		revision, err := store.AdhocApprovalRevision(tx, req.EntityKind, req.EntityID, req.Lane, req.Revision)
+		revision, err := store.AdhocApprovalRevision(tx, req.EntityKind, req.EntityID, req.Lane, req.Actor, req.Revision)
 		if err != nil {
 			return err
 		}
@@ -516,7 +516,7 @@ func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 // worklode_approval_decisions_total. A decision its decider recorded already is
 // not written again and gets the answer it got the first time.
 func (s *server) recordDecision(ctx context.Context, source string, sub Subject,
-	id int64, decision string, req model.DecideApprovalInput) (decided *model.Approval, err error) {
+	id int64, decision string, req model.DecideApprovalInput) (out model.DecideApprovalResponse, err error) {
 	err = s.recordEvent(ctx, source, "approval.decided", map[string]any{
 		"approval_id": id, "decision": decision, "actor": sub.ActorID, "note": req.Note, "revision": req.Revision,
 	}, func(tx *sql.Tx, eventID int64) error {
@@ -533,24 +533,27 @@ func (s *server) recordDecision(ctx context.Context, source string, sub Subject,
 			NoteSHA256:     req.NoteSHA256,
 			Note:           req.Note,
 			EventID:        eventID,
+			Flows:          s.flows,
 		}
-		var err error
-		if decided, err = store.DecideApproval(tx, in); err != nil {
+		decided, err := store.DecideApproval(tx, in)
+		if err != nil {
 			return err
 		}
 		if err := store.AttributeEventToApproval(tx, eventID, id); err != nil {
 			return err
 		}
-		return store.AfterGovernedDecision(tx, decided, in)
+		out.Approval = *decided
+		out.PromotedTo, err = store.AfterGovernedDecision(tx, decided, in)
+		return err
 	})
 	s.observeApprovalDecision(decision, approvalDecisionOutcome(err))
 	if again := (*store.AlreadyDecidedError)(nil); errors.As(err, &again) {
-		return again.Approval, nil
+		return model.DecideApprovalResponse{Approval: *again.Approval, PromotedTo: again.PromotedTo}, nil
 	}
 	if err == nil {
-		s.observeEditorialDecision(decided)
+		s.observeEditorialDecision(&out.Approval, out.PromotedTo)
 	}
-	return decided, err
+	return out, err
 }
 
 // groupsStaleFor reports whether approval id is role-gated and actorID's
@@ -604,7 +607,7 @@ func approvalRefusal(err error) (status int, msg string) {
 	case errors.Is(err, store.ErrForbidden):
 		// The editorial path words its own refusals
 		return http.StatusForbidden, err.Error()
-	case errors.Is(err, store.ErrProcess), errors.Is(err, store.ErrProjectClosed):
+	case errors.Is(err, store.ErrProcess), errors.Is(err, store.ErrProjectClosed), errors.Is(err, store.ErrKeyTaken):
 		return http.StatusConflict, err.Error()
 	}
 	return 0, ""
@@ -653,7 +656,7 @@ var approvalRouteDocs = map[string]routeDoc{
 	"POST /api/v1/approvals/{id}/decide": {
 		summary:   "Decide an approval: approve, request changes or reject; refused when what it is about, or the decision that stands on it, is no longer what the caller names; the same decision sent again gets the first answer",
 		request:   model.DecideApprovalInput{},
-		responses: map[int]any{http.StatusOK: model.Approval{}, http.StatusConflict: model.ErrorResponse{}, http.StatusUnprocessableEntity: model.ErrorResponse{}},
+		responses: map[int]any{http.StatusOK: model.DecideApprovalResponse{}, http.StatusConflict: model.ErrorResponse{}, http.StatusUnprocessableEntity: model.ErrorResponse{}},
 	},
 	"POST /api/v1/docs/{id}/reviewers": {
 		summary:   "Add or remove a document's reviewers, or replace the set",
