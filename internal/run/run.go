@@ -109,6 +109,7 @@ type Change struct {
 	SHA      string // newest finished commit saved; empty when there is none
 	Unsaved  bool   // the sandbox may hold work newer than the last save
 	Lost     string // why the last agent's newest work was given up, so that SHA is only part of it; empty otherwise
+	Kept     string // where work is kept that is not in SHA, in plain words, as far as anybody knows; empty when there is none
 	Pushed   bool   // SHA is what the runner last pushed
 	Review   string // why the change needs a person's review (WL-REQ-1325); empty when it does not
 	Conflict bool   // SHA does not rebase onto main without help; false again for a new SHA
@@ -237,6 +238,12 @@ type DiffFile struct {
 	Mode    string
 	Added   []string
 	Removed []string
+	// Old and New are the file's whole text before and after the change. A new
+	// file has no Old, and a deleted one no New. Whole says that they were
+	// read: it is false for a file that is not text, is over 4 MiB, or is a
+	// link or a submodule. Files git shows no lines for have them too.
+	Old, New string
+	Whole    bool
 }
 
 var reSpace = regexp.MustCompile(`\s+`)
