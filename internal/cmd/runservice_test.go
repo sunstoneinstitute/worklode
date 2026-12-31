@@ -258,7 +258,7 @@ func serviceBed(t *testing.T, starters ...string) (n *serveRuns, creds, state st
 // TestRunServeWithoutARun drives what is meant for its repository, one after
 // another, and names once what it must refuse.
 func TestRunServeWithoutARun(t *testing.T) {
-	n, creds, _, start := serviceBed(t)
+	n, creds, state, start := serviceBed(t)
 	now := time.Now()
 	n.add(2, func(r *model.Run) { r.PolicyVersion = "0" })
 	n.add(3, func(r *model.Run) { r.Limits.Projects = []string{"there"} })
@@ -290,7 +290,7 @@ func TestRunServeWithoutARun(t *testing.T) {
 		t.Errorf("it drove %v", got)
 	}
 	s.leave(syscall.SIGTERM)
-	story := s.story()
+	story := strings.ReplaceAll(s.story(), state, "") // its name has a random number
 	if strings.Count(story, "Run 2 is skipped") != 1 || !strings.Contains(story, `authorized under version "0"`) {
 		t.Errorf("run 2 is not named once:\n%s", story)
 	}
