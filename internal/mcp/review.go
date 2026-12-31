@@ -192,7 +192,38 @@ func (s *server) approvalAdd(ctx context.Context, c *cli.Client, req *mcp.CallTo
 	if err != nil {
 		return nil, err
 	}
-	return say(fmt.Sprintf("Approval %d on %s now waits on %s.", got.ID, name, a.Approver), nil), nil
+	return say(approvalAsked(got, name, a.Approver), nil), nil
+}
+
+// approvalAsked says what became of a request that approver decide on name.
+// The server answers a request it already has with the approval that is there,
+// so got may wait on somebody else, or be decided.
+func approvalAsked(got model.Approval, name, approver string) string {
+	mine := got.RequiredActor != nil && *got.RequiredActor == approver
+	if mine && got.State == "awaiting" {
+		return fmt.Sprintf("Approval %d on %s now waits on %s.", got.ID, name, approver)
+	}
+	who := "anybody but the author"
+	switch {
+	case got.RequiredActor != nil:
+		who = *got.RequiredActor
+	case got.RequiredRole != nil && *got.RequiredRole != "":
+		who = "somebody with the role " + *got.RequiredRole
+	}
+	who = " and waits on " + who
+	if got.State == "approved" || got.State == "rejected" {
+		who = ", and it is not on record by whom"
+		if got.ResolvingActor != nil {
+			who = " by " + *got.ResolvingActor
+		}
+	}
+	out := fmt.Sprintf("Approval %d on %s was already there. It is %s%s.",
+		got.ID, name, strings.ReplaceAll(got.State, "_", " "), who)
+	if !mine {
+		out += fmt.Sprintf(" %s was not asked. To ask them as well, use the lode tool with a lane of its own: approval add %s %s --lane <name> --actor %s",
+			approver, got.EntityKind, got.EntityID, approver)
+	}
+	return out
 }
 
 // approvalDecide records a verdict only when the user gave it: a confirmed

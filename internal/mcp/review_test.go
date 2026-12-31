@@ -2,6 +2,7 @@ package mcp_test
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"strings"
 	"testing"
@@ -253,4 +254,57 @@ func TestApprovalDecideChangesRequested(t *testing.T) {
 	add("waiting")
 	listed("awaiting", 1)
 	listed("", 1)
+}
+
+// TestApprovalAddNamesTheRowItGot: the server answers a repeated request with
+// the approval already there, which may wait on somebody else or be decided.
+func TestApprovalAddNamesTheRowItGot(t *testing.T) {
+	f := newFixture(t)
+	alice := f.connect(t, f.alice, oldProtocol, nil)
+	bob := f.connect(t, f.bob, oldProtocol, nil)
+	h := handleOf(t, call(t, alice, "project_use", map[string]any{"project": "WL", "confirmed": true}))
+	api := f.client(f.alice)
+	task := func(role string) (id, row string) {
+		t.Helper()
+		got, _, err := api.CreateTask(t.Context(), model.CreateTaskInput{Project: "worklode", Title: "Approve me", Kind: "chore", Priority: "low"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := model.RequireApprovalInput{EntityKind: "task", EntityID: got.ID, Role: role}
+		if role == "" {
+			in.Actor = "bob"
+		}
+		a, _, err := api.RequireApproval(t.Context(), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.ID, "Approval " + strconv.FormatInt(a.ID, 10) + " on " + got.ID
+	}
+	add := func(id, approver, want string) {
+		t.Helper()
+		res := call(t, alice, "approval_add", map[string]any{"project": h, "entity": id, "approver": approver})
+		if res.IsError || text(res, 0) != want {
+			t.Errorf("approval_add %s = %q, want %q", approver, text(res, 0), want)
+		}
+	}
+
+	id, row := task("")
+	add(id, "bob", row+" now waits on bob.")
+	asked := " alice was not asked. To ask them as well, use the lode tool with a lane of its own: approval add task "
+	add(id, "alice", row+" was already there. It is awaiting and waits on bob."+asked+id+" --lane <name> --actor alice")
+	decide := func(verdict string) {
+		t.Helper()
+		if res := call(t, bob, "approval_decide", map[string]any{"id": json.Number(strings.Fields(row)[1]), "verdict": verdict, "note": "why", "confirmed": true}); res.IsError {
+			t.Fatalf("approval_decide = %s", text(res, 0))
+		}
+	}
+	decide("request changes")
+	add(id, "alice", row+" was already there. It is changes requested and waits on bob."+asked+id+" --lane <name> --actor alice")
+	add(id, "bob", row+" was already there. It is changes requested and waits on bob.")
+	decide("approve")
+	add(id, "alice", row+" was already there. It is approved by bob."+asked+id+" --lane <name> --actor alice")
+	add(id, "bob", row+" was already there. It is approved by bob.")
+
+	id, row = task("editors")
+	add(id, "alice", row+" was already there. It is awaiting and waits on somebody with the role editors."+asked+id+" --lane <name> --actor alice")
 }

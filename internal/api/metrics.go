@@ -1321,8 +1321,9 @@ func (s *server) observeMergeStatus(outcome string) {
 
 // probeReportResults bounds worklode_probe_reports_total's result label:
 // "invalid" is a payload that failed validation (bad state, blank
-// dedupe_key) before RecordEvent ever ran.
-var probeReportResults = []string{"ok", "duplicate", "unrouted", "invalid", "error"}
+// dedupe_key) before RecordEvent ever ran, "refused" a person's report about
+// an investigation whose plan they may not change.
+var probeReportResults = []string{"ok", "duplicate", "unrouted", "refused", "invalid", "error"}
 
 // observeProbeReport records one POST /api/v1/artifact-reports attempt, by
 // state (one of hooks.CatalogStates, or "invalid") and result.
