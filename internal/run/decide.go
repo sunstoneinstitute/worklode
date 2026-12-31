@@ -849,8 +849,15 @@ func (p *pass) start(launches [][]Action) (now [][]Action, waiting int) {
 // finished decides for a change its agent calls done.
 func (p *pass) finished(a Attempt, pr *PullRequest, last model.RunAgent) []Action {
 	if a.Change.SHA == "" {
-		if where := keptAt(a); where != "" {
-			return park(a, model.ParkUnsaved, sentences("the agent finished, and its work is not published", "look at "+where))
+		older := ""
+		if places := leftAt(a); len(places) > 0 {
+			older = strings.Join(places, " and ") + " may have only the work from before that agent"
+		}
+		switch {
+		case a.Change.Kept != "":
+			return park(a, model.ParkUnsaved, sentences("the agent finished, and its work is not published", "look at "+a.Change.Kept, older))
+		case older != "":
+			return park(a, model.ParkUnsaved, sentences("the agent finished, and it is not known where its work is", older))
 		}
 		return park(a, model.ParkNoChange, "the agent finished and changed nothing")
 	}
@@ -912,22 +919,22 @@ func (p *pass) finished(a Attempt, pr *PullRequest, last model.RunAgent) []Actio
 	return p.green(a, pr, doneAt)
 }
 
-// keptAt is where there is work of an attempt of which this runner has no
-// commit, by all that anybody says; empty when nobody knows of any.
-func keptAt(a Attempt) string {
-	switch {
-	case a.Change.Kept != "":
-		return a.Change.Kept
-	case a.SavedAt != "":
-		return a.SavedAt
-	case a.PRNumber != 0:
-		return fmt.Sprintf("pull request #%d", a.PRNumber)
-	case a.PR != nil:
-		return fmt.Sprintf("pull request #%d", a.PR.Number)
-	case a.HeadSHA != "":
-		return "branch " + a.Branch
+// leftAt are the places beside Change.Kept that hold work of an attempt of
+// which this runner has no commit. Nobody can say whether the work of the last
+// agent is in them: it may have run on another machine.
+func leftAt(a Attempt) (places []string) {
+	if a.SavedAt != "" {
+		places = append(places, a.SavedAt)
 	}
-	return ""
+	switch {
+	case a.PRNumber != 0:
+		places = append(places, fmt.Sprintf("pull request #%d", a.PRNumber))
+	case a.PR != nil:
+		places = append(places, fmt.Sprintf("pull request #%d", a.PR.Number))
+	case a.HeadSHA != "":
+		places = append(places, "branch "+a.Branch)
+	}
+	return slices.DeleteFunc(places, func(place string) bool { return strings.Contains(a.Change.Kept, place) })
 }
 
 // askedAt is when something was last repeated or rebased for a task, or after
