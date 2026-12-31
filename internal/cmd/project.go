@@ -160,16 +160,78 @@ func newProjectCrewCmd() *cobra.Command {
 				printRaw(cmd, raw)
 				return nil
 			}
-			cli.CrewTable(cmd.OutOrStdout(), resp.Participants, resp.LeadHandoff)
+			cli.CrewRender(cmd.OutOrStdout(), resp)
 			return nil
 		},
 	}
-	cmd.AddCommand(newProjectCrewAddCmd(), newProjectCrewRemoveCmd(), newProjectCrewTransferCmd())
+	cmd.AddCommand(newProjectCrewAddCmd(), newProjectCrewRemoveCmd(), newProjectCrewTransferCmd(),
+		newProjectCrewLinkCmd(), newProjectCrewWithdrawCmd())
 	return cmd
 }
 
+// newProjectCrewLinkCmd puts an invited person on the Crew once they have an
+// identity here (WL-REQ-1605). `crew add --invite` makes the invitation.
+func newProjectCrewLinkCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:               "link <project> <invitation-id> <actor>",
+		Annotations:       remote(),
+		ValidArgsFunction: projectKeyAt(0),
+		Short:             "Link an invitation to the actor who was invited",
+		Long: "Link an invitation to the actor who was invited, now that they can sign in.\n" +
+			"The actor joins the project's Crew with the invitation's role; the\n" +
+			"invitation stays as history. `lode project crew <project>` lists the\n" +
+			"open invitations with their ids.",
+		Args: cobra.ExactArgs(3),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := newAPIClient(cmd)
+			if err != nil {
+				return err
+			}
+			member, raw, err := c.LinkCrewInvitation(cmd.Context(), args[0], args[1], args[2])
+			if err != nil {
+				return err
+			}
+			if jsonOut(cmd) {
+				printRaw(cmd, raw)
+				return nil
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "added %s to project %s as %s\n",
+				member.Actor, args[0], strings.Join(member.Roles, ", "))
+			return nil
+		},
+	}
+}
+
+// newProjectCrewWithdrawCmd takes back an invitation nobody has used.
+func newProjectCrewWithdrawCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:               "withdraw <project> <invitation-id>",
+		Annotations:       remote(),
+		ValidArgsFunction: projectKeyAt(0),
+		Short:             "Withdraw an invitation nobody has used yet",
+		Args:              cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := newAPIClient(cmd)
+			if err != nil {
+				return err
+			}
+			raw, err := c.WithdrawCrewInvitation(cmd.Context(), args[0], args[1])
+			if err != nil {
+				return err
+			}
+			if jsonOut(cmd) {
+				printRaw(cmd, raw)
+				return nil
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "withdrew invitation %s on project %s\n", args[1], args[0])
+			return nil
+		},
+	}
+}
+
 // newProjectCrewTransferCmd requests or cancels a lead handoff (WL-REQ-1605).
-// Accepting and authorizing are web-session acts with no CLI command.
+// Accepting and authorizing take a signed-in browser session, so they have no
+// CLI command.
 func newProjectCrewTransferCmd() *cobra.Command {
 	var cancel bool
 	cmd := &cobra.Command{
@@ -179,9 +241,10 @@ func newProjectCrewTransferCmd() *cobra.Command {
 		Short:             "Request, or cancel, a handoff of a project's lead",
 		Long: "Request a handoff of the project's lead to another human Crew member,\n" +
 			"or cancel the pending one with --cancel.\n\n" +
-			"The lead does not move yet. The outgoing and incoming leads accept in the\n" +
-			"cockpit's Crew page (an editor and a science lead may jointly stand in for an\n" +
-			"unavailable outgoing lead); the lead moves once the ceremony is complete.",
+			"The lead does not move yet. The outgoing and incoming leads accept on the\n" +
+			"project's Crew page in the web app (an editor and a science lead may jointly\n" +
+			"stand in for an unavailable outgoing lead); the lead moves once the ceremony\n" +
+			"is complete.",
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cancel == (len(args) == 2) {
@@ -219,14 +282,16 @@ func newProjectCrewTransferCmd() *cobra.Command {
 	return cmd
 }
 
+// newProjectCrewAddCmd adds a member, or with --invite names somebody who
+// cannot sign in yet: the closed verb vocabulary has no word for inviting.
 func newProjectCrewAddCmd() *cobra.Command {
-	var role string
+	var role, invite, email string
 	var lead, deputy bool
 	cmd := &cobra.Command{
-		Use:               "add <project> <actor>",
+		Use:               "add <project> [<actor>]",
 		Annotations:       remote(),
 		ValidArgsFunction: projectThenActor,
-		Short:             "Add an actor to a project's Crew",
+		Short:             "Add an actor to a project's Crew, or invite somebody without one",
 		Long: "Add an actor to a project's Crew with a role label.\n\n" +
 			"The role is one of the fixed project-role vocabulary (member, editor,\n" +
 			"science-lead, reporter, domain-expert, data-scientist, engineer);\n" +
@@ -234,12 +299,35 @@ func newProjectCrewAddCmd() *cobra.Command {
 			"--deputy marks the member as the project's one deputy: full lead\n" +
 			"authority when the lead does not act, without becoming lead. It is\n" +
 			"mutually exclusive with --lead, and shows on the roster as a\n" +
-			"read-only \"acting-lead\" role.",
-		Args: cobra.ExactArgs(2),
+			"read-only \"acting-lead\" role.\n\n" +
+			"--invite names a person who cannot sign in here yet, such as an outside\n" +
+			"expert. They show on the roster as invited and own no work until\n" +
+			"`lode project crew link` ties the invitation to their actor.",
+		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if (invite != "") == (len(args) == 2) {
+				return fmt.Errorf("give either an <actor> or --invite <name>")
+			}
+			if email != "" && invite == "" {
+				return fmt.Errorf("--email goes with --invite")
+			}
 			c, err := newAPIClient(cmd)
 			if err != nil {
 				return err
+			}
+			if invite != "" {
+				inv, raw, err := c.InviteToCrew(cmd.Context(), args[0],
+					model.InviteCrewInput{DisplayName: invite, Email: email, Role: role})
+				if err != nil {
+					return err
+				}
+				if jsonOut(cmd) {
+					printRaw(cmd, raw)
+					return nil
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "invited %s to project %s as %s (invitation %d)\n",
+					inv.DisplayName, args[0], inv.Role, inv.ID)
+				return nil
 			}
 			member, raw, err := c.AddCrewMember(cmd.Context(), args[0], args[1], role, lead, deputy)
 			if err != nil {
@@ -261,7 +349,9 @@ func newProjectCrewAddCmd() *cobra.Command {
 	cmd.Flags().StringVar(&role, "role", "", "role for this member: member, editor, science-lead, reporter, domain-expert, data-scientist, or engineer (default: member)")
 	cmd.Flags().BoolVar(&lead, "lead", false, "make this member the project lead")
 	cmd.Flags().BoolVar(&deputy, "deputy", false, "make this member the project deputy (acts with lead authority when the lead does not)")
-	cmd.MarkFlagsMutuallyExclusive("lead", "deputy")
+	cmd.Flags().StringVar(&invite, "invite", "", "name of a person who cannot sign in yet, instead of an <actor>")
+	cmd.Flags().StringVar(&email, "email", "", "e-mail address of the invited person")
+	cmd.MarkFlagsMutuallyExclusive("lead", "deputy", "invite")
 	return cmd
 }
 

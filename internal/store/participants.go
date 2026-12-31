@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -241,8 +240,9 @@ func (s *Store) ProjectsForActor(ctx context.Context, actorID string) ([]ActorPr
 
 // OwnedWork is one open item a Crew member owns, blocking their removal
 // (WL-REQ-1605). Kind is "task", "decision" (a decision-kind task), or
-// "review" (an open PR approval naming the member as required actor; ID is
-// then the PR's "repo#number").
+// "review" (an open sign-off naming the member as required actor; ID is then
+// what waits for it: a PR's "repo#number", a deliverable, a task or a
+// document's "doc:<id>").
 type OwnedWork struct {
 	Kind  string // "task", "decision" or "review"
 	ID    string
@@ -280,7 +280,7 @@ func openWorkOwnedBy(ctx context.Context, q rowQueryer, projectID, actorID strin
 	rows, err := q.QueryContext(ctx,
 		`SELECT id, title, state, kind
 		   FROM tasks
-		  WHERE project_id = $1 AND assignee = $2
+		  WHERE project_id = $1 AND assignee = $2 AND deleted_at IS NULL
 		    AND state NOT IN (`+openWorkExcludedStates+`)
 		  ORDER BY id`,
 		projectID, actorID)
@@ -307,15 +307,26 @@ func openWorkOwnedBy(ctx context.Context, q rowQueryer, projectID, actorID strin
 	}
 	rows.Close() // free the connection before the next query on a Tx
 
-	// Open PR approvals naming the member as the required reviewer. A row
-	// with only a required_role names no actor and is owned by nobody.
+	// Open sign-offs naming the member, on anything of this project. A row
+	// with only a required_role names no actor and is owned by nobody. A
+	// document's older versions and a closed task wait for no one.
 	rrows, err := q.QueryContext(ctx,
-		`SELECT a.entity_id, coalesce(pr.title, ''), a.state
+		`SELECT a.entity_id, s.title, a.state
 		   FROM approvals a
-		   JOIN github_pull_requests pr ON a.entity_kind = 'pr' AND a.entity_id = pr.repo || '#' || pr.number
-		   JOIN project_repos r ON r.repo = pr.repo
-		  WHERE r.project_id = $1 AND a.required_actor = $2
-		    AND a.state IN ('awaiting', 'changes_requested')
+		   JOIN (SELECT 'pr' AS kind, pr.repo || '#' || pr.number AS id, coalesce(pr.title, '') AS title, NULL AS revision
+		           FROM github_pull_requests pr JOIN project_repos r ON r.repo = pr.repo
+		          WHERE r.project_id = $1
+		         UNION ALL
+		         SELECT 'deliverable', id, name, NULL FROM deliverables WHERE project_id = $1
+		         UNION ALL
+		         SELECT 'task', id, title, NULL FROM tasks
+		          WHERE project_id = $1 AND deleted_at IS NULL AND NOT `+taskClosed("tasks")+`
+		         UNION ALL
+		         SELECT 'doc', 'doc:' || id, title, version::text FROM docs
+		          WHERE project_id = $1 AND deleted_at IS NULL) s
+		     ON s.kind = a.entity_kind AND s.id = a.entity_id
+		    AND (s.revision IS NULL OR s.revision = a.subject_revision)
+		  WHERE a.required_actor = $2 AND a.state IN ('awaiting', 'changes_requested')
 		  ORDER BY a.entity_id, a.id`,
 		projectID, actorID)
 	if err != nil {
@@ -395,6 +406,11 @@ func AddParticipant(tx *sql.Tx, now time.Time, projectID, actorID, role string, 
 	if isLead && isDeputy {
 		return plainly(ErrInvalidInput, "one person cannot be both the lead and the deputy")
 	}
+	// The project row first: the Crew of a closed project stays as it was, and
+	// a close or a stage act cannot pass this change.
+	if err := requireOpenProject(tx, projectID); err != nil {
+		return err
+	}
 	// isLead/isDeputy only guards this one row against itself; an actor can
 	// hold several role rows, so a lead adding a second role as deputy (or
 	// vice versa) would otherwise slip past it. Check the actor's other rows
@@ -417,18 +433,10 @@ func AddParticipant(tx *sql.Tx, now time.Time, projectID, actorID, role string, 
 		}
 	}
 
-	// Both referenced rows are checked before the insert: without this an
-	// unknown project or actor surfaces as a raw foreign-key violation,
+	// The actor is checked before the insert, as the project was above:
+	// without this an unknown one surfaces as a raw foreign-key violation,
 	// which poisons the caller's transaction instead of returning
 	// ErrNotFound (the same reason requireActor exists for tasks.assignee).
-	var one int
-	err := tx.QueryRow(`SELECT 1 FROM projects WHERE id = $1`, projectID).Scan(&one)
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("project %s: %w", projectID, ErrNotFound)
-	}
-	if err != nil {
-		return fmt.Errorf("check project %s: %w", projectID, err)
-	}
 	if err := requireActor(tx, actorID); err != nil {
 		return err
 	}
@@ -509,7 +517,10 @@ func RemoveParticipant(tx *sql.Tx, now time.Time, projectID, actorID, removedBy 
 	// context by RecordEvent, so cancellation still reaches these queries.
 	ctx := context.Background()
 
-	// Lock the member's rows first: the guards below decide whether the
+	if err := requireOpenProject(tx, projectID); err != nil {
+		return err
+	}
+	// Then lock the member's rows: the guards below decide whether the
 	// delete may happen, and a concurrent add of a second role (or of the
 	// lead flag) between the check and the delete would otherwise slip past
 	// them.
@@ -559,6 +570,10 @@ func RemoveParticipant(tx *sql.Tx, now time.Time, projectID, actorID, removedBy 
 		items := make([]string, len(open))
 		for i, w := range open {
 			items[i] = fmt.Sprintf("%s (%s, %s)", w.ID, w.Kind, w.State)
+			if w.Kind == "review" && !strings.Contains(w.ID, "#") {
+				// A PR's id says what it is; "doc:12" does not.
+				items[i] = w.Title + " " + items[i]
+			}
 		}
 		return plainly(ErrInvalidInput, "%s still owns open work on this project; give it to somebody else or finish it first: %s",
 			actorName(tx, actorID), strings.Join(items, ", "))
