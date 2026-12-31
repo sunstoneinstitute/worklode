@@ -54,11 +54,14 @@ type Hub struct {
 	NoDisarm bool
 	// Deletes is whether GitHub deletes the branch of what merged.
 	Deletes bool
+	// Slow is whether a pull request does not show the newest push yet. Optional.
+	Slow func() bool
 
-	mu     sync.Mutex
-	prs    []*pull
-	merges []string
-	reruns []int64
+	mu       sync.Mutex
+	prs      []*pull
+	merges   []string
+	landings []Landing
+	reruns   []int64
 }
 
 // Head is one commit of a pull request, and how often its check has run.
@@ -81,6 +84,7 @@ type pull struct {
 	says                []word
 	stranger            bool // somebody else opened it
 	yes                 runner.Yes
+	by                  string // who ordered the merge it is queued for
 }
 
 // word is what somebody wrote on a pull request.
@@ -165,7 +169,9 @@ func (h *Hub) Disown(number int64) {
 func (h *Hub) MergeAs(number int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.land(h.prs[number-1], h.Clock.Now())
+	p := h.prs[number-1]
+	p.by = Somebody
+	h.land(p, h.Clock.Now())
 }
 
 // Arm is a person telling GitHub to merge a pull request once its checks pass.
@@ -192,7 +198,8 @@ func (h *Hub) armed(p *pull) {
 		return
 	}
 	at := h.check(p).FinishedAt
-	if p.yes.Armed = ""; h.Queue {
+	p.by = p.yes.Armed
+	if p.yes.Armed = ""; h.Queue && p.OtherBase == "" {
 		p.Queued, p.Dequeued, p.queuedAt, p.queuedHead = true, false, at, p.HeadSHA
 		return
 	}
@@ -284,7 +291,7 @@ func (h *Hub) play() {
 		if !p.Open {
 			continue
 		}
-		if sha := h.Origin.Head(p.branch); sha != p.HeadSHA {
+		if sha := h.Origin.Head(p.branch); sha != p.HeadSHA && (h.Slow == nil || !h.Slow()) {
 			p.HeadSHA, p.UpdatedAt = sha, now
 			if p.Queued {
 				p.Queued, p.Dequeued = false, true
@@ -307,10 +314,15 @@ func (h *Hub) land(p *pull, at time.Time) {
 		p.Dequeues++
 		return
 	}
-	p.MergeSHA = h.Origin.Merge(p.HeadSHA, p.title)
+	if p.OtherBase == "" {
+		p.MergeSHA = h.Origin.Merge(p.HeadSHA, p.title)
+	} else {
+		p.MergeSHA = hash([]any{p.OtherBase, p.HeadSHA})
+	}
 	p.Merged, p.Open, p.mergedAt, p.UpdatedAt = true, false, at, at
 	h.merges = append(h.merges, fmt.Sprintf("#%d %s", p.Number, p.title))
-	if h.Deletes {
+	h.landings = append(h.landings, Landing{Number: p.Number, Branch: p.branch, Base: p.OtherBase, HeadSHA: p.HeadSHA, By: p.by, At: at})
+	if h.Deletes && h.Origin.Head(p.branch) == p.HeadSHA {
 		h.Origin.Delete(p.branch)
 	}
 }
@@ -474,7 +486,8 @@ func (h *Hub) Merge(_ context.Context, number int64, sha string, until time.Time
 			h.problem("asked to merge #%d while its deploy order is pending", number)
 			return &runner.RefusedError{What: "merge", Err: errors.New("a required status is pending")}
 		}
-		if h.Queue {
+		p.by = TheRun
+		if h.Queue && p.OtherBase == "" {
 			p.Queued, p.Dequeued, p.queuedAt, p.queuedHead = true, false, h.Clock.Now(), sha
 			return nil
 		}
@@ -589,7 +602,7 @@ func (h *Hub) Landed(_ context.Context, number int64) (at time.Time, files []run
 			return err
 		}
 		at = p.mergedAt
-		for _, name := range slices.Sorted(maps.Keys(h.Origin.Files(p.branch))) {
+		for _, name := range slices.Sorted(maps.Keys(h.Origin.At(p.HeadSHA))) {
 			files = append(files, run.DiffFile{Path: name, Status: "A"})
 		}
 		return nil
