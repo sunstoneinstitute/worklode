@@ -25,13 +25,33 @@ export class HttpError extends Error {
 /** Nobody knows whether this write was recorded: its answer was lost, or was a server's error. Only a 4xx is the server's own no. */
 export const isUnanswered = (error: unknown) => !(error instanceof HttpError && error.status < 500)
 
-/** An unanswered write that a later read can still show to be recorded: `recorded` settles when one does, and never when none does */
+/** An unanswered write that a later read can still show to be recorded */
 export class LostAnswer extends Error {
+  /** Settles when one does, and never when none does */
   readonly recorded: Promise<void>
-  constructor(error: Error, recorded: Promise<void>) {
+  /** Whether one has by now. It waits for a read that is under way, so that nobody says "it is not known" a moment before it is. */
+  readonly isRecorded: () => Promise<boolean>
+  constructor(error: Error, recorded: Promise<void>, isRecorded: () => Promise<boolean>) {
     super(error.message)
     this.recorded = recorded
+    this.isRecorded = isRecorded
   }
+}
+
+/** Runs `then` when it turns out that the write behind `error` was recorded after all */
+export function onceRecorded(error: unknown, then: () => void) {
+  if (error instanceof LostAnswer) void error.recorded.then(then)
+}
+
+/** Waits for a write and runs `done` when it has gone through, also when that shows only after its answer was lost. It fails as the write does. */
+export async function whenThrough(write: Promise<unknown>, done: () => void) {
+  try {
+    await write
+  } catch (error) {
+    onceRecorded(error, done)
+    throw error
+  }
+  done()
 }
 
 /** The session had ended, so the server did nothing */
@@ -56,26 +76,31 @@ export function failure(error: ErrorResponse | object, response: Response) {
   return new HttpError(response.status, reason, e.fields, e.changed)
 }
 
-/** Reads what is on screen under `keys` again. False when some of it could not be read. */
+/** Whether the server says that there is no such thing, or not any more */
+export const isGone = (error: unknown) => error instanceof HttpError && error.status === 404
+
+/** Reads what is on screen under `keys` again. Says whether all of it was read, some of it could not be, or some of it is gone. */
 async function reread(queryClient: QueryClient, keys: readonly QueryKey[]) {
   await Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })))
-  return !keys.some((queryKey) => queryClient.getQueryCache().findAll({ queryKey, type: "active" }).some(({ state }) => state.isInvalidated))
+  const old = keys.flatMap((queryKey) => queryClient.getQueryCache().findAll({ queryKey, type: "active" })).filter(({ state }) => state.isInvalidated)
+  return old.length === 0 ? "read" : old.every(({ state }) => isGone(state.error)) ? "gone" : "failed"
 }
 
 /**
  * Reads what is on screen under `keys` again, after a write that sent what the
  * page showed (WL-REQ-1925). A refusal of what changed since then also says
- * whether the page has the newest version now, and so does the answer.
+ * whether the page has the newest version now, and so does the answer. A page
+ * whose own thing is gone says that itself, in place of a newest version.
  */
 export async function readAgain(queryClient: QueryClient, error: Error | null, keys: readonly QueryKey[] = [[]]) {
-  const now = (await reread(queryClient, keys)) ? "The page now has the newest version." : "The page could not load the newest version. Load the page again to see it."
-  if (error instanceof HttpError && error.changed) error.message = `${asSentence(error.message)} ${now}`
+  const now = { read: "The page now has the newest version.", failed: "The page could not load the newest version. Load the page again to see it.", gone: "" }[await reread(queryClient, keys)]
+  if (error instanceof HttpError && error.changed) error.message = `${asSentence(error.message)} ${now}`.trim()
   return now
 }
 
 /** After a write that nobody knows the outcome of: reads everything on screen again, so the reader sees how things stand, and says so in the error */
 export async function lookAgain(queryClient: QueryClient, error: Error) {
-  const now = (await reread(queryClient, [[]]))
+  const now = (await reread(queryClient, [[]])) !== "failed"
     ? "The page has been read again, so look there before you try again."
     : "The page could not be read again either, so it may show how things stood before."
   error.message = `${asSentence(error.message)} ${now}`

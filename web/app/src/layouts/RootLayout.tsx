@@ -17,7 +17,7 @@ export function RootLayout() {
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   useHeaderScroll(pathname)
   // What was refused on one page is no news on the next
-  useEffect(() => () => dismissRefusals({ leaving: true }), [pathname])
+  useEffect(() => () => dismissRefusals(), [pathname])
   const menu = useMobileMenu(pathname)
 
   return (
