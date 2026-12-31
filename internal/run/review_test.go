@@ -1,6 +1,8 @@
 package run
 
 import (
+	"go/parser"
+	"go/token"
 	"strings"
 	"testing"
 )
@@ -15,7 +17,7 @@ func file(path string, lines ...string) DiffFile {
 			f.Removed = append(f.Removed, l[1:])
 		}
 	}
-	return f
+	return whole(f)
 }
 
 func with(f DiffFile, status, old string) DiffFile {
@@ -50,7 +52,7 @@ func TestReviewReason(t *testing.T) {
 		{"a new wire field", []DiffFile{file("internal/model/order.go", "+	Total int `json:\"total\"`")}, ""},
 		{"a wire field that only moved in its file", []DiffFile{file("internal/model/order.go", "-	Total int `json:\"total\"`", "+	Total int `json:\"total,omitempty\"`")}, ""},
 		{"a new command and flag", []DiffFile{file("internal/cmd/order.go", "+		Use: \"order\",", "+	c.Flags().StringVar(&x, \"since\", \"\", \"\")")}, ""},
-		{"a flag's help text", []DiffFile{file("internal/cmd/order.go", "-	c.Flags().StringVar(&x, \"since\", \"\", \"old\")", "+	c.Flags().StringVar(&x, \"since\", \"\", \"new\")")}, ""},
+		{"a flag's help text, where no agent reads it", []DiffFile{file("internal/shop/order.go", "-	c.Flags().StringVar(&x, \"since\", \"\", \"old\")", "+	c.Flags().StringVar(&x, \"since\", \"\", \"new\")")}, ""},
 		{"a test that moved to another file", []DiffFile{file("a/a_test.go", "-func TestA(t *testing.T) {", "-	t.Fatal(1)", "+	t.Fatal(2)"), file("a/b_test.go", "+func TestA(t *testing.T) {")}, ""},
 		{"a picture", []DiffFile{file("docs/orders.png")}, ""},
 		{"a picture git calls binary", []DiffFile{binary(with(file("docs/orders.png"), "A", ""))}, ""},
@@ -62,13 +64,8 @@ func TestReviewReason(t *testing.T) {
 		{"a renamed file without a change", []DiffFile{with(file("internal/orders/b.go"), "R", "internal/orders/a.go")}, ""},
 		{"a comment about truncating", []DiffFile{file("internal/cli/table.go", "+// truncate long names")}, ""},
 
-		{"a new command, and the reference made from it", []DiffFile{code, file(reference, "+- `shop order list` — List orders", "-  Flags: --all", "+  Flags: --all, --since")}, ""},
-		{"a command's words in the reference", []DiffFile{code, file(reference, "-- `shop order add` — Add an order", "+- `shop order add` — Add one order")}, ""},
-
 		// Where it is.
-		{"the reference loses a command", []DiffFile{code, file(reference, "-- `shop order add` — Add an order", "+- `shop order new` — Add an order")}, "command shop order add"},
-		{"the reference loses a flag", []DiffFile{code, file(reference, "-  Flags: --all, --since", "+  Flags: --since")}, "flag --all"},
-		{"the reference loses a flag that another command keeps", []DiffFile{code, file(reference, "-  Flags: --all", "-  Flags: --all, --since", "+  Flags: --all, --since")}, "flag --all"},
+		{"the reference that is made from the commands", []DiffFile{code, file(reference, "+- `shop order list` — List orders")}, "agents"},
 		{"the reference and a skill", []DiffFile{file(reference, "+x"), file("plugins/claude/lode/skills/worklode/SKILL.md", "+x")}, "agents"},
 		{"the reference and another one", []DiffFile{file(reference, "+x"), file("plugins/claude/lode/skills/worklode/references/webhooks.md", "+x")}, "agents"},
 		{"the reference is deleted", []DiffFile{with(file(reference, "-x"), "D", "")}, "agents"},
@@ -102,8 +99,8 @@ func TestReviewReason(t *testing.T) {
 
 		// What it takes away.
 		{"a deleted test file", []DiffFile{with(file("a/a_test.go", "-x"), "D", "")}, "deletes the test file"},
-		{"a deleted test", []DiffFile{file("a/a_test.go", "-func TestA(t *testing.T) {")}, "TestA"},
-		{"a renamed test", []DiffFile{file("a/a_test.go", "-func TestA(t *testing.T) {", "+func testA(t *testing.T) {")}, "TestA"},
+		{"a deleted test", []DiffFile{file("a/a_test.go", "-func TestA(t *testing.T) {}")}, "TestA"},
+		{"a renamed test", []DiffFile{file("a/a_test.go", "-func TestA(t *testing.T) {}", "+func testA(t *testing.T) {}")}, "TestA"},
 		{"a skipped test", []DiffFile{file("a/a_test.go", "+	t.Skip(\"later\")")}, "skips"},
 		{"a test behind a build tag", []DiffFile{file("a/a_test.go", "+//go:build never")}, "skips"},
 		{"a focused test", []DiffFile{file("web/a.test.ts", "+  it.only('adds', () => {")}, "skips"},
@@ -206,6 +203,13 @@ func TestPolicyOfAnotherRepository(t *testing.T) {
 	}
 }
 
+// A mistake in the rules sends the change to a person.
+func TestReviewReasonSurvivesAPanic(t *testing.T) {
+	if got, want := orAPerson(func() string { panic("no\nsuch thing") }), "The rules failed on it, so they cannot say what it does: no such thing."; got != want {
+		t.Errorf("reason = %q, want %q", got, want)
+	}
+}
+
 func TestGlob(t *testing.T) {
 	for _, tt := range []struct {
 		glob, name string
@@ -228,18 +232,29 @@ func TestGlob(t *testing.T) {
 }
 
 func FuzzReviewReason(f *testing.F) {
-	f.Add("internal/orders/a.go", "", "M", "x := `json:\"a\"`", "Use: \"a\"")
-	f.Add("a_test.go", "b.go", "R", "func TestA(t *testing.T) {", "t.Skip()")
-	f.Add("\xff\n", "**/", "", "TRUNCATE x", "Aliases: []string{,}")
-	f.Fuzz(func(t *testing.T, path, old, status, added, removed string) {
-		d := Diff{Files: []DiffFile{{Path: path, OldPath: old, Status: status, Added: []string{added}, Removed: []string{removed}}}}
-		got := ReviewReason(d)
+	f.Add("internal/orders/a.go", "", "M", "x := `json:\"a\"`", "Use: \"a\"", "package x\n", "package x\n\nvar a = `\n`\n", true)
+	f.Add("a_test.go", "b.go", "R", "func TestA(t *testing.T) {", "t.Skip()", "package x\n", "package x\n/*\n// */import \"os/exec\"\nvar c = exec.\n\tCmd{}\n", true)
+	f.Add("\xff\n", "**/", "", "TRUNCATE x", "Aliases: []string{,}", "\x00", "", false)
+	f.Add("a.tsx", "", "M", "x", "", "a[b", "import /*\n*/ (x[\"y\"])", true)
+	f.Add("a.go", "", "A", "", "", "", "package x\n\nconst a = a + `\r\n`\n\nvar b = \"x\" + a + os.Getenv(a)\n", true)
+	f.Fuzz(func(t *testing.T, path, old, status, added, removed, was, is string, read bool) {
+		d := Diff{Files: []DiffFile{{Path: path, OldPath: old, Status: status, Added: []string{added}, Removed: []string{removed}, Old: was, New: is, Whole: read}}}
+		p := DefaultPolicy()
+		got := p.reviewReason(d) // where a mistake in the rules shows
 		if strings.Contains(got, "\n") || len(got) > 700 {
 			t.Fatalf("reason %q is not one sentence", got)
 		}
+		if isGo(path) && got == "" && status != "D" {
+			if _, err := parser.ParseFile(token.NewFileSet(), "", is, 0); is != "" && err != nil {
+				t.Fatalf("a file that does not parse went unseen: %v", err)
+			}
+			if !read {
+				t.Fatal("a file that nobody read went unseen")
+			}
+		}
 		// A listed file next to it always needs a person.
 		d.Files = append(d.Files, DiffFile{Path: "deploy/base/x.yaml", Status: "M", Added: []string{"x"}})
-		if ReviewReason(d) == "" {
+		if p.reviewReason(d) == "" {
 			t.Fatal("a deploy file next to it went unseen")
 		}
 	})

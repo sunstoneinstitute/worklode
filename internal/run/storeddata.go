@@ -56,6 +56,8 @@ var storeParts = patterns(
 	`[=<>(,]\s*\$\d+\b|\bANY\s*\(\$\d+|::(text|int|bigint|jsonb?|uuid|timestamptz|vector)\b`,
 	`\w\((ctx,\s*|context\.\w+\(\),\s*)?(tx|dbtx|db)\s*[,)]`,
 	`(?i)\b(db|tx|session|cursor|cur|conn|connection|engine)\.execute\(`,
+	// The browser's store under another name, or with its call on another line.
+	`\b(localStorage|sessionStorage)\b([^.]|$|\.([^a-z]|$))`,
 )
 
 // reSelect is a whole statement that starts with SELECT, with the pieces of code
@@ -75,8 +77,9 @@ func anyMatch(res []*regexp.Regexp, s string) bool {
 }
 
 // storedData finds a change to how stored data is written or read
-// (WL-REQ-1325), outside tests, comments and documents. Migrations and .sql
-// files are held by their path already.
+// (WL-REQ-1325), outside tests and documents, and outside comments in Go. A
+// comment in SQL counts, since a text that looks like one may end on its line.
+// Migrations and .sql files are held by their path already.
 //
 // It reads changed lines and nothing around them. So it cannot see:
 //   - a change to a value before it is stored, or after it is read;
@@ -88,14 +91,14 @@ func anyMatch(res []*regexp.Regexp, s string) bool {
 //
 // The agent has to state a doubt about those. What may be a write is held as
 // one, also when ReadsMayMerge is set.
-func (p Policy) storedData(d Diff) string {
+func (p Policy) storedData(fs []changed) string {
 	var write, part, read string // the first file with each
-	for _, f := range d.Files {
-		if p.isTest(f.Path) || document(f.Path) || p.generated(f, d) {
+	for _, f := range fs {
+		if p.isTest(f.Path) || document(f.Path) || p.generated(f, fs) {
 			continue
 		}
-		for _, side := range [][]string{f.Added, f.Removed} {
-			code := codeLines(f.Path, side)
+		for _, side := range [][]codeLine{f.plus, f.minus} {
+			code := texts(side)
 			rest := reSelect.ReplaceAllStringFunc(strings.Join(code, "\n"), func(s string) string {
 				if anyMatch(storeWrites, s) {
 					return s // it locks rows, or changes them on the way

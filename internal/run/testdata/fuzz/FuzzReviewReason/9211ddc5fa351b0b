@@ -1,0 +1,9 @@
+go test fuzz v1
+string("s/a.go")
+string("")
+string("M")
+string("x := `json:\"a\"`")
+string("Use: \"a\"")
+string("\xf6\xf5?ya\x9f\xed:\xb4\xbb\xd4f\x01\r7l\x1b\xee\x8cg\xe1pqckage x\n")
+string("package \x10\n\nvar a = `\n`\n")
+bool(true)

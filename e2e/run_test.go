@@ -77,7 +77,7 @@ func TestRunFromReadyToLanded(t *testing.T) {
 	must(err)
 	task, _, err := admin.CreateTask(ctx, model.CreateTaskInput{
 		Project: "night", Title: "Say hello", Priority: "high", Kind: "bug",
-		Body: "Greet the world.\n\n```standin\nwrite docs/hello.txt hello\\n\nsh env >docs/env.txt\ncommit Say hello\n" +
+		Body: "Greet the world.\n\n```standin\nwrite docs/hello.txt hello\\n\nsh env | tr _- .. >docs/env.txt\ncommit Say hello\n" +
 			"sleep 4\ncall 200 1000\nresult {\"outcome\": \"done\", \"title\": \"Say hello\", \"body\": \"It greets the world.\"}\n```\n",
 	})
 	must(err)
@@ -174,13 +174,14 @@ func TestRunFromReadyToLanded(t *testing.T) {
 		t.Errorf("main has %s commits, so more than one thing merged", n)
 	}
 
-	// The agent held its task's token and the meter's key, and nothing else.
-	env := hub.git("show", "main:docs/env.txt")
-	if !strings.Contains(env, "LODE_TOKEN=wl_") || !strings.Contains(env, "ANTHROPIC_AUTH_TOKEN=") {
+	// The agent held its task's token and the meter's key, and nothing else. It
+	// spelled them with dots, because no token as it is gets out of the runner.
+	env, dots := hub.git("show", "main:docs/env.txt"), strings.NewReplacer("_", ".", "-", ".")
+	if !strings.Contains(env, "LODE.TOKEN=wl.") || !strings.Contains(env, "ANTHROPIC.AUTH.TOKEN=wlmeter.") {
 		t.Errorf("the agent's environment is not what it should be:\n%s", env)
 	}
 	for what, secret := range map[string]string{"GitHub's token": nightHubToken, "the provider's key": "=provider-key", "the runner's token": runnerToken, "the credentials": creds} {
-		if strings.Contains(env, secret) {
+		if strings.Contains(env, dots.Replace(secret)) {
 			t.Errorf("the agent's environment held %s", what)
 		}
 		if strings.Contains(out.String(), secret) {
