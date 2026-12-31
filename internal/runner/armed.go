@@ -26,7 +26,8 @@ import (
 // request the runner asks whether somebody has said yes, and pushes nothing
 // there that they would have to look at first. A yes may still arrive between
 // that question and the push, so the runner asks again after it, until GitHub
-// has answered.
+// has answered. It then takes the yes back, and where GitHub does not let it, it
+// takes the push back: the yes stands for what the person saw, and for no more.
 
 // Yeses is implemented by a GitHub that can say whether a person wants a pull
 // request merged as it is.
@@ -77,9 +78,18 @@ type Unseen interface {
 	Since(ctx context.Context, branch, shown, at string) (was, now, fresh run.Diff, err error)
 }
 
+// PutterBack is implemented by a Repo that can take back its own last push.
+type PutterBack interface {
+	// PutBack sets branch on GitHub to sha, which it was at before. The work on
+	// branch here stays as it is. It returns ErrHeadMoved, and changes nothing,
+	// when what is on GitHub now is not this Repo's own last push.
+	PutBack(ctx context.Context, branch, sha string) error
+}
+
 var (
-	_ Yeses  = (*GitHubREST)(nil)
-	_ Unseen = (*GitRepo)(nil)
+	_ Yeses      = (*GitHubREST)(nil)
+	_ Unseen     = (*GitRepo)(nil)
+	_ PutterBack = (*GitRepo)(nil)
 )
 
 // Since says what is new in a change. See Unseen.
@@ -294,7 +304,8 @@ func (r *Runner) lookBehind(ctx context.Context, s *seen) error {
 	return fmt.Errorf("ask again who wants the pull request of %s merged: %w", s.Task, err)
 }
 
-// lookNow is lookBehind where nothing waits for the answer.
+// lookNow is lookBehind where nothing waits for the answer. Only while a push
+// must be taken back is nothing else done with the attempt, for a while.
 func (r *Runner) lookNow(ctx context.Context, s *seen) error {
 	what := s.Task + " armed"
 	err := r.lookBehind(ctx, s)
@@ -303,6 +314,9 @@ func (r *Runner) lookNow(ctx context.Context, s *seen) error {
 		r.quiet(what)
 	case !errors.Is(err, errLeft):
 		r.sayErr(what, err)
+		if r.st.attempt(&s.RunAttempt).Back != "" && !r.failed(fmt.Sprintf("%d armed", s.ID), 3, giveUpAfter) {
+			return errLeft
+		}
 		return nil
 	}
 	return err
@@ -322,17 +336,22 @@ func (r *Runner) lookOnce(ctx context.Context, s *seen) error {
 		return err
 	}
 	number, at, unknown := yes.Number, yes.HeadSHA, st.Shown == shownUnknown
-	if number == 0 || !unknown && !slices.Contains(st.Heads, at) && at != st.Shown {
+	if st.Back != "" && yes.Open {
+		return r.putBack(ctx, s, number)
+	}
+	last := st.Heads[len(st.Heads)-1]
+	taken := !unknown && !slices.Contains(st.Heads, at) && at != st.Shown
+	if number == 0 || taken && (!yes.Open || yes.Armed == "" && !yes.Queued) {
 		return nil // somebody else has pushed since, which the rules see
 	}
 	// While GitHub shows an older commit, the push did not arrive or is not
 	// shown yet, and the next look says which.
-	settled := unknown || !yes.Open || at == st.Heads[len(st.Heads)-1]
+	settled := unknown || !yes.Open || at == last
 	done := func() error {
 		if !settled {
 			return nil
 		}
-		return r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Shown = "" })
+		return r.first(s, "", func(st *attemptState) { st.Shown, st.Back = "", "" })
 	}
 	said, why := yes.say(number), ""
 	if yes.Merged {
@@ -343,7 +362,11 @@ func (r *Runner) lookOnce(ctx context.Context, s *seen) error {
 	if approved := yes.Armed == "" && !yes.Queued && !yes.Merged; said == "" || approved || asked || at == st.Shown {
 		return done() // an approval merges nothing
 	}
-	if why, err = r.news(ctx, s, st.Shown, at); err != nil {
+	pushed := at
+	if taken {
+		pushed = last // it is in what they pushed, or was
+	}
+	if why, err = r.news(ctx, s, st.Shown, pushed); err != nil {
 		return err
 	}
 	if why == "" {
@@ -351,15 +374,19 @@ func (r *Runner) lookOnce(ctx context.Context, s *seen) error {
 	}
 	if yes.Merged {
 		note := sentence(said+" since the run pushed to it, and nobody knows whether a person has seen that push: "+lower(why), "Look at what landed.")
-		if st.Behind && at == st.Heads[len(st.Heads)-1] {
+		if st.Behind && at == last {
 			note = sentence(note, "Nobody here knows whether the work that its last agent finished is in it: if not, look at the machine that ran it.")
 		}
 		r.cfg.Metrics.unseenCommits(unseenArmed)
-		return r.first(s, note, func(st *attemptState) { st.Shown, st.Disarmed, st.Unseen = "", "", note })
+		return r.first(s, note, func(st *attemptState) { st.Shown, st.Disarmed, st.Back, st.Unseen = "", "", "", note })
 	}
 	when := " while the run pushed to it"
 	if unknown {
 		when = ", and nobody here knows whether that was before the run's last push to it"
+	}
+	back := said + when + ", and that needs a person: " + strings.TrimSuffix(lower(why), ".")
+	if taken {
+		return r.leaveTaken(ctx, s, back, number)
 	}
 	// Written down first: nobody may lose an order without being told.
 	note := said + when + ", and the run took the order back."
@@ -373,34 +400,144 @@ func (r *Runner) lookOnce(ctx context.Context, s *seen) error {
 	} else {
 		err = r.takeOut(ctx, s, number)
 	}
+	key := fmt.Sprintf("%d disarm", s.ID)
 	switch {
 	case err == nil:
+		r.worked(key)
 		r.cfg.Metrics.unseenCommits(unseenDisarmed)
 		r.say(s.Task, note)
 		return done()
-	case !refused(err):
+	case !refused(err) && !r.failed(key, disarmTries, 0):
 		return fmt.Errorf("take back the order to merge #%d: %w", number, err)
 	}
 	r.sayErr(s.Task+" armed", fmt.Errorf("take back the order to merge #%d: %w", number, err))
+	// Whatever ends the run before the push is taken back, this is told.
+	if err := r.first(s, stillArmed(back, number), func(st *attemptState) { st.Disarmed, st.Back = "", back }); err != nil {
+		return err
+	}
+	if _, ok := r.cfg.Repo.(PutterBack); !ok || unknown {
+		return r.leaveArmed(ctx, s, number)
+	}
+	return r.putBack(ctx, s, number)
+}
+
+// disarmTries is how often the runner asks GitHub to take an order to merge
+// back that it gets no answer to. The checks may pass in the meantime.
+const disarmTries = 3
+
+// stillArmed is what a person must know of an order to merge that stands for more
+// than they saw. back is attemptState.Back.
+func stillArmed(back string, number int64) string {
+	return sentence(back, fmt.Sprintf("GitHub does not let the run take the order back, so #%d merges as soon as its checks pass. Look at it first.", number))
+}
+
+// leaveArmed leaves an attempt to a person while such an order stands.
+func (r *Runner) leaveArmed(ctx context.Context, s *seen, number int64) error {
+	back := r.st.attempt(&s.RunAttempt).Back
+	if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Back = "" }); err != nil {
+		return err
+	}
+	if err := r.park(ctx, s, model.ParkReview, stillArmed(back, number)); err != nil {
+		return err
+	}
 	r.cfg.Metrics.unseenCommits(unseenArmed)
-	note = sentence(said+when+", and that needs a person: "+lower(why),
-		fmt.Sprintf("GitHub does not let the run take the order back, so #%d merges as soon as its checks pass. Look at it first.", number))
-	if err := r.first(s, note, func(st *attemptState) { st.Disarmed = "" }); err != nil {
-		return err
-	}
-	if err := r.park(ctx, s, model.ParkReview, note); err != nil {
-		return err
-	}
 	return errLeft
 }
 
-// first writes down what a person must read before anything else of the run.
-func (r *Runner) first(s *seen, note string, more func(*attemptState)) error {
-	return r.st.update(func(st *state) {
-		if line := s.Task + ": " + note; !slices.Contains(st.First, line) {
-			st.First = append(st.First, line)
+// leaveTaken does that when somebody else has pushed to the branch since. The
+// run changes nothing there any more, and keeps its own work in a copy.
+func (r *Runner) leaveTaken(ctx context.Context, s *seen, back string, number int64) error {
+	note := sentence(back, fmt.Sprintf("Somebody else has pushed since, so the run left the branch alone. #%d merges as soon as its checks pass: look at it first.", number))
+	if err := r.first(s, note, func(st *attemptState) { st.Disarmed, st.Back = "", back }); err != nil {
+		return err
+	}
+	if err := r.park(ctx, s, model.ParkTaken, note); err != nil {
+		return err
+	}
+	r.cfg.Metrics.unseenCommits(unseenArmed)
+	return errLeft
+}
+
+// putBack takes the run's last push off a pull request that a person wants
+// merged who has seen only what it showed before, and leaves the attempt to a
+// person. The push goes into a copy first. The runner may have died after any
+// step of this, so each does nothing when it is done already.
+func (r *Runner) putBack(ctx context.Context, s *seen, number int64) error {
+	st := r.st.attempt(&s.RunAttempt)
+	key := fmt.Sprintf("%d back", s.ID)
+	if ok, err := r.stillOurs(ctx, s.ID); err != nil || !ok {
+		return err
+	}
+	place, err := r.keepElsewhere(ctx, &s.RunAttempt)
+	switch {
+	case err == nil:
+		r.sayErr(s.Task+" place", r.tellPlace(ctx, s, place))
+	case refused(err) || r.failed(key, 3, giveUpAfter):
+		place = r.localPlace(ctx, s.RunAttempt)
+	default:
+		return err
+	}
+	sctx, cancel := r.step(ctx)
+	defer cancel()
+	err = r.cfg.Repo.(PutterBack).PutBack(sctx, s.Branch, st.Shown)
+	if err == nil || errors.Is(err, ErrHeadMoved) {
+		// It may have merged as it was, and GitHub deletes the branch then.
+		yes, yerr := r.cfg.GitHub.(Yeses).Yes(sctx, s.Branch, number)
+		r.githubAway(ctx, yerr)
+		if yerr != nil {
+			return yerr
 		}
-		more(st.forAttempt(&s.RunAttempt))
+		if !yes.Open {
+			return r.lookOnce(ctx, s)
+		}
+	}
+	switch {
+	case err == nil:
+		r.worked(key)
+	case errors.Is(err, ErrHeadMoved):
+		return r.leaveTaken(ctx, s, st.Back, number)
+	case refused(err) || mayNotLeave(err) || r.failed(key, 3, giveUpAfter):
+		r.sayErr(s.Task+" back", fmt.Errorf("put the branch of #%d back: %w", number, err))
+		return r.leaveArmed(ctx, s, number)
+	default:
+		r.githubAway(ctx, err)
+		return fmt.Errorf("put the branch of #%d back: %w", number, err)
+	}
+	// It is no news for the top of the report any more.
+	if err := r.first(s, "", func(*attemptState) {}); err != nil {
+		return err
+	}
+	if s.HeadSHA != st.Shown || s.PRNumber != number {
+		if err := r.patch(ctx, s, model.UpdateAttemptInput{HeadSHA: &st.Shown, PRNumber: &number}); err != nil {
+			return err
+		}
+	}
+	r.forget(s.ID)
+	push := fmt.Sprintf("push it to %s if you agree", s.Branch)
+	if r.st.attempt(&s.RunAttempt).Secret != "" {
+		push = "do not push it as it is"
+	}
+	note := sentence(st.Back, fmt.Sprintf("GitHub did not take the order back, so the run put #%d back to %s, as it was before.", number, short(st.Shown)),
+		fmt.Sprintf("What it had pushed is in %s: %s.", place, push))
+	if err := r.park(ctx, s, model.ParkReview, note); err != nil {
+		return err
+	}
+	r.cfg.Metrics.unseenCommits(unseenBack)
+	return errLeft
+}
+
+// first writes down what a person must read before anything else of the run. It
+// takes the place of what is there of an order to merge that still stands.
+func (r *Runner) first(s *seen, note string, more func(*attemptState)) error {
+	return r.st.update(func(all *state) {
+		st, line := all.forAttempt(&s.RunAttempt), s.Task+": "
+		all.First = slices.DeleteFunc(slices.Clone(all.First), func(l string) bool {
+			return st.Back != "" && strings.HasPrefix(l, line+st.Back)
+		})
+		if line += note; note != "" && !slices.Contains(all.First, line) {
+			all.First = append(all.First, line)
+		}
+		more(st)
 	})
 }
 

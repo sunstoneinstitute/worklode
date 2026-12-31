@@ -52,6 +52,9 @@ type Hub struct {
 	// NoDisarm is whether GitHub refuses the runner to take back a person's order
 	// to merge.
 	NoDisarm bool
+	// NoUnqueue is whether GitHub refuses the runner to take a pull request out
+	// of the merge queue.
+	NoUnqueue bool
 	// Deletes is whether GitHub deletes the branch of what merged.
 	Deletes bool
 	// Slow is whether a pull request does not show the newest push yet. Optional.
@@ -95,6 +98,7 @@ type word struct {
 
 type head struct {
 	sha      string
+	nth      int       // of the commits the pull request had, by when each came first
 	at       time.Time // when its check started
 	attempts int
 	runID    int64
@@ -298,7 +302,11 @@ func (h *Hub) play() {
 			}
 		}
 		if len(p.heads) == 0 || p.heads[len(p.heads)-1].sha != p.HeadSHA {
-			p.heads = append(p.heads, &head{sha: p.HeadSHA, at: now, attempts: 1, runID: p.Number*1000 + int64(len(p.heads))})
+			nth := len(p.heads) + 1
+			if i := slices.IndexFunc(p.heads, func(h *head) bool { return h.sha == p.HeadSHA }); i >= 0 {
+				nth = p.heads[i].nth // it was put back, and its checks run again
+			}
+			p.heads = append(p.heads, &head{sha: p.HeadSHA, nth: nth, at: now, attempts: 1, runID: p.Number*1000 + int64(len(p.heads))})
 		}
 		h.armed(p)
 		if p.Queued && now.Sub(p.queuedAt) >= h.QueueTime {
@@ -335,7 +343,7 @@ func (h *Hub) check(p *pull) run.Check {
 	}
 	c.Conclusion = "success"
 	if h.Checks != nil {
-		got := h.Checks(Head{Branch: p.branch, SHA: last.sha, Nth: len(p.heads), Attempt: last.attempts})
+		got := h.Checks(Head{Branch: p.branch, SHA: last.sha, Nth: last.nth, Attempt: last.attempts})
 		if got.Conclusion != "" {
 			c.Conclusion, c.Log = got.Conclusion, got.Log
 		}
@@ -520,6 +528,9 @@ func untested(mine, theirs []string) bool {
 func (h *Hub) Unqueue(_ context.Context, number int64) error {
 	return h.do("github.Unqueue", func() error {
 		p, err := h.byNumber(number)
+		if err == nil && h.NoUnqueue {
+			return &runner.RefusedError{What: "take it out of the merge queue", Err: errors.New("Resource not accessible by integration")} //nolint:staticcheck // GitHub's own words
+		}
 		if err == nil && p.Queued {
 			p.Queued, p.Dequeued = false, true
 		}

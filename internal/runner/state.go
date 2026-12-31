@@ -160,6 +160,9 @@ type attemptState struct {
 	// without work that this runner cannot find.
 	Disarmed string `json:"disarmed,omitempty"`
 	Unseen   string `json:"unseen,omitempty"`
+	// Back says of an order to merge that GitHub did not take back. While it is
+	// set, the branch has to go back to Shown (Runner.putBack).
+	Back string `json:"back,omitempty"`
 	// Dropped is set when Place is needed no more, and the server may not have
 	// been told yet.
 	Dropped bool `json:"dropped,omitempty"`
