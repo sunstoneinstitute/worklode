@@ -53,7 +53,8 @@ func TestEveryPromptHoldsTheRules(t *testing.T) {
 // Each purpose has its own part, and only that one.
 func TestPurposes(t *testing.T) {
 	own := map[model.AgentPurpose]string{
-		model.AgentBuild:  "\nBuild the task.\n",
+		// The next run builds on the work an earlier one saved.
+		model.AgentBuild:  "\nBuild the task. An earlier run may have begun it, so look first at what is there: `git log -p origin/main..`",
 		model.AgentResume: "Do not start over.",
 		model.AgentRepair: `failed: "test / go".`,
 		model.AgentRebase: "Run `git rebase origin/main`",
