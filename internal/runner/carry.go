@@ -519,7 +519,7 @@ func (r *Runner) clear(ctx context.Context, a model.RunAttempt, open bool, box S
 			}
 			place = r.localPlace(ctx, a)
 		}
-		if place != "" && place != a.SavedAt {
+		if st := r.st.attempt(&a); place != a.SavedAt && (place != "" || st.knows()) {
 			s, in := &seen{Attempt: run.Attempt{RunAttempt: a}}, model.UpdateAttemptInput{SavedAt: &place}
 			if more := r.st.attempt(&a).secretNote(a.Note); more != "" {
 				note := sentence(more, a.Note)
@@ -603,6 +603,9 @@ func (r *Runner) publish(ctx context.Context, s *seen) error {
 	r.forget(s.ID)
 	waiting := model.AttemptWaiting
 	in := model.UpdateAttemptInput{State: &waiting, HeadSHA: &st.Save.SHA, PRNumber: &pr.Number, NeedsPerson: r.reasonsOf(s, st.Save.SHA)}
+	if rest, ok := st.beside(); ok && rest != s.SavedAt {
+		in.SavedAt = &rest // the copy on GitHub is older now, and goes with the rest at the end
+	}
 	if err := r.patch(ctx, s, in); err != nil {
 		return err
 	}
@@ -621,7 +624,10 @@ func (r *Runner) push(ctx context.Context, s *seen, sha string) (number int64, e
 			// It is tried again for a while. Until then the work must not be on
 			// this machine alone.
 			place, kerr := r.keepElsewhere(ctx, &s.RunAttempt)
-			r.sayErr(fmt.Sprintf("keep %d", s.ID), errors.Join(kerr, r.tellPlace(ctx, s, place)))
+			if kerr == nil {
+				kerr = r.tellPlace(ctx, s, place)
+			}
+			r.sayErr(fmt.Sprintf("keep %d", s.ID), kerr)
 		}
 	}()
 	if err := r.lookBehind(ctx, s); err != nil {
@@ -1109,9 +1115,9 @@ func (r *Runner) keepRest(ctx context.Context, s *seen) (*string, error) {
 		return &place
 	}
 	published := st.published(&s.RunAttempt)
-	if st.Save == nil || ((published || !st.Save.Changed) && st.Save.Snapshot == "" && st.Save.Other == 0) {
+	if st.allThere(&s.RunAttempt) {
 		switch {
-		case st.Place == "" && len(st.Held) == 0 && !st.Dropped:
+		case !st.knows():
 			return nil, nil // another machine's copy may be named already, and stays
 		case st.Place != "" && published:
 			sctx, cancel := r.step(ctx)
@@ -1157,11 +1163,13 @@ func (r *Runner) copyOut(ctx context.Context, a model.RunAttempt, agent int64) {
 	defer over()
 	ctx, cancel := context.WithTimeout(ctx, copyPatience)
 	defer cancel()
+	if st := r.st.attempt(&a); st.allThere(&a) {
+		return // the server was told of the workspace before the agent began
+	}
 	key := fmt.Sprintf("copy %d", a.ID)
 	place, err := r.pushCopy(ctx, &a)
-	if err == nil && place != "" {
-		place += ", and what its agent did after that in " + r.workspaceOf(agent)
-		err = r.tellPlace(ctx, &seen{Attempt: run.Attempt{RunAttempt: a}}, place)
+	if err == nil {
+		err = r.tellPlace(ctx, &seen{Attempt: run.Attempt{RunAttempt: a}}, r.withWorkspace(place, agent))
 	}
 	if err != nil && ctx.Err() == nil {
 		r.sayErr(key, fmt.Errorf("%s: copy its unfinished work to GitHub: %w", a.Task, err))
@@ -1174,10 +1182,50 @@ func (r *Runner) copyOut(ctx context.Context, a model.RunAttempt, agent int64) {
 func (r *Runner) tellPlace(ctx context.Context, s *seen, place string) error {
 	var up bool
 	r.set(func() { up = r.health[run.ServiceWorklode].fails == 0 })
-	if place == "" || place == s.SavedAt || !up {
+	if st := r.st.attempt(&s.RunAttempt); place == s.SavedAt || place == "" && !st.knows() || !up {
 		return nil
 	}
 	return r.patch(ctx, s, model.UpdateAttemptInput{SavedAt: &place})
+}
+
+// tellWorkspace names the workspace of an agent that is about to begin, beside what is
+// kept already. If this runner never comes back, nobody else knows where that work is.
+func (r *Runner) tellWorkspace(ctx context.Context, s *seen, agent int64) error {
+	st := r.st.attempt(&s.RunAttempt)
+	if !st.knows() {
+		was := s.SavedAt
+		if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Was = &was }); err != nil {
+			return err
+		}
+		st.Was = &was
+	}
+	place, ok := "", false
+	if st.published(&s.RunAttempt) {
+		place, ok = st.beside()
+	}
+	if !ok {
+		place = st.places()
+	}
+	if e := s.Earlier; place == "" && e != nil && (s.HeadSHA == "" || s.HeadSHA == e.HeadSHA) {
+		place = e.SavedAt // it goes on from there
+	}
+	if place = r.withWorkspace(place, agent); place == s.SavedAt {
+		return nil
+	}
+	return r.patch(ctx, s, model.UpdateAttemptInput{SavedAt: &place})
+}
+
+// withWorkspace is a place and the workspace of an agent that goes on from there.
+func (r *Runner) withWorkspace(place string, agent int64) string {
+	const afterThat = ", and what its agent did after that in "
+	switch at := r.workspaceOf(agent); {
+	case place == "":
+		return at
+	case copyIn(place) == "" || strings.Contains(place, afterThat):
+		return place + " and " + at
+	default:
+		return place + afterThat + at
+	}
 }
 
 // keepElsewhere pushes the attempt's saved work under a name of its own, and
@@ -1197,7 +1245,7 @@ func (r *Runner) keepElsewhere(ctx context.Context, a *model.RunAttempt) (string
 func (r *Runner) pushCopy(ctx context.Context, a *model.RunAttempt) (string, error) {
 	st := r.st.attempt(a)
 	// What is on the pull request needs no copy, and neither does no work.
-	if st.Save == nil || ((!st.Save.Changed || st.published(a)) && st.Save.Snapshot == "" && st.Save.Other == 0) {
+	if st.allThere(a) {
 		return st.places(), nil
 	}
 	if st.Place != "" && st.PlaceOf == st.Save.key() {

@@ -446,6 +446,44 @@ func (n *night) gone() {
 	_ = n.clock.Sleep(n.t.Context(), 31*time.Minute)
 }
 
+// TestPlaceIsNamedBeforeTheStart: when the runner never comes back after a start, the
+// server is the only one who can say where to look for what that agent did.
+func TestPlaceIsNamedBeforeTheStart(t *testing.T) {
+	n := repaired(t, "more.txt", false, nil)
+	named := map[int]string{}
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		if a := n.server.Record().Attempts; name == "launcher.Start" {
+			named[len(a[0].Agents)] = a[0].SavedAt
+		}
+		return runnertest.None
+	}
+	n.untilReady(1)
+	a := n.attempt("WL-1")
+	if len(a.Agents) != 2 || a.SavedAt != "" {
+		t.Errorf("all of it is on the pull request, and the server names %q\n%s", a.SavedAt, n.story())
+	}
+	for i, g := range a.Agents {
+		if want := fmt.Sprintf("the workspace of agent %d (", g.ID); !strings.HasPrefix(named[i+1], want) || strings.Count(named[i+1], "agent") != 1 {
+			t.Errorf("as agent %d starts, the server names %q", g.ID, named[i+1])
+		}
+	}
+}
+
+// TestPlaceOfAnEarlierRun stays named while the first agent has saved nothing.
+func TestPlaceOfAnEarlierRun(t *testing.T) {
+	n := one(t, nil, good)
+	n.server.Earlier = &model.EarlierWork{SavedAt: "branch worklode/saved/WL-1-the-task-3"}
+	n.until(func() bool { return len(n.boxes.Specs()) == 1 })
+	a := n.attempt("WL-1")
+	if want := "branch worklode/saved/WL-1-the-task-3, and what its agent did after that in the workspace of agent "; !strings.HasPrefix(a.SavedAt, want) {
+		t.Errorf("the server names %q", a.SavedAt)
+	}
+	n.play2()
+	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || a.SavedAt != "" {
+		t.Errorf("the server names %q\n%s", a.SavedAt, n.story())
+	}
+}
+
 // TestMachineGoneForGood must not cost the work, nor the truth about the money.
 func TestMachineGoneForGood(t *testing.T) {
 	n := one(t, nil, nil)

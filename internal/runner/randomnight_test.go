@@ -1208,7 +1208,7 @@ func (n *randomNight) judge() {
 			onBranch := branch[file] == m.text && (slices.Contains(words, a.branch) || at.State != model.AttemptLanded && at.PRNumber != 0)
 			switch {
 			case n.on(a, file) == m.text, inCopy, onDisk, onBranch:
-			case n.moved && !heard[m.agent]:
+			case n.moved && !heard[m.agent] && strings.Contains(says, workspaceOf(m.agent)):
 				// The run went on on another machine, and never heard of it.
 			case m.on.gone && at.ParkReason == model.ParkClosed && heard[m.agent] && branch[file] != m.text && !strings.Contains(says, "the machine that ran it"):
 				n.breaks(trueReport, "%s of %s is on a machine that is gone, and the report does not say so: %q", file, a.ref, at.Note)
@@ -1435,6 +1435,11 @@ func (w watchedLauncher) Start(ctx context.Context, spec runner.Spec) error {
 			n.begins(spec)
 		}
 	}(len(w.Specs()))
+	if at := n.server.Record().Attempts; !slices.ContainsFunc(at, func(at model.RunAttempt) bool {
+		return at.EndedAt != nil || strings.Contains(at.SavedAt, workspaceOf(spec.Agent.ID))
+	}) {
+		n.breaks(nothingLost, "an agent starts on %s, and the server does not name its workspace", spec.Task)
+	}
 	err := w.Launcher.Start(ctx, spec)
 	if err != nil {
 		return err
@@ -1447,3 +1452,6 @@ func (w watchedLauncher) Start(ctx context.Context, spec runner.Spec) error {
 	}
 	return nil
 }
+
+// workspaceOf begins the place of an agent's workspace.
+func workspaceOf(agent int64) string { return fmt.Sprintf("the workspace of agent %d (", agent) }

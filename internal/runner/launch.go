@@ -384,6 +384,10 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 			return true, fmt.Errorf("put the workspace in place: %w", err)
 		}
 	}
+	if err := r.tellWorkspace(ctx, s, agent.ID); err != nil &&
+		(!refused(err) || !r.failed(fmt.Sprintf("%d workspace", s.ID), refusals, refusedAfter)) {
+		return false, err
+	}
 
 	if err := r.st.updateLaunch(agent.ID, func(l *launch) { l.Metered = true }); err != nil {
 		return false, err

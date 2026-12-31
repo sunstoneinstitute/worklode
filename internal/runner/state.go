@@ -192,6 +192,8 @@ type attemptState struct {
 	// Before names the workspaces of the agents that another runner lost. What
 	// they did last is in no copy.
 	Before []string `json:"before,omitempty"`
+	// Was is what the server named before this runner told it of a workspace.
+	Was *string `json:"was,omitempty"`
 	// NoRoom is set while an agent on it waits for room on the disk.
 	NoRoom bool `json:"no_room,omitempty"`
 	// Lost is set while the newest work of the last agent is only in one of
@@ -308,8 +310,28 @@ func (st *attemptState) published(a *model.RunAttempt) bool {
 	return st.Save != nil && st.Save.Changed && st.Save.SHA == a.HeadSHA && a.PRNumber != 0
 }
 
-// places names everything of the attempt that is kept off its pull request, or
-// nothing while this runner kept nothing: what the server names then stays.
+// allThere is whether the pull request has everything that was saved.
+func (st *attemptState) allThere(a *model.RunAttempt) bool {
+	return st.Save == nil || ((!st.Save.Changed || st.published(a)) && st.Save.Snapshot == "" && st.Save.Other == 0)
+}
+
+// knows is whether this runner can say what is kept off the pull request. Until it
+// kept something or told the server of a workspace, what the server names stays.
+func (st *attemptState) knows() bool {
+	return st.Place != "" || len(st.Held) > 0 || st.Dropped || st.Was != nil
+}
+
+// beside names what is kept off the pull request once the newest commit is on it. ok
+// is false when that is more than this runner can say now.
+func (st attemptState) beside() (places string, ok bool) {
+	if !st.knows() || st.Save == nil || st.Save.Snapshot != "" || st.Save.Other != 0 {
+		return "", false
+	}
+	st.Place, st.Dropped = "", st.Dropped || st.Place != ""
+	return st.places(), true
+}
+
+// places names everything of the attempt that is kept off its pull request.
 func (st *attemptState) places() string {
 	all := st.Held
 	if st.Place != "" {
@@ -317,6 +339,8 @@ func (st *attemptState) places() string {
 	}
 	if len(all) > 0 || st.Dropped {
 		all = append(slices.Clone(all), st.Before...)
+	} else if st.Was != nil {
+		return *st.Was
 	}
 	return strings.Join(all, " and ")
 }
