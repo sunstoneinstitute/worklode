@@ -592,6 +592,11 @@ func (g waitGroup) then(repo string) string {
 			}
 			return w.Task == g.on.Task && w.Needs != model.NeedsDeploy
 		})
+		for k := range also {
+			if also[k].Task == g.on.Task {
+				also[k].Parent = "" // parents says it
+			}
+		}
 		names[n] = pr + " (" + i.Task
 		if len(also) > 0 {
 			names[n] += ", once " + waitsText(also)
@@ -602,7 +607,29 @@ func (g waitGroup) then(repo string) string {
 	if g.on.Needs == model.NeedsLook {
 		who = "" // it cannot tell either
 	}
-	return "After that merge" + order + " " + strings.Join(names, ", ") + who + "."
+	return strings.TrimSpace("After that merge" + order + " " + strings.Join(names, ", ") + who + ". " + g.parents())
+}
+
+// parents names the edges through which the task holds others that do not have
+// one themselves: the pull request of such a task does not say that it waits.
+func (g waitGroup) parents() string {
+	of := map[string][]string{}
+	for _, i := range g.items {
+		for _, w := range i.WaitsFor {
+			if w.Task == g.on.Task && w.Parent != "" {
+				of[w.Parent] = append(of[w.Parent], i.Task)
+			}
+		}
+	}
+	var out []string
+	for _, p := range slices.Sorted(maps.Keys(of)) {
+		verb := "is"
+		if len(of[p]) > 1 {
+			verb = "are"
+		}
+		out = append(out, fmt.Sprintf("%s %s part of %s, which deploys after %s.", someIDs(of[p], 6), verb, p, g.on.Task))
+	}
+	return strings.Join(out, " ")
 }
 
 // waitsText says when a merge that waits for ws is free, as in "WL-1 is merged
@@ -614,6 +641,9 @@ func waitsText(ws []model.MergeWait) string {
 		if w.Needs == model.NeedsLook {
 			parts[i] = "somebody has looked whether " + w.Task + " is deployed"
 		}
+		if w.Parent != "" {
+			parts[i] += " (it is part of " + w.Parent + ", which deploys after " + w.Task + ")"
+		}
 	}
 	return strings.Join(parts, " and ")
 }
@@ -622,6 +652,9 @@ func waitIDs(ws []model.MergeWait) string {
 	ids := make([]string, len(ws))
 	for i, w := range ws {
 		ids[i] = w.Task
+		if w.Parent != "" {
+			ids[i] += " as part of " + w.Parent
+		}
 	}
 	return strings.Join(ids, " and ")
 }

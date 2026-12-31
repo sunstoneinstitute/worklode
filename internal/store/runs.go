@@ -14,6 +14,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -535,6 +536,15 @@ func (s *Store) RunnerBeat(ctx context.Context, runID int64, in model.RunnerInpu
 	}
 	if err != nil {
 		return nil, err
+	}
+	if in.Epoch != 0 {
+		for _, m := range in.Merged {
+			// The runner says it again, and a run must not end because one merge
+			// cannot be recorded.
+			if err := s.recordMergedByHand(ctx, runID, in.Epoch, m); err != nil {
+				slog.Warn("the merge of a run's pull request is not recorded", "run", runID, "repo", m.Repo, "number", m.Number, "err", err)
+			}
+		}
 	}
 	if run, err = s.GetRun(ctx, runID); err != nil {
 		return nil, err

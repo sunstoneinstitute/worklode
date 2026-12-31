@@ -821,7 +821,7 @@ func newRunMetrics(reg prometheus.Registerer) *runMetrics {
 	m := &runMetrics{
 		ops: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "worklode_run_operations_total",
-			Help: "Unattended-run writes by op (start|takeover|beat|next|agent|report|attempt|end|sweep) and outcome (ok|none|finished|refused|error). none is an answer that started nothing, finished a change that needed no agent.",
+			Help: "Unattended-run writes by op (start|takeover|beat|next|agent|report|attempt|merged_by_hand|end|sweep) and outcome (ok|none|finished|refused|error). none is an answer that started nothing, finished a change that needed no agent.",
 		}, []string{"op", "outcome"}),
 		attemptsEnded: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "worklode_run_attempts_ended_total",
