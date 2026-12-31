@@ -372,7 +372,7 @@ func lockThread(tx *sql.Tx, id int64) (*lockedThread, error) {
 		return nil, fmt.Errorf("read thread %d: %w", id, err)
 	}
 	if t.status != "open" {
-		return nil, fmt.Errorf("thread %d is %s: %w", id, t.status, ErrInvalidInput)
+		return nil, plainly(ErrInvalidInput, "this comment thread is already %s. To say more, start a new one", t.status)
 	}
 	if reviewID.Valid {
 		if t.review, err = lockReview(tx, reviewID.Int64); err != nil {

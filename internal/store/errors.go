@@ -193,3 +193,12 @@ func (e *plainError) Unwrap() error { return e.kind }
 func plainly(kind error, format string, args ...any) error {
 	return &plainError{kind: kind, msg: fmt.Sprintf(format, args...)}
 }
+
+// PlainText is the sentence of a refusal that is written for the person who
+// reads it, "" for any other error.
+func PlainText(err error) string {
+	if p := (*plainError)(nil); errors.As(err, &p) {
+		return p.msg
+	}
+	return ""
+}

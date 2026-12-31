@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { http, HttpResponse } from "msw"
 import { describe, expect, it } from "vitest"
 import type { components } from "@/api/schema"
+import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
 import { renderApp } from "@/test/render"
 
@@ -41,7 +42,7 @@ describe("/projects/$projectId/crew", () => {
 
   it("shows the server's message when a removal is refused", async () => {
     const user = userEvent.setup()
-    const message = "actor ada still owns open work on project p1: task WL-7 (Fix it)"
+    const message = "Ada Lovelace still owns open work on this project; give it to somebody else or finish it first: WL-7 (task, ready)"
     server.use(
       http.delete("/api/v1/projects/:id/participants/:actor", () =>
         HttpResponse.json({ error: message }, { status: 422 }),
@@ -52,8 +53,20 @@ describe("/projects/$projectId/crew", () => {
     await user.click(within(ada).getByRole("button", { name: "Remove" }))
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Yes" }))
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Actor ada still owns open work on project p1: task WL-7 (Fix it).")
+    expect(await screen.findByRole("alert")).toHaveTextContent(`${message}.`)
     expect(screen.getByRole("row", { name: /Ada Lovelace/ })).toBeInTheDocument()
+  })
+
+  it("says who somebody else removed already, and shows the Crew without them", async () => {
+    const user = userEvent.setup()
+    await renderApp("/projects/p1/crew")
+    const ada = await screen.findByRole("row", { name: /Ada Lovelace/ })
+    db.participants.p1 = db.participants.p1.filter((m) => m.actor !== "ada")
+    await user.click(within(ada).getByRole("button", { name: "Remove" }))
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Yes" }))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Ada Lovelace is not on this project's Crew; somebody may have removed them already.")
+    expect(screen.queryByRole("row", { name: /Ada Lovelace/ })).not.toBeInTheDocument()
   })
 
   it("says No Crew yet for an empty roster", async () => {
