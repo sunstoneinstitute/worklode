@@ -67,6 +67,7 @@ func (h *Hub) show(pr *PullRequest) *run.PullRequest {
 	out := &run.PullRequest{
 		Number: pr.number, HeadSHA: pr.head, Open: pr.state == "open", Merged: pr.state == "merged", MergeSHA: pr.mergeSHA, Queue: true,
 		Queued: queued, Dequeued: !queued && pr.dequeued != "", Dequeues: pr.dequeues, UpdatedAt: pr.updated,
+		ReviewOpen: pr.held(),
 	}
 	if out.Open {
 		out.Conflicting = h.conflicts(pr.head)
@@ -268,23 +269,6 @@ func (p repoPort) TakeUp(ctx context.Context, branch, sha string) error {
 		return t.TakeUp(ctx, branch, sha)
 	}
 	return nil
-}
-
-// Standing says how a pull request does. Nobody requests changes in a scenario.
-func (g githubPort) Standing(_ context.Context, number int64) (runner.Standing, error) {
-	if err := g.ask(); err != nil {
-		return runner.Standing{}, err
-	}
-	pr := g.h.byNumber(number)
-	if pr == nil {
-		return runner.Standing{}, no("read a pull request", "there is no #%d", number)
-	}
-	return runner.Standing{Open: pr.state == "open", HeadSHA: pr.head, Branch: pr.branch, Own: true, Body: pr.body}, nil
-}
-
-// Comments returns none: nobody writes any in a scenario.
-func (g githubPort) Comments(context.Context, int64, time.Time) ([]run.Comment, int, error) {
-	return nil, 0, g.ask()
 }
 
 // SavedCopies passes on the question.

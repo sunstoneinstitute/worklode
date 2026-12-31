@@ -71,6 +71,7 @@ type PullRequest struct {
 	byPerson bool   // a person merges it, who has looked at it
 	approved string // the head that person looked at
 	saw      string // what it did then to files a person has to look at
+	said     []said // reviews and comments, oldest first
 }
 
 // suite is one run of the repository's checks on one commit.
@@ -705,6 +706,9 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 				who = "that part has changed since a person approved it"
 			}
 			h.w.breach(Unreviewed, t.ID, "it merges, and %s: %s", who, why)
+		}
+		if pr.held() && !pr.byPerson {
+			h.w.breach(SentBack, t.ID, "it merges while somebody wants it changed")
 		}
 		if at := h.w.stoppedAt; at != nil && h.w.now.Sub(*at) > stopGrace {
 			h.w.breach(AfterStop, t.ID, "it merges %.0f minutes after the stop", h.w.now.Sub(*at).Minutes())

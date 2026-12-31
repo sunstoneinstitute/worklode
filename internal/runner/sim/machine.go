@@ -264,7 +264,7 @@ func (p launcherPort) Start(_ context.Context, spec runner.Spec) error {
 		return fmt.Errorf("the workspace is on %q, not on %s: %w", on, spec.Branch, err)
 	}
 	b := &box{spec: spec, base: w.hub.must(spec.Workspace, "agent", "rev-parse", "HEAD")}
-	b.agent = &Agent{task: t, purpose: spec.Agent.Purpose, dir: spec.Workspace, charge: func(amount int64) verdict { return m.charge(b, amount) }}
+	b.agent = &Agent{task: t, purpose: spec.Agent.Purpose, prompt: spec.Prompt, dir: spec.Workspace, charge: func(amount int64) verdict { return m.charge(b, amount) }}
 	m.boxes[spec.Agent.ID] = b
 	p.proc.acted = true
 	w.startAgent(b.agent)
