@@ -17,8 +17,10 @@ type InboxBucket struct {
 
 // InboxItem is one thing waiting, with the page that shows it.
 type InboxItem struct {
-	Text    string    `json:"text"`
-	Href    string    `json:"href"`
+	Text string `json:"text"`
+	Href string `json:"href"`
+	// Ref names the pull request or task when Text is only its title
+	Ref     string    `json:"ref,omitempty"`
 	Project string    `json:"project"`
 	Since   time.Time `json:"since"` // when it was opened or created
 }

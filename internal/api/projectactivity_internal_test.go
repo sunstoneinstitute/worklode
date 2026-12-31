@@ -22,7 +22,7 @@ func activityText(e model.ProjectActivityEntry) string {
 	return b.String()
 }
 
-func wordedEvent(t *testing.T, typ, source, payload string, attr model.EventAttribution) model.ProjectActivityEntry {
+func wordedEvent(t *testing.T, typ, source, payload string, attr model.EventAttribution, changes ...store.EventTaskChange) model.ProjectActivityEntry {
 	t.Helper()
 	a := &activityEvent{
 		project: "p", attr: attr, projects: map[string]string{"AB": "p"},
@@ -45,7 +45,35 @@ func wordedEvent(t *testing.T, typ, source, payload string, attr model.EventAttr
 		t.Fatal(err)
 	}
 	a.findActor()
-	return a.entry(nil)
+	return a.entry(changes)
+}
+
+// TestClaimRanOutSaysWhereItsTaskWent: the change a claim that ran out makes is
+// part of its sentence, and any other is still listed with it.
+func TestClaimRanOutSaysWhereItsTaskWent(t *testing.T) {
+	task := model.EventAttribution{Kind: model.EventEntityTask, ID: "AB-1", Project: "p"}
+	const ranOut = "The claim on [AB-1 One](/projects/p/bug/1) ran out"
+	change := func(old, now string) store.EventTaskChange {
+		raw, err := json.Marshal(stateChange{Field: "state", Old: old, New: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store.EventTaskChange{Task: "AB-1", Change: raw}
+	}
+	for _, c := range []struct {
+		changes []store.EventTaskChange
+		want    string
+		listed  int
+	}{
+		{nil, ranOut, 0},
+		{[]store.EventTaskChange{change("in_progress", "ready")}, ranOut + ", so it went back to ready", 0},
+		{[]store.EventTaskChange{change("in_review", "blocked")}, ranOut, 1},
+	} {
+		e := wordedEvent(t, "lease.expired", "system", `{}`, task, c.changes...)
+		if got := activityText(e); got != c.want || len(e.Changes) != c.listed {
+			t.Errorf("%v reads %q with %q listed, want %q with %d", c.changes, got, e.Changes, c.want, c.listed)
+		}
+	}
 }
 
 // TestActivityWording pins how an event reads: who did it, the passive when

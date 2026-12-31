@@ -1,7 +1,7 @@
 import { type FormEvent, useState } from "react"
 import { useParams } from "@tanstack/react-router"
 import { useAddCrewMember, useCancelLeadHandoff, useRemoveCrewMember, useRequestLeadHandoff } from "@/api/mutations"
-import { useCrew, useLeadHandoff, useProjectCrew } from "@/api/queries"
+import { useCrew, useLeadHandoff, useProject, useProjectCrew } from "@/api/queries"
 import { TrashIcon } from "@/components/icons"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input"
 import { LoadError, LoadingBlock } from "@/components/ui/load-state"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Main } from "@/components/view/main"
+import { usePageTitle } from "@/hooks/use-page-title"
 
 type Row = { actor: string; name: string; roles: string; lead: boolean }
 
@@ -20,6 +21,8 @@ function getRowId(row: Row) {
 /** A project's Crew roster: who is on it, and adding and removing members (WL-REQ-1802) */
 export function ProjectCrew() {
   const { projectId } = useParams({ from: "/projects/$projectId/crew" })
+  const project = useProject(projectId)
+  usePageTitle(project.data ? `${project.data.name}: Crew` : undefined)
   const roster = useProjectCrew(projectId)
   const handoff = useLeadHandoff(projectId)
   const remove = useRemoveCrewMember(projectId)
@@ -84,6 +87,7 @@ export function ProjectCrew() {
           data={rows}
           getRowId={getRowId}
           title="Crew"
+          titleAs="h1"
           toolbarActions={<AddCrewMember projectId={projectId} members={rows.map((r) => r.actor)} />}
         />
         {rows.length === 0 && <p className="p-5 text-sm text-text-primary">No Crew yet</p>}
@@ -130,7 +134,7 @@ function AddCrewMember({ projectId, members }: { projectId: string; members: str
           ))}
         </SelectContent>
       </Select>
-      <Input aria-label="Role" placeholder="member" value={role} onChange={(e) => setRole(e.target.value)} className="w-36" />
+      <Input aria-label="Role" placeholder="Role, if not member" value={role} onChange={(e) => setRole(e.target.value)} className="w-44" />
       <label className="flex items-center gap-1.5 text-sm text-text-primary">
         <input type="checkbox" checked={lead} onChange={(e) => setLead(e.target.checked)} />
         Lead
@@ -160,20 +164,23 @@ function nameOf(rows: Row[], actor: string) {
  */
 function PendingHandoff({ projectId, handoff, rows }: { projectId: string; handoff: Handoff; rows: Row[] }) {
   const cancel = useCancelLeadHandoff(projectId)
+  const crew = useCrew()
+  // Whoever authorises need not be on this project's Crew
+  const name = (actor: string) => crew.data?.find((c) => c.actor === actor)?.display_name || nameOf(rows, actor)
   const from = nameOf(rows, handoff.from ?? "")
   const to = nameOf(rows, handoff.to ?? "")
   const done = [
     handoff.outgoing_accepted_at && `${from} accepted`,
     handoff.incoming_accepted_at && `${to} accepted`,
-    handoff.editor_authorized_by && `Editor ${handoff.editor_authorized_by} authorized`,
-    handoff.science_lead_authorized_by && `Science lead ${handoff.science_lead_authorized_by} authorized`,
+    handoff.editor_authorized_by && `${name(handoff.editor_authorized_by)} authorised it as editor`,
+    handoff.science_lead_authorized_by && `${name(handoff.science_lead_authorized_by)} authorised it as science lead`,
   ].filter(Boolean)
   return (
     <section aria-label="Pending lead handoff" className="mb-5 rounded-card bg-surface p-5 text-sm text-text-primary">
       <p className="font-medium">
-        Lead handoff pending: {from} → {to}
+        {to} is to take over as lead from {from}
       </p>
-      <p className="mt-1.5">{done.length ? done.join(", ") : "No acceptances recorded yet"}</p>
+      <p className="mt-1.5">{done.length ? done.join(", ") : "Neither of them has accepted yet."}</p>
       <div className="mt-2.5 flex items-center gap-2.5">
         <Button size="sm" variant="outline" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
           Cancel handoff

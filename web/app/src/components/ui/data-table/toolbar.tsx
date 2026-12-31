@@ -18,12 +18,14 @@ import type { DataTableColumn, DataTableUser, TableHelpers } from "./types"
 export function DataTableToolbar<T>({
   table,
   title,
+  titleAs: Title = "h2",
   titleIcon,
   toolbarActions,
   addRow,
 }: {
   table: Table<T>
   title?: string
+  titleAs?: "h1" | "h2"
   titleIcon?: ReactNode
   toolbarActions?: ReactNode | ((helpers: TableHelpers<T>) => ReactNode)
   addRow: (row: T) => void
@@ -64,7 +66,7 @@ export function DataTableToolbar<T>({
           {title ? (
             <div className="flex items-center gap-2.5">
               {titleIcon}
-              <h2 className="text-xl text-text-primary md:text-22">{title}</h2>
+              <Title className="text-xl text-text-primary md:text-22">{title}</Title>
             </div>
           ) : null}
 

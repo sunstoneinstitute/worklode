@@ -360,13 +360,20 @@ func Derive(in Input) model.ProjectProgress {
 	return out
 }
 
+func counted(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
 // nextAct is WL-REQ-1335's next-act ladder: the first rule that applies wins.
 func nextAct(openTasks int, openPlans, draftPlans []string, unplannedCount int, noRecordPlans []string) model.ProgressAct {
 	switch {
 	case len(openPlans) > 0:
 		return model.ProgressAct{
 			Kind:  "in_progress",
-			Text:  fmt.Sprintf("%d open task(s) in %s", openTasks, strings.Join(openPlans, ", ")),
+			Text:  fmt.Sprintf("%s in %s", counted(openTasks, "open task"), strings.Join(openPlans, ", ")),
 			Plans: openPlans,
 		}
 	case len(draftPlans) > 0:
@@ -378,7 +385,7 @@ func nextAct(openTasks int, openPlans, draftPlans []string, unplannedCount int, 
 	case unplannedCount > 0:
 		return model.ProgressAct{
 			Kind: "unplanned",
-			Text: fmt.Sprintf("%d section(s) unplanned", unplannedCount),
+			Text: counted(unplannedCount, "section") + " unplanned",
 		}
 	case len(noRecordPlans) > 0:
 		return model.ProgressAct{

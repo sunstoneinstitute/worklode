@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react"
+import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { http, HttpResponse } from "msw"
 import { describe, expect, it } from "vitest"
@@ -74,8 +74,8 @@ describe("/projects/$projectId/crew", () => {
     await user.click(within(form).getByRole("button", { name: "Request" }))
 
     const banner = await screen.findByRole("region", { name: "Pending lead handoff" })
-    expect(banner).toHaveTextContent("Stig Bakken → Ada Lovelace")
-    expect(banner).toHaveTextContent("No acceptances recorded yet")
+    expect(banner).toHaveTextContent("Ada Lovelace is to take over as lead from Stig Bakken")
+    expect(banner).toHaveTextContent("Neither of them has accepted yet.")
     expect(screen.queryByRole("form", { name: "Hand off lead" })).not.toBeInTheDocument()
 
     await user.click(within(banner).getByRole("button", { name: "Cancel handoff" }))
@@ -107,6 +107,6 @@ describe("/projects/$projectId/crew", () => {
     await renderApp("/projects/p1/crew")
     const banner = await screen.findByRole("region", { name: "Pending lead handoff" })
     expect(banner).toHaveTextContent("Ada Lovelace accepted")
-    expect(banner).toHaveTextContent("Editor bob authorized")
+    await waitFor(() => expect(banner).toHaveTextContent("Bob authorised it as editor"))
   })
 })

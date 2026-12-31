@@ -14,7 +14,7 @@ describe("/projects/$projectId/deliverables/new", () => {
     await user.type(await screen.findByLabelText("Name"), " Methods report ")
     await user.type(screen.getByLabelText("Description"), "How we counted.")
     await user.type(screen.getByLabelText("URL (optional)"), "https://example.org/methods")
-    await user.click(screen.getByLabelText("Identify by label (address minted at build time)"))
+    await user.click(screen.getByLabelText("Use a label instead of an address"))
     expect(screen.getByLabelText("Milestone")).toHaveTextContent("No milestone")
     await user.click(screen.getByLabelText("Milestone"))
     await user.click(await screen.findByRole("option", { name: "Publication" }))
@@ -49,7 +49,7 @@ describe("/projects/$projectId/deliverables/new", () => {
 
     await user.type(screen.getByLabelText("Name"), "Both")
     await user.type(screen.getByLabelText("Artifact address (optional)"), "gs://a/b")
-    await user.click(screen.getByLabelText("Identify by label (address minted at build time)"))
+    await user.click(screen.getByLabelText("Use a label instead of an address"))
     await user.click(screen.getByRole("button", { name: "Declare deliverable" }))
     await waitFor(() => expect(screen.getByLabelText("Artifact address (optional)")).toHaveAccessibleDescription(/not both\.$/))
     expect(screen.getByLabelText("Name")).toHaveValue("Both")
