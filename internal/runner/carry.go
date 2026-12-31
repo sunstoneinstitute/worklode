@@ -95,10 +95,18 @@ func (r *Runner) carryOut(ctx context.Context, w *view, actions []run.Action) {
 			todo[act.AttemptID] = append(todo[act.AttemptID], act)
 		}
 	}
+	for _, s := range w.attempts {
+		if r.st.attempt(&s.RunAttempt).Shown != "" && todo[s.ID] == nil && !s.foreign && !r.isBusy(s.ID) {
+			order = append(order, s.ID)
+		}
+	}
 	for _, id := range order {
 		s, acts := byID[id], todo[id]
 		r.do(ctx, id, func(ctx context.Context) {
-			for _, act := range acts {
+			if errors.Is(r.lookNow(ctx, s), errLeft) {
+				return
+			}
+			for i, act := range acts {
 				err := r.guarded(func() error { return r.carry(ctx, s, act) })
 				if waits := errors.Is(err, errTaken) || errors.Is(err, errHeld) || errors.Is(err, errLeft) || errors.Is(err, ErrRunBusy); !waits {
 					r.cfg.Metrics.action(act.Kind, err)
@@ -113,6 +121,9 @@ func (r *Runner) carryOut(ctx context.Context, w *view, actions []run.Action) {
 				case err != nil:
 					r.sayErr(s.Task+" "+string(act.Kind), fmt.Errorf("%s: %w", s.Task, err))
 					r.gaveUp(ctx, s, act, err)
+					if act.Kind == run.ActUnqueue && i+1 < len(acts) && (acts[i+1].Kind == run.ActKill || acts[i+1].Kind == run.ActSettle) {
+						continue // the end of an agent waits for no queue
+					}
 					return
 				}
 				r.quiet(s.Task + " " + string(act.Kind))
@@ -1146,13 +1157,7 @@ func (r *Runner) end(ctx context.Context, act run.Action) {
 	if len(openAttempts(cur)) > 0 || r.anyBusy() || asked || cur.State == model.RunEnded {
 		return
 	}
-	r.st.read(func(s *state) {
-		if s.Full != nil {
-			act.Note = sentence(act.Note, fmt.Sprintf("The disk of %s was too full to start an agent, first at %s and last at %s.",
-				hostname(), s.Full.From.UTC().Format("15:04"), s.Full.To.UTC().Format("15:04 UTC")))
-		}
-		act.Note = sentence(append(slices.Clone(s.First), act.Note, stuckNote(s.Stuck))...)
-	})
+	act.Note = sentence(r.words(), act.Note)
 	in := model.EndRunInput{Epoch: r.epochNow(), Reason: act.End, Note: act.Note}
 	if cur, err = r.cfg.Server.EndRun(ctx, r.cfg.RunID, in); err != nil {
 		r.sayErr("end", r.serverError(ctx, "end the run", err))
@@ -1162,6 +1167,44 @@ func (r *Runner) end(ctx context.Context, act run.Action) {
 	r.cfg.Metrics.action(run.ActEnd, nil)
 	r.set(func() { r.run = cur })
 	r.say("", fmt.Sprintf("The run is over (%s)%s", act.End, orNote(act.Note)))
+}
+
+// words are what a person must know of the whole run, the most urgent first.
+func (r *Runner) words() (out string) {
+	r.st.read(func(s *state) {
+		full := ""
+		if s.Full != nil {
+			full = fmt.Sprintf("The disk of %s was too full to start an agent, first at %s and last at %s.",
+				hostname(), s.Full.From.UTC().Format("15:04"), s.Full.To.UTC().Format("15:04 UTC"))
+		}
+		out = sentence(append(slices.Clone(s.First), full, stuckNote(s.Stuck))...)
+	})
+	return out
+}
+
+// lastWords gives the server those words for a run that its time or a person
+// ended before the runner could say them. It reports whether that is done.
+func (r *Runner) lastWords(ctx context.Context) bool {
+	cur, words := r.current(), r.words()
+	if words == "" || strings.Contains(cur.EndNote, words) {
+		return true
+	}
+	cur, err := r.cfg.Server.EndRun(ctx, r.cfg.RunID, model.EndRunInput{Epoch: r.epochNow(), Reason: cur.EndReason, Note: words})
+	if err == nil {
+		r.set(func() { r.run = cur })
+		return true
+	}
+	err = r.serverError(ctx, "add to the note of the run", err)
+	r.sayErr("end", err)
+	patience := giveUpAfter // the server is away
+	if refused(err) {
+		patience = 0
+	}
+	if !errors.Is(err, ErrFenced) && !r.failed("last words", 3, patience) {
+		return false
+	}
+	r.say("", "The run ended without this note: "+words)
+	return true
 }
 
 // saveDue says whether a live agent's work is worth copying now. One copy

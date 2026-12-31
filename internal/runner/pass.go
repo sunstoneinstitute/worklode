@@ -395,7 +395,7 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	case refused(err):
 		if cur := r.current(); cur.State == model.RunEnded && len(openAttempts(cur)) == 0 {
 			through = true
-			return true, nil
+			return r.lastWords(ctx), nil
 		}
 		r.sayErr("beat", err)
 		return false, nil
@@ -469,7 +469,7 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	}
 	through = true
 	if r.finished(w) {
-		return true, nil
+		return r.lastWords(ctx), nil
 	}
 	if r.isDraining() && r.drained(w) {
 		r.say("", "No agent is running any more. The run goes on when a runner is started for it again.")

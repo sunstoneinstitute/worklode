@@ -772,3 +772,32 @@ func TestSlowExportHoldsNobodyUp(t *testing.T) {
 		t.Error(p)
 	}
 }
+
+// TestFirstWordsOfARunThatEnded are not lost when the time or a person has
+// ended the run before the runner could say them.
+func TestFirstWordsOfARunThatEnded(t *testing.T) {
+	for what, end := range map[string]func(*night){
+		"its time is up":    func(n *night) { n.server.Change(func(r *model.Run) { r.Limits.ExpiresAt = n.clock.Now() }) },
+		"a person stops it": func(n *night) { n.server.Stop() },
+	} {
+		for _, fault := range []runnertest.Fault{runnertest.None, runnertest.Kill, runnertest.LoseReply, runnertest.Fail} {
+			ended, broke := false, false
+			var n *night
+			n = armedInPush(t, true, true, func(_ int, name string) runnertest.Fault {
+				if name == "github.OpenPullRequest" && !ended {
+					ended = true
+					end(n)
+				}
+				if name == "server.EndRun" && !broke {
+					broke = true
+					return fault
+				}
+				return runnertest.None
+			})
+			n.play()
+			if note := n.server.Record().EndNote; !n.told() || strings.Count(note, "GitHub does not let the run take the order back") != 1 {
+				t.Errorf("%s, fault %d: the run's note is %q\n%s", what, fault, note, n.story())
+			}
+		}
+	}
+}
