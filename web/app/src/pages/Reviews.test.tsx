@@ -105,15 +105,23 @@ describe("/reviews", () => {
     await waitFor(() => expect(approvals.rows[0]).toMatchObject({ state: "rejected", decision_note: "Not ours to launch" }))
   })
 
-  it("says so when somebody else decided first, and reads the queue again", async () => {
+  it.each([
+    { act: "Approve", first: { state: "rejected", decision_note: "Out of scope" }, says: "rejected WL-SPEC-3 after you read it: “Out of scope”." },
+    { act: "Request changes", first: { state: "changes_requested", decision_note: "Cite the source" }, says: "asked for changes to WL-SPEC-3 after you read it: “Cite the source”." },
+    { act: "Reject", first: { state: "approved" }, says: "approved WL-SPEC-3 after you read it." },
+  ])("$act after another reviewer: nothing is replaced, and the corner says who decided what, with the words typed here", async ({ act, first, says }) => {
     const user = userEvent.setup()
     await renderApp("/reviews")
     const [plan] = await rows("Waiting on you")
-    await user.click(within(plan).getByRole("button", { name: "Approve" }))
-    approvals.rows[0].state = "rejected"
-    await user.click(within(plan).getByRole("button", { name: "Confirm" }))
-    expect(await screen.findByText("This approval has already been decided.")).toBeInTheDocument()
+    await user.click(within(plan).getByRole("button", { name: act }))
+    if (act !== "Approve") await user.type(within(plan).getByRole("textbox"), "My own reason")
+    const theirs = Object.assign(approvals.rows[0], first, { resolving_actor_name: "Ada Lovelace" })
+    await user.click(within(plan).getByRole("button", { name: act === "Approve" ? "Confirm" : act }))
+    const note = (await screen.findByText(`Nothing was recorded, because Ada Lovelace ${says}`, { exact: false })).closest("li")!
+    expect(note).toHaveTextContent("was refused")
+    if (act !== "Approve") expect(within(note).getByRole("textbox", { name: "What you wrote:" })).toHaveValue("My own reason")
     await waitFor(() => expect(screen.queryByRole("link", { name: "Launch plan" })).toBeNull())
+    expect(approvals.rows[0]).toMatchObject({ ...first, resolving_actor_name: theirs.resolving_actor_name })
   })
 
   it("decides a pull request at the commit its row had, though the queue was read again since", async () => {

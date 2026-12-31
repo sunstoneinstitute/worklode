@@ -577,7 +577,10 @@ type DecideInput struct {
 	// the decider was shown, "" for a caller who does not say (checkApprovalSeen).
 	Revision   string
 	TextSHA256 string
-	Now        time.Time
+	// DecisionSHA256 is the decision they were shown on the row, "" likewise
+	// (checkReviewSeen).
+	DecisionSHA256 string
+	Now            time.Time
 }
 
 // ErrNoDecisionNote refuses a request for changes or a rejection that does not
@@ -616,10 +619,19 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 		return nil, err
 	}
 	selfReview, err := CheckDecision(a, facts[a.ID], in.Groups, in.HumanSession)
+	if errors.Is(err, ErrApprovalResolved) {
+		// Whoever still offers a decision did not see whose decision it was
+		if changed := checkReviewSeen(tx, a, in); changed != nil {
+			return nil, changed
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
 	if err := checkApprovalSeen(tx, a, in); err != nil {
+		return nil, err
+	}
+	if err := checkReviewSeen(tx, a, in); err != nil {
 		return nil, err
 	}
 	var note *string

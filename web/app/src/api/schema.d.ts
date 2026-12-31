@@ -11753,6 +11753,7 @@ export interface components {
             created_by_name?: string;
             decide?: components["schemas"]["ApprovalAct"];
             decision_note?: null | string;
+            decision_sha256?: string;
             decision_source?: string;
             entity_id?: string;
             entity_kind?: string;
@@ -11846,6 +11847,7 @@ export interface components {
             created_by?: null | string;
             decide?: components["schemas"]["ApprovalAct"];
             decision_note?: null | string;
+            decision_sha256?: string;
             entity_id?: string;
             entity_kind?: string;
             entity_ref?: string;
@@ -12261,6 +12263,7 @@ export interface components {
             tasks?: components["schemas"]["FrontierTask"][] | null;
         };
         DecideApprovalInput: {
+            decision_sha256?: string;
             note?: string;
             revision?: string;
             text_sha256?: string;

@@ -264,6 +264,7 @@ func (s *server) addCallerFacts(r *http.Request, rows []*model.AwaitingApproval)
 		f := facts[a.ID]
 		if a.State == "awaiting" || a.State == "changes_requested" {
 			a.WaitingOn = waitingOn(sub, &a.Approval, f)
+			a.DecisionSHA256 = store.ReviewDecisionSHA256(&a.Approval)
 		}
 		act := decideAct(sub, &a.Approval, f, stale)
 		a.Decide = &act
@@ -484,15 +485,16 @@ func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 	}, func(tx *sql.Tx, eventID int64) error {
 		var err error
 		decided, err = store.DecideApproval(tx, store.DecideInput{
-			ApprovalID:   id,
-			Decision:     verdict,
-			ActorID:      sub.ActorID,
-			Groups:       sub.Groups,
-			HumanSession: sub.humanSession(),
-			Note:         req.Note,
-			Revision:     req.Revision,
-			TextSHA256:   req.TextSHA256,
-			Now:          s.st.Now(),
+			ApprovalID:     id,
+			Decision:       verdict,
+			ActorID:        sub.ActorID,
+			Groups:         sub.Groups,
+			HumanSession:   sub.humanSession(),
+			Note:           req.Note,
+			Revision:       req.Revision,
+			TextSHA256:     req.TextSHA256,
+			DecisionSHA256: req.DecisionSHA256,
+			Now:            s.st.Now(),
 		})
 		if err != nil {
 			return err
