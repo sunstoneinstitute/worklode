@@ -5733,7 +5733,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create the planning task for a spec with an unplanned section */
+        /** Create the planning task for a spec with an unplanned requirement */
         post: {
             parameters: {
                 query?: never;
@@ -13506,6 +13506,7 @@ export interface components {
             plans?: string[] | null;
             rule?: string;
             state?: string;
+            url?: string;
         };
         ProgressSlice: {
             count?: number;

@@ -1,17 +1,17 @@
 import { type MouseEvent, type ReactNode, memo, useEffect, useId, useRef, useState } from "react"
 import { cn } from "cn"
 import type { ProgressActs, ProgressOffer, ProgressPlan, ProgressSpec, ProgressTask, Touches } from "@/api/progress"
-import { AppLink, linkClass } from "@/components/view/app-link"
+import { AppLink, RefLink, linkClass } from "@/components/view/app-link"
 import { Refusal } from "@/components/view/refusal"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { asSentence } from "@/lib/sentence"
 import { type Cell, CellStrip } from "./CellStrip"
 import { StateLabel } from "./StateLabel"
-import { STALL_TONE, TASK_FILL, planLineId, sectionNumber, sectionState } from "./states"
+import { STALL_TONE, TASK_FILL, planLineId, sectionState } from "./states"
 
 /**
- * One spec: its reference, title, a cell per section, what moves it next and
- * its buttons, with its plans and sections under it when open (WL-REQ-1336).
+ * One spec: its reference, title, a cell per requirement, what moves it next
+ * and its buttons, with its plans and requirements under it when open (WL-REQ-1336).
  * Clicking the row anywhere but a link or a button opens it.
  */
 export const SpecRow = memo(function SpecRow({
@@ -43,14 +43,15 @@ export const SpecRow = memo(function SpecRow({
 
   const cells = (sections ?? []).map((section, index): Cell => {
     const plans = section.plans ?? []
-    const label = [`${sectionNumber(section.anchor)} ${section.heading}`, sectionState(section.state).label, plans.join(", ")].filter(Boolean).join(" · ")
+    const label = [`${section.rule} ${section.heading}`, sectionState(section.state).label, plans.join(", ")].filter(Boolean).join(" · ")
     return {
       key: section.anchor || String(index),
       label,
       className: sectionState(section.state).fill,
       detail:
-        plans.length > 0 ? (
+        section.rule || plans.length > 0 ? (
           <span className="flex flex-col items-start gap-1">
+            {section.rule ? <AppLink href={section.url || `/${section.rule}`}>Open {section.rule}</AppLink> : null}
             {plans.map((plan) => (
               <a
                 key={plan}
@@ -106,7 +107,7 @@ export const SpecRow = memo(function SpecRow({
             type="button"
             aria-expanded={open}
             aria-controls={detailId}
-            aria-label={`Plans and sections of ${ref}`}
+            aria-label={`Plans and requirements of ${ref}`}
             onClick={() => onToggle(doc)}
             className="cursor-pointer rounded-sm px-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/80"
           >
@@ -118,7 +119,7 @@ export const SpecRow = memo(function SpecRow({
         </span>
         <span className="min-w-0 wrap-anywhere">{title}</span>
         <div className="col-span-full min-w-0 pt-0.5 lg:col-span-1">
-          <CellStrip label={`Sections of ${ref}`} cells={cells} />
+          <CellStrip label={`Requirements of ${ref}`} cells={cells} />
         </div>
         <div className="col-span-full min-w-0 text-text-primary/75 lg:col-span-1">
           <span className="wrap-anywhere">{asSentence(spec.next?.text ?? "")}</span>{" "}
@@ -277,11 +278,11 @@ function Detail({ projectId, spec, touches, acts, keepFocus }: { projectId: stri
         <p className="text-text-primary/75">No plan covers this spec.</p>
       )}
       {sections && sections.length > 0 ? (
-        <div role="region" aria-label={`Sections of ${ref}, table`} tabIndex={0} className="max-w-full overflow-x-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/80">
+        <div role="region" aria-label={`Requirements of ${ref}, table`} tabIndex={0} className="max-w-full overflow-x-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/80">
           <table className="w-full min-w-md border-collapse text-left">
             <thead>
               <tr className="text-text-primary/60">
-                {["Section", "Heading", "State", "Plans"].map((name) => (
+                {["Requirement", "Heading", "State", "Plans"].map((name) => (
                   <th key={name} scope="col" className="py-1 pr-4 font-normal">
                     {name}
                   </th>
@@ -291,8 +292,10 @@ function Detail({ projectId, spec, touches, acts, keepFocus }: { projectId: stri
             <tbody>
               {sections.map((section, index) => (
                 <tr key={section.anchor || index} className="align-top">
-                  <td className="py-0.75 pr-4 whitespace-nowrap tabular-nums">{sectionNumber(section.anchor)}</td>
-                  <td className={cn("min-w-40 py-0.75 pr-4 wrap-break-word", (section.depth ?? 0) > 2 && "pl-4")}>{section.heading}</td>
+                  <td className="py-0.75 pr-4 whitespace-nowrap tabular-nums">
+                    <RefLink refId={section.rule ?? ""} href={section.url} />
+                  </td>
+                  <td className="min-w-40 py-0.75 pr-4 wrap-break-word">{section.heading}</td>
                   <td className="py-0.75 pr-4 whitespace-nowrap">
                     <StateLabel state={section.state} />
                   </td>

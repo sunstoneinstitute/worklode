@@ -10,6 +10,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/progress"
 )
@@ -694,29 +695,55 @@ func TestProjectProgressSkipsWithdrawnPlans(t *testing.T) {
 	}
 }
 
-// TestProjectProgressInformativeSection: a section whose rules are all
-// informative is flagged so Derive does not owe it; one with a requirement is not.
-func TestProjectProgressInformativeSection(t *testing.T) {
+// TestProjectProgressCountsRequirementsOnly: a spec's sections are the ones
+// that arrange a live requirement. A rule of any other kind, a withdrawn
+// requirement, a heading and text with no rule at all are left out.
+func TestProjectProgressCountsRequirementsOnly(t *testing.T) {
 	t.Parallel()
 	s := openDocStore(t)
 	// No plan: an accepted plan's cover keeps a rule a requirement (WL-REQ-165).
-	mustCreateDoc(t, s, DocInput{
+	specID := mustCreateDoc(t, s, DocInput{
 		Project: "p1", Kind: "spec", Number: 66, Slug: "066-progress",
 		Body: progressSpecBody, CreatedBy: "stig",
-	})
+	}).ID
+	anchors := func() []string {
+		t.Helper()
+		in, err := s.ProjectProgress(t.Context(), "p1", "", nil)
+		if err != nil {
+			t.Fatalf("ProjectProgress: %v", err)
+		}
+		var got []string
+		for _, sec := range in.Specs[0].Sections {
+			got = append(got, sec.Anchor+" "+sec.Rule)
+		}
+		return got
+	}
 	// progressSpecBody arranges sec-1, sec-2, sec-3 as rules 1, 2, 3.
-	setRuleKind(t, s, 2, "informative")
-
-	in, err := s.ProjectProgress(t.Context(), "p1", "", nil)
-	if err != nil {
-		t.Fatalf("ProjectProgress: %v", err)
+	if got, want := anchors(), []string{"sec-1 P1-REQ-1", "sec-2 P1-REQ-2", "sec-3 P1-REQ-3"}; !slices.Equal(got, want) {
+		t.Fatalf("sections = %v, want %v", got, want)
 	}
-	got := map[string]bool{}
-	for _, sec := range in.Specs[0].Sections {
-		got[sec.Anchor] = sec.NotOwed
+	for _, kind := range designdoc.RuleKinds {
+		if kind == designdoc.RuleKindRequirement {
+			continue
+		}
+		setRuleKind(t, s, 2, kind)
+		if got, want := anchors(), []string{"sec-1 P1-REQ-1", "sec-3 P1-REQ-3"}; !slices.Equal(got, want) {
+			t.Errorf("sections with rule 2 a %s = %v, want %v", kind, got, want)
+		}
 	}
-	if want := map[string]bool{"sec-1": false, "sec-2": true, "sec-3": false}; !reflect.DeepEqual(got, want) {
-		t.Errorf("informative = %v, want %v", got, want)
+	if _, err := s.db.ExecContext(t.Context(), `UPDATE rules SET status = 'withdrawn' WHERE number = 3`); err != nil {
+		t.Fatalf("withdraw rule 3: %v", err)
+	}
+	if got, want := anchors(), []string{"sec-1 P1-REQ-1"}; !slices.Equal(got, want) {
+		t.Errorf("sections with rule 3 withdrawn = %v, want %v", got, want)
+	}
+	// The section stays when its rule is no longer arranged at it, the way
+	// template text such as "Non-goals" is stored.
+	if _, err := s.db.ExecContext(t.Context(), `DELETE FROM doc_rules WHERE doc_id = $1`, specID); err != nil {
+		t.Fatalf("take the rules out: %v", err)
+	}
+	if got := anchors(); got != nil {
+		t.Errorf("sections without a rule = %v, want none", got)
 	}
 }
 

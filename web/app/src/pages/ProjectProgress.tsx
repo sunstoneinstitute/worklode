@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useLocation, useNavigate, useParams } from "@tanstack/react-router"
 import { cn } from "cn"
 import {
@@ -26,6 +26,7 @@ const GROUPS: Record<string, { label: string; meaning: string }> = {
   planning: { label: "Needs planning", meaning: "Somebody has to write or accept a plan." },
   no_record: { label: "No execution record", meaning: "A plan is accepted but has no tasks. The work may be done all the same." },
   built: { label: "Built", meaning: "Nothing left to do." },
+  no_requirements: { label: "No requirements", meaning: "Nothing in them to build, so the figures above leave them out." },
 }
 
 /**
@@ -66,7 +67,7 @@ function ProgressBody({ projectId, name, data, settled }: { projectId: string; n
         <Band rally={data.rally} status={status} />
         <Tiles counts={data.counts} />
       </div>
-      <SectionBar bar={data.bar ?? []} />
+      <RequirementBar bar={data.bar ?? []} />
       <div
         ref={list}
         // One set of columns for every group, so their rows line up. The last,
@@ -169,14 +170,14 @@ function Tiles({ counts }: { counts: Progress["counts"] }) {
   )
 }
 
-/** Every section that owes work, as one bar by state, and what each state means */
-function SectionBar({ bar }: { bar: ProgressSlice[] }) {
+/** Every requirement, as one bar by state, and what each state means */
+function RequirementBar({ bar }: { bar: ProgressSlice[] }) {
   const count = new Map(bar.map((slice) => [slice.state, slice.count ?? 0]))
-  const says = ({ state, count: n }: ProgressSlice) => `${sectionState(state).label}: ${n} ${n === 1 ? "section" : "sections"}`
+  const says = ({ state, count: n }: ProgressSlice) => `${sectionState(state).label}: ${plural(n, "requirement")}`
   return (
-    <Section title="Sections">
+    <Section title="Requirements">
       {bar.length === 0 ? (
-        <Empty>No sections owe work.</Empty>
+        <Empty>No spec holds a requirement.</Empty>
       ) : (
         <div role="img" aria-label={bar.map(says).join(", ")} className="flex h-3.5 gap-0.5">
           {bar.map((slice) => (
@@ -236,7 +237,7 @@ function RallyFooter({ draft, acts }: { draft?: RallyBand; acts: ReturnType<type
   )
 }
 
-const plural = (n = 0, noun: string): ReactNode => `${n} ${n === 1 ? noun : `${noun}s`}`
+const plural = (n = 0, noun: string) => `${n} ${n === 1 ? noun : `${noun}s`}`
 
 // --- the page's own state ------------------------------------------------------
 

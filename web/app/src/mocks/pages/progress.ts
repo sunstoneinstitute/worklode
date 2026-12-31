@@ -32,9 +32,9 @@ function seed() {
               { state: "failing", count: 1 },
             ],
             sections: [
-              { anchor: "sec-1", depth: 2, heading: "Icons", state: "built", plans: ["WL-PLAN-5"] },
-              { anchor: "sec-1.1", depth: 3, heading: "Sizes", state: "in_progress", plans: ["WL-PLAN-5", "WL-PLAN-8"] },
-              { anchor: "sec-1.2", depth: 3, heading: "Colours", state: "in_progress", plans: ["WL-PLAN-5"] },
+              { anchor: "sec-1", depth: 2, rule: "WL-REQ-11", url: "/projects/p1/rule/11", heading: "Icons", state: "built", plans: ["WL-PLAN-5"] },
+              { anchor: "sec-1.1", depth: 3, rule: "WL-REQ-12", url: "/projects/p1/rule/12", heading: "Sizes", state: "in_progress", plans: ["WL-PLAN-5", "WL-PLAN-8"] },
+              { anchor: "sec-1.2", depth: 3, rule: "WL-REQ-13", url: "/projects/p1/rule/13", heading: "Colours", state: "in_progress", plans: ["WL-PLAN-5"] },
             ],
             plans: [
               {
@@ -89,8 +89,8 @@ function seed() {
             title: "Launch plan",
             status: "draft",
             group: "planning",
-            next: { kind: "unplanned", text: "1 section unplanned" },
-            sections: [{ anchor: "sec-1", depth: 2, heading: "Copy", state: "unplanned", plans: [] }],
+            next: { kind: "unplanned", text: "1 requirement unplanned" },
+            sections: [{ anchor: "sec-1", depth: 2, rule: "WL-REQ-14", url: "/projects/p1/rule/14", heading: "Copy", state: "unplanned", plans: [] }],
             plans: [],
             acts: [{ act: "accept" }, { act: "plan" }, { act: "rally" }, { act: "review" }],
           },
@@ -108,7 +108,7 @@ function seed() {
             group: "no_record",
             next: { kind: "no_record", text: "no execution record for WL-PLAN-9", plans: ["WL-PLAN-9"] },
             planning_task: "WL-30",
-            sections: [{ anchor: "sec-1", depth: 2, heading: "Families", state: "no_record", plans: ["WL-PLAN-9"] }],
+            sections: [{ anchor: "sec-1", depth: 2, rule: "WL-REQ-15", url: "/projects/p1/rule/15", heading: "Families", state: "no_record", plans: ["WL-PLAN-9"] }],
             plans: [
               { doc: 9, ref: "WL-PLAN-9", url: "/WL-PLAN-9", title: "Load the fonts", status: "accepted", state: "no_record", landed: 0, open: 0, tasks: [], acts: [{ act: "review", reason: "WL-PLAN-9 has no reviewers yet", link: { text: "No reviewers", url: "/WL-PLAN-9" } }] },
             ],
@@ -117,6 +117,7 @@ function seed() {
         ],
       },
       { key: "built", specs: [] },
+      { key: "no_requirements", specs: [] },
     ],
   }
   return { progress, cursor: 40, listeners: new Set<ReadableStreamDefaultController<Uint8Array>>() }
