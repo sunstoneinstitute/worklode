@@ -293,7 +293,7 @@ func (r *Runner) dropLanded(ctx context.Context, s *seen, place *string) (*strin
 			st.Place, st.PlaceOf, st.Dropped = "", "", true
 		}
 	})
-	if err != nil || now == s.SavedAt {
+	if err != nil || place == nil && now == s.SavedAt {
 		return place, got, err
 	}
 	return &now, got, nil

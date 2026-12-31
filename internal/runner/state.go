@@ -160,9 +160,9 @@ type attemptState struct {
 	// without work that this runner cannot find.
 	Disarmed string `json:"disarmed,omitempty"`
 	Unseen   string `json:"unseen,omitempty"`
-	// Back says of an order to merge that GitHub did not take back. While it is
-	// set, the branch has to go back to Shown (Runner.putBack).
-	Back string `json:"back,omitempty"`
+	// Back is the last push of the run while it has to go off the pull request
+	// again (Runner.takeBack), and once it has gone.
+	Back *retreat `json:"back,omitempty"`
 	// Dropped is set when Place is needed no more, and the server may not have
 	// been told yet.
 	Dropped bool `json:"dropped,omitempty"`
@@ -229,7 +229,7 @@ func (st attemptState) mergedNote(number int64, head string) string {
 	if out == "" && st.Shown != "" {
 		out = fmt.Sprintf("#%d has merged, and nobody knows whether a person has seen the last push of the run. Look at what landed.", number)
 	}
-	if s := st.Save; s != nil && s.Agent != 0 && (s.Changed && s.SHA != head && !slices.Contains(s.Was, head) || s.Snapshot != "" || s.Other > 0) {
+	if s := st.Save; s != nil && s.Agent != 0 && st.Back == nil && (s.Changed && s.SHA != head && !slices.Contains(s.Was, head) || s.Snapshot != "" || s.Other > 0) {
 		out = sentence(out, fmt.Sprintf("#%d has merged, and not all that the last agent did is in it: the rest is on the machine that ran it, %s.", number, hostname()))
 	}
 	return out
@@ -277,6 +277,18 @@ type save struct {
 
 // key names what a save holds.
 func (s *save) key() string { return fmt.Sprintf("%s+%s+%d", s.SHA, s.Snapshot, s.Other) }
+
+// published is whether the newest commit is on the pull request, as far as the
+// runner knows.
+func (st *attemptState) published(a *model.RunAttempt) bool {
+	return st.Save != nil && st.Save.Changed && st.Save.SHA == a.HeadSHA && a.PRNumber != 0 && st.Back == nil
+}
+
+// kept is whether all that this runner saved of the attempt is in a place of its
+// own: a copy on GitHub, or files on this machine.
+func (st *attemptState) kept() bool {
+	return st.Save != nil && st.Place != "" && st.PlaceOf == st.Save.key()
+}
 
 // places names everything of the attempt that is kept off its pull request, or
 // nothing while this runner kept nothing: what the server names then stays.
@@ -526,6 +538,9 @@ func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 					s.First = append(s.First, a.Task+": "+a.Note)
 				}
 			}
+		}
+		if strings.Contains(a.Note, movedNote) {
+			st.Unseen = a.Note
 		}
 		st.Before = lostWorkspace.FindAllString(a.SavedAt, -1)
 		if a.State == model.AttemptMerging {

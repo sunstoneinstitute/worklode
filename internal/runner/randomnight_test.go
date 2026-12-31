@@ -164,12 +164,22 @@ type randomNight struct {
 	faults int // out of 100 calls
 	after  int // until which call faults are likely
 	slow   int // until which call GitHub does not show a push
+	away   *outage
 	gones  int // how many machines may still be lost
 
 	machine *machine
 	nested  bool
 	next    *machine // drives the run once this one has noticed
 	over    bool
+}
+
+// outage is one call that goes wrong for more than half an hour, from the first
+// time it is made after the appointment. That first one may have had its effect.
+type outage struct {
+	call    string
+	lasts   time.Duration
+	happens bool
+	until   time.Time
 }
 
 // appointment is an event that comes so many calls after a call for a task,
@@ -188,6 +198,8 @@ type account struct {
 	held        *reason  // while one of them has not merged
 	asked       *reason  // while somebody wants it changed
 	unseen      *reason  // while an order to merge stands for what nobody saw
+	ordered     string   // the commit that alice saw when she last gave an order
+	moved       []string // from which commit to which the run has moved the branch
 	closed      bool     // by a person, and not opened again
 	everClosed  bool
 	taken       bool                         // a person did something that ends the run's part
@@ -313,8 +325,13 @@ func (n *randomNight) plan(tasks int) {
 			call: "repo.Push", task: task, nth: pick(n, 1, 2, 2, 2, 2), later: n.rnd.IntN(7), late: n.chance(40),
 		}
 		switch n.date.what {
-		case "arm": // who does so after the push has seen it
-			n.date.nth, n.date.later = 2, 0
+		case "arm": // as the run pushes, or once she has seen that
+			n.date.nth, n.date.later = 2, pick(n, 0, 0, 0, 1, 2)
+			n.hub.NoDisarm = n.hub.NoDisarm || n.chance(30)
+			n.remote.NoBack = n.hub.NoDisarm && n.seed%3 == 0
+			if n.chance(50) {
+				n.away = &outage{call: pick(n, "repo.PutBack", "repo.PushSaved")}
+			}
 		case "push": // after it, the next look shows it
 			n.date.later = 0
 		}
@@ -325,6 +342,12 @@ func (n *randomNight) plan(tasks int) {
 			call: "github.Merge", task: task, nth: 1, later: pick(n, 0, 1, 2, 5, 10, 20),
 		}
 		n.hub.Queue = n.hub.Queue || n.date.what == "ask" // elsewhere it merges at once
+	}
+	if n.away == nil && n.chance(20) {
+		n.away = &outage{call: pick(n, "github.Yes", "github.Disarm", "github.Pushed", "github.PullRequest", "github.OpenPullRequest", "repo.Push", "repo.PushSaved", "repo.DropSaved")}
+	}
+	if n.away != nil {
+		n.away.lasts, n.away.happens = time.Duration(31+n.rnd.IntN(30))*time.Minute, n.chance(50)
 	}
 	n.hub.UpToDate = !n.hub.Queue && n.chance(20)
 	yes := func(b bool, what string) string {
@@ -362,16 +385,22 @@ func (n *randomNight) plan(tasks int) {
 				p.build, p.repair = a.ref+"/build.go", a.ref+"/fix.go"
 			case d.what == "arm":
 				p.repair = "secret/" + a.ref + "/fix.go"
+				if n.chance(50) {
+					p.build = p.repair
+				}
 			}
 		}
+		if n.chance(30) {
+			p.repair = p.build // which it writes anew
+		}
 		plans[a.ref] = p
-		n.setup += fmt.Sprintf("\n%s: writes %s%s%s%s%s", a.ref, p.build, yes(p.shares, "and shared.go"), yes(p.fails, "fails its checks, and the repair adds "+p.repair),
+		n.setup += fmt.Sprintf("\n%s: writes %s%s%s%s%s", a.ref, p.build, yes(p.shares, "and shared.go"), yes(p.fails, "fails its checks, and the repair writes "+p.repair),
 			yes(p.flaky, "whose checks fail once for nothing"), yes(p.crashes, "after its first agent crashed"))
 	}
 	n.hub.Checks = func(h runnertest.Head) run.Check {
 		a := n.of(h.Branch)
 		switch p := plans[a.ref]; {
-		case p.fails && n.remote.At(h.SHA)[p.repair] == "":
+		case p.fails && (n.remote.At(h.SHA)[p.repair] == "" || strings.HasPrefix(n.remote.At(h.SHA)[p.repair], string(model.AgentBuild))):
 			return run.Check{Conclusion: "failure", Log: "--- FAIL: Test" + strings.ReplaceAll(a.ref, "-", "")}
 		case p.flaky && h.Attempt == 1:
 			return run.Check{Conclusion: "failure", Log: "--- FAIL: TestFlaky" + strings.ReplaceAll(a.ref, "-", "")}
@@ -566,6 +595,21 @@ func (n *randomNight) before(name string) runnertest.Fault {
 
 // fault says what goes wrong with a call.
 func (n *randomNight) fault(name string) runnertest.Fault {
+	if o := n.away; o != nil && o.call == name && n.date == nil {
+		switch {
+		case o.until.IsZero():
+			o.until = n.clock.Now().Add(o.lasts)
+			n.happens("%s goes wrong for %s from now on, and this one has its effect: %t", name, o.lasts, o.happens)
+			n.trouble++
+			if o.happens {
+				return runnertest.LoseReply
+			}
+			return runnertest.Fail
+		case n.clock.Now().Before(o.until):
+			n.trouble++
+			return runnertest.Fail
+		}
+	}
 	of100 := n.faults
 	if n.call < n.after {
 		of100 = 25
@@ -658,7 +702,14 @@ func (n *randomNight) act(what, name string) bool {
 	}
 	switch what {
 	case "arm":
-		saw(n.remote.Head(p.Branch))
+		if name != "repo.Push" {
+			_ = n.clock.Sleep(n.t.Context(), time.Minute) // to read it
+		}
+		if n.look(); !n.prs[i].Open {
+			return false
+		}
+		a.ordered = n.remote.Head(p.Branch)
+		saw(a.ordered)
 		n.hub.Arm(p.Number, "alice")
 		n.happens("alice tells GitHub to merge #%d of %s once its checks pass, before %s", p.Number, a.ref, name)
 	case "approve":
@@ -764,7 +815,11 @@ func (n *randomNight) look() {
 		copied := n.copies(a)
 		for _, name := range slices.Sorted(maps.Keys(a.copied)) {
 			for _, file := range slices.Sorted(maps.Keys(a.copied[name])) {
-				if text := a.copied[name][file]; copied[name][file] != text && branch[file] == "" && n.on(a, file) == "" {
+				text := a.copied[name][file]
+				if m := a.made[file]; m.text != "" && m.text != text {
+					continue // an agent has written it anew
+				}
+				if copied[name][file] != text && branch[file] != text && n.on(a, file) != text {
 					n.breaks(nothingLost, "%s of %s goes from its copy, and is nowhere else on GitHub", file, a.ref)
 				}
 			}
@@ -840,6 +895,11 @@ func (n *randomNight) on(a *account, file string) string {
 		}
 	}
 	return ""
+}
+
+// arrived is how many commits came to the branch before one first did.
+func (n *randomNight) arrived(a *account, sha string) int {
+	return slices.Index(slices.DeleteFunc(n.remote.Pushes(), func(p string) bool { return !strings.HasPrefix(p, a.branch+" ") }), a.branch+" "+sha)
 }
 
 // landed holds one merge against the promises.
@@ -923,6 +983,12 @@ func (n *randomNight) judge() {
 		if a.mustSay != "" && !strings.Contains(says+r.EndNote, a.mustSay) {
 			n.breaks(trueReport, "%s of %s merged unseen, and the report does not say so: %q", a.mustSay, a.ref, at.Note)
 		}
+		for _, sha := range a.moved {
+			if !strings.Contains(says+r.EndNote, sha[:10]) {
+				n.breaks(trueReport, "the run moved the branch of %s from %s back to %s, and the report does not say so: %q", a.ref, a.moved[0][:10], a.moved[1][:10], at.Note)
+				break
+			}
+		}
 		if at.State == model.AttemptLanded && strings.Contains(says, "the machine that ran it") {
 			missing, elsewhere := false, false
 			for file, m := range a.made {
@@ -993,6 +1059,20 @@ func (w watchedRepo) Push(ctx context.Context, branch string) (string, error) {
 func (w watchedRepo) PushSaved(ctx context.Context, branch string) (string, error) {
 	w.n.about = branch
 	return w.Repo.PushSaved(ctx, branch)
+}
+
+func (w watchedRepo) PutBack(ctx context.Context, branch, sha string) error {
+	w.n.about = branch
+	defer func(was string) { // it may be killed right after that
+		now, a := w.n.remote.Head(branch), w.n.of(branch)
+		if now == was || now != sha {
+			return
+		}
+		if a.moved = []string{was, now}; w.n.arrived(a, now) < w.n.arrived(a, a.ordered) {
+			w.n.breaks(seenFirst, "alice wants %s of %s merged, which she saw, and the run puts the older %s in its place", a.ordered[:10], a.ref, now[:10])
+		}
+	}(w.n.remote.Head(branch))
+	return w.Repo.PutBack(ctx, branch, sha)
 }
 
 // watchedHub notes what the runner has seen of each pull request, and holds

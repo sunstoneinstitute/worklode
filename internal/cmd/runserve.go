@@ -200,7 +200,10 @@ for a minute. When no check appears within ten minutes, it is left to a person.
 A person may tell GitHub to merge a pull request while the run pushes to it. If
 that push needs a person's look, it does not merge on that order: the run takes
 the order back. Where GitHub does not let it, it puts the branch back to what the
-person saw, with a forced push, and keeps its own work in a copy.
+person saw, with a forced push, and keeps its own work in a copy. An order that
+came after the push is for the push, and stands. When GitHub does not say which
+came first, or the run cannot keep a copy, the branch stays as it is, and the
+report begins with that.
 
 Without a merge queue, nothing tests a change together with what landed after
 its checks. The runner then rebases it and waits for its checks again, unless
