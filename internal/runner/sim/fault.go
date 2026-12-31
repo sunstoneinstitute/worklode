@@ -53,6 +53,9 @@ func (w *World) arm() {
 
 // fire makes a fault happen.
 func (w *World) fire(f *firing) {
+	if w.calm {
+		return
+	}
 	hit := w.strike(f)
 	f.outcome = faultMissed
 	if hit {

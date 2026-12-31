@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -22,9 +24,9 @@ type Hub struct {
 	Queue bool
 	// Checks says what the one check of a head comes to. It passes by default.
 	Checks func(Head) run.Check
-	// Deploys says what comes of the deploy of a merged commit. It works by
-	// default.
-	Deploys func(sha string) run.DeployState
+	// Deploys says what comes of the deploy of a merged commit, by how often it
+	// was tried. It works by default.
+	Deploys func(sha string, try int) run.DeployState
 	// How long things take.
 	CheckTime, QueueTime, DeployTime time.Duration
 
@@ -49,6 +51,7 @@ type pull struct {
 	queuedAt            time.Time
 	queuedHead          string
 	mergedAt            time.Time
+	redeploys           []time.Time
 }
 
 type head struct {
@@ -222,6 +225,13 @@ func (h *Hub) OpenPullRequest(_ context.Context, branch, title, body string) (ou
 func (h *Hub) RerunFailed(_ context.Context, runID int64) error {
 	return h.do("github.RerunFailed", func() error {
 		for _, p := range h.prs {
+			if runID == deployRun+p.Number {
+				if state, _ := h.deployed(p); state != run.DeployFailed {
+					h.problem("the deploy of #%d is repeated while it is %s", p.Number, state)
+				}
+				p.redeploys = append(p.redeploys, h.Clock.Now())
+				return nil
+			}
 			if len(p.heads) == 0 || p.heads[len(p.heads)-1].runID != runID {
 				continue
 			}
@@ -280,20 +290,83 @@ func (h *Hub) Unqueue(_ context.Context, number int64) error {
 }
 
 // Deploy is for runner.GitHub.
-func (h *Hub) Deploy(_ context.Context, sha string) (out run.DeployState, err error) {
+func (h *Hub) Deploy(_ context.Context, sha string) (out runner.Deploy, err error) {
 	err = h.do("github.Deploy", func() error {
-		out = run.DeployPending
-		for _, p := range h.prs {
-			if p.MergeSHA == sha && p.Merged && h.Clock.Now().Sub(p.mergedAt) >= h.DeployTime {
-				out = run.DeployConfirmed
-				if h.Deploys != nil {
-					out = h.Deploys(sha)
-				}
+		out.State = run.DeployPending
+		later := false
+		for _, p := range h.prs { // each merged after the one before it
+			if !p.Merged {
+				continue
+			}
+			own := p.MergeSHA == sha
+			if !own && !later {
+				continue
+			}
+			state, c := h.deployed(p)
+			switch {
+			case own:
+				out.State, out.Run, later = state, c, true
+			case out.State == run.DeployConfirmed:
+				out.Newer = true
+			default:
+				out.State, out.Newer = state, true
 			}
 		}
 		return nil
 	})
 	return out, err
+}
+
+// deployed is how the deploy of a merge does, and its workflow run once it has
+// failed.
+func (h *Hub) deployed(p *pull) (run.DeployState, *run.Check) {
+	began, try := p.mergedAt, 1
+	if n := len(p.redeploys); n > 0 {
+		began, try = p.redeploys[n-1], n+1
+	}
+	if h.Clock.Now().Sub(began) < h.DeployTime {
+		return run.DeployPending, nil
+	}
+	if h.Deploys == nil {
+		return run.DeployConfirmed, nil
+	}
+	state := h.Deploys(p.MergeSHA, try)
+	if state != run.DeployFailed {
+		return state, nil
+	}
+	return state, &run.Check{
+		Name: "deploy", RunID: deployRun + p.Number, JobID: deployRun + p.Number, Attempt: try, Conclusion: "failure",
+		Log: "the server does not start", FinishedAt: began.Add(h.DeployTime),
+	}
+}
+
+// deployRun is where the workflow runs of deploys begin to count.
+const deployRun = 1_000_000
+
+// Redeploys is how many deploys were repeated.
+func (h *Hub) Redeploys() (n int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, p := range h.prs {
+		n += len(p.redeploys)
+	}
+	return n
+}
+
+// Landed is for runner.GitHub.
+func (h *Hub) Landed(_ context.Context, number int64) (at time.Time, files []run.DiffFile, err error) {
+	err = h.do("github.Landed", func() error {
+		p, err := h.byNumber(number)
+		if err != nil {
+			return err
+		}
+		at = p.mergedAt
+		for _, name := range slices.Sorted(maps.Keys(h.Origin.Files(p.branch))) {
+			files = append(files, run.DiffFile{Path: name, Status: "A"})
+		}
+		return nil
+	})
+	return at, files, err
 }
 
 // DefaultBranchHead is for runner.GitHub.

@@ -119,6 +119,8 @@ type Origin interface {
 	// Merge puts the change that ends in sha on the default branch, and
 	// returns its commit there.
 	Merge(sha, title string) string
+	// Files are what a branch adds, by name.
+	Files(branch string) map[string]string
 }
 
 // Remote is an Origin for the pretend git.
@@ -272,13 +274,45 @@ type Repo struct {
 	begun  map[string]string
 	pushed map[string]string
 	copied map[string]string // by the branch it is a copy of
+	named  map[string][2]string
+	lines  map[string][]string
 }
 
 var _ runner.Repo = (*Repo)(nil)
 
 // NewRepo returns an empty repository of the runner's own.
 func NewRepo(calls *Calls, remote *Remote) *Repo {
-	return &Repo{Calls: calls, Remote: remote, work: map[string]Work{}, begun: map[string]string{}, pushed: map[string]string{}, copied: map[string]string{}}
+	return &Repo{Calls: calls, Remote: remote, work: map[string]Work{}, begun: map[string]string{}, pushed: map[string]string{}, copied: map[string]string{},
+		named: map[string][2]string{}, lines: map[string][]string{}}
+}
+
+// SetCopy is for runner.Copies. The pretend git has one copy of each branch, so
+// the name is only written down.
+func (r *Repo) SetCopy(branch, name, pushed string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.named[branch] = [2]string{name, pushed}
+}
+
+// Named is what SetCopy was told last.
+func (r *Repo) Named(branch string) (name, pushed string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.named[branch][0], r.named[branch][1]
+}
+
+// SetTrailers is for runner.Trailers. They are only written down.
+func (r *Repo) SetTrailers(branch string, lines []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.lines[branch] = lines
+}
+
+// Lines is what SetTrailers was told last.
+func (r *Repo) Lines(branch string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.lines[branch]
 }
 
 func (r *Repo) do(name string, fn func() error) error {

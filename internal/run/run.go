@@ -8,6 +8,7 @@ package run
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,13 +19,13 @@ import (
 // PolicyVersion names this set of rules. It is recorded on every run
 // (WL-REQ-1343); change it whenever Decide, Classify or ReviewReason changes
 // behaviour.
-const PolicyVersion = "4"
+const PolicyVersion = "5"
 
 // policyDigest stands for what may merge without a person: the lists of
 // DefaultPolicy and the patterns beside them. It starts with the PolicyVersion
 // it was made for. TestPolicyDigest fails when they change and the version does
 // not, and says what to write here.
-const policyDigest = "4 c6514e5ac1b6"
+const policyDigest = "5 c6514e5ac1b6"
 
 // Facts is everything Decide may consult. A field the runner cannot fill stays
 // at its zero value, which is always the careful reading.
@@ -84,10 +85,12 @@ type Attempt struct {
 	Change  Change
 	PR      *PullRequest
 	Deploy  DeployState
-	// DeployRun is the newest try of the workflow run that deploys the merge of
-	// this attempt, while Deploy is failed: its first failed job. It is nil when
-	// no run is known. DeployNewer says that a deploy of a later commit of the
-	// default branch has started since, so that this one is not to be repeated.
+	// DeployRun is the first failed job in the newest try of the workflow run
+	// that deploys the merge of this attempt. It is nil when no job failed, or
+	// no run is known. It stays when a later deploy has carried the change to
+	// dev, so that Deploy is confirmed. DeployNewer says that a deploy of a
+	// later commit of the default branch has started since: a repeat of this one
+	// would put the older commit back.
 	DeployRun   *Check
 	DeployNewer bool
 	// Taken is whether somebody else holds the task now, or its lease ended.
@@ -232,7 +235,7 @@ type Action struct {
 	Check     *Check             // rerun, redeploy, and launch for a repair
 	HeadSHA   string             // merge
 	Outage    string             // rerun, redeploy, rebase, merge: the failure this repeats, or what was asked for, as Outages names it
-	Note      string             // one plain sentence for the event log and the report
+	Note      string             // plain sentences for the event log and the report; the first says what happened, in at most noteLead characters
 }
 
 // Diff is a change against the default branch.
@@ -271,6 +274,37 @@ func oneLine(s string) string {
 		return r
 	}, strings.ToValidUTF8(s, "?"))
 	return cut(strings.TrimSpace(reSpace.ReplaceAllString(s, " ")), 300)
+}
+
+// noteLead is how much of a sentence of a note the report prints.
+const noteLead = 160
+
+// because says in one sentence what happened and why. What does not fit into
+// the report is cut off the end.
+func because(what, why string) string {
+	if why = strings.TrimRight(oneLine(why), " .:;,"); why == "" {
+		return what
+	}
+	s := []rune(what + ": " + why)
+	if len(s) < noteLead { // one is left for the full stop
+		return string(s)
+	}
+	return strings.TrimRight(string(s[:noteLead-3]), " .") + "..."
+}
+
+// sentences puts one sentence after the other.
+func sentences(parts ...string) string {
+	parts = slices.DeleteFunc(parts, func(s string) bool { return s == "" })
+	for i, s := range parts {
+		if i > 0 && s[0] >= 'a' && s[0] <= 'z' {
+			s = strings.ToUpper(s[:1]) + s[1:]
+		}
+		if len(parts) > 1 && !strings.ContainsAny(s[len(s)-1:], ".!?") {
+			s += "."
+		}
+		parts[i] = s
+	}
+	return strings.Join(parts, " ")
 }
 
 // cut shortens s to at most n bytes without splitting a character.

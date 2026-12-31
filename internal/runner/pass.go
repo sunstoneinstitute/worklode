@@ -172,11 +172,6 @@ type poll struct {
 	at time.Time
 }
 
-type deploy struct {
-	state run.DeployState
-	at    time.Time
-}
-
 // diffOf is the change a branch made at one commit.
 type diffOf struct {
 	sha  string
@@ -474,8 +469,8 @@ func (r *Runner) drained(w *view) bool {
 		return false // and what the jobs work on is not looked at
 	}
 	for _, s := range w.attempts {
-		if s.Sandbox.Agent != nil || r.st.attempt(&s.RunAttempt).Request != nil {
-			return false
+		if s.Sandbox.Agent != nil || s.settled || r.st.attempt(&s.RunAttempt).Request != nil {
+			return false // the next pass publishes what the agent finished
 		}
 	}
 	return true
@@ -654,32 +649,36 @@ func (r *Runner) alone(ctx context.Context) {
 		r.sayErr("list", fmt.Errorf("list the sandboxes: %w", err))
 		return
 	}
-	var cut bool
+	var cut, first bool
 	r.set(func() {
-		cut = r.halting || (away >= cutAfter && !r.cut)
-		if cut {
-			r.cut = true
-		}
+		cut = r.halting || away >= cutAfter
+		first, r.cut = cut && !r.cut, cut
 	})
-	if cut {
+	if first {
 		r.say("", fmt.Sprintf("The server has not answered for %d minutes. Killing the agents before another runner may start new ones; their work is kept.", int(away.Minutes())))
-		for _, box := range boxes {
+	}
+	if cut {
+		for i, box := range boxes {
 			if box.Alive {
-				r.kill(ctx, box.AgentID)
+				boxes[i].Alive = !r.kill(ctx, box.AgentID) // one that fails is tried again on the next pass
 			}
 		}
-		r.cancelJobs() // what they were copying is saved again below
-		r.wg.Wait()
+		if first {
+			r.cancelJobs() // what they were copying is saved again below
+			r.wg.Wait()
+		}
 	}
 	for _, box := range boxes {
 		a, l, ok := r.owner(box.AgentID)
 		if !ok || l.SavedDead || l.Keep || r.isBusy(a.ID) {
 			continue
 		}
-		if box.Alive && !cut {
-			r.reopen(box.AgentID, l)
-			// A copy that takes long must not put off the end of the agents.
-			r.copyLive(ctx, a, box)
+		if box.Alive {
+			if !cut {
+				r.reopen(box.AgentID, l)
+				// A copy that takes long must not put off the end of the agents.
+				r.copyLive(ctx, a, box)
+			}
 			continue
 		}
 		if err := r.saveDead(ctx, a, box); err != nil {

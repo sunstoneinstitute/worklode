@@ -43,6 +43,7 @@ type World struct {
 	spent      int64 // every micro-dollar the provider charged
 	overBy     int64 // the most spent has been over the budget
 	stoppedAt  *time.Time
+	calm       bool // no fault strikes any more
 	mostAgents int
 	found      []Finding
 	trace      []string

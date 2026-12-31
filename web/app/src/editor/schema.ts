@@ -1,4 +1,4 @@
-import { BlockNoteSchema, createBlockSpec, defaultBlockSpecs, defaultProps } from "@blocknote/core"
+import { BlockNoteSchema, createBlockSpec, createStyleSpecFromTipTapMark, defaultBlockSpecs, defaultProps, defaultStyleSpecs } from "@blocknote/core"
 
 // The body editor's schema: exactly the block set of WL-REQ-1871.
 
@@ -52,6 +52,13 @@ const callout = createBlockSpec(
   },
 )
 
+// BlockNote's code mark excludes every other one, and it throws on a run of
+// code that is also a link's text, bold, italic or struck.
+export const styleSpecs = {
+  ...defaultStyleSpecs,
+  code: createStyleSpecFromTipTapMark(defaultStyleSpecs.code.implementation.mark.extend({ excludes: "" }), "boolean"),
+}
+
 const { paragraph, bulletListItem, numberedListItem, checkListItem, table, codeBlock, quote, image } = defaultBlockSpecs
 
 export const schema = BlockNoteSchema.create({
@@ -59,4 +66,5 @@ export const schema = BlockNoteSchema.create({
     paragraph, heading: heading(), bulletListItem, numberedListItem, checkListItem,
     table, codeBlock, quote, image, source: source(), callout: callout(),
   },
+  styleSpecs,
 })

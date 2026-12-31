@@ -223,7 +223,7 @@ func (n *night) outcome() []string {
 	for _, s := range n.boxes.Specs() {
 		out = append(out, fmt.Sprintf("started %s for %s: %q %v", s.Agent.Purpose, s.Task, s.Prompt, n.remote.Files(s.Branch)))
 	}
-	out = append(out, fmt.Sprintf("%d pull requests, %d repeats", n.hub.PRs(), len(n.hub.Reruns())))
+	out = append(out, fmt.Sprintf("%d pull requests, %d repeats, %d of a deploy", n.hub.PRs(), len(n.hub.Reruns()), n.hub.Redeploys()))
 	slices.Sort(out)
 	return out
 }

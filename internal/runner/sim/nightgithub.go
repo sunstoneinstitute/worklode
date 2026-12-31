@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/run"
@@ -148,15 +149,40 @@ func (g githubPort) Unqueue(_ context.Context, number int64) error {
 	return g.told(nil)
 }
 
-func (g githubPort) Deploy(_ context.Context, sha string) (run.DeployState, error) {
+func (g githubPort) Deploy(_ context.Context, sha string) (runner.Deploy, error) {
 	if err := g.ask(); err != nil {
-		return run.DeployNone, err
+		return runner.Deploy{}, err
 	}
 	state, err := g.h.deployOf(sha)
 	if err != nil {
-		return run.DeployNone, no("read the deploy", "%w", err)
+		return runner.Deploy{}, no("read the deploy", "%w", err)
 	}
-	return state, nil
+	at := slices.IndexFunc(g.h.main, func(l landing) bool { return l.sha == sha })
+	own, newest := g.h.main[at], g.h.main[len(g.h.main)-1]
+	out := runner.Deploy{State: state, Newer: newest.sha != sha}
+	if state != run.DeployConfirmed {
+		out.State = newest.deploy
+	}
+	if own.deploy == run.DeployFailed {
+		out.Run = &run.Check{
+			Name: "deploy", JobID: own.run, RunID: own.run, Attempt: own.try, Conclusion: "failure", Log: own.log, FinishedAt: own.finished,
+		}
+	}
+	return out, nil
+}
+
+func (g githubPort) Landed(_ context.Context, number int64) (at time.Time, files []run.DiffFile, err error) {
+	if err := g.ask(); err != nil {
+		return at, nil, err
+	}
+	pr := g.h.byNumber(number)
+	if pr == nil {
+		return at, nil, no("read what it changed", "no pull request %d", number)
+	}
+	for l := range strings.Lines(g.h.must(g.h.bare, "github", "diff", "--name-only", "--no-renames", pr.mergeSHA+"^", pr.mergeSHA)) {
+		files = append(files, run.DiffFile{Path: strings.TrimSpace(l), Status: "M"})
+	}
+	return pr.updated, files, nil
 }
 
 func (g githubPort) DefaultBranchHead(context.Context) (string, error) {
@@ -178,6 +204,13 @@ type repoPort struct {
 func (p repoPort) SetTrailers(branch string, lines []string) {
 	if t, ok := p.Repo.(runner.Trailers); ok {
 		t.SetTrailers(branch, lines)
+	}
+}
+
+// SetCopy passes on which copy the server names.
+func (p repoPort) SetCopy(branch, name, pushed string) {
+	if c, ok := p.Repo.(runner.Copies); ok {
+		c.SetCopy(branch, name, pushed)
 	}
 }
 
