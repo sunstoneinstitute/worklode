@@ -98,6 +98,9 @@ func TestClaudeCode(t *testing.T) {
 		tree := b.agent(5, 5_000_000, "not a script")
 		b.wait("a command runs", func() bool { _, err := os.Stat(filepath.Join(tree, "a.txt")); return err == nil })
 		b.h.Pause()
+		if n := len(p.asked()); n != 2 {
+			t.Errorf("the provider was asked %d times, and once more after the cut", n)
+		}
 		b.stop()
 		b.start()
 		b.h.env = []string{"ANTHROPIC_BASE_URL=" + p.at}

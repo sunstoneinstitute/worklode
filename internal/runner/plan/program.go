@@ -242,7 +242,9 @@ func (p *program) leave() {
 // nothing of it runs.
 func (p *program) end() {
 	p.once.Do(func() {
-		_ = syscall.Kill(-p.pid, syscall.SIGTERM)
+		// Only the program itself at first. When its tools go before it does, it
+		// takes that for the answer of a tool and asks the model once more.
+		_ = syscall.Kill(p.pid, syscall.SIGTERM)
 		p.drain(5 * time.Second)
 		_ = syscall.Kill(-p.pid, syscall.SIGKILL)
 	})
