@@ -103,6 +103,27 @@ func (s *Store) RunHoldOf(ctx context.Context, taskID string) (*RunHold, error) 
 	return &h, nil
 }
 
+// TokenRunProject returns the project of taskID when token, which is bound to
+// that task, was given to an agent of an unattended run, or when a run holds
+// the task now. It returns "" for every other token. The token alone decides
+// for a run's own agent, so a request that is under way while the run lets go
+// of the task is still that agent's.
+func (s *Store) TokenRunProject(ctx context.Context, token, taskID string) (project string, err error) {
+	err = s.db.QueryRowContext(ctx,
+		`SELECT t.project_id FROM tasks t
+		  WHERE t.id = $2 AND (
+		        EXISTS (SELECT 1 FROM run_agents g WHERE g.token_hash = $1)
+		     OR EXISTS (SELECT 1 FROM leases l WHERE l.task_id = t.id AND l.released_at IS NULL AND `+heldByRun+`))`,
+		tokenHashOf(token), taskID).Scan(&project)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("run of a token for %s: %w", taskID, err)
+	}
+	return project, nil
+}
+
 // runColumns is the SELECT list scanRun expects, over runs aliased r.
 const runColumns = `r.id, r.state, r.kinds, r.max_agents, r.budget_micros, r.task_micros, r.expires_at,
 	r.max_restarts, r.max_repairs, r.may_merge, r.authorized_by, r.policy_version, r.created_at,
