@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
-	"github.com/sunstoneinstitute/worklode/internal/run"
 )
 
 // Loss is a task that a perfect night lands and this one did not.
@@ -262,8 +261,11 @@ func (n *night) whyParked(r *model.Run, a *model.RunAttempt) string {
 			return "time was up: its agent was not done"
 		case !pr.green():
 			return "time was up: its checks were not through"
-		case w.devBroken():
-			return "ready, and held behind a failed deploy"
+		case w.hub.broken() != nil:
+			if t.dependsOn(w.hub.broken().task) {
+				return "ready, and held behind a failed deploy that it depends on"
+			}
+			return "ready, and held behind a failed deploy that it has nothing to do with"
 		}
 		if pr.checks.finished().After(w.end) {
 			return "time was up: its checks passed a little later"
@@ -295,16 +297,6 @@ func (s *suite) finished() time.Time {
 		at = maxTime(at, j.finished)
 	}
 	return at
-}
-
-// devBroken is whether the last deploy to dev that ended has failed.
-func (w *World) devBroken() bool {
-	for _, l := range slices.Backward(w.hub.main) {
-		if l.deploy != run.DeployPending {
-			return l.deploy == run.DeployFailed
-		}
-	}
-	return false
 }
 
 // lost is the same for today's loop, as coarse as the loop itself.

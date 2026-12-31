@@ -417,6 +417,10 @@ func (l *loop) kill(_ time.Duration, agentsToo bool) {
 
 func (l *loop) second() { l.open() }
 
+func (l *loop) over() bool {
+	return !slices.ContainsFunc(l.sessions, func(s *session) bool { return !s.proc.dead && !s.ended && !s.stopped })
+}
+
 // stop is the owner ending every session. A session that is asked to stop says
 // what it did; a merge it armed stays armed, because nothing in the skill
 // takes one back.

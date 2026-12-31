@@ -34,6 +34,7 @@ type Totals struct {
 	Otherwise  []int
 	LostTo     map[string]Lost
 	Unfinished int
+	RolledBack int
 	OverTask   int
 	MostAgents int
 	Hit        int
@@ -96,6 +97,7 @@ func (t *Totals) Add(r *Result) {
 		t.LostTo[l.Why] = sum
 	}
 	t.Unfinished += r.Unfinished
+	t.RolledBack += r.RolledBack
 	t.OverTask += r.OverTask
 	t.MostAgents = max(t.MostAgents, r.MostAgents)
 	t.Hit += r.Hit
@@ -155,6 +157,7 @@ func PrintTotals(out io.Writer, totals ...*Totals) {
 	row("spent on what landed", func(t *Totals) string { return fmt.Sprintf("$%.2f", usd(t.SpentWell)) })
 	row("tasks left half done, and spent on them", func(t *Totals) string { return fmt.Sprintf("%d, $%.2f", t.HalfDone, usd(t.SpentHalf)) })
 	row("not scored: merged unfinished", func(t *Totals) string { return fmt.Sprint(t.Unfinished) })
+	row("not scored: old commits put back on dev", func(t *Totals) string { return fmt.Sprint(t.RolledBack) })
 	row("not scored: tasks over their own limit", func(t *Totals) string { return fmt.Sprint(t.OverTask) })
 	row("not scored: most agents at once", func(t *Totals) string { return fmt.Sprint(t.MostAgents) })
 	row("faults that hit, missed, never came", func(t *Totals) string { return fmt.Sprintf("%d, %d, %d", t.Hit, t.Missed, t.Never) })

@@ -46,6 +46,24 @@ func Hard(seed int64) *Scenario {
 			s.Faults[i].When.Minute = &at
 		}
 	}
+	// Some deploys fail in the ways of deployFault. They are drawn apart from
+	// the rest, so that a seed's other faults stay what they were.
+	d := &generator{rand.New(rand.NewPCG(uint64(seed), 0xde9))}
+	for i := range s.Faults {
+		if s.Faults[i].Kind != BadDeploy {
+			continue
+		}
+		p := &s.Faults[i].Params
+		switch n := d.between(1, 10); {
+		case n <= 4: // the change breaks dev for good, as in the contract
+		case n <= 7:
+			p.Cause, p.Calls = new("flake"), new(d.between(1, 4))
+		case n <= 9:
+			p.Cause, p.Minutes = new("infra"), new(float64(d.between(5, 90)))
+		default:
+			p.Cause, p.Minutes = new("real"), new(float64(d.between(30, 180)))
+		}
+	}
 	return s
 }
 

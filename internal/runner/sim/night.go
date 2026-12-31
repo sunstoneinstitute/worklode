@@ -294,6 +294,8 @@ func (n *night) ended() bool {
 	return !slices.ContainsFunc(n.seats, func(s *seat) bool { return s.coming || !s.over && !s.proc.dead && s.runner != nil })
 }
 
+func (n *night) over() bool { return n.ended() }
+
 func (n *night) close() {
 	for _, s := range n.seats {
 		s.bury()

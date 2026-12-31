@@ -3,7 +3,6 @@ package sim
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,11 +41,15 @@ type Hub struct {
 	suites map[int64]*suite
 	lastID int64
 	main   []landing
-	infra  map[string]infraLoss // job: until when every run of it fails
-	others int
-	works  map[string]workFound // commit + task: what it holds
-	clash  map[string]bool      // main + head: whether it needs a rebase
-	index  string               // GIT_INDEX_FILE for git, when a call needs one of its own
+	// devAway is until when no deploy to dev works, whatever is in it, and
+	// rolledBack counts the repeats that put an older commit on dev.
+	devAway    time.Time
+	rolledBack int
+	infra      map[string]infraLoss // job: until when every run of it fails
+	others     int
+	works      map[string]workFound // commit + task: what it holds
+	clash      map[string]bool      // main + head: whether it needs a rebase
+	index      string               // GIT_INDEX_FILE for git, when a call needs one of its own
 }
 
 // PullRequest is one pull request and everything GitHub knows about it.
@@ -88,20 +91,10 @@ type job struct {
 	finished   time.Time
 }
 
-// landing is one commit on main during the night.
-type landing struct {
-	sha    string
-	task   *taskTruth // nil for other people's
-	deploy run.DeployState
-}
-
 type infraLoss struct {
 	until time.Time
 	log   string
 }
-
-// deployMinutes is how long a deploy to dev takes, by the contract.
-const deployMinutes = 2
 
 const mainBranch = "main"
 
@@ -694,46 +687,6 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 		}
 		h.w.emit(t, "merged")
 	}
-}
-
-// advanceMain moves main and starts the deploy to dev of what is new.
-func (h *Hub) advanceMain(sha string, t *taskTruth) {
-	h.must(h.bare, "github", "update-ref", "refs/heads/"+mainBranch, sha)
-	h.heads[mainBranch] = sha
-	h.main = append(h.main, landing{sha: sha, task: t, deploy: run.DeployPending})
-	i := len(h.main) - 1
-	h.w.after(minutes(deployMinutes), func() { h.deployed(i) })
-}
-
-// deployed is the end of the deploy of main's ith commit. A deploy that
-// carries a change that breaks dev fails, and nobody mends dev tonight.
-func (h *Hub) deployed(i int) {
-	l := &h.main[i]
-	l.deploy = run.DeployConfirmed
-	for _, before := range h.main[:i+1] {
-		if before.task != nil && before.task.badDeploy {
-			l.deploy = run.DeployFailed
-		}
-	}
-	h.w.logf("deploy of %.8s: %s", l.sha, l.deploy)
-	h.webhookDeploy(l)
-	if l.task != nil && l.deploy == run.DeployConfirmed {
-		h.w.emit(l.task, "deployed")
-	}
-}
-
-// deployOf is the state of the deploy to dev that carries sha.
-func (h *Hub) deployOf(sha string) (run.DeployState, error) {
-	at := slices.IndexFunc(h.main, func(l landing) bool { return l.sha == sha })
-	if at < 0 {
-		return run.DeployNone, errors.New("that commit is not on main")
-	}
-	for _, l := range h.main[at:] {
-		if l.deploy == run.DeployConfirmed {
-			return run.DeployConfirmed, nil
-		}
-	}
-	return h.main[at].deploy, nil
 }
 
 // commitAll commits everything in a clone, and reports whether there was
