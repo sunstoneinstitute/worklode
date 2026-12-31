@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -166,6 +167,10 @@ func TestAcceptRuleBumpsArrangingSpecs(t *testing.T) {
 		}
 	}
 	setRuleOwner(t, s, "P1", 3, "stig")
+	longAgo := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	if _, err := s.db.Exec(`UPDATE docs SET updated_at = $1`, longAgo); err != nil {
+		t.Fatal(err)
+	}
 	before := map[int64]int{}
 	for _, id := range []int64{a.ID, b.ID} {
 		d, err := s.GetDoc(ctx, id)
@@ -195,6 +200,10 @@ func TestAcceptRuleBumpsArrangingSpecs(t *testing.T) {
 		}
 		if !strings.Contains(prior.Body, "\nC.\n") || strings.Contains(prior.Body, "C changed.") {
 			t.Errorf("doc %d v%d must render the old text:\n%s", id, before[id], prior.Body)
+		}
+		// The new version is an update of the spec, and the old one keeps its time.
+		if !d.UpdatedAt.After(longAgo) || !prior.CreatedAt.Equal(longAgo) {
+			t.Errorf("doc %d updated %s, v%d made %s; want now and %s", id, d.UpdatedAt, before[id], prior.CreatedAt, longAgo)
 		}
 	}
 	var reviews int
