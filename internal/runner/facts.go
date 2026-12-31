@@ -396,12 +396,13 @@ func (r *Runner) unpublished(s *seen, st attemptState) string {
 	}
 	switch {
 	case st.Save == nil || st.Save.Agent != last.ID:
-		// What is saved here, if anything, is an earlier agent's.
-		pr := ""
-		if s.PRNumber != 0 {
-			pr = fmt.Sprintf("pull request #%d", s.PRNumber)
+		// What is saved here, if anything, is an earlier agent's. An agent's
+		// start sets the state to working, and only the push of its work to
+		// waiting. Until then the copy and the pull request are older.
+		if s.PRNumber != 0 && (s.State == model.AttemptWaiting || s.State == model.AttemptMerging) {
+			return fmt.Sprintf("pull request #%d", s.PRNumber)
 		}
-		return cmp.Or(s.SavedAt, pr, "the machine that ran it: this one has no record of its work")
+		return "the machine that ran it: this one has no record of its work"
 	case !st.Save.Changed && (st.Save.Snapshot != "" || st.Save.Other > 0):
 		return cmp.Or(st.places(), "what it did not commit to its branch")
 	}
