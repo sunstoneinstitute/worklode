@@ -83,6 +83,11 @@ const ASKS = [
       "A running project cannot be cancelled halfway.",
     ],
   },
+  {
+    id: "drafts",
+    ask: "Do the nine rule drafts say what you want?",
+    why: "Accept them in Worklode: WL-REQ-125, 1605, 1607, 1609, 1610, 1913, 1994, 1995 and WL-RULE-1996. WL-REQ-1995, on closing a project, waits for your answer on live pieces.",
+  },
   { id: "website", ask: "Who adds the check to the website’s publish button?", why: "It is in another repository. It has to ask Worklode one question before it publishes." },
   { id: "key", ask: "Who creates the access key for putting data live?", why: "The new check needs a secret named WORKLODE_API_TOKEN. Until it exists, every production release is refused." },
   { id: "intake", ask: "Which Worklode project should receive shared ideas?", why: "Suggestion: a new one named Idea intake." },
@@ -211,7 +216,7 @@ export function guide(host, { personas, version, keeps, start, close }) {
 }
 
 const NOT_YET = [
-  "In the last hidden run, 7,513 of 7,516 made-up projects went exactly as the process says. No forbidden step was accepted. In the other three, an allowed step was refused: one is a mistake in the test, and two depend on your answer about pieces that have to be signed off again, under “Are these choices right?”. This page is newer than the version those tests used, so they run once more.",
+  "In the last hidden run, 8,280 of 8,282 made-up projects went exactly as the process says. No forbidden step was accepted. In the other two, an allowed step was refused. Both depend on your answer about pieces that have to be signed off again, under “Are these choices right?”. This page has newer fixes than the version those tests used, so they run once more.",
   "No real past project has been replayed, and no colleague has tried it.",
   "This is not in production. Nothing here is connected to your real Worklode.",
 ]
