@@ -453,6 +453,39 @@ func TestReportGroupsByWhatHolds(t *testing.T) {
 	}
 }
 
+// TestReportSaysWhoseReview: the report says of every change what the review gate
+// says, and puts first what needs the person.
+func TestReportSaysWhoseReview(t *testing.T) {
+	t.Parallel()
+	items := reportItems(8, model.ParkWaits)
+	gate := func(mode, state, summary string) *model.RunGate {
+		return &model.RunGate{ReviewGate: model.ReviewGate{Mode: mode, State: state, Summary: summary}, HeadSHA: "abc", Review: 31}
+	}
+	items[0].Gate = gate("enforce", "missing", "Waits for a review by bot")
+	items[1].Gate = gate("enforce", "missing", "Waits for a review by bot")
+	items[2].Gate = gate("enforce", "rejected", "ada asks for changes")
+	items[3].Gate = gate("enforce", "needs_person", "Approved by bot. A person must approve too: one, two, three")
+	items[4].Gate = gate("enforce", "approved", "Approved by bot")
+	items[5].Gate = gate("advisory", "missing", "Waits for a review by bot")
+	items[6].Reason, items[6].Note, items[6].Gate = model.ParkReview, "It changes the CI settings.", gate("enforce", "missing", "Waits for a review by bot")
+	items[7].Reason, items[7].Gate = model.ParkClosed, gate("enforce", "missing", "Worklode knows of no open pull request #107")
+	items[7].Gate.HeadSHA = ""
+	got := renderRun(func(w io.Writer) { RunReportRender(w, model.RunReport{Run: testRun(), NeedsYou: items}) })
+	wantAll(t, got, "0 landed, 3 need you, 3 in review, $41.20",
+		"  WL-4  Fix the thing  ($1.50, sunstone/worklode#103)\n      It is finished, and waits for its review. Read #103 and approve it, or send it back.\n"+
+			"      Review: a person has to approve it (lode review show 31).\n",
+		"It needs your review: It changes the CI settings. Merge #106, or send it back.\n      Review: Waits for a review by bot (lode review show 31).\n",
+		"\nFinished, in review: waits for a review by bot: WL-1 (#100), WL-2 (#101); ada asks for changes: WL-3 (#102). "+
+			"Worklode merges what is approved, or the next run does.\n",
+		"The next run goes on by itself with 2 tasks: WL-5, WL-6.")
+	if strings.Contains(got, "no open pull request") {
+		t.Errorf("it speaks of the review of a closed pull request:\n%s", got)
+	}
+	r := testRun()
+	r.Attempts = []model.RunAttempt{{Task: "WL-1", State: model.AttemptWaiting, PRNumber: 100, Gate: items[0].Gate}}
+	wantAll(t, renderRun(func(w io.Writer) { RunRender(w, r) }), "\nWL-1: Review: Waits for a review by bot (lode review show 31).\n")
+}
+
 // TestReportSaysWhereTheRestIs: a note that was cut is still to be found.
 func TestReportSaysWhereTheRestIs(t *testing.T) {
 	t.Parallel()
