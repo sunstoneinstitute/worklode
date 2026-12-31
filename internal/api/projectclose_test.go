@@ -339,6 +339,7 @@ func (f *furnished) probes() map[string][]probe {
 		"POST /api/v1/approvals":                   {{"/api/v1/approvals", model.RequireApprovalInput{EntityKind: "deliverable", EntityID: f.deliverable, Actor: "dag", Revision: "v1"}}, {"/api/v1/approvals", model.RequireApprovalInput{EntityKind: "doc", EntityID: fmt.Sprintf("doc:%d", f.spec.ID), Actor: "dag"}}},
 		"POST /api/v1/approvals/{id}/decide":       {{decidePath(f.approval), model.DecideApprovalInput{Verdict: "approve", Revision: "v1"}}},
 		"POST /api/v1/approvals/{id}/note":         {{fmt.Sprintf("/api/v1/approvals/%d/note", f.approval), model.ApprovalNoteInput{Note: "Still fine."}}},
+		"POST /api/v1/approvals/{id}/withdraw":     {{withdrawPath(f.approval), model.WithdrawApprovalInput{Reason: "gone"}}},
 		"POST /api/v1/projects/{id}/deliverables":  {{"/api/v1/projects/proj/deliverables", model.CreateDeliverableInput{Name: "Late piece"}}},
 		"PATCH /api/v1/deliverables/{id}":          {{"/api/v1/deliverables/" + f.deliverable, map[string]any{"milestone": f.milestone}}},
 		"POST /api/v1/deliverables/{id}/report":    {{"/api/v1/deliverables/" + f.deliverable + "/report", model.ReportDeliverableInput{State: "published"}}},

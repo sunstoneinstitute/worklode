@@ -153,6 +153,8 @@ var activityLines = map[string]activityLine{
 	"approval.decided:reopened": {by: "said that {approval} has to be signed off again",
 		plain: "{approval} has to be signed off again"},
 	"approval.withdrawn": {plain: "An approval of {it} is no longer asked for"},
+	"approval.withdrawn:by_hand": {by: "withdrew a sign-off of {approval}",
+		plain: "A sign-off of {approval} was withdrawn"},
 
 	"pull_request.opened":             {by: "opened {pr} for {it}"},
 	"pull_request.reopened":           {by: "reopened {pr} for {it}"},
@@ -526,6 +528,10 @@ func (a *activityEvent) variant() string {
 		}
 	case "idea.finding_recorded":
 		return a.str("kind")
+	case "approval.withdrawn":
+		if a.str("withdrawn", "reason") != "" {
+			return "by_hand"
+		}
 	case "approval.decided":
 		switch decision := a.str("decision"); {
 		case a.str("review_kind") != "impact":
@@ -690,7 +696,7 @@ func (a *activityEvent) fill(name string) []model.SentencePart {
 		return quoted(a.str("name"), "without a name", page+"/deliverables")
 	case "approval":
 		link := ""
-		if id := a.num("approval_id"); id != "" {
+		if id := a.num("approval_id"); id != "" && a.event.Type != "approval.withdrawn" { // nothing is left there
 			link = "/approvals/" + id
 		}
 		switch a.str("entity_kind") {

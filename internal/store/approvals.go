@@ -1494,7 +1494,7 @@ func DesignateRevision(tx *sql.Tx, now time.Time,
 	if err := tx.QueryRow(
 		`SELECT
 		   EXISTS (SELECT 1 FROM approvals WHERE entity_kind = $1 AND entity_id = $2
-		             AND `+designationScope+` AND state IN ('approved', 'rejected')),
+		             AND `+designationScope+` AND state IN ('approved', 'rejected') AND `+approvalNotWithdrawn+`),
 		   EXISTS (SELECT 1 FROM approvals WHERE entity_kind = $1 AND entity_id = $2
 		             AND `+designationScope+` AND subject_revision = $3)`,
 		entityKind, entityID, newRevision).Scan(&hasDecided, &boundAlready); err != nil {
@@ -1512,7 +1512,7 @@ func DesignateRevision(tx *sql.Tx, now time.Time,
 		decided, err := scanApproval(tx.QueryRow(
 			`SELECT `+approvalColumns+` FROM approvals
 			 WHERE entity_kind = $1 AND entity_id = $2 AND `+designationScope+`
-			   AND state IN ('approved', 'rejected')
+			   AND state IN ('approved', 'rejected') AND `+approvalNotWithdrawn+`
 			 ORDER BY id DESC LIMIT 1`,
 			entityKind, entityID))
 		if err != nil {

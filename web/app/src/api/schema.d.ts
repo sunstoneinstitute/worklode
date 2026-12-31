@@ -408,6 +408,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/approvals/{id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraw a sign-off that was asked for by hand, on every version */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["WithdrawApprovalInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WithdrawnSignOff"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/artifact-reports": {
         parameters: {
             query?: never;
@@ -12597,6 +12684,7 @@ export interface components {
             upstream?: components["schemas"]["GovernedReference"];
             url?: string;
             waiting_on?: string;
+            withdraw?: components["schemas"]["ApprovalAct"];
             write_note?: components["schemas"]["ApprovalAct"];
         };
         ApprovalHistoryEntry: {
@@ -12681,6 +12769,7 @@ export interface components {
             title?: string;
             url?: string;
             waiting_on?: string;
+            withdraw?: components["schemas"]["ApprovalAct"];
             write_note?: components["schemas"]["ApprovalAct"];
         };
         BareRule: {
@@ -14783,9 +14872,11 @@ export interface components {
             role?: string;
         };
         PublishGate: {
+            add_sign_off?: components["schemas"]["ApprovalAct"];
             allowed?: boolean;
             changes?: components["schemas"]["UpstreamChange"][] | null;
             deliverable?: string;
+            flow_roles?: string[] | null;
             impact?: components["schemas"]["ImpactQuestion"][] | null;
             name?: string;
             needs_commit?: boolean;
@@ -14794,6 +14885,8 @@ export interface components {
             sign_offs?: components["schemas"]["Approval"][] | null;
             stage?: string;
             version?: string;
+            withdrawable?: number[] | null;
+            withdrawn?: components["schemas"]["WithdrawnSignOff"][] | null;
         };
         PutPreResearchInput: {
             date?: string;
@@ -15904,8 +15997,28 @@ export interface components {
             kind?: string;
             name?: string;
         };
+        WithdrawApprovalInput: {
+            reason?: string;
+        };
         WithdrawDocInput: {
             justification?: string;
+        };
+        WithdrawnSignOff: {
+            /** Format: int64 */
+            approval?: number;
+            decided_by?: null | string;
+            entity_id?: string;
+            entity_kind?: string;
+            lane?: string;
+            reason?: string;
+            requested_by?: null | string;
+            required_actor?: null | string;
+            required_role?: null | string;
+            revision?: string;
+            state?: string;
+            /** Format: date-time */
+            withdrawn_at?: string;
+            withdrawn_by?: string;
         };
         Workload: {
             actor?: string;

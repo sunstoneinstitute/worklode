@@ -1,6 +1,7 @@
 // signoffreasons.go adds to a publish gate what a person needs beside its
 // yes or no (WL-REQ-1608): the stage in which the deliverable takes versions,
-// whether a version is a commit, and what put approvals of it in question.
+// whether a version is a commit, what put approvals of it in question, the
+// roles its project's flow names, and the sign-offs somebody withdrew.
 
 package store
 
@@ -14,15 +15,27 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-// explainGates fills in Stage, NeedsCommit and Changes of publish gates that
-// belong to one project.
+// explainGates fills in what a gate says beside its yes or no, except what the
+// caller may do, for publish gates that belong to one project.
 func explainGates(q queryer, projectID string, gates []model.PublishGate) error {
+	withdrawn, err := withdrawnSignOffs(q, projectID)
+	if err != nil {
+		return err
+	}
 	for i := range gates {
-		gates[i].Changes = []model.UpstreamChange{}
+		g := &gates[i]
+		g.Changes, g.FlowRoles, g.Withdrawable = []model.UpstreamChange{}, []string{}, []int64{}
+		g.Withdrawn = nonNil(withdrawn[g.Deliverable])
 	}
 	snap, err := ProjectApprovalFlow(q, projectID)
 	if err != nil || snap == nil {
 		return err
+	}
+	roles := []string{}
+	for _, l := range snap.Flow.Requirements {
+		if l.Role != "" && !slices.Contains(roles, l.Role) {
+			roles = append(roles, l.Role)
+		}
 	}
 	changes, err := upstreamChanges(q, projectID)
 	if err != nil {
@@ -30,6 +43,7 @@ func explainGates(q queryer, projectID string, gates []model.PublishGate) error 
 	}
 	for i := range gates {
 		g := &gates[i]
+		g.FlowRoles = roles
 		if fd, _ := flowDeliverable(snap.Flow, g.Name); fd != nil {
 			g.Stage = fd.Stage
 		}
