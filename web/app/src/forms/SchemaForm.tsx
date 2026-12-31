@@ -1,15 +1,17 @@
 import { type FormEvent, type ReactNode, type Ref, useEffect, useImperativeHandle, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { toast } from "sonner"
 import { type BodyConflict, type LockKind, submitForm } from "@/api/mutations"
-import { HttpError, useMe } from "@/api/queries"
+import { HttpError, isSignedOut, isUnanswered, useMe } from "@/api/queries"
 import { markStale } from "@/api/query-client"
 import { Button } from "@/components/ui/button"
 import { UnsavedChangesDialog } from "@/components/ui/unsaved-changes-dialog"
+import { Why } from "@/components/view/why"
 import { ConflictPane } from "@/editor/ConflictPane"
 import { useBodyLock } from "@/editor/use-body-lock"
 import { useDraft } from "@/hooks/use-draft"
 import { useLeaveGuard } from "@/hooks/use-leave-guard"
+import { tellFailure } from "@/lib/corner"
+import { asSentence } from "@/lib/sentence"
 import { cn } from "cn"
 import { NoteBlockView } from "./blocks/note"
 import { BodyLockNotes } from "./BodyLockNotes"
@@ -21,7 +23,7 @@ import type { FieldItem, FormConfig, FormValues, NoteBlock } from "./types"
 
 export type SchemaFormHandle = { requestClose: () => void }
 
-type Outcome = "saved" | "stay" | { error: string }
+type Outcome = "saved" | "stay" | { error: Error }
 
 const LINK = "cursor-pointer underline underline-offset-2 hover:text-highlight"
 
@@ -89,8 +91,8 @@ export function SchemaForm({
 
   const [showErrors, setShowErrors] = useState(false)
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({})
-  const [formError, setFormError] = useState<string>()
-  const [leaveError, setLeaveError] = useState<string>()
+  const [formError, setFormError] = useState<ReactNode>()
+  const [leaveError, setLeaveError] = useState<ReactNode>()
   const [saving, setSaving] = useState(false)
   const [viewingOlder, setViewingOlder] = useState(false)
   // Part of each field's key: a widget that reads its value once remounts on a reset
@@ -174,7 +176,13 @@ export function SchemaForm({
         showFieldErrors(error.fields)
         return "stay"
       }
-      return { error: error instanceof Error ? error.message : "unknown error" }
+      const failed = error as Error
+      if (isUnanswered(failed)) {
+        void markStale(queryClient)
+        // The page shows what was typed, so it cannot show what the server has
+        failed.message = `${asSentence(failed.message)} ${record ? "What you typed is still here. Saving it again does no harm." : `What you typed is still here. Look for ${noun} before you send it again, or it may be there twice.`}`
+      }
+      return { error: failed }
     } finally {
       if (!settled.current) inFlight.current = false
       setSaving(false)
@@ -184,7 +192,11 @@ export function SchemaForm({
   async function submit(against?: string) {
     const outcome = await save(against)
     if (outcome === "saved") onDone()
-    else if (outcome !== "stay") toast.error(`Couldn't save ${noun}: ${outcome.error}`)
+    else if (outcome !== "stay") {
+      // Here too: a form in a side panel has the link out of reach in the corner
+      if (isSignedOut(outcome.error)) setFormError(<Why error={outcome.error} />)
+      tellFailure(`save ${noun}`, outcome.error)
+    }
   }
 
   async function saveAndLeave() {
@@ -192,7 +204,7 @@ export function SchemaForm({
     const outcome = await save()
     if (outcome === "saved") guard.proceed()
     else if (outcome === "stay") guard.stay()
-    else setLeaveError(`Couldn't save ${noun}: ${outcome.error}`)
+    else setLeaveError(<Why error={outcome.error} />)
   }
 
   function discardDraft() {
