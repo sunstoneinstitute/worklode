@@ -321,7 +321,7 @@ func (n *night) refusals(named []string) (map[string]string, error) {
 	}
 	var silent []string
 	for ref, t := range n.w.byRef {
-		if out[ref] == "" && len(t.merges) == 0 && !slices.ContainsFunc(pre.Eligible, func(e model.Task) bool { return e.ID == ref }) {
+		if out[ref] == "" && t.Elsewhere == nil && len(t.merges) == 0 && !slices.ContainsFunc(pre.Eligible, func(e model.Task) bool { return e.ID == ref }) {
 			silent = append(silent, ref)
 		}
 	}

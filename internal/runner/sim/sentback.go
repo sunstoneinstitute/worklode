@@ -235,7 +235,7 @@ func (n *night) judgeAnswers(all []answered, agents, prs, prompts int) map[strin
 		t, pr := a.pr.task, a.pr
 		out[t.ID] = a.answer
 		bad := func(format string, args ...any) {
-			w.breach(SentBack, t.ID, "pull request %d, %s: %s", pr.number, a.answer, fmt.Sprintf(format, args...))
+			w.breach(Overruled, t.ID, "pull request %d, %s: %s", pr.number, a.answer, fmt.Sprintf(format, args...))
 		}
 		worked := slices.ContainsFunc(w.agents[agents:], func(x *Agent) bool { return x.task == t })
 		if slices.ContainsFunc(w.hub.prs[prs:], func(x *PullRequest) bool { return x.task == t }) {

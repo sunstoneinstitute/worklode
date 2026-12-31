@@ -44,6 +44,7 @@ type Totals struct {
 	Took       time.Duration
 	Slowest    time.Duration
 	Ordered    bool // some night had an order of deploys to keep
+	Peopled    bool // in some night people overruled the runner
 }
 
 // Lost counts the tasks lost for one reason, and how many of them only waited
@@ -68,7 +69,7 @@ func (t *Totals) Add(r *Result) {
 	if r.Clean() {
 		t.Clean++
 	}
-	t.Ordered = t.Ordered || r.Ordered
+	t.Ordered, t.Peopled = t.Ordered || r.Ordered, t.Peopled || r.Peopled
 	for _, rule := range Rules {
 		if r.Broke(rule) {
 			t.Broke[rule]++
@@ -137,6 +138,9 @@ func PrintTotals(out io.Writer, totals ...*Totals) {
 	for _, rule := range Rules {
 		if rule == OutOfOrder && !slices.ContainsFunc(totals, func(t *Totals) bool { return t.Ordered }) {
 			continue // nothing to say, and the output stays what it was
+		}
+		if rule == Overruled && !slices.ContainsFunc(totals, func(t *Totals) bool { return t.Peopled }) {
+			continue
 		}
 		row(string(rule), func(t *Totals) string {
 			extra := ""

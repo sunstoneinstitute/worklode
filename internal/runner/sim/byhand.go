@@ -71,8 +71,8 @@ func (n *night) reviewAll(deaf bool) (evening func()) {
 
 // mergeAside merges a pull request into a branch that is not the default one.
 func (h *Hub) mergeAside(pr *PullRequest) {
-	h.must(h.bare, "github", "update-ref", "refs/heads/release", pr.head)
-	h.heads["release"] = pr.head
+	h.must(h.bare, "github", "update-ref", "refs/heads/"+otherBase, pr.head)
+	h.heads[otherBase] = pr.head
 	pr.state, pr.mergeSHA, pr.updated, pr.armed = "merged", pr.head, h.w.now, false
 }
 
@@ -117,9 +117,9 @@ func (n *night) judgeWaiting(all []finished, agents int) {
 		n.w.logf("%s was finished; free: %v, merged: %v, an agent worked on it again: %v", f.t.ID, f.free, len(f.t.merges) > 0, worked)
 		switch {
 		case f.free && len(f.t.merges) == 0:
-			n.w.breach(SentBack, f.t.ID, "it was finished and nothing held it, and the next run did not merge it")
+			n.w.breach(Overruled, f.t.ID, "it was finished and nothing held it, and the next run did not merge it")
 		case !f.free && worked:
-			n.w.breach(SentBack, f.t.ID, "it was finished and still had to wait, and an agent worked on it")
+			n.w.breach(Overruled, f.t.ID, "it was finished and still had to wait, and an agent worked on it")
 		}
 	}
 }

@@ -151,7 +151,9 @@ type Params struct {
 	To            *string  `json:"to,omitempty"`
 	Calls         *int     `json:"calls,omitempty"`
 	After         *string  `json:"after,omitempty"`
-	During        *string  `json:"during,omitempty"`
+	During        *string  `json:"during,omitempty"` // see people.go, as for Then
+	Then          *string  `json:"then,omitempty"`
+	Disarm        *bool    `json:"disarm,omitempty"`
 }
 
 // The kinds of fault.
@@ -193,7 +195,7 @@ var faultKinds = map[string]faultKind{
 	ExpireLease:      {needsTask: true},
 	RedCheck:         {required: []string{"cause", "job"}, optional: []string{"log", "minutes"}},
 	QueueReject:      {needsTask: true, required: []string{"cause"}},
-	PRClosed:         {needsTask: true},
+	PRClosed:         {needsTask: true, optional: []string{"during"}},
 	PersonClaims:     {needsTask: true},
 	PersonPushes:     {needsTask: true},
 	NetworkLoss:      {required: []string{"minutes", "to"}},
@@ -202,7 +204,10 @@ var faultKinds = map[string]faultKind{
 	SecondController: {},
 	BadDeploy:        {needsTask: true, optional: []string{"cause", "calls", "minutes"}}, // see deployFault
 	StopNight:        {},
-	PersonMerges:     {needsTask: true, optional: []string{"during"}},
+	PersonMerges:     {needsTask: true, optional: []string{"during", "then", "down_min", "disarm"}},
+	MergesNow:        {needsTask: true, optional: []string{"during"}},
+	PersonAsks:       {needsTask: true},
+	BaseChanged:      {needsTask: true},
 	EdgeAdded:        {needsTask: true, required: []string{"after"}},
 }
 
@@ -445,7 +450,7 @@ func (f *Fault) checkValues(jobs []string) error {
 	if p.To != nil && !slices.Contains([]string{"github", "worklode", "model", "all"}, *p.To) {
 		return unreadable("unknown service", "%s: to %q", f.Kind, *p.To)
 	}
-	return nil
+	return checkMoment(p)
 }
 
 func (w *When) check(ids map[string]bool) error {
@@ -489,6 +494,9 @@ func (p Params) given() []string {
 	add(p.To != nil, "to")
 	add(p.Calls != nil, "calls")
 	add(p.After != nil, "after")
+	add(p.During != nil, "during")
+	add(p.Then != nil, "then")
+	add(p.Disarm != nil, "disarm")
 	return out
 }
 

@@ -1,7 +1,6 @@
 package sim
 
 import (
-	"slices"
 	"time"
 )
 
@@ -114,13 +113,7 @@ func (w *World) strike(f *firing) bool {
 		}
 		t.rejects = append(t.rejects, *p.Cause)
 	case PRClosed:
-		for _, pr := range slices.Backward(w.hub.prs) {
-			if pr.task == t && pr.state == "open" {
-				w.hub.closePR(pr)
-				return true
-			}
-		}
-		return false
+		return w.hub.acts(t, p, w.hub.closePR)
 	case PersonClaims:
 		if !w.ctl.personClaims(t) {
 			return false
@@ -152,10 +145,22 @@ func (w *World) strike(f *firing) bool {
 	case BadDeploy:
 		return w.hub.breakDeploy(t, p)
 	case PersonMerges:
-		if value(p.During, "") == "push" {
-			return w.hub.mergesInPush(t)
-		}
-		return w.hub.personMerges(t)
+		return w.hub.acts(t, p, func(pr *PullRequest) {
+			pr.raced, pr.ordered, pr.disarms = p.During != nil, w.now, value(p.Disarm, false)
+			w.hub.personMerges(pr)
+		})
+	case MergesNow:
+		return w.hub.acts(t, p, func(pr *PullRequest) {
+			head := pr.head
+			if value(p.During, "") == duringOpen {
+				head = pr.before
+			}
+			w.hub.mergeNow(pr, head)
+		})
+	case PersonAsks:
+		return w.hub.acts(t, p, func(pr *PullRequest) { w.hub.say(pr, aWriter, saidChanges, "Do not merge this.") })
+	case BaseChanged:
+		return w.hub.acts(t, p, func(pr *PullRequest) { w.hub.baseTo(pr, otherBase) })
 	case EdgeAdded:
 		return w.addOrder(t, *p.After)
 	case StopNight:

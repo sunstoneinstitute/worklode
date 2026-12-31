@@ -349,6 +349,10 @@ func (l *link) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	l.proc.acted = l.proc.acted || req.Method == http.MethodPost && !strings.HasSuffix(req.URL.Path, "/runner")
 	l.proc.check() // the call may have been the last thing it did
+	if req.Method == http.MethodPatch && strings.Contains(req.URL.Path, "/attempts/") && w.hub.breaksAt(thenServer) {
+		return nil, errNoReply
+	}
+	l.proc.check()
 	if req.Method != http.MethodGet && w.losesReply("worklode") {
 		return nil, errNoReply
 	}
