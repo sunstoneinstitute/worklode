@@ -142,10 +142,10 @@ const (
 	permIdeaWrite Permission = "idea.write"
 
 	// permTaskToken covers minting a task-scoped token (WL-REQ-48, WL-306):
-	// POST /api/v1/tasks/{id}/tokens. Not actor.admin, deliberately — the
-	// minted credential is strictly narrower than the minter's own (bound to
-	// one task, expiring with its lease, unable to mint further), so a user
-	// dispatching their own sandbox is privilege reduction, not escalation.
+	// POST /api/v1/tasks/{id}/tokens. Not actor.admin, deliberately: the token
+	// is bound to one task, expires with its lease, cannot mint further, and
+	// acts for its minter or for an agent with no more rights than the minter
+	// (mayMintFor), so a user can dispatch their own sandbox.
 	// A task-scoped token itself cannot reach the route: its guard names no
 	// task scope, and the default is deny.
 	permTaskToken Permission = "task.token"
