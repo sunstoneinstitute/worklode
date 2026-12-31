@@ -210,8 +210,9 @@ func CreateDoc(tx *sql.Tx, now time.Time, in DocInput, eventID int64) (*model.Do
 	var id int64
 	err = tx.QueryRow(
 		`INSERT INTO docs (project_id, kind, number, slug, title, body, status, version,
-		                   issued, owner, created_by, generated_by_task, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8::date, $9, $10, $11, $12, $12)
+		                   issued, owner, created_by, generated_by_task, created_at, updated_at, version_accepted)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8::date, $9, $10, $11, $12, $12,
+		         $7 IN ('accepted', 'stale', 'executed', 'withdrawn'))
 		 RETURNING id`,
 		in.Project, in.Kind, number, in.Slug, title, body, status,
 		nullText(parsed.issued), nullText(owner), nullText(in.CreatedBy),
@@ -490,7 +491,7 @@ func AcceptDoc(tx *sql.Tx, now time.Time, id int64, actorID string, eventID int6
 
 	ts := now.UTC().Truncate(time.Second)
 	if _, err := tx.Exec(
-		`UPDATE docs SET status = 'accepted', updated_at = $2 WHERE id = $1`, id, ts); err != nil {
+		`UPDATE docs SET status = 'accepted', version_accepted = true, updated_at = $2 WHERE id = $1`, id, ts); err != nil {
 		return nil, nil, fmt.Errorf("accept doc %d: %w", id, err)
 	}
 	ruleIDs, bumped, err := publishDocSections(tx, id, eventID)
@@ -1147,7 +1148,7 @@ func (s *Store) GeneratedDocs(ctx context.Context, taskID string) ([]model.TaskG
 func scanDocVersionSummary(row rowScanner) (model.DocVersionSummary, error) {
 	var v model.DocVersionSummary
 	var issued sql.NullTime
-	if err := row.Scan(&v.Version, &v.Title, &issued, &v.CreatedAt, &v.Change); err != nil {
+	if err := row.Scan(&v.Version, &v.Title, &issued, &v.CreatedAt, &v.Change, &v.Accepted); err != nil {
 		return model.DocVersionSummary{}, err
 	}
 	if issued.Valid {
@@ -1165,10 +1166,10 @@ func (s *Store) ListDocVersions(ctx context.Context, id int64) (out []model.DocV
 
 	rows, err := s.db.QueryContext(ctx,
 		`WITH v AS (
-		     SELECT version, title, issued, updated_at AS at FROM docs WHERE id = $1
+		     SELECT version, title, issued, updated_at AS at, version_accepted AS accepted FROM docs WHERE id = $1
 		     UNION ALL
-		     SELECT version, title, issued, created_at FROM doc_versions WHERE doc_id = $1)
-		 SELECT v.version, v.title, v.issued, v.at, coalesce(p.change, 'edit')
+		     SELECT version, title, issued, created_at, accepted FROM doc_versions WHERE doc_id = $1)
+		 SELECT v.version, v.title, v.issued, v.at, coalesce(p.change, 'edit'), v.accepted
 		   FROM v LEFT JOIN doc_versions p ON p.doc_id = $1 AND p.version = v.version - 1
 		  ORDER BY v.version DESC`, id)
 	if err != nil {
@@ -1176,6 +1177,20 @@ func (s *Store) ListDocVersions(ctx context.Context, id int64) (out []model.DocV
 	}
 	out, err = collectRows(rows, fmt.Sprintf("list versions of doc %d", id), scanDocVersionSummary)
 	return out, err
+}
+
+// LastAcceptedDocVersion is the number of document id's newest accepted
+// version, 0 when none was (WL-REQ-1909).
+func (s *Store) LastAcceptedDocVersion(ctx context.Context, id int64) (int, error) {
+	var n int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT coalesce(max(version), 0) FROM (
+		     SELECT version FROM docs WHERE id = $1 AND version_accepted
+		     UNION ALL
+		     SELECT version FROM doc_versions WHERE doc_id = $1 AND accepted) v`, id).Scan(&n); err != nil {
+		return 0, fmt.Errorf("last accepted version of doc %d: %w", id, err)
+	}
+	return n, nil
 }
 
 // GetDocVersion returns one version of a document, current or superseded
@@ -1186,9 +1201,9 @@ func (s *Store) GetDocVersion(ctx context.Context, id int64, version int) (out m
 
 	var issued sql.NullTime
 	err = s.db.QueryRowContext(ctx,
-		`SELECT version, title, body, issued, updated_at FROM docs
+		`SELECT version, title, body, issued, updated_at, version_accepted FROM docs
 		  WHERE id = $1 AND version = $2`, id, version,
-	).Scan(&out.Version, &out.Title, &out.Body, &issued, &out.CreatedAt)
+	).Scan(&out.Version, &out.Title, &out.Body, &issued, &out.CreatedAt, &out.Accepted)
 	if err == nil {
 		out.Doc = id
 		if issued.Valid {
@@ -1214,9 +1229,9 @@ func (s *Store) GetDocVersion(ctx context.Context, id int64, version int) (out m
 
 	out = model.DocVersion{}
 	err = s.db.QueryRowContext(ctx,
-		`SELECT title, body, issued, created_at FROM doc_versions
+		`SELECT title, body, issued, created_at, accepted FROM doc_versions
 		  WHERE doc_id = $1 AND version = $2`, id, version,
-	).Scan(&out.Title, &out.Body, &issued, &out.CreatedAt)
+	).Scan(&out.Title, &out.Body, &issued, &out.CreatedAt, &out.Accepted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.DocVersion{}, fmt.Errorf("doc %d has no version %d: %w", id, version, ErrNotFound)
 	}

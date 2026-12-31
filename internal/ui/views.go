@@ -834,82 +834,16 @@ func docStatusChip(status string) string {
 	}
 }
 
-// --- rule -----------
-
-// RuleView is the cockpit's rule page: one design rule at its current
-// or a named version.
-type RuleView struct {
-	Page PageProps
-	Rule model.Rule
-	// BodyHTML is Rule.Body rendered from markdown and sanitised by
-	// internal/mdrender, filled in by internal/api for the reason DocView's
-	// field gives.
-	BodyHTML template.HTML
-	// Arranged links each arranging document's section page.
-	Arranged []RuleArrangementRow
-	Versions []model.RuleVersion
-	// CanonicalURL is /projects/<proj>/rule/<n>, the current version's
-	// page, with no /<ver> suffix; the version list and the "back to
-	// current" banner both build their hrefs from it.
-	CanonicalURL string
-	// Current is false on an older version's page, which is what shows the
-	// "back to current" banner; CanonicalURL is where it links.
-	Current bool
-	// Viewer is the session's actor, empty for an anonymous viewer. It decides
-	// whether Accept is enabled, as on the document page.
-	Viewer string
-}
-
-// ruleActions is the rule page's two Accept buttons, drawn on a draft rule's
-// current version: plain Accept, and Accept as substantive, which is `lode
-// rule accept --substantive` and records the judgment (WL-REQ-171). A first
-// version amends nothing, so it gets plain Accept only. A signed-in viewer
-// who is not Rule.Owner gets no buttons, since only the owner may accept
-// (WL-REQ-1296). When Rule.Owner is empty the store resolves the owner from
-// an arranging spec and decides.
-func ruleActions(v RuleView) []ProgressAction {
-	if !v.Current || v.Rule.Status != "draft" {
-		return nil
-	}
-	if v.Viewer != "" && v.Rule.Owner != "" && v.Rule.Owner != v.Viewer {
-		return nil
-	}
-	var reason string
-	if v.Viewer == "" {
-		reason = "sign in to accept"
-	}
-	route := v.CanonicalURL + "/accept"
-	acts := []ProgressAction{{Route: route, Label: "Accept", Confirm: "Accept " + v.Rule.Ref, Reason: reason}}
-	if v.Rule.Version > 1 {
-		acts = append(acts, ProgressAction{Route: route, Body: `{"substantive":true}`, Label: "Accept as substantive",
-			Confirm: "Accept " + v.Rule.Ref + " as substantive", Reason: reason})
-	}
-	return acts
-}
+// --- term -----------
 
 // TermView is a definition rule's term page (WL-REQ-1368).
 type TermView struct {
 	Page PageProps
 	Term model.Term
-	// BodyHTML is Term.Rule.Body rendered and sanitised the way RuleView's is.
+	// BodyHTML is Term.Rule.Body rendered and sanitised the way DocView's is.
 	BodyHTML template.HTML
 	// RuleURL is the definition rule's own page, /projects/<proj>/rule/<n>.
 	RuleURL string
-}
-
-// RuleArrangementRow is one document arranging the rule, with the href
-// of its section.
-type RuleArrangementRow struct {
-	DocRef string
-	Anchor string
-	Depth  int
-	Href   string // /<DocRef>#<Anchor>
-}
-
-// ruleVersionURL is one rule version's page path, built off the rule's
-// own canonical URL the way docVersionURL is built off a document id.
-func ruleVersionURL(canonicalURL string, version int) string {
-	return canonicalURL + "/" + strconv.Itoa(version)
 }
 
 // --- creation forms ---------------------------------------------------------

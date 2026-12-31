@@ -29,6 +29,10 @@ import (
 // The new version lives in docs until it is replaced, so the marker is stored
 // on the snapshot row of the version it replaces; ListDocVersions reads it
 // one version up.
+//
+// The snapshot also keeps whether the version was accepted. The new version of
+// an accepted spec is accepted as it is written, and a normalize version is what
+// the one it replaces was; any other starts unaccepted (WL-REQ-1909).
 func bumpDocVersion(tx *sql.Tx, docID int64, change string) (int, error) {
 	var body string
 	if err := tx.QueryRow(`SELECT body FROM docs WHERE id = $1`, docID).Scan(&body); err != nil {
@@ -39,8 +43,8 @@ func bumpDocVersion(tx *sql.Tx, docID int64, change string) (int, error) {
 		return 0, err
 	}
 	if _, err := tx.Exec(
-		`INSERT INTO doc_versions (doc_id, version, body, title, issued, created_at, change)
-		 SELECT id, version, $2, title, issued, updated_at, $3 FROM docs WHERE id = $1`, docID, renderBody(body, texts[docID]), change,
+		`INSERT INTO doc_versions (doc_id, version, body, title, issued, created_at, change, accepted)
+		 SELECT id, version, $2, title, issued, updated_at, $3, version_accepted FROM docs WHERE id = $1`, docID, renderBody(body, texts[docID]), change,
 	); err != nil {
 		return 0, fmt.Errorf("snapshot doc %d before version bump: %w", docID, err)
 	}
@@ -64,7 +68,10 @@ func bumpDocVersion(tx *sql.Tx, docID int64, change string) (int, error) {
 	}
 	var version int
 	if err := tx.QueryRow(
-		`UPDATE docs SET version = version + 1 WHERE id = $1 RETURNING version`, docID,
+		`UPDATE docs SET version = version + 1,
+		        version_accepted = CASE WHEN $2 = 'normalize' THEN version_accepted
+		                                ELSE kind <> 'plan' AND status = 'accepted' END
+		  WHERE id = $1 RETURNING version`, docID, change,
 	).Scan(&version); err != nil {
 		return 0, fmt.Errorf("bump doc %d version: %w", docID, err)
 	}
@@ -139,9 +146,9 @@ func moveSpecsToAcceptedRules(tx *sql.Tx, ruleIDs []int64, except int64, change 
 // version into rule_edge_versions, carries its manual inline_refs rows to
 // the next version (the caller re-derives the rest, WL-REQ-1852), moves the
 // rule to the next version, and inserts that version's text marked with
-// change. An edit makes the version a draft; a normalization keeps the
-// rule's status, so an accepted rule stays accepted (WL-REQ-1855). It
-// returns the new version.
+// change. An edit makes the version an unaccepted draft; a normalization keeps
+// the rule's status and the replaced version's accepted flag (WL-REQ-1855,
+// WL-REQ-1909). It returns the new version.
 func bumpRuleVersion(tx *sql.Tx, ruleID int64, heading, body, change string, eventID int64) (int, error) {
 	var old string
 	if err := tx.QueryRow(
@@ -174,7 +181,9 @@ func bumpRuleVersion(tx *sql.Tx, ruleID int64, heading, body, change string, eve
 		return 0, fmt.Errorf("bump rule %d: %w", ruleID, err)
 	}
 	if _, err := tx.Exec(
-		`INSERT INTO rule_versions (rule_id, version, heading, body, change) VALUES ($1, $2, $3, $4, $5)`,
+		`INSERT INTO rule_versions (rule_id, version, heading, body, change, accepted)
+		 SELECT $1, $2, $3, $4, $5, $5 = 'normalize' AND v.accepted
+		   FROM rule_versions v WHERE v.rule_id = $1 AND v.version = $2 - 1`,
 		ruleID, version, heading, body, change); err != nil {
 		return 0, fmt.Errorf("insert rule %d v%d: %w", ruleID, version, err)
 	}

@@ -1,18 +1,21 @@
-import type { ComponentProps } from "react"
-import { Link } from "@tanstack/react-router"
+import type { ComponentProps, MouseEvent } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import { Link, useRouter } from "@tanstack/react-router"
 import { cn } from "cn"
 import { isAppPath } from "@/lib/app-paths"
+import { appPath, isPlainClick } from "@/lib/ref-path"
 
 /** The one look of a text link in a page's content */
 export const linkClass = "underline decoration-from-font underline-offset-2 hover:text-primary dark:hover:text-highlight"
 
 /**
- * A link whose target the server names. A path the SPA owns navigates
- * inside the app; anything else is a full page load.
+ * A link whose target the server names. A path the SPA owns navigates inside
+ * the app, and so does a ref whose page it owns (`/rules/WL-REQ-12`); anything
+ * else is a full page load.
  */
 export function AppLink({ href, className, ...props }: { href: string } & Omit<ComponentProps<"a">, "href">) {
   const merged = cn(linkClass, className)
-  if (!isAppPath(href)) return <a href={href} className={merged} {...props} />
+  if (!isAppPath(href)) return <ServerLink href={href} className={merged} {...props} />
   const url = new URL(href, "http://app")
   return (
     <Link
@@ -26,6 +29,19 @@ export function AppLink({ href, className, ...props }: { href: string } & Omit<C
       {...(props as object)}
     />
   )
+}
+
+function ServerLink({ href, onClick, ...props }: { href: string } & Omit<ComponentProps<"a">, "href">) {
+  const router = useRouter()
+  const queryClient = useQueryClient()
+  function follow(event: MouseEvent<HTMLAnchorElement>) {
+    onClick?.(event)
+    const path = isPlainClick(event) ? appPath(href, queryClient) : undefined
+    if (!path) return
+    event.preventDefault()
+    router.history.push(path)
+  }
+  return <a href={href} onClick={follow} {...props} />
 }
 
 /** A `<KEY>-…` reference as a link. `href` is its canonical URL when the caller has it; `/<ref>` resolves otherwise. */

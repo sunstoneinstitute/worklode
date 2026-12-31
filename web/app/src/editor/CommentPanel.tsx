@@ -15,7 +15,8 @@ type Intent = keyof typeof INTENTS
 /**
  * A subject's threads: each with its quote, intent, replies and resolution.
  * An obsolete thread is listed struck through, never hidden (WL-REQ-1317).
- * `pending` is the selection a new thread would anchor to.
+ * `pending` is the selection a new thread would anchor to. `readOnly` is for a
+ * viewer who is not signed in: the threads without the forms.
  */
 export function CommentPanel({
   subject,
@@ -23,27 +24,31 @@ export function CommentPanel({
   threads,
   pending,
   onOpened,
+  readOnly = false,
 }: {
   subject: ThreadSubject
   version: number
   threads: ReviewThread[]
   pending: SelectionAnchor | null
   onOpened: () => void
+  readOnly?: boolean
 }) {
   return (
     <section aria-label="Comments" className="flex flex-col gap-4 text-sm">
       <h2 className="font-medium">Comments</h2>
-      {subject.openOn === undefined ? (
+      {readOnly ? (
+        <p>Sign in to comment.</p>
+      ) : subject.openOn === undefined ? (
         <p>No document arranges this rule, so it takes no comments yet.</p>
       ) : pending ? (
         <Composer subject={subject} openOn={subject.openOn} version={version} pending={pending} onOpened={onOpened} />
       ) : (
         <p className="text-text-primary/70">Select text in the body to comment on it. A comment anchors to the text as loaded.</p>
       )}
-      {threads.length === 0 ? <p className="text-text-primary/70">No comments yet.</p> : null}
+      {threads.length === 0 && (readOnly || subject.openOn !== undefined) ? <p className="text-text-primary/70">No comments yet.</p> : null}
       <ul className="flex flex-col gap-3">
         {threads.map((thread) => (
-          <ThreadItem key={thread.id} thread={thread} />
+          <ThreadItem key={thread.id} thread={thread} readOnly={readOnly} />
         ))}
       </ul>
     </section>

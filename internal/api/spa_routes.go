@@ -22,17 +22,28 @@ var spaRoutes = []string{
 	"/projects/$projectId/deleted",
 	"/projects/$projectId/documents",
 	"/projects/$projectId/reviews/$reviewId",
+	"/projects/$projectId/rule/$n",
+	"/projects/$projectId/rule/$n/$ver",
 	"/projects/$projectId/rule/$n/edit",
 	"/projects/$projectId/tasks",
 	"/tasks",
 }
 
-// spaViaCanonical is the spaRoutes path registerSPA does not register:
-// ServeMux refuses it beside the rule page's /projects/{proj}/rule/{n}/{ver},
-// since each is more specific on one segment. Its paths reach the
-// canonical /projects/{proj}/{kind}/{n}/{ver} route, which hands {ver}
-// "edit" to the SPA shell (projectEntityPage).
-const spaViaCanonical = "/projects/$projectId/$kind/$n/edit"
+// spaViaCanonical holds the spaRoutes paths registerSPA does not register,
+// because a canonical URL's own handler reaches the SPA shell for them.
+//
+// The pages of a rule, a document, a task and a term: the handler resolves the
+// ref first, answering 404 or a redirect (S20), so a dead link is a 404 and
+// not a page that says so.
+//
+// The $kind edit page: ServeMux refuses it beside
+// /projects/{proj}/rule/{n}/{ver}, since each is more specific on one segment.
+// projectEntityPage hands {ver} "edit" to the shell.
+var spaViaCanonical = map[string]bool{
+	"/projects/$projectId/$kind/$n/edit": true,
+	"/projects/$projectId/rule/$n":       true,
+	"/projects/$projectId/rule/$n/$ver":  true,
+}
 
 // muxPattern turns a TanStack route ("/projects/$id") into its ServeMux path
 // ("/projects/{id}"), which is also its routeGuards key.

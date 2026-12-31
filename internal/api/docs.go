@@ -588,13 +588,18 @@ func (s *server) getDoc(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var p model.BodyParams
-	if err := readQuery(r, &p); err != nil {
+	var q model.DocBodyParams
+	if err := readQuery(r, &q); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	p := model.BodyParams{As: q.As, Reading: q.Reading}
 	wantBlocks, ok := asBlocks(w, p)
 	if !ok {
+		return
+	}
+	if q.Body != "" && q.Body != "candidate" {
+		writeErr(w, http.StatusUnprocessableEntity, `body must be "candidate"`)
 		return
 	}
 	detail, err := s.docDetail(r, id)
@@ -602,9 +607,21 @@ func (s *server) getDoc(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
+	if q.Body == "candidate" {
+		if detail.Revision == nil {
+			s.mapStoreErr(w, fmt.Errorf("doc %d has no open candidate revision: %w", id, store.ErrNotFound))
+			return
+		}
+		// A candidate is stored without the rule refs the document's headings print
+		rules := make(map[string]string, len(detail.Sections))
+		for _, sec := range detail.Sections {
+			rules[sec.Anchor] = sec.Rule
+		}
+		detail.Body = model.Markdown(designdoc.PrintRuleRefs(detail.Revision.Body, rules))
+	}
 	// A spec serves its assembled body, the text GET returns as body.
 	if wantBlocks {
-		if detail.BlocksBody, err = bodyBlocks("doc", detail.Body); err != nil {
+		if detail.BlocksBody, err = s.readingBlocks(r.Context(), p, "doc", detail.Body, detail.Project, arrangedAnchors(detail.Sections)); err != nil {
 			s.mapStoreErr(w, err)
 			return
 		}
@@ -651,6 +668,10 @@ func (s *server) docDetail(r *http.Request, id int64) (*model.DocDetail, error) 
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
+	// A document still opens when its version history cannot be read (WL-345).
+	if detail.LastAcceptedVersion, err = s.st.LastAcceptedDocVersion(ctx, id); err != nil {
+		s.log.Warn("reading doc without its last accepted version: versions unreadable", "doc", id, "err", err)
+	}
 	return detail, nil
 }
 
@@ -687,10 +708,36 @@ func (s *server) getDocVersion(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "version must be a positive integer")
 		return
 	}
+	var p model.BodyParams
+	if err := readQuery(r, &p); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	wantBlocks, ok := asBlocks(w, p)
+	if !ok {
+		return
+	}
 	v, err := s.st.GetDocVersion(r.Context(), id, version)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
+	}
+	if wantBlocks {
+		d, err := s.st.GetDoc(r.Context(), id)
+		if err != nil {
+			s.mapStoreErr(w, err)
+			return
+		}
+		anchors := make(map[string]string, len(v.Rules))
+		for _, e := range v.Rules {
+			if e.Rule != "" {
+				anchors[e.Rule] = e.Anchor
+			}
+		}
+		if v.BlocksBody, err = s.readingBlocks(r.Context(), p, "doc", model.Markdown(v.Body), d.Project, anchors); err != nil {
+			s.mapStoreErr(w, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, v)
 }
@@ -1336,9 +1383,9 @@ var docRouteDocs = map[string]routeDoc{
 		params:    model.DocSectionsParams{},
 	},
 	"GET /api/v1/docs/{id}": {
-		summary:   "Get a document with its sections, edges and notes; ?as=blocks adds its body as editor blocks",
+		summary:   "Get a document with its sections, edges and notes; ?as=blocks adds its body as editor blocks, and ?body=candidate answers with the open candidate's text",
 		responses: map[int]any{http.StatusOK: model.DocDetail{}},
-		params:    model.BodyParams{},
+		params:    model.DocBodyParams{},
 	},
 	"GET /api/v1/docs/{id}/versions": {
 		summary:   "List a document's versions",
@@ -1350,8 +1397,9 @@ var docRouteDocs = map[string]routeDoc{
 		params:    model.DocReferrersParams{},
 	},
 	"GET /api/v1/docs/{id}/versions/{n}": {
-		summary:   "Get one version of a document",
+		summary:   "Get one version of a document; ?as=blocks adds its body as editor blocks",
 		responses: map[int]any{http.StatusOK: model.DocVersion{}},
+		params:    model.BodyParams{},
 	},
 	"PUT /api/v1/docs/{id}/body": {
 		summary:   "Replace a document's body, as Markdown or (not on a spec) as editor blocks",

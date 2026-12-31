@@ -1,0 +1,315 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+)
+
+// wantRuleFlags checks the accepted flags of rule P1-n's versions, oldest
+// first ("yn" is v1 accepted, v2 not), in both reads that carry them.
+func wantRuleFlags(t *testing.T, s *Store, n int64, act, want string) {
+	t.Helper()
+	ctx := context.Background()
+	vs, err := s.ListRuleVersions(ctx, "P1", n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Reverse(vs)
+	got, last := "", 0
+	for _, v := range vs {
+		one, err := s.GetRuleVersion(ctx, "P1", n, v.Version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if one.Accepted != v.Accepted {
+			t.Errorf("%s: v%d accepted = %v on its own, %v in the list", act, v.Version, one.Accepted, v.Accepted)
+		}
+		got += flag(v.Accepted)
+		if v.Accepted {
+			last = v.Version
+		}
+	}
+	if got != want {
+		t.Errorf("%s: rule flags = %q, want %q", act, got, want)
+	}
+	if n, err := s.LastAcceptedRuleVersion(ctx, ruleID(t, s, "P1", n)); err != nil || n != last {
+		t.Errorf("%s: last accepted = v%d, %v; want v%d", act, n, err, last)
+	}
+}
+
+// wantDocFlags is wantRuleFlags for a document.
+func wantDocFlags(t *testing.T, s *Store, id int64, act, want string) {
+	t.Helper()
+	ctx := context.Background()
+	vs, err := s.ListDocVersions(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Reverse(vs)
+	got, last := "", 0
+	for _, v := range vs {
+		one, err := s.GetDocVersion(ctx, id, v.Version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if one.Accepted != v.Accepted {
+			t.Errorf("%s: v%d accepted = %v on its own, %v in the list", act, v.Version, one.Accepted, v.Accepted)
+		}
+		got += flag(v.Accepted)
+		if v.Accepted {
+			last = v.Version
+		}
+	}
+	if got != want {
+		t.Errorf("%s: doc flags = %q, want %q", act, got, want)
+	}
+	if n, err := s.LastAcceptedDocVersion(ctx, id); err != nil || n != last {
+		t.Errorf("%s: last accepted = v%d, %v; want v%d", act, n, err, last)
+	}
+}
+
+func flag(b bool) string {
+	if b {
+		return "y"
+	}
+	return "n"
+}
+
+// TestRuleVersionAccepted reads the flag back after every write of a rule that
+// sets, carries or leaves it (WL-REQ-1909).
+func TestRuleVersionAccepted(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	ctx := context.Background()
+	add := func(heading, body, kind string) {
+		t.Helper()
+		if _, err := s.AddRule(ctx, model.AddRuleInput{Project: "p1", Heading: model.Markdown(heading), Body: model.Markdown(body), Kind: kind}, "stig"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit := func(body string) {
+		t.Helper()
+		if err := editRule(t, s, "P1", 2, model.EditRuleInput{Heading: "Names", Body: model.Markdown(body)}, "stig"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	accept := func() {
+		t.Helper()
+		if _, err := s.AcceptRule(ctx, "P1", 2, false, "stig"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("Target", "T.", "invariant")
+	add("Names", "Names P1-REQ-1.", "")
+	wantRuleFlags(t, s, 2, "first draft", "n")
+	edit("Still names P1-REQ-1.")
+	wantRuleFlags(t, s, 2, "draft rewritten in place", "n")
+	accept()
+	wantRuleFlags(t, s, 2, "accepted", "y")
+	// The ref's infix is stale, so normalizing writes a version.
+	if changed, _, err := normalizeNode(t, s, "rule", strconv.FormatInt(ruleID(t, s, "P1", 2), 10)); err != nil || !changed {
+		t.Fatalf("normalize: changed %v, %v", changed, err)
+	}
+	wantRuleFlags(t, s, 2, "normalized while accepted", "yy")
+	edit("Changed.")
+	wantRuleFlags(t, s, 2, "edited", "yyn")
+	edit("Changed again.")
+	wantRuleFlags(t, s, 2, "edited again", "yyn")
+	accept()
+	wantRuleFlags(t, s, 2, "accepted again", "yyy")
+	edit("Third text.")
+	if _, err := s.SupersedeRules(ctx, "p1", "stig", model.SupersedeInput{Entries: []model.SupersedeEntry{{Old: "P1-REQ-2"}}}); err != nil {
+		t.Fatal(err)
+	}
+	wantRuleFlags(t, s, 2, "withdrawn", "yyyn")
+}
+
+// TestDocVersionAccepted is TestRuleVersionAccepted for a spec and the rules it
+// arranges.
+func TestDocVersionAccepted(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	ctx := context.Background()
+	seedDocNoteTask(t, s, "P1-8")
+	d := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "a", Body: ruleDocV1, CreatedBy: "stig"})
+	wantDocFlags(t, s, d.ID, "first draft", "n")
+	if _, err := updateDocBody(t, s, d.ID, strings.Replace(ruleDocV1, "Intro.", "Intro names https://lode.example/P1-8.", 1)); err != nil {
+		t.Fatal(err)
+	}
+	wantDocFlags(t, s, d.ID, "draft edited", "nn")
+	if _, _, err := acceptDoc(t, s, d.ID, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	wantDocFlags(t, s, d.ID, "accepted", "ny")
+	wantRuleFlags(t, s, 3, "accepted with its spec", "y")
+	if changed, _, err := normalizeNode(t, s, "doc", strconv.FormatInt(d.ID, 10)); err != nil || !changed {
+		t.Fatalf("normalize: changed %v, %v", changed, err)
+	}
+	wantDocFlags(t, s, d.ID, "normalized", "nyy")
+
+	setRuleOwner(t, s, "P1", 3, "stig")
+	if err := editRule(t, s, "P1", 3, model.EditRuleInput{Heading: "Two", Body: "C changed."}, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	wantDocFlags(t, s, d.ID, "its rule drafted", "nyy")
+	if _, err := s.AcceptRule(ctx, "P1", 3, false, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	wantDocFlags(t, s, d.ID, "its rule accepted", "nyyy")
+
+	cur, err := s.GetDoc(ctx, d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reviseDoc(t, s, d.ID, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	revised := strings.Replace(string(cur.Body), "C changed.", "C landed.", 1)
+	if err := updateRevision(t, s, d.ID, revised); err != nil {
+		t.Fatal(err)
+	}
+	wantDocFlags(t, s, d.ID, "revision open", "nyyy")
+	if _, err := acceptRevision(t, s, d.ID, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	wantDocFlags(t, s, d.ID, "revision landed", "nyyyy")
+	wantRuleFlags(t, s, 3, "accepted with the revision", "yyy")
+
+	if _, _, err := patchDoc(t, s, DocPatchInput{
+		ID: d.ID, Body: strings.Replace(revised, "C landed.", "C patched.", 1), Note: "wording", ActorID: "stig",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantDocFlags(t, s, d.ID, "amended in place", "nyyyyy")
+
+	made := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "b", CreatedBy: "stig", Status: "accepted",
+		Body: "# B\n\n## 1. Own {#sec-1}\n\nX.\n"})
+	wantDocFlags(t, s, made.ID, "created accepted", "y")
+}
+
+// TestPlanVersionAccepted is TestDocVersionAccepted for a plan, which is edited
+// in place whatever its status.
+func TestPlanVersionAccepted(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	mustAcceptedSpec(t, s, "025-documents-in-the-backbone")
+	plan := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "plan", Slug: "plan", Body: planMintBody, CreatedBy: "stig"})
+	link := func(to string) {
+		t.Helper()
+		if err := linkDocEdge(t, s, plan.ID, model.DocEdgeInput{Type: "covers", To: to}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	accept := func() {
+		t.Helper()
+		if _, _, err := acceptDoc(t, s, plan.ID, "stig"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link("P1-REQ-1")
+	wantDocFlags(t, s, plan.ID, "edge on a draft", "nn")
+	accept()
+	wantDocFlags(t, s, plan.ID, "accepted", "ny")
+	link("P1-REQ-2")
+	wantDocFlags(t, s, plan.ID, "edge on an accepted plan", "nyy")
+	if _, err := updateDocBody(t, s, plan.ID, strings.Replace(planMintBody, "Do the first thing.", "Do the first thing well.", 1)); err != nil {
+		t.Fatal(err)
+	}
+	wantDocFlags(t, s, plan.ID, "edited after its accept", "nyyn")
+	link("P1-REQ-3")
+	wantDocFlags(t, s, plan.ID, "edge after the edit", "nyynn")
+	accept()
+	wantDocFlags(t, s, plan.ID, "re-accepted", "nyyny")
+}
+
+// TestVersionAcceptedMigration runs the fill over histories written before the
+// flag existed.
+func TestVersionAcceptedMigration(t *testing.T) {
+	t.Parallel()
+	s := OpenUnmigratedTestStore(t)
+	entries, err := os.ReadDir(MigrationsDirForTests())
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := 0
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), "version-accepted.up.sql") {
+			if _, err := fmt.Sscanf(e.Name(), "%04d_", &version); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := s.Migrate(migrationsThrough(t, version-1)); err != nil {
+		t.Fatalf("migrate through %d: %v", version-1, err)
+	}
+	db := s.DBForTests()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`INSERT INTO projects (id, name, key) VALUES ('p1', 'P1', 'P1')`)
+	// changes is each version's change, oldest first: e(dit) or n(ormalize).
+	rules := []struct{ status, changes, want string }{
+		{"accepted", "eee", "yyy"},
+		{"draft", "e", "n"},
+		{"draft", "eee", "yyn"},
+		{"draft", "en", "nn"},
+		{"draft", "een", "ynn"},
+		{"draft", "ene", "yyn"},
+		{"accepted", "een", "yyy"},
+		{"withdrawn", "ee", "yn"},
+		{"superseded", "e", "n"},
+	}
+	for i, r := range rules {
+		exec(`INSERT INTO rules (id, project_id, number, status, version) VALUES ($1, 'p1', $1, $2, $3)`, i+1, r.status, len(r.changes))
+		for v, c := range r.changes {
+			exec(`INSERT INTO rule_versions (rule_id, version, heading, body, change)
+			      VALUES ($1, $2, 'H', '', CASE $3 WHEN 'n' THEN 'normalize' ELSE 'edit' END)`, i+1, v+1, string(c))
+		}
+	}
+	docs := []struct {
+		kind, status string
+		want         string
+	}{
+		{"spec", "draft", "nn"}, {"spec", "accepted", "ny"}, {"spec", "withdrawn", "ny"},
+		{"plan", "stale", "ny"}, {"plan", "executed", "ny"}, {"plan", "superseded", "nn"},
+		// Edited after its accept: the fill cannot tell, and says accepted.
+		{"plan", "accepted", "ny"},
+	}
+	for i, d := range docs {
+		exec(`INSERT INTO docs (id, project_id, kind, number, slug, title, body, status, version, created_at, updated_at)
+		      OVERRIDING SYSTEM VALUE VALUES ($1, 'p1', $2, $5, $4, 'D', '', $3, 2, now(), now())`, i+1, d.kind, d.status, fmt.Sprintf("d%d", i+1), i+1)
+		exec(`INSERT INTO doc_versions (doc_id, version, body, title, created_at) VALUES ($1, 1, '', 'D', now())`, i+1)
+	}
+
+	if err := s.Migrate(migrationsThrough(t, version)); err != nil {
+		t.Fatalf("migrate to %d: %v", version, err)
+	}
+	flags := func(q string, id int) (out string) {
+		t.Helper()
+		if err := db.QueryRow(q, id).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	for i, r := range rules {
+		if got := flags(`SELECT string_agg(CASE WHEN accepted THEN 'y' ELSE 'n' END, '' ORDER BY version) FROM rule_versions WHERE rule_id = $1`, i+1); got != r.want {
+			t.Errorf("%s rule with versions %s: %q, want %q", r.status, r.changes, got, r.want)
+		}
+	}
+	for i, d := range docs {
+		if got := flags(`SELECT (SELECT CASE WHEN accepted THEN 'y' ELSE 'n' END FROM doc_versions WHERE doc_id = docs.id)
+		                        || CASE WHEN version_accepted THEN 'y' ELSE 'n' END FROM docs WHERE id = $1`, i+1); got != d.want {
+			t.Errorf("%s %s: %q, want %q", d.status, d.kind, got, d.want)
+		}
+	}
+}
