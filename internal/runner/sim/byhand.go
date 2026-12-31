@@ -122,7 +122,10 @@ func (n *night) waiting() (out []finished) {
 			return pr.task == t && pr.state == "open" && !pr.held() && !n.w.hub.needsLook(pr)
 		})
 		if len(t.merges) == 0 && open && n.w.hub.readyFor(t) && len(n.w.sc.mergesAfter(t.Task)) > 0 {
-			out = append(out, finished{t, len(t.waitsFor()) == 0})
+			// Without webhooks nobody tells the server what merged in another
+			// repository, and the runner does not look there.
+			unheard := n.b.deaf && slices.ContainsFunc(n.w.sc.mergesAfter(t.Task), func(id string) bool { return n.w.tasks[id].Elsewhere != nil })
+			out = append(out, finished{t, len(t.waitsFor()) == 0 && !unheard})
 		}
 	}
 	return out
