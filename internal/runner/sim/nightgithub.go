@@ -114,7 +114,6 @@ func (g githubPort) Yes(_ context.Context, branch string, number int64) (out run
 	}
 	g.proc.check()
 	g.h.spring(pr.task, duringAsk)
-	defer g.h.spring(pr.task, duringPush)
 	out = runner.Yes{Number: pr.number, HeadSHA: pr.head, OpenedAt: pr.opened, Open: pr.state == "open", Merged: pr.state == "merged"}
 	if !out.Open {
 		return out, nil
@@ -150,6 +149,12 @@ func (g githubPort) Disarm(_ context.Context, number int64) error {
 func (g githubPort) OpenPullRequest(_ context.Context, branch, title, body string, own runner.Own) (*run.PullRequest, error) {
 	if err := g.ask(); err != nil {
 		return nil, err
+	}
+	if pr := g.h.find(branch, own.Number); pr != nil && pr.stale {
+		pr.stale = false
+		out := g.h.show(pr)
+		out.Open, out.Merged, out.MergeSHA = true, false, ""
+		return out, nil
 	}
 	if pr := g.h.find(branch, own.Number); pr != nil && pr.state != "open" && own.Is(pr.number, pr.head, pr.opened) {
 		return g.h.show(pr), nil
@@ -297,7 +302,22 @@ func (p repoPort) Diff(ctx context.Context, branch string) (run.Diff, error) {
 }
 
 func (p repoPort) Push(ctx context.Context, branch string) (string, error) {
-	return p.push(ctx, branch, p.Repo.Push)
+	p.proc.check()
+	pr := p.h.pr(branch)
+	if pr == nil || pr.task == nil {
+		return p.push(ctx, branch, p.Repo.Push)
+	}
+	p.h.spring(pr.task, duringPush)
+	was := pr.head
+	out, err := p.push(ctx, branch, p.Repo.Push)
+	if pr.head != was {
+		p.h.spring(pr.task, duringOpen)
+	}
+	if p.h.breaksAt(thenPush) && err == nil {
+		err = errNoReply
+	}
+	p.proc.check()
+	return out, err
 }
 
 func (p repoPort) PushSaved(ctx context.Context, branch string) (string, error) {
@@ -375,14 +395,6 @@ func (p repoPort) push(ctx context.Context, branch string, do func(context.Conte
 		}
 	}
 	p.h.pushed(false)
-	if pr := p.h.pr(branch); pr != nil && pr.task != nil {
-		if pr.before != "" {
-			p.h.spring(pr.task, duringOpen)
-		}
-		if p.h.breaksAt(thenPush) && err == nil {
-			err = errNoReply
-		}
-	}
 	p.proc.check()
 	return out, err
 }

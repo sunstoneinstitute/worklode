@@ -357,12 +357,6 @@ func (h *Hub) newHead(pr *PullRequest, sha string) {
 
 // openPR opens a pull request for a branch, or updates the open one.
 func (h *Hub) openPR(branch, title, body string) (*PullRequest, error) {
-	if pr := h.pr(branch); pr != nil && pr.stale {
-		pr.stale = false
-		shown := *pr
-		shown.state, shown.mergeSHA = "open", ""
-		return &shown, nil
-	}
 	sha, ok := h.rev("refs/heads/" + branch)
 	if !ok {
 		return nil, fmt.Errorf("no branch %s on GitHub", branch)
