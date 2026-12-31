@@ -3972,6 +3972,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/intake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List shared ideas with their place in the pipeline: those that still wait for something, or with ended those that do not */
+        get: {
+            parameters: {
+                query?: {
+                    ended?: boolean;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IntakeListResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/intake/{id}": {
         parameters: {
             query?: never;
@@ -14028,6 +14075,9 @@ export interface components {
             by?: string;
             reason?: string;
         };
+        IntakeListResponse: {
+            candidates?: components["schemas"]["IntakeRow"][] | null;
+        };
         IntakeParked: {
             /** Format: date-time */
             at?: string;
@@ -14042,6 +14092,29 @@ export interface components {
             parked?: components["schemas"]["IntakeParked"];
             reason?: string;
             role?: string;
+        };
+        IntakeRow: {
+            /** Format: date-time */
+            changed_at?: string;
+            ended?: components["schemas"]["IntakeEnd"];
+            idea?: components["schemas"]["IntakeRowIdea"];
+            phase?: string;
+            refusal?: components["schemas"]["IntakeRefusal"];
+            round?: number;
+            step?: string;
+            task?: components["schemas"]["IntakeRowTask"];
+            waits_for?: string[] | null;
+            your_turn?: boolean;
+        };
+        IntakeRowIdea: {
+            author?: string;
+            id?: string;
+            shared?: string;
+            title?: string;
+        };
+        IntakeRowTask: {
+            assignee?: string;
+            id?: string;
         };
         InviteCrewInput: {
             display_name?: string;

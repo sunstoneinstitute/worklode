@@ -102,7 +102,7 @@ var intakeApprovalsQuery = `SELECT ` + approvalColumns + ` FROM approvals
 	WHERE entity_kind = 'task' AND entity_id = ANY($1) AND lane LIKE 'editorial/%' ORDER BY id DESC`
 
 // loadIntake reads the candidates of the given intake tasks, each with its whole
-// dossier. A candidate whose task was deleted on its
+// dossier; intakelist.go reads many. A candidate whose task was deleted on its
 // own is included: callers decide what that means.
 func loadIntake(ctx context.Context, q rowQueryer, taskIDs ...string) ([]*intakeState, error) {
 	rows, err := q.QueryContext(ctx, intakeQuery, taskIDs)
