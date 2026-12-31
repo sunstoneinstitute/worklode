@@ -699,25 +699,10 @@ func (s *Store) RecordDecision(ctx context.Context, taskID, key, actorID string,
 				}
 			}
 
-			answer, err := json.Marshal(in.DecisionAnswer)
+			recorded, err = answerDecision(tx, now, taskID, key, actorID, in.DecisionAnswer)
 			if err != nil {
-				return fmt.Errorf("encode answer of %s/%s: %w", taskID, key, err)
+				return err
 			}
-			row := tx.QueryRow(
-				`UPDATE decisions SET answer = $1, decided_by = $2, decided_at = $3
-				  WHERE task_id = $4 AND key = $5 AND answer IS NULL
-				 RETURNING `+decisionColumns,
-				answer, actorID, now, taskID, key)
-			d, err := scanDecision(row)
-			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("decision %s/%s is already answered, and an answer is final. To ask again, add a new question: %w",
-					taskID, key, ErrBadTransition)
-			}
-			if err != nil {
-				return fmt.Errorf("record decision %s/%s: %w", taskID, key, err)
-			}
-			recorded = &d
-
 			policy, err := taskKindPolicy(kind)
 			if err != nil {
 				return err
@@ -746,6 +731,28 @@ func (s *Store) RecordDecision(ctx context.Context, taskID, key, actorID string,
 		return nil, err
 	}
 	return recorded, nil
+}
+
+// answerDecision writes an answer its caller has checked onto one row. An
+// answered row is never written over: that is ErrBadTransition.
+func answerDecision(tx *sql.Tx, now time.Time, taskID, key, actorID string, a model.DecisionAnswer) (*model.Decision, error) {
+	answer, err := json.Marshal(a)
+	if err != nil {
+		return nil, fmt.Errorf("encode answer of %s/%s: %w", taskID, key, err)
+	}
+	d, err := scanDecision(tx.QueryRow(
+		`UPDATE decisions SET answer = $1, decided_by = $2, decided_at = $3
+		  WHERE task_id = $4 AND key = $5 AND answer IS NULL
+		 RETURNING `+decisionColumns,
+		answer, actorID, now, taskID, key))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("decision %s/%s is already answered, and an answer is final. To ask again, add a new question: %w",
+			taskID, key, ErrBadTransition)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("record decision %s/%s: %w", taskID, key, err)
+	}
+	return &d, nil
 }
 
 // errSameAnswer stops an answer that its writer recorded already, as when the

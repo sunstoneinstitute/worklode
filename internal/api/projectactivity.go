@@ -41,7 +41,7 @@ var activityKinds = []struct {
 	{"documents", "Documents and rules", []string{"doc", "wl:DocumentSubmitted", "wl:DocumentAccepted", "rule", "document", "ref"}},
 	{"reviews", "Reviews and approvals", []string{"review", "approval", "approval_flow"}},
 	{"code", "Code and delivery", []string{"pull_request", "pull_request_review", "push", "merge_group", "merge", "pr", "workflow_run", "deployment_status", "release", "registry_package", "flux", "runtime"}},
-	{"project", "Project and crew", []string{"project", "crew", "milestone", "deliverable", "idea"}},
+	{"project", "Project and crew", []string{"project", "crew", "milestone", "deliverable", "idea", "intake"}},
 }
 
 // activitySkips are the types that say nothing a person would look for: a
@@ -217,6 +217,8 @@ var activityLines = map[string]activityLine{
 	"idea.intake_updated":          {by: "filled in the intake of {it}", plain: "The intake of {it} was filled in"},
 	"idea.finding_recorded:litmus": {by: "recorded a litmus test of {it}", plain: "A litmus test of {it} was recorded"},
 	"idea.finding_recorded":        {by: "recorded a finding on {it}", plain: "A finding on {it} was recorded"},
+	"intake.selection_started":     {by: "started Selection of {it}", plain: "Selection of {it} started"},
+	"intake.gate_answered":         {by: "answered {gate} for {it}", plain: "{gate} was answered for {it}"},
 }
 
 // activityShowsChanges are the types whose sentence does not already say what
@@ -686,6 +688,8 @@ func (a *activityEvent) fill(name string) []model.SentencePart {
 		return quoted(a.str("name"), "without a name", page+"/documents?tab=files")
 	case "flow":
 		return quoted(a.str("flow"), "of the project", "")
+	case "gate":
+		return word(strings.Replace(a.str("gate"), "gate", "Gate ", 1), "a gate")
 	case "milestone":
 		if a.event.Type == "milestone.deleted" {
 			return quoted(a.str("title"), "without a name", "")

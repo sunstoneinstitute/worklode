@@ -3470,7 +3470,7 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        /** Delete a private idea, or a shared one and its task (its author or adopter) */
+        /** Delete a private idea, or a shared one before Selection (its author or adopter) */
         delete: {
             parameters: {
                 query?: never;
@@ -3519,57 +3519,6 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": components["schemas"]["PatchIdeaInput"];
-                };
-            };
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Idea"];
-                    };
-                };
-                /** @description Any non-2xx answer */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        trace?: never;
-    };
-    "/api/v1/ideas/{id}/intake": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Set a shared idea's intake fields */
-        patch: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": components["schemas"]["PatchIdeaIntakeInput"];
                 };
             };
             responses: {
@@ -4064,6 +4013,155 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intake/{id}/gate1": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record Gate 1: accept and authorize pre-research, or not yet */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["Gate1Input"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IntakeCandidate"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intake/{id}/gate2": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record Gate 2: accept, narrow, park or stop */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["Gate2Input"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IntakeCandidate"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/intake/{id}/selection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Selection on an adopted idea */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IntakeCandidate"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -13494,6 +13592,14 @@ export interface components {
             doc?: string;
             reason?: string;
         };
+        Gate1Input: {
+            notes?: string;
+            value?: string;
+        };
+        Gate2Input: {
+            notes?: string;
+            picked?: string;
+        };
         GovernInput: {
             pin?: boolean;
             rule?: string;
@@ -13659,13 +13765,23 @@ export interface components {
             instructions?: components["schemas"]["Instruction"][] | null;
         };
         IntakeCandidate: {
+            ended?: components["schemas"]["IntakeEnd"];
             facts?: components["schemas"]["DossierFact"][] | null;
+            gate1?: components["schemas"]["Decision"];
+            gate2?: components["schemas"]["Decision"];
+            gates?: components["schemas"]["Decision"][] | null;
             idea?: components["schemas"]["Idea"];
             phase?: string;
             revision?: string;
             round?: number;
             step?: string;
             task?: components["schemas"]["Task"];
+        };
+        IntakeEnd: {
+            /** Format: date-time */
+            at?: string;
+            by?: string;
+            reason?: string;
         };
         InviteCrewInput: {
             display_name?: string;
@@ -13871,10 +13987,6 @@ export interface components {
             story_type?: null | string;
             title?: null | string;
             type?: null | string;
-        };
-        PatchIdeaIntakeInput: {
-            decision?: string;
-            pre_research_authorized?: boolean;
         };
         PatchProjectDocumentInput: {
             category?: null | string;

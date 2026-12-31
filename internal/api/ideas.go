@@ -118,22 +118,6 @@ func (s *server) deleteIdea(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// setIdeaIntake handles PATCH /api/v1/ideas/{id}/intake.
-func (s *server) setIdeaIntake(w http.ResponseWriter, r *http.Request) {
-	var in model.PatchIdeaIntakeInput
-	if err := readJSON(w, r, &in); err != nil {
-		writeBodyErr(w, err)
-		return
-	}
-	i, err := s.st.SetIdeaIntake(r.Context(), actorIDFrom(r), r.PathValue("id"), in)
-	if err != nil {
-		s.writeIdeaErr(w, err)
-		return
-	}
-	s.observeIdeaWrite("intake")
-	writeJSON(w, http.StatusOK, i)
-}
-
 // ideaRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var ideaRouteDocs = map[string]routeDoc{
 	"GET /api/v1/ideas": {
@@ -159,13 +143,8 @@ var ideaRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.Idea{}},
 	},
 	"DELETE /api/v1/ideas/{id}": {
-		summary:   "Delete a private idea, or a shared one and its task (its author or adopter)",
+		summary:   "Delete a private idea, or a shared one before Selection (its author or adopter)",
 		request:   model.DeleteInput{},
 		responses: map[int]any{http.StatusNoContent: nil},
-	},
-	"PATCH /api/v1/ideas/{id}/intake": {
-		summary:   "Set a shared idea's intake fields",
-		request:   model.PatchIdeaIntakeInput{},
-		responses: map[int]any{http.StatusOK: model.Idea{}},
 	},
 }
