@@ -8,11 +8,12 @@ import type { ComparedRule } from "@/editor/body-diff"
 
 /**
  * What changed between two texts of a document, as one text (WL-REQ-1926).
+ * `sha` is the hash of the second, when the page offers to accept it.
  * `rules` are the ones it shows, for a link to `#rule-<n>` and to edit them.
  */
-export function DocChanges({ id, from, to, rules }: { id: number; from: DocTextName; to: DocTextName; rules?: ComparedRule[] }) {
+export function DocChanges({ id, from, to, sha, rules }: { id: number; from: DocTextName; to: DocTextName; sha?: string; rules?: ComparedRule[] }) {
   const before = useDocBlocks(id, from)
-  const after = useDocBlocks(id, to)
+  const after = useDocBlocks(id, to, sha)
   if (!after.data && after.isError) return <LoadError message="Couldn't load the changes." onRetry={() => void after.refetch()} />
   if (before.isPending || !after.data) return <LoadingBlock label="Loading" className="h-80" />
   return (

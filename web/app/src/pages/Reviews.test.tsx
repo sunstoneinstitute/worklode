@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { HttpResponse, http } from "msw"
 import { describe, expect, it } from "vitest"
@@ -103,6 +103,55 @@ describe("/reviews", () => {
     await user.click(within(plan).getByRole("button", { name: "Confirm" }))
     expect(await screen.findByText("This approval has already been decided.")).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole("link", { name: "Launch plan" })).toBeNull())
+  })
+
+  it("decides a pull request at the commit its row had, though the queue was read again since", async () => {
+    const user = userEvent.setup()
+    const { queryClient } = await renderApp("/reviews")
+    const [pr] = await rows("Assigned to nobody")
+    expect(pr).toHaveTextContent("Commit 27cf0e6")
+    approvals.rows[1].subject_revision = "b".repeat(40)
+    // As the window's focus does when its reader comes back from GitHub
+    await act(() => queryClient.refetchQueries({ queryKey: ["approvals"] }))
+    await waitFor(() => expect(pr).toHaveTextContent("Commit bbbbbbb"))
+    const approve = async () => {
+      await user.click(within(pr).getByRole("button", { name: "Approve" }))
+      await user.click(within(pr).getByRole("button", { name: "Confirm" }))
+    }
+    await approve()
+    expect(await within(pr).findByRole("alert")).toHaveTextContent("Nothing was decided, because acme/site#7 got new commits after you read it. The page now has the newest version.")
+    expect(approvals.rows[1].state).toBe("awaiting")
+    await approve()
+    await waitFor(() => expect(approvals.rows[1].state).toBe("approved"))
+  })
+
+  it("takes what the queue reads as it opens, not the copy it opens on", async () => {
+    const user = userEvent.setup()
+    const { router, queryClient } = await renderApp("/reviews")
+    await rows("Assigned to nobody")
+    await act(() => router.navigate({ to: "/inbox" }))
+    approvals.rows[1].subject_revision = "b".repeat(40)
+    void queryClient.invalidateQueries({ refetchType: "none" })
+    await act(() => router.navigate({ to: "/reviews" }))
+    const [pr] = await rows("Assigned to nobody")
+    await waitFor(() => expect(pr).toHaveTextContent("Commit bbbbbbb"))
+    await user.click(within(pr).getByRole("button", { name: "Approve" }))
+    await user.click(within(pr).getByRole("button", { name: "Confirm" }))
+    await waitFor(() => expect(approvals.rows[1].state).toBe("approved"))
+  })
+
+  it("decides a document as it was when its row was read, and keeps the note", async () => {
+    const user = userEvent.setup()
+    await renderApp("/reviews")
+    const [plan] = await rows("Waiting on you")
+    await user.click(within(plan).getByRole("button", { name: "Reject" }))
+    await user.type(within(plan).getByRole("textbox", { name: "Why is this rejected?" }), "Not ours")
+    approvals.rows[0].text_sha256 = "another"
+    await user.click(within(plan).getByRole("button", { name: "Reject" }))
+    expect(await within(plan).findByRole("alert")).toHaveTextContent("Nothing was decided, because someone changed WL-SPEC-3 after you read it. The page now has the newest version.")
+    expect(approvals.rows[0].state).toBe("awaiting")
+    await user.click(within(plan).getByRole("button", { name: "Reject" }))
+    await waitFor(() => expect(approvals.rows[0]).toMatchObject({ state: "rejected", decision_note: "Not ours" }))
   })
 
   it("says so when nothing waits, and offers a retry when the queue cannot be read", async () => {

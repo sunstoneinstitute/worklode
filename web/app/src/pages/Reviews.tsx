@@ -17,14 +17,14 @@ export function Reviews() {
     <div className="min-h-screen bg-background pt-13 lg:pt-19">
       <Page title="Reviews">
         <QueryPart query={approvals} noun="the approvals">
-          {(rows) => (rows.length === 0 ? <Empty>No approvals are waiting.</Empty> : <Queue rows={rows} />)}
+          {(rows) => (rows.length === 0 ? <Empty>No approvals are waiting.</Empty> : <Queue rows={rows} loading={approvals.isFetching} />)}
         </QueryPart>
       </Page>
     </div>
   )
 }
 
-function Queue({ rows }: { rows: Approval[] }) {
+function Queue({ rows, loading }: { rows: Approval[]; loading: boolean }) {
   return (
     <KeepFocus present={rows.map((row) => row.id)}>
       {(leaving) =>
@@ -35,7 +35,7 @@ function Queue({ rows }: { rows: Approval[] }) {
             <Section key={title} title={title} count={group.length}>
               <RowList label={title}>
                 {group.map((row) => (
-                  <ApprovalRow key={row.id} approval={row} onDecided={() => leaving(row.id)} />
+                  <ApprovalRow key={row.id} approval={row} loading={loading} onDecided={() => leaving(row.id)} />
                 ))}
               </RowList>
             </Section>

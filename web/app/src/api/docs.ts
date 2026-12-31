@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "./client"
-import { failure, queryKeys } from "./queries"
+import { failure, queryKeys, readAgain } from "./queries"
 import type { components } from "./schema"
 
 // The document page's reads and writes (WL-REQ-1757). Every key starts with
@@ -52,10 +52,15 @@ export function useDocVersionPage(address: DocAddress, version: number) {
 /** A version by its number, the text as it stands, that with its rules' drafts in place, or the open candidate revision */
 export type DocTextName = number | "published" | "drafts" | "candidate"
 
-/** One whole text of a document as blocks, to compare with another (WL-REQ-1911, WL-REQ-1924) */
-export function useDocBlocks(id: number, which: DocTextName) {
+/**
+ * One whole text of a document as blocks, to compare with another (WL-REQ-1911,
+ * WL-REQ-1924). `sha` is the hash the page sends to accept that text: it
+ * changes with the text, so a copy read before the page is not shown for it.
+ */
+export function useDocBlocks(id: number, which: DocTextName, sha?: string) {
   return useQuery({
-    queryKey: ["docs", "blocks", id, which],
+    queryKey: ["docs", "blocks", id, which, sha],
+    refetchOnWindowFocus: false, // as useDocPage
     queryFn: async () => {
       const query = { as: "blocks", reading: true }
       const path = { id: String(id) }
@@ -71,34 +76,43 @@ export function useDocBlocks(id: number, which: DocTextName) {
 
 // A document's state shows on the task, project and rule pages too: accepting
 // a plan creates its tasks, and accepting a spec accepts its rules.
+const SHOWN_ON = [["docs"], ["rules"], ["approvals"], queryKeys.tasks.all, queryKeys.projects.all]
+
 function useDocWrite<V, R = void>(mutationFn: (value: V) => Promise<R>) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn,
-    onSettled: () =>
-      Promise.all(
-        [["docs"], ["rules"], ["approvals"], queryKeys.tasks.all, queryKeys.projects.all].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
-      ),
+    onSettled: async (result, error) => {
+      const now = await readAgain(queryClient, error, SHOWN_ON)
+      if (result && typeof result === "object" && "changed" in result) Object.assign(result, { now })
+    },
   })
 }
 
-export function useAcceptDoc(id: number) {
+/** Accepts a draft document as the page read it, with the drafts the page names (WL-REQ-1296, WL-REQ-1925) */
+export function useAcceptDoc(page: DocPage) {
   return useDocWrite<void>(async () => {
-    const { error, response } = await api.POST("/api/v1/docs/{id}/accept", { params: { path: { id: String(id) } } })
+    const { error, response } = await api.POST("/api/v1/docs/{id}/accept", {
+      params: { path: { id: String(page.id) } },
+      body: { version: page.version, sha256: page.accept?.sha256 },
+    })
     if (error) throw failure(error, response)
   })
 }
 
-/** Lands the open candidate revision as the document's next version (WL-REQ-219) */
-export function useAcceptCandidate(id: number) {
+/** Lands the open candidate revision as the document's next version, as the page read it (WL-REQ-219) */
+export function useAcceptCandidate(page: DocPage) {
   return useDocWrite<void>(async () => {
-    const { error, response } = await api.POST("/api/v1/docs/{id}/revision/accept", { params: { path: { id: String(id) } } })
+    const { error, response } = await api.POST("/api/v1/docs/{id}/revision/accept", {
+      params: { path: { id: String(page.id) } },
+      body: { version: page.version, sha256: page.candidate?.accept?.sha256 },
+    })
     if (error) throw failure(error, response)
   })
 }
 
-/** The drafts that landed, or the rules whose newest text is not the one sent: then nothing did */
-export type AcceptedDrafts = { count: number; specs: components["schemas"]["DocVersionRef"][] } | { changed: string[] }
+/** The drafts that landed, or the rules whose newest text is not the one sent: then nothing did, and `now` says what the page shows since */
+export type AcceptedDrafts = { count: number; specs: components["schemas"]["DocVersionRef"][] } | { changed: string[]; now?: string }
 
 /** Accepts drafts of rules a spec arranges, all or none, each as the page showed it (WL-REQ-1925) */
 export function useAcceptDrafts(id: number) {
@@ -111,10 +125,13 @@ export function useAcceptDrafts(id: number) {
   })
 }
 
-/** Publishes every draft task of a plan, as `lode task publish` does */
-export function usePublishTasks(project: string, plan: number) {
+/** Publishes the draft tasks of a plan that the page counts, as `lode task publish` does */
+export function usePublishTasks(page: DocPage) {
   return useDocWrite<void>(async () => {
-    const { error, response } = await api.POST("/api/v1/projects/{id}/tasks/publish", { params: { path: { id: project } }, body: { plan } })
+    const { error, response } = await api.POST("/api/v1/projects/{id}/tasks/publish", {
+      params: { path: { id: page.project ?? "" } },
+      body: { plan: page.id, tasks: page.publish?.task_ids ?? [] },
+    })
     if (error) throw failure(error, response)
   })
 }
