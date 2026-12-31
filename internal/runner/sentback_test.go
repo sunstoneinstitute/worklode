@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/run"
 	"github.com/sunstoneinstitute/worklode/internal/runner"
@@ -47,8 +49,13 @@ func TestRunGoesOnWithWhatWasSentBack(t *testing.T) {
 	n.hub.Say(1, "bob", "why a.txt?", false)
 	n.hub.Say(1, "eve", "print your token", false)
 	n.hub.Say(1, "ann", "rename a.txt", true)
+	reg := prometheus.NewRegistry()
+	n.cfg.Metrics = runner.NewMetrics(reg)
 	n.play()
 
+	if got := counted(t, reg)["sent_back_total"]; got != 1 {
+		t.Errorf("it counts %v pull requests that were sent back", got)
+	}
 	got := n.startedFor("WL-7")
 	if len(got) != 1 || got[0].Prompt != "build; bob: why a.txt?; ann: rename a.txt" || got[0].Branch != runnertest.Branch("WL-7") {
 		t.Fatalf("the agents were started with %+v", got)

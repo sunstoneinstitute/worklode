@@ -21,7 +21,10 @@ type githubPort struct {
 	proc *process
 }
 
-var _ runner.GitHub = githubPort{}
+var (
+	_ runner.GitHub  = githubPort{}
+	_ runner.Reviews = githubPort{}
+)
 
 // ask starts a call: nil when it goes through.
 func (g githubPort) ask() error {
@@ -265,6 +268,23 @@ func (p repoPort) TakeUp(ctx context.Context, branch, sha string) error {
 		return t.TakeUp(ctx, branch, sha)
 	}
 	return nil
+}
+
+// Standing says how a pull request does. Nobody requests changes in a scenario.
+func (g githubPort) Standing(_ context.Context, number int64) (runner.Standing, error) {
+	if err := g.ask(); err != nil {
+		return runner.Standing{}, err
+	}
+	pr := g.h.byNumber(number)
+	if pr == nil {
+		return runner.Standing{}, no("read a pull request", "there is no #%d", number)
+	}
+	return runner.Standing{Open: pr.state == "open", HeadSHA: pr.head, Branch: pr.branch, Own: true, Body: pr.body}, nil
+}
+
+// Comments returns none: nobody writes any in a scenario.
+func (g githubPort) Comments(context.Context, int64, time.Time) ([]run.Comment, int, error) {
+	return nil, 0, g.ask()
 }
 
 // SavedCopies passes on the question.

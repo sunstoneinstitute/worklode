@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/runner"
 	"github.com/sunstoneinstitute/worklode/internal/runner/runnertest"
@@ -255,7 +257,12 @@ func TestCopiesOfTasksAPersonLanded(t *testing.T) {
 	_ = n.clock.Sleep(t.Context(), 2*time.Hour)
 	never := runner.SavedPrefix + runnertest.Branch("WL-14")
 	n.remote.PushAs(never, runnertest.Commit{Msg: "Begin", Files: map[string]string{"x": "x"}})
+	reg := prometheus.NewRegistry()
+	n.cfg.Metrics = runner.NewMetrics(reg)
 	n.play()
+	if got := counted(t, reg); got["saved_copies_total deleted"] != 1 || got["saved_copies_total kept"] != 1 {
+		t.Errorf("it counts %v", got)
+	}
 	for name, want := range map[string]bool{all: false, more: true, open: true, never: true} {
 		if there := n.remote.Head(name) != ""; there != want {
 			t.Errorf("%s is there: %t", name, there)
