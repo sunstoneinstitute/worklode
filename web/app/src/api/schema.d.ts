@@ -918,6 +918,115 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deliverables/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a deliverable's versions, newest first */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeliverableVersionListResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Submit a new version for sign-off */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["SubmitVersionInput"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeliverableVersion"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/derive": {
         parameters: {
             query?: never;
@@ -13127,6 +13236,7 @@ export interface components {
             /** Format: date-time */
             updated_at?: string;
             url?: string;
+            version?: string;
         };
         DeliverableDetail: {
             artifact?: string;
@@ -13149,6 +13259,7 @@ export interface components {
             /** Format: date-time */
             updated_at?: string;
             url?: string;
+            version?: string;
         };
         DeliverableListResponse: {
             deliverables?: components["schemas"]["Deliverable"][] | null;
@@ -13160,6 +13271,21 @@ export interface components {
             state?: string;
             total?: number;
             waiting_for?: string[];
+        };
+        DeliverableVersion: {
+            built_on?: components["schemas"]["VersionRef"][] | null;
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: string;
+            deliverable?: string;
+            n?: number;
+            note?: string;
+            ref?: string;
+            revision?: string;
+            url?: string;
+        };
+        DeliverableVersionListResponse: {
+            versions?: components["schemas"]["DeliverableVersion"][] | null;
         };
         Delivery: {
             artifact?: string;
@@ -13184,6 +13310,7 @@ export interface components {
             /** Format: date-time */
             updated_at?: string;
             url?: string;
+            version?: string;
         };
         DeliveryListResponse: {
             deliveries?: components["schemas"]["Delivery"][] | null;
@@ -15338,6 +15465,11 @@ export interface components {
             status?: string;
             title?: string;
         };
+        SubmitVersionInput: {
+            note?: string;
+            ref?: string;
+            url?: string;
+        };
         SummaryItem: {
             due?: string;
             id?: string;
@@ -15765,6 +15897,11 @@ export interface components {
             if_body_sha256?: string;
             if_version?: number;
             lock_session?: string;
+        };
+        VersionRef: {
+            deliverable?: string;
+            name?: string;
+            revision?: string;
         };
         WebhookAck: {
             status?: string;

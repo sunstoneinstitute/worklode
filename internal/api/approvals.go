@@ -96,8 +96,8 @@ func (s *server) setDocReviewers(w http.ResponseWriter, r *http.Request) {
 // the 'worklode' system actor: a human filed this policy, and only
 // rule-created rows belong to worklode (store.FlowActorID).
 //
-// An editorial lane is refused (store.AdhocApprovalRevision): filing one by
-// hand would stand in for the sign-off it demands.
+// A lane the process itself requires is refused (store.AdhocApprovalRevision):
+// filing one by hand would stand in for the sign-off it demands.
 //
 // Re-filing is safe: migration 0064's key is (kind, id, revision, lane), so a
 // second call on the same key returns the existing row with 200 rather than a
@@ -532,8 +532,8 @@ func (s *server) recordDecision(ctx context.Context, source string, sub Subject,
 			Now:            s.st.Now(),
 			Revision:       req.Revision,
 			TextSHA256:     req.TextSHA256,
-			DecisionSHA256: req.DecisionSHA256,
 			NoteSHA256:     req.NoteSHA256,
+			DecisionSHA256: req.DecisionSHA256,
 			Note:           req.Note,
 			EventID:        eventID,
 			Flows:          s.flows,
@@ -602,6 +602,8 @@ func approvalRefusal(err error) (status int, msg string) {
 		return http.StatusUnprocessableEntity, "say why in a note: the author needs it to know what to do next"
 	case errors.Is(err, store.ErrSelfApproval):
 		return http.StatusForbidden, "you authored this change, so you cannot decide it"
+	case errors.Is(err, store.ErrNotNamedReviewer):
+		return http.StatusForbidden, "this sign-off waits for the reviewer it names, and that is somebody else"
 	case errors.Is(err, store.ErrNotQualified):
 		return http.StatusForbidden, "deciding this approval needs a role you do not hold"
 	case errors.Is(err, store.ErrNotPriorApprover):

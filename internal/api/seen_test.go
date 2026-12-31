@@ -589,6 +589,91 @@ func mustJSON(t *testing.T, v any) string {
 	return string(b)
 }
 
+// TestSignOffKnowsTheEarlierDecision: two people hold the role a deliverable's
+// sign-off asks for. Whoever decides from a page that is older than the other's
+// decision hears of that one, and it stays (WL-REQ-1925).
+func TestSignOffKnowsTheEarlierDecision(t *testing.T) {
+	t.Parallel()
+	st, h, admin, token := newTestServerWithAdmin(t)
+	e := newSignoffEnvOn(t, st, h, token)
+	ana, ann := e.person["analysis-reviewers"], humanToken(t, st, "ann", "annh", []string{"user", "analysis-reviewers"})
+	if err := st.UpsertHumanActor(t.Context(), "ana", "Ana Lund", false, "anah", "", []string{"user", "analysis-reviewers"}); err != nil {
+		t.Fatal(err)
+	}
+	e.submit(dataset, "d1")
+	version, recorded := 0, 0
+	for _, first := range []struct{ verdict, note, says, own string }{
+		{"request_changes", "Cite the\nsource.", "asked for changes to Reproducible analysis%s: “Cite the source.”", ""},
+		{"reject", "Out of scope.", "rejected Reproducible analysis%s: “Out of scope.”", ""},
+		{"approve", "", "approved Reproducible analysis%s", ""},
+	} {
+		version++
+		e.submit(analysis, commit(version))
+		read := e.row(analysis, "analysis/peer", fmt.Sprint("v", version))
+
+		// Every place that gives the sign-off for deciding says what stands on it.
+		var page model.ApprovalDetail
+		e.want(http.StatusOK, "GET", fmt.Sprintf("/api/v1/approvals/%d", read.ID), ana, nil, &page)
+		places := map[string]string{"list": read.DecisionSHA256, "page": page.DecisionSHA256}
+		for name, sha := range places {
+			if sha == "" || sha != read.DecisionSHA256 {
+				t.Errorf("the %s says %q stands on an open sign-off, the list %q", name, sha, read.DecisionSHA256)
+			}
+		}
+
+		decide := func(who string, in model.DecideApprovalInput) *httptest.ResponseRecorder {
+			return doReq(t, h, "POST", decidePath(read.ID), who, in)
+		}
+		was := decide(ana, decision(first.verdict, first.note, read.Approval))
+		wantOK(t, "the first decision", was)
+		recorded++
+		stands := e.row(analysis, "analysis/peer", read.SubjectRevision)
+		if open := first.verdict == "request_changes"; open != (stands.DecisionSHA256 != "") || stands.DecisionSHA256 == read.DecisionSHA256 {
+			t.Errorf("after %s the row says %q stands", first.verdict, stands.DecisionSHA256)
+		}
+		sameAnswer(t, first.verdict+" sent again", decide(ana, decision(first.verdict, first.note, read.Approval)), was)
+		for _, verdict := range []string{"approve", "request_changes", "reject"} {
+			wantStale(t, verdict+" after "+first.verdict, decide(ann, decision(verdict, "Mine.", read.Approval)), e.id[analysis],
+				"nothing was recorded, because Ana Lund "+fmt.Sprintf(first.says, " after you read it"))
+			wantStale(t, "the decider's own "+verdict+" after "+first.verdict, decide(ana, decision(verdict, "Another one.", read.Approval)), e.id[analysis],
+				"nothing was recorded, because you already "+fmt.Sprintf(first.says, ""))
+		}
+		if now := e.row(analysis, "analysis/peer", read.SubjectRevision); !sameRow(now, stands) || *now.ResolvingActor != "ana" {
+			t.Errorf("after the refusals the row is %+v, want %+v", now, stands)
+		}
+		if first.verdict != "request_changes" {
+			continue
+		}
+		wantOK(t, "a decision over one that was read", decide(ann, decision("request_changes", "Mine.", stands.Approval)))
+		wantOK(t, "a decision that names none", decide(ana, model.DecideApprovalInput{Verdict: "request_changes", Note: "No, mine.", Revision: read.SubjectRevision}))
+		recorded += 2
+	}
+	if got := storeEventsOfType(t, st, "approval.decided", recorded); len(got) != recorded {
+		t.Errorf("%d decisions left %d events", recorded, len(got))
+	}
+
+	// The new version asks again, and that is what somebody hears who still has
+	// the decision on the one before in front of them.
+	e.submit(analysis, commit(98))
+	read := e.row(analysis, "analysis/peer", "v4")
+	wantOK(t, "changes", doReq(t, h, "POST", decidePath(read.ID), ana, decision("request_changes", "Cite it.", read.Approval)))
+	read = e.row(analysis, "analysis/peer", "v4")
+	e.submit(analysis, commit(99))
+	wantStale(t, "a decision on the version before", doReq(t, h, "POST", decidePath(read.ID), ann, decision("approve", "", read.Approval)), e.id[analysis],
+		"nothing was decided, because the version under review changed after you read it")
+
+	metrics := doReq(t, admin, "GET", "/metrics", "", nil).Body.String()
+	for _, want := range []string{
+		`worklode_approval_decisions_total{decision="approve",outcome="repeated"} 1`,
+		`worklode_approval_decisions_total{decision="reject",outcome="repeated"} 1`,
+		`worklode_approval_decisions_total{decision="approve",outcome="conflict"} 7`,
+	} {
+		if !strings.Contains(metrics, want+"\n") {
+			t.Errorf("metrics lack %s", want)
+		}
+	}
+}
+
 // TestEditorialSignOffKnowsTheEarlierDecision: two Editors hold the role an
 // idea's sign-off asks for. The second one's decision never replaces the first
 // unseen, and an answer that got lost can be asked for again: the approval that

@@ -1,15 +1,19 @@
-// governed.go is the seam between the one approvals table and the sign-offs
-// that belong to the editorial path (WL-REQ-1609): those of an idea's dossier.
-// CheckDecision asks governedRules who may decide one, and DecideApproval
-// locks what it is about first. The rules themselves live in promotion.go.
+// governed.go is the seam between the one approvals table and the two kinds of
+// sign-off that belong to the editorial path (WL-REQ-1609, WL-REQ-1607): an
+// idea's dossier and a deliverable's version. CheckDecision asks governedRules
+// who may decide one, and DecideApproval locks what it is about first. The
+// rules themselves live in promotion.go and signoffs.go.
 
 package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
 // governedRules are the editorial path's own rules on one approval, read for
@@ -20,24 +24,60 @@ type governedRules interface {
 }
 
 // governedColumns are what decisionFacts reads for governedRules, scanned by
-// governedScan. They need approvalEntityJoins and me (the decider, $1).
-const governedColumns = `coalesce(me.kind = 'human', false),
-		        CASE WHEN a.entity_kind = 'task' AND a.lane LIKE '` + editorialLane + `%' THEN a.entity_id ELSE '' END`
+// governedScan. They need approvalEntityJoins, p (the project), me (the
+// decider, $1) and governedJoin.
+const (
+	governedColumns = `coalesce(me.kind = 'human', false),
+		        CASE WHEN a.entity_kind = 'task' AND a.lane LIKE '` + editorialLane + `%' THEN a.entity_id ELSE '' END,
+		        CASE WHEN a.entity_kind = 'deliverable' THEN p.approval_flow END,
+		        coalesce(del.name, ''), p.closed_at IS NOT NULL, coalesce(ver.current, '')`
+	governedJoin = `LEFT JOIN LATERAL (
+		     SELECT 'v' || max(dv.n) AS current FROM deliverable_versions dv WHERE dv.deliverable_id = del.id
+		 ) ver ON true`
+)
 
 // governedScan holds one row of governedColumns.
 type governedScan struct {
-	human     bool
-	dossierOf string // the task whose dossier the row signs off
+	human          bool
+	dossierOf      string // the task whose dossier the row signs off
+	flow           []byte
+	name           string
+	closed         bool
+	currentVersion string
 }
 
 func (g *governedScan) dest() []any {
-	return []any{&g.human, &g.dossierOf}
+	return []any{&g.human, &g.dossierOf, &g.flow, &g.name, &g.closed, &g.currentVersion}
+}
+
+// version returns the rules on a deliverable's version, nil when no flow
+// governs the deliverable.
+func (g *governedScan) version() (*versionRules, error) {
+	snap, err := flowSnapshot(g.flow)
+	if err != nil || !flowGoverns(snap, g.name) {
+		return nil, err
+	}
+	return &versionRules{current: g.currentVersion, closed: g.closed}, nil
+}
+
+// flowSnapshot decodes projects.approval_flow; nil for a project without one.
+func flowSnapshot(raw []byte) (*model.ApprovalFlowSnapshot, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var snap model.ApprovalFlowSnapshot
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		return nil, fmt.Errorf("decode approval flow: %w", err)
+	}
+	return &snap, nil
 }
 
 // lockApprovalSubject locks what an approval on the editorial path is about,
 // before the approval row itself. Every writer on this path locks in one
-// order (project, then task, then approvals), so a decision and a new fact
-// cannot pass each other. Any other approval locks nothing here.
+// order (project, then task or deliverable, then approvals), so a decision
+// and a new fact cannot pass each other. Any other approval locks nothing
+// here. ErrProjectClosed, with the project locked, on a deliverable of a
+// closed project.
 func lockApprovalSubject(tx *sql.Tx, approvalID int64) error {
 	var kind, id, lane string
 	err := tx.QueryRow(`SELECT entity_kind, entity_id, lane FROM approvals WHERE id = $1`,
@@ -48,8 +88,13 @@ func lockApprovalSubject(tx *sql.Tx, approvalID int64) error {
 	if err != nil {
 		return fmt.Errorf("load approval %d: %w", approvalID, err)
 	}
-	if kind == "task" && strings.HasPrefix(lane, editorialLane) {
+	switch {
+	case kind == "task" && strings.HasPrefix(lane, editorialLane):
 		return lockRow(tx, "tasks", id)
+	case kind == "deliverable":
+		if _, err := lockFlowDeliverable(tx, id); !errors.Is(err, ErrNotFound) {
+			return err
+		}
 	}
 	return nil
 }

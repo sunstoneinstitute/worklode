@@ -44,6 +44,9 @@ type Deliverable struct {
 	// (WL-REQ-118), "" when nothing has reported. A reader that shows the state
 	// without this is letting a claim pass for a verified fact.
 	ReportedProvenance string `json:"reported_provenance"`
+	// Version is the newest version submitted for sign-off ("v3"), "" when
+	// none was.
+	Version string `json:"version"`
 }
 
 // DeliverableListResponse is the response body of GET

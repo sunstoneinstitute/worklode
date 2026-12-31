@@ -15,6 +15,8 @@ import (
 // approvals to deliverableFrom. Each is a LATERAL that renames its columns,
 // since deliverableColumns are unqualified. Approvals of an older revision
 // than the newest row's are history and do not count (WL-REQ-1913).
+//
+// A deliverable with submitted versions is read at the current one.
 const deliveryFrom = deliverableFrom + `
 	JOIN LATERAL (
 	    SELECT p.name AS project_name FROM projects p WHERE p.id = deliverables.project_id
@@ -29,14 +31,16 @@ const deliveryFrom = deliverableFrom + `
 	           count(*) FILTER (WHERE a.state = 'changes_requested') AS changes,
 	           count(*) FILTER (WHERE a.state = 'awaiting') AS awaiting,
 	           COALESCE(jsonb_agg(DISTINCT COALESCE(NULLIF(act.display_name, ''), a.required_actor, a.required_role) COLLATE "C")
-	                    FILTER (WHERE a.state = 'awaiting'), '[]') AS waiting_for
+	                    FILTER (WHERE a.state = 'awaiting'
+	                              AND COALESCE(a.required_actor, a.required_role) IS NOT NULL), '[]') AS waiting_for
 	      FROM approvals a
 	      LEFT JOIN actors act ON act.id = a.required_actor
 	     WHERE a.entity_kind = 'deliverable' AND a.entity_id = deliverables.id
-	       AND a.subject_revision = (
-	           SELECT n.subject_revision FROM approvals n
-	            WHERE n.entity_kind = 'deliverable' AND n.entity_id = deliverables.id
-	            ORDER BY n.id DESC LIMIT 1)
+	       AND CASE WHEN ver.newest IS NULL THEN a.subject_revision = (
+	               SELECT n.subject_revision FROM approvals n
+	                WHERE n.entity_kind = 'deliverable' AND n.entity_id = deliverables.id
+	                ORDER BY n.id DESC LIMIT 1)
+	           ELSE a.subject_revision = ver.newest END
 	) review ON true`
 
 // ListDeliveries returns every project's deliverables, or those that match p,

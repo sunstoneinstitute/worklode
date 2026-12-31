@@ -211,6 +211,8 @@ var activityLines = map[string]activityLine{
 		plain: "The milestone of the deliverable {deliverable} was changed"},
 	"deliverable.reported": {by: "reported the deliverable {deliverable} as {state}",
 		plain: "The deliverable {deliverable} was reported as {state}"},
+	"deliverable.version_submitted": {by: "submitted a version of the deliverable {deliverable}",
+		plain: "A version of the deliverable {deliverable} was submitted"},
 	"idea.created":                   {by: "wrote the idea {it}", plain: "The idea {it} was written"},
 	"idea.updated":                   {by: "changed the idea {it}", plain: "The idea {it} was changed"},
 	"idea.shared":                    {by: "shared the idea {it}", plain: "The idea {it} was shared"},
