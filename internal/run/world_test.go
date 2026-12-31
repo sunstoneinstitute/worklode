@@ -60,6 +60,7 @@ type world struct {
 	strict   bool             // they take a change only on top of the newest commit
 	busy     bool             // others land in them all the time
 	changed  map[int][]string // the files of each commit on the default branch
+	people   *rand.Rand       // what people do to a pull request beside pushing, closing and merging
 	trace    []string
 }
 
@@ -164,6 +165,7 @@ func newWorld(t *testing.T, seed uint64, quiet bool) *world {
 		w.order()
 	}
 	w.queues()
+	w.people = rand.New(rand.NewPCG(w.seed, 17))
 	return w
 }
 
@@ -539,6 +541,20 @@ func (w *world) github(j *job) {
 		case pr.Queued && w.chance(120):
 			pr.Queued, pr.Dequeued, pr.TakenOut, pr.UpdatedAt = false, true, true, w.now
 			w.say("%s: a person takes it out of the queue", j.Task)
+		}
+	}
+	// It has its own chance as well, and is likely while the merge is on its way.
+	if per := map[bool]int{true: 60, false: 2500}[pr.Queued]; pr.Open && !w.quiet && w.now.Before(w.calm) {
+		switch w.people.IntN(per) {
+		case 0:
+			pr.ReviewOpen, pr.UpdatedAt = true, w.now
+			w.say("%s: a person asks for changes, queued is %v", j.Task, pr.Queued)
+		case 1:
+			pr.OtherBase, pr.UpdatedAt = "release", w.now
+			w.say("%s: a person sends it to another branch, queued is %v", j.Task, pr.Queued)
+		}
+		if pr.Queued && (pr.ReviewOpen || pr.OtherBase != "") {
+			w.seen["held back in the queue"]++
 		}
 	}
 	for i := range pr.Checks {
@@ -992,7 +1008,7 @@ func (w *world) do(f Facts, act Action) bool {
 			ok = ok && (c.Conclusion == "success" || c.FromQueue)
 		}
 		switch {
-		case !l.MayMerge, !w.stopAt.IsZero(), j.review != "", j.Change.Lost != "", pr.TakenOut:
+		case !l.MayMerge, !w.stopAt.IsZero(), j.review != "", j.Change.Lost != "", pr.TakenOut, pr.ReviewOpen, pr.OtherBase != "":
 			w.failf("%s: a merge that is not allowed", j.Task)
 		case j.early && l.MayMerge && (pr.Asked == nil || *pr.Asked != ""):
 			w.failf("%s: a merge past what a person asked for", j.Task)
@@ -1149,7 +1165,7 @@ func (w *world) late() bool { return !w.now.Before(w.run.Limits.ExpiresAt) }
 // ready is whether only the merge is missing.
 func (j *job) ready() bool {
 	pr := j.PR
-	return pr != nil && pr.Open && pr.ChecksDone && !pr.Dequeued && !pr.Conflicting && pr.HeadSHA == j.Change.SHA &&
+	return pr != nil && pr.Open && pr.ChecksDone && !pr.Dequeued && !pr.Conflicting && pr.HeadSHA == j.Change.SHA && !pr.ReviewOpen && pr.OtherBase == "" &&
 		!slices.ContainsFunc(pr.Checks, func(c Check) bool { return !c.FromQueue && c.Conclusion != "success" })
 }
 
@@ -1204,6 +1220,9 @@ func (w *world) night() {
 			if j.queued() && len(lost) == 0 && w.unsure(f, j) && !w.down[ServiceGitHub] && !w.down[ServiceWorklode] {
 				w.failf("%s: left in the merge queue before its turn", j.Task)
 			}
+			if j.queued() && len(lost) == 0 && (j.PR.ReviewOpen || j.PR.OtherBase != "") && !w.down[ServiceGitHub] {
+				w.failf("%s: left in the merge queue against the word of a person", j.Task)
+			}
 		}
 		if w.late() && len(lost) == 0 && !w.down[ServiceGitHub] && !w.down[ServiceWorklode] {
 			for _, j := range w.attempts {
@@ -1256,7 +1275,7 @@ func TestRandomNights(t *testing.T) {
 		}
 	}
 	t.Log(ends)
-	for _, what := range []string{"landed", "stopped", "parked ready", "deployed again", "carried", "merged in order", "taken up again", "updated", "merged on old checks"} {
+	for _, what := range []string{"landed", "stopped", "parked ready", "deployed again", "carried", "merged in order", "taken up again", "updated", "merged on old checks", "held back in the queue"} {
 		if n >= 100 && ends["seen: "+what] == 0 {
 			t.Errorf("no night had %q, so they do not test it", what)
 		}

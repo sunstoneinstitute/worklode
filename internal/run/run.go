@@ -19,13 +19,13 @@ import (
 // PolicyVersion names this set of rules. It is recorded on every run
 // (WL-REQ-1343); change it whenever Decide, Classify or ReviewReason changes
 // behaviour.
-const PolicyVersion = "7"
+const PolicyVersion = "8"
 
 // policyDigest stands for what may merge without a person: the lists of
 // DefaultPolicy and the patterns beside them. It starts with the PolicyVersion
 // it was made for. TestPolicyDigest fails when they change and the version does
 // not, and says what to write here.
-const policyDigest = "7 daf02173aa5c"
+const policyDigest = "8 daf02173aa5c"
 
 // Facts is everything Decide may consult. A field the runner cannot fill stays
 // at its zero value, which is always the careful reading.
@@ -149,6 +149,9 @@ type PullRequest struct {
 	TakenOut    bool // somebody other than the merge queue took it out since it was last queued
 	Conflicting bool // GitHub says it does not merge cleanly
 	Behind      bool // its base is older than the default branch
+	// OtherBase is the branch it merges into, or has merged into, when that is
+	// not the default branch; empty otherwise.
+	OtherBase string
 	// Queue is whether the repository merges through a merge queue, which tests
 	// a change on top of the newest default branch.
 	Queue bool

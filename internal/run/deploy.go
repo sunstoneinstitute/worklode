@@ -51,7 +51,7 @@ type deploys struct {
 }
 
 func isMerged(a Attempt) bool {
-	return a.State == model.AttemptMerged || a.PR != nil && a.PR.Merged
+	return a.State == model.AttemptMerged || a.PR != nil && a.PR.Merged && a.PR.OtherBase == ""
 }
 
 // readDeploys finds out what the deploys allow.
