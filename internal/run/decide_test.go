@@ -167,6 +167,23 @@ func paused(f *Facts, _ *Attempt) { f.Run.State = model.RunPaused }
 func queued(_ *Facts, a *Attempt) { a.State, a.PR.Queued = model.AttemptMerging, true }
 func behind(_ *Facts, a *Attempt) { a.PR.Behind = true }
 
+func conflicting(_ *Facts, a *Attempt) { a.PR.Conflicting = true }
+
+// rebased remembers that rebases of WL-1 were asked for, from the first to the
+// last.
+func rebased(since, last float64) edit {
+	return forRun(func(f *Facts) {
+		f.Outages["rebase of WL-1"] = Outage{Since: ago(since), LastRetry: ago(last), Tasks: []string{"WL-1"}}
+	})
+}
+
+// unpushed is a change that has waited for hours and was moved since, and
+// GitHub does not have it.
+func unpushed(_ *Facts, a *Attempt) {
+	a.Change.SHA, a.Change.Pushed, a.UpdatedAt = "bbb", false, ago(200)
+	a.Agents[len(a.Agents)-1].EndedAt = ptr(ago(210))
+}
+
 // greenAt sets when the two checks of a pushed change passed, minutes ago.
 func greenAt(lint, test float64) edit {
 	return func(_ *Facts, a *Attempt) {
@@ -303,10 +320,10 @@ func TestDecide(t *testing.T) {
 		{"it finished, and the run was stopped", []edit{ran("build", "done", 1), set(func(a *Attempt) { a.Change.SHA = "aaa" }), stopped}, "park stopped"},
 		{"it finished a repair", []edit{pushed, set(func(a *Attempt) { a.Change.SHA, a.Change.Pushed = "bbb", false })}, "publish"},
 		{"it cannot be published", []edit{ran("build", "done", 91), set(func(a *Attempt) { a.Change.SHA, a.UpdatedAt = "aaa", ago(91) })}, "park outage"},
-		{"it finished, and part of its work is lost", []edit{ran("build", "done", 1), lost, set(func(a *Attempt) { a.Change.SHA = "aaa" })}, "park crashed"},
-		{"it finished, and all of its work is lost", []edit{ran("build", "done", 1), lost}, "park crashed"},
-		{"its agent died, and part of its work is lost", []edit{ran("build", "crashed", 1), lost, set(func(a *Attempt) { a.Change.SHA = "aaa" })}, "park crashed"},
-		{"it is green, and part of the repair is lost", []edit{pushed, lost}, "park crashed"},
+		{"it finished, and part of its work is lost", []edit{ran("build", "done", 1), lost, set(func(a *Attempt) { a.Change.SHA = "aaa" })}, "park unsaved"},
+		{"it finished, and all of its work is lost", []edit{ran("build", "done", 1), lost}, "park unsaved"},
+		{"its agent died, and part of its work is lost", []edit{ran("build", "crashed", 1), lost, set(func(a *Attempt) { a.Change.SHA = "aaa" })}, "park unsaved"},
+		{"it is green, and part of the repair is lost", []edit{pushed, lost}, "park unsaved"},
 		{"it is queued, and part of its work is lost", []edit{pushed, queued, lost}, "unqueue"},
 		{"a person merged it, and part of its work is lost", []edit{pushed, lost, merged, set(func(a *Attempt) { a.State = "waiting" })}, "state merged"},
 		{"an old closed pull request on the branch is not its own", []edit{ran("build", "done", 1), set(func(a *Attempt) {
@@ -359,7 +376,17 @@ func TestDecide(t *testing.T) {
 		{"a conflict an agent could not solve", []edit{pushed, ran("rebase", "done", 1), set(func(a *Attempt) { a.Change.Conflict = true })}, "park conflict"},
 		{"a new conflict after an agent solved one", []edit{pushed, ran("rebase", "done", 20), set(func(a *Attempt) { a.Change.Conflict = true })}, "state working, launch rebase"},
 		{"a third conflict", []edit{pushed, ran("rebase", "done", 90), ran("rebase", "done", 60), ran("rebase", "done", 20), set(func(a *Attempt) { a.Change.Conflict = true })}, "park conflict"},
-		{"GitHub sees a conflict for 90 minutes", []edit{pushed, set(func(a *Attempt) { a.PR.Conflicting, a.UpdatedAt = true, ago(90) })}, "park conflict"},
+		{"GitHub sees a conflict after hours of waiting", []edit{pushed, conflicting, set(func(a *Attempt) { a.UpdatedAt = ago(200) })}, "rebase"},
+		{"GitHub sees a conflict, and a rebase was just asked for", []edit{pushed, conflicting, rebased(1, 1)}, ""},
+		{"GitHub still sees it after a rebase", []edit{pushed, conflicting, rebased(3, 3)}, "rebase"},
+		{"90 minutes of rebases do not help", []edit{pushed, conflicting, rebased(90, 3), set(func(a *Attempt) { a.UpdatedAt, a.Agents[0].EndedAt = ago(3), ptr(ago(100)) })}, "park conflict"},
+		{"the same, 10 of them without GitHub", []edit{pushed, conflicting, rebased(90, 3), back(ServiceGitHub, 80), set(func(a *Attempt) { a.Agents[0].EndedAt = ptr(ago(100)) })}, "rebase"},
+		{"rebases helped, and much later there is another conflict", []edit{pushed, conflicting, rebased(95, 50)}, "rebase"},
+		{"an agent resolved one since", []edit{pushed, ran("rebase", "done", 20), conflicting, rebased(95, 3)}, "rebase"},
+		{"a rebase after hours of waiting is not pushed yet", []edit{pushed, unpushed, rebased(2, 2)}, "publish"},
+		{"a rebase for a failure after hours of waiting is not pushed yet", []edit{pushed, unpushed, asked(oddLog, 2, 2)}, "publish"},
+		{"nothing can be pushed for 90 minutes", []edit{pushed, unpushed}, "park outage"},
+		{"a person queues it after hours of waiting", []edit{pushed, queued, set(func(a *Attempt) { a.State, a.UpdatedAt = "waiting", ago(200) })}, "state merging"},
 		{"GitHub sees a conflict and no time is left", []edit{pushed, expired(1), set(func(a *Attempt) { a.PR.Conflicting = true })}, "park stopped"},
 		{"a conflict and no time left", []edit{pushed, expired(1), set(func(a *Attempt) { a.Change.Conflict = true })}, "park stopped"},
 
@@ -790,10 +817,33 @@ func TestRemember(t *testing.T) {
 	if got := Remember(f, nil); len(got) != 0 {
 		t.Errorf("still remembers %+v", got)
 	}
+	// A rebase says nothing about a failure that comes after it.
+	if got, want := shorts(Decide(facts(red(oddLog, 2, 5), rebased(30, 30)))), shorts(Decide(facts(red(oddLog, 2, 5)))); got != want {
+		t.Errorf("a failure after a rebase: %s, want %s", got, want)
+	}
 	// Nobody has seen it for an hour.
 	f = facts(running("build", 1))
 	f.Outages = map[string]Outage{sig: {Since: ago(100), LastRetry: ago(60)}}
 	if got := Remember(f, nil); len(got) != 0 {
 		t.Errorf("still remembers %+v", got)
+	}
+}
+
+// Rebases asked for in a row count from the first, and one after a pause is the
+// first of another row.
+func TestRememberRebases(t *testing.T) {
+	f := facts(pushed, conflicting)
+	for i, tt := range []struct{ pause, since time.Duration }{{0, 0}, {5 * time.Minute, 5 * time.Minute}, {3 * time.Minute, 8 * time.Minute}, {40 * time.Minute, 0}} {
+		f.Now = f.Now.Add(tt.pause)
+		f.LastNextAt = f.Now
+		acts := Decide(f)
+		if got := shorts(acts); got != "rebase" {
+			t.Fatalf("%d: Decide = %s", i, got)
+		}
+		f.Outages = Remember(f, acts)
+		o := f.Outages["rebase of WL-1"]
+		if got := f.Now.Sub(o.Since); got != tt.since || !o.LastRetry.Equal(f.Now) {
+			t.Errorf("%d: the row began %v ago, want %v: %+v", i, got, tt.since, o)
+		}
 	}
 }

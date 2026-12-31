@@ -5,8 +5,10 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -437,7 +439,7 @@ func TestMachineGoneForGood(t *testing.T) {
 	n.minutes(12)
 	branch := "worklode/saved/" + runnertest.Branch("WL-1")
 	a := n.attempt("WL-1")
-	if got := n.remote.Files(branch); got["early.txt"] != "early" || a.SavedAt != "branch "+branch {
+	if got := n.remote.Files(branch); got["early.txt"] != "early" || !strings.HasPrefix(a.SavedAt, "branch "+branch+", and what its agent did after that in the workspace of agent ") {
 		t.Fatalf("%s holds %v, and the server names %q\n%s", branch, got, a.SavedAt, n.story())
 	}
 	if a.HeadSHA != "" || n.remote.Head(a.Branch) != "" {
@@ -483,6 +485,65 @@ func TestCopyGoesOnceTheWorkIsPublished(t *testing.T) {
 	}
 }
 
+// lateLauncher starts a sandbox while the runner lists them, so that the list
+// does not have it.
+type lateLauncher struct {
+	runner.Launcher
+	waits chan struct{} // closed when a start waits for the list
+	went  chan struct{} // closed when it may go on
+	over  func() bool   // whether the start is over and written down
+	once  sync.Once
+}
+
+func (l *lateLauncher) Start(ctx context.Context, spec runner.Spec) error {
+	l.once.Do(func() { close(l.waits); <-l.went })
+	return l.Launcher.Start(ctx, spec)
+}
+
+func (l *lateLauncher) List(ctx context.Context, runID int64) ([]runner.Status, error) {
+	out, err := l.Launcher.List(ctx, runID)
+	select {
+	case <-l.waits:
+		select {
+		case <-l.went:
+		default:
+			close(l.went)
+			for !l.over() {
+				time.Sleep(time.Millisecond)
+			}
+		}
+	default:
+	}
+	return out, err
+}
+
+// wrote reports whether the runner's state holds this field.
+func (n *night) wrote(field string) bool {
+	raw, _ := os.ReadFile(filepath.Join(n.dir, "runs", "1", "state.json"))
+	return strings.Contains(string(raw), `"`+field+`"`)
+}
+
+// TestStartDuringTheList has a sandbox come up after the runner listed them and
+// before it looks at what it wrote down. It must not count as gone.
+func TestStartDuringTheList(t *testing.T) {
+	n := one(t, nil, good)
+	n.cfg.Parallel = 3
+	n.cfg.Launcher = &lateLauncher{Launcher: n.boxes, waits: make(chan struct{}), went: make(chan struct{}), over: func() bool {
+		if !n.wrote("started") {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond) // the job ends right after that
+		return true
+	}}
+	n.start()
+	n.beside(func() bool { return n.attempt("WL-1").EndedAt != nil })
+	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || len(a.Agents) != 1 {
+		t.Errorf("it came to\n%s", n.story())
+	}
+	n.r.Close()
+	n.r = nil
+}
+
 // TestCopiesThatFail are a pity, and no more.
 func TestCopiesThatFail(t *testing.T) {
 	n := one(t, nil, nil)
@@ -521,6 +582,40 @@ func TestStopDoesNotWaitForACopy(t *testing.T) {
 	n.r.Close()
 }
 
+// TestLongCopyPutsNothingOff has the server gone and GitHub hang. The agents must
+// be dead before another runner may start new ones.
+func TestLongCopyPutsNothingOff(t *testing.T) {
+	n := one(t, nil, func(spec runner.Spec) runnertest.Script {
+		s := good(spec)
+		s.Takes = 5 * time.Hour
+		return s
+	})
+	n.cfg.Parallel = 3
+	n.cfg.Repo = &oddRepo{Repo: n.repo, copy: func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	var down atomic.Bool
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		if down.Load() && strings.HasPrefix(name, "server.") {
+			return runnertest.Fail
+		}
+		return runnertest.None
+	}
+	n.start()
+	n.beside(func() bool { return len(n.boxes.Specs()) == 1 })
+	down.Store(true)
+	from, clock := time.Now(), n.clock.Now()
+	n.beside(func() bool { return !n.alive() })
+	if took := n.clock.Now().Sub(clock); took > 28*time.Minute || time.Since(from) > 30*time.Second {
+		t.Errorf("it took %s, and %s here", took, time.Since(from))
+	}
+	n.beside(func() bool { return n.wrote("saved_dead") })
+	n.r.Halt()
+	n.r.Close()
+	n.r = nil
+}
+
 // TestLaterWordOnTheSameCommit kills an agent right after its commit. The next
 // one finds nothing to do, and what it says decides about the change.
 func TestLaterWordOnTheSameCommit(t *testing.T) {
@@ -538,6 +633,70 @@ func TestLaterWordOnTheSameCommit(t *testing.T) {
 		if a := n.attempt("WL-1"); a.State != want || strings.Contains(a.Note, "No record") || !strings.Contains(a.Note, note) {
 			t.Errorf("after the note %q it came to\n%s\n%s", note, n.story(), a.Note)
 		}
+	}
+}
+
+// slowQueue is a GitHub that goes on showing how a pull request left the merge
+// queue for a while after it was queued again.
+type slowQueue struct {
+	runner.GitHub
+	left   time.Time
+	behind func() bool
+}
+
+func (q slowQueue) PullRequest(ctx context.Context, branch string) (*run.PullRequest, error) {
+	pr, err := q.GitHub.PullRequest(ctx, branch)
+	if pr != nil && pr.Open && q.behind() {
+		pr.Queued, pr.Dequeued, pr.TakenOut, pr.LeftQueueAt = false, true, true, q.left
+	}
+	return pr, err
+}
+
+// TestTakenOutOfTheQueueBefore leaves a task to a person only when somebody took
+// its pull request out after the runner had put it in.
+func TestTakenOutOfTheQueueBefore(t *testing.T) {
+	for name, tc := range map[string]struct {
+		left time.Duration // since the run began
+		want model.ParkReason
+	}{
+		"in an earlier night": {-time.Hour, ""},
+		"after we queued it":  {3 * time.Hour, model.ParkTaken},
+	} {
+		n := one(t, nil, good)
+		n.hub.Queue = true
+		from := n.clock.Now()
+		merging := func() bool { return n.attempt("WL-1").State == model.AttemptMerging }
+		n.cfg.GitHub = slowQueue{n.hub, from.Add(tc.left), func() bool { return tc.left < 0 || merging() }}
+		var asked bool
+		n.calls.Fault = func(_ int, name string) runnertest.Fault {
+			asked = asked || name == "github.Merge"
+			return runnertest.None
+		}
+		n.play()
+		if a := n.attempt("WL-1"); !asked || a.ParkReason != tc.want {
+			t.Errorf("%s: it came to\n%s", name, n.story())
+		}
+	}
+}
+
+// TestUnfinishedRuns tells a runner that starts again whether agents of a run
+// may still be there, without the server.
+func TestUnfinishedRuns(t *testing.T) {
+	n := one(t, nil, good)
+	unfinished := func(repo string, want ...int64) {
+		t.Helper()
+		if got, err := runner.Unfinished(n.dir, repo); err != nil || !slices.Equal(got, want) {
+			t.Errorf("in %s: %v, %v, want %v\n%s", repo, got, err, want, n.story())
+		}
+	}
+	unfinished("o/r")
+	n.minutes(5)
+	unfinished("O/r", 1)
+	unfinished("o/other")
+	n.play2()
+	unfinished("o/r")
+	if name := runner.Name(n.dir); name == "" || name != n.server.Record().Runner {
+		t.Errorf("its name is %q", name)
 	}
 }
 

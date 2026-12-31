@@ -510,7 +510,8 @@ const queueBot = "github-merge-queue[bot]"
 
 func (g *GitHubREST) queueFacts(ctx context.Context, pr *run.PullRequest, base string, rules branchRules) error {
 	type event struct {
-		Event string `json:"event"`
+		Event string    `json:"event"`
+		At    time.Time `json:"created_at"`
 		Actor struct {
 			Login string `json:"login"`
 		} `json:"actor"`
@@ -522,7 +523,7 @@ func (g *GitHubREST) queueFacts(ctx context.Context, pr *run.PullRequest, base s
 			case "added_to_merge_queue":
 				pr.Queued, pr.Dequeued = true, false
 			case "removed_from_merge_queue":
-				pr.Queued, pr.Dequeued, by = false, true, e.Actor.Login
+				pr.Queued, pr.Dequeued, pr.LeftQueueAt, by = false, true, e.At, e.Actor.Login
 				if by == queueBot {
 					pr.Dequeues++
 				}

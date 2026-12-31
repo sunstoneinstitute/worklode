@@ -120,7 +120,7 @@ func (r *Runner) carryOut(ctx context.Context, w *view, actions []run.Action) {
 		}
 	}
 	for range next {
-		if r.isFenced() || !r.next(ctx) {
+		if r.isFenced() || r.isFull() || !r.next(ctx) {
 			break
 		}
 	}
@@ -180,7 +180,7 @@ func (r *Runner) carry(ctx context.Context, s *seen, act run.Action) (err error)
 	if act.Kind == run.ActPublish || act.Kind == run.ActMerge {
 		if st := r.st.attempt(&s.RunAttempt); st.Lost != nil {
 			// What is saved is a part of the change, whatever its agent said.
-			return r.park(ctx, s, model.ParkReview, st.Lost.say())
+			return r.park(ctx, s, model.ParkUnsaved, st.Lost.say())
 		}
 	}
 	switch act.Kind {
@@ -287,7 +287,7 @@ func (r *Runner) settle(ctx context.Context, s *seen, outcome model.AgentOutcome
 			}
 		}
 	}
-	if outcome == model.AgentKilled {
+	if outcome != model.AgentDone && outcome != model.AgentBlocked {
 		// The attempt may stay open with nobody to go on with it, so its work
 		// goes to GitHub now. Parking tries again, and does not give up as
 		// easily.
@@ -685,7 +685,9 @@ func (r *Runner) merge(ctx context.Context, s *seen, head string) error {
 	if cur := r.current(); !cur.Limits.MayMerge {
 		return errors.New("this run may not merge")
 	}
-	if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.QueuedHead = head }); err != nil {
+	if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) {
+		st.QueuedHead, st.LeftQueueAt = head, s.PR.LeftQueueAt
+	}); err != nil {
 		return err
 	}
 	r.forget(s.ID)
@@ -839,6 +841,9 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 	if lost := r.st.attempt(&s.RunAttempt).Lost.say(); !strings.Contains(note, lost) {
 		note = sentence(note, lost)
 	}
+	if r.st.attempt(&s.RunAttempt).NoRoom {
+		note = sentence(note, fmt.Sprintf("The disk of %s was too full to start its agent.", hostname()))
+	}
 	parked := model.AttemptParked
 	in := model.UpdateAttemptInput{State: &parked, ParkReason: &reason, Note: &note, SavedAt: place}
 	if err := r.patch(ctx, s, in); err != nil {
@@ -846,7 +851,7 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 	}
 	line := fmt.Sprintf("left to a person (%s)", reason) + orNote(note)
 	if place != nil && *place != "" {
-		line += " Its work is kept: " + *place + "."
+		line = sentence(line, "Its work is kept: "+*place+".")
 	}
 	r.say(s.Task, line)
 	return nil
@@ -874,6 +879,9 @@ func (r *Runner) keepRest(ctx context.Context, s *seen) (*string, error) {
 			sctx, cancel := r.step(ctx)
 			err := r.cfg.Repo.DropSaved(sctx, s.Branch)
 			cancel()
+			if err != nil && !r.failed(fmt.Sprintf("drop %d", s.ID), 3, 0) {
+				return nil, fmt.Errorf("remove the copy of its unfinished work: %w", err)
+			}
 			r.sayErr(s.Task+" copy", err) // it is one branch too many, and nothing else
 			st.Place = ""
 			if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Place, st.PlaceOf, st.Dropped = "", "", true }); err != nil {
@@ -892,20 +900,26 @@ func (r *Runner) keepRest(ctx context.Context, s *seen) (*string, error) {
 	return named(place), nil
 }
 
+func hostname() string {
+	host, _ := os.Hostname()
+	return host
+}
+
 // copyOut puts the newest save of an agent that still works on GitHub, and
-// tells the server where: if this machine never comes back, the report names
-// the place and the next runner goes on from it. The copy has a name of its own
-// and holds the uncommitted files too. The task's branch stays as it is, because
-// CI and people take what is there for finished. A stop does not wait for a copy,
-// and one that fails is only logged.
-func (r *Runner) copyOut(ctx context.Context, a model.RunAttempt) {
+// tells the server where that is and where the agent goes on. If this runner
+// never comes back, the report names both, and the next runner goes on from the
+// copy. It is a branch of its own and holds the uncommitted files too: CI and
+// people take what is on the task's branch for finished. A stop does not wait
+// for a copy, and one that fails is only logged.
+func (r *Runner) copyOut(ctx context.Context, a model.RunAttempt, agent int64) {
 	ctx, over := r.starting(ctx)
 	defer over()
 	ctx, cancel := context.WithTimeout(ctx, copyPatience)
 	defer cancel()
 	key := fmt.Sprintf("copy %d", a.ID)
 	place, err := r.pushCopy(ctx, &a)
-	if err == nil {
+	if err == nil && place != "" {
+		place += ", and what its agent did after that in " + r.workspaceOf(agent) + " on " + hostname()
 		err = r.tellPlace(ctx, &seen{Attempt: run.Attempt{RunAttempt: a}}, place)
 	}
 	if err != nil && ctx.Err() == nil {
@@ -977,8 +991,7 @@ func (r *Runner) pack(ctx context.Context, a *model.RunAttempt) (string, error) 
 	if err := r.cfg.Repo.Pack(sctx, a.Branch, base); err != nil {
 		return "", err
 	}
-	host, _ := os.Hostname()
-	return fmt.Sprintf("%s.bundle and .patch on %s", base, host), nil
+	return fmt.Sprintf("%s.bundle and .patch on %s", base, hostname()), nil
 }
 
 // localPlace is where work is that GitHub did not take in time.
@@ -987,8 +1000,7 @@ func (r *Runner) localPlace(ctx context.Context, a model.RunAttempt) string {
 	place, err := r.pack(ctx, &a)
 	if err != nil {
 		r.sayErr(a.Task+" pack", err)
-		host, _ := os.Hostname()
-		place = fmt.Sprintf("the runner's repository on %s (%s), branch %s", host, r.cfg.StateDir, a.Branch)
+		place = fmt.Sprintf("the runner's repository on %s (%s), branch %s", hostname(), r.cfg.StateDir, a.Branch)
 	}
 	st.Place = place
 	return st.places()
@@ -1006,6 +1018,12 @@ func (r *Runner) end(ctx context.Context, act run.Action) {
 	if len(openAttempts(cur)) > 0 || r.anyBusy() || asked || cur.State == model.RunEnded {
 		return
 	}
+	r.st.read(func(s *state) {
+		if s.Full != nil {
+			act.Note = sentence(act.Note, fmt.Sprintf("The disk of %s was too full to start an agent, first at %s and last at %s.",
+				hostname(), s.Full.From.UTC().Format("15:04"), s.Full.To.UTC().Format("15:04 UTC")))
+		}
+	})
 	in := model.EndRunInput{Epoch: r.epochNow(), Reason: act.End, Note: act.Note}
 	if cur, err = r.cfg.Server.EndRun(ctx, r.cfg.RunID, in); err != nil {
 		r.sayErr("end", r.serverError(ctx, "end the run", err))
@@ -1044,7 +1062,7 @@ func (r *Runner) saveLive(ctx context.Context, a model.RunAttempt, box Status) {
 	switch {
 	case err == nil:
 		r.quiet(key)
-		r.copyOut(ctx, a)
+		r.copyOut(ctx, a, box.AgentID)
 		return
 	case ctx.Err() != nil:
 		err = r.st.updateLaunch(box.AgentID, func(l *launch) { l.LiveTries-- }) // it was cut off, and says nothing
@@ -1112,8 +1130,7 @@ func (r *Runner) workspaceOf(agent int64) string {
 // giveUpSaving leaves the last work of an agent where it is, for a person. What
 // was saved of it before is from then on known to be a part only.
 func (r *Runner) giveUpSaving(a model.RunAttempt, box Status, place string, keep bool, why error) error {
-	host, _ := os.Hostname()
-	place += " on " + host
+	place += " on " + hostname()
 	var re *RefusedError
 	if errors.As(why, &re) {
 		why = re.Err

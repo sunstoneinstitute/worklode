@@ -25,27 +25,31 @@ const (
 	writeWait  = time.Minute // for an agent that does not read its answer
 )
 
-var errIdle = errors.New("the provider went silent")
+var (
+	errIdle    = errors.New("the provider went silent")
+	errNoCount = errors.New("the provider did not count the tokens")
+)
+
+// refuse answers a request that the meter does not forward.
+func (m *Meter) refuse(w http.ResponseWriter, r *http.Request, a *account, err error) {
+	if r.Context().Err() == nil { // the agent has not given up by itself
+		m.cfg.Metrics.refused(reasonFor(err))
+	}
+	m.log.Warn("the meter refused a call", "agent", a.agent, "why", m.clean(err))
+	failFor(w, a, err)
+}
 
 // messages is one call to the model: bound it, hold the money, forward it,
 // settle it.
 func (m *Meter) messages(w http.ResponseWriter, r *http.Request, a *account) {
-	no := func(err error) {
-		m.log.Warn("the meter refused a call", "agent", a.agent, "why", m.clean(err))
-		failFor(w, a, err)
-	}
-	if err := a.open(); err != nil {
+	no := func(err error) { m.refuse(w, r, a, err) }
+	leave, err := a.enter()
+	if err != nil {
 		no(err)
 		return
 	}
-	select {
-	case a.slots <- struct{}{}:
-		defer func() { <-a.slots }()
-	default:
-		no(errBusy)
-		return
-	}
-	body, req, err := readRequest(w, r)
+	defer leave()
+	body, req, err := readRequest(w, r, parseRequest)
 	if err != nil {
 		no(err)
 		return
@@ -53,6 +57,7 @@ func (m *Meter) messages(w http.ResponseWriter, r *http.Request, a *account) {
 	day := m.now().UTC()
 	bound, err := m.bound(r, a, req, day)
 	if status := (*providerError)(nil); errors.As(err, &status) {
+		m.cfg.Metrics.refused(reasonFor(err))
 		status.send(w)
 		return
 	}
@@ -80,26 +85,22 @@ func (m *Meter) messages(w http.ResponseWriter, r *http.Request, a *account) {
 	f.run(r, body)
 }
 
-// readRequest reads and checks the body of a call.
-func readRequest(w http.ResponseWriter, r *http.Request) ([]byte, *request, error) {
-	body, err := readBody(w, r)
-	if err != nil {
-		return nil, nil, err
-	}
-	req, err := parseRequest(body)
-	return body, req, err
-}
-
-func readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+// readRequest reads the body of a request and checks it with parse. It is the
+// only way to a body, so nothing gets forwarded unchecked.
+func readRequest(w http.ResponseWriter, r *http.Request, parse func([]byte) (*request, error)) ([]byte, *request, error) {
 	if e := r.Header.Get("Content-Encoding"); e != "" && e != "identity" {
-		return nil, refuse("a compressed request")
+		return nil, nil, refuse("a compressed request")
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequest))
 	var large *http.MaxBytesError
 	if errors.As(err, &large) {
-		return nil, errTooLarge
+		return nil, nil, errTooLarge
 	}
-	return body, err
+	if err != nil {
+		return nil, nil, err
+	}
+	req, err := parse(body)
+	return body, req, err
 }
 
 // bound is the most that the call can cost. The size of the request gives a
@@ -114,7 +115,7 @@ func (m *Meter) bound(r *http.Request, a *account, req *request, day time.Time) 
 	for _, speed := range speeds {
 		p, ok := m.cfg.Prices.Price(req.model, speed, day)
 		if !ok {
-			return 0, refuse("the model %q at %s speed: it has no price", clip(req.model), speed)
+			return 0, refused{what: fmt.Sprintf("the model %q at %s speed: it has no price", clip(req.model), speed), noPrice: true}
 		}
 		prices = append(prices, p)
 	}
@@ -147,7 +148,7 @@ func (m *Meter) bound(r *http.Request, a *account, req *request, day time.Time) 
 func (m *Meter) count(r *http.Request, a *account, req *request) (int64, error) {
 	resp, err := m.countCall(r, a, req.countBody())
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("%w: %w", errNoCount, err)
 	}
 	var answer struct {
 		InputTokens *int64 `json:"input_tokens"`
@@ -156,7 +157,7 @@ func (m *Meter) count(r *http.Request, a *account, req *request) (int64, error) 
 		} `json:"context_management"`
 	}
 	if json.Unmarshal(resp.body, &answer) != nil || answer.InputTokens == nil || *answer.InputTokens < 0 || *answer.InputTokens > maxOutput {
-		return 0, errors.New("the provider's token count cannot be read")
+		return 0, fmt.Errorf("%w: its answer cannot be read", errNoCount)
 	}
 	return max(*answer.InputTokens, answer.Context.Original), nil
 }
@@ -188,16 +189,15 @@ func (m *Meter) countCall(r *http.Request, a *account, body []byte) (*providerEr
 
 // countTokens passes on a token count that the agent asks for.
 func (m *Meter) countTokens(w http.ResponseWriter, r *http.Request, a *account) {
-	err := a.open()
-	var body []byte
-	if err == nil {
-		body, err = readBody(w, r)
-	}
-	if err == nil {
-		_, err = parseJSON(body)
-	}
+	leave, err := a.enter()
 	if err != nil {
-		failFor(w, a, err)
+		m.refuse(w, r, a, err)
+		return
+	}
+	defer leave()
+	body, _, err := readRequest(w, r, parsePrompt)
+	if err != nil {
+		m.refuse(w, r, a, err)
 		return
 	}
 	answer, err := m.countCall(r, a, body)
@@ -305,34 +305,37 @@ type forwarding struct {
 	left    bool // the agent does not read any more
 }
 
-func (f *forwarding) settle(cost pico, guess bool) {
+func (f *forwarding) settle(cost pico, outcome string) {
 	if !f.settled {
 		f.settled = true
-		f.a.settle(f.c, cost, guess)
+		f.a.settle(f.c, cost, outcome)
 	}
 }
 
 // settleWorst is for a call whose end was not seen.
-func (f *forwarding) settleWorst() { f.settle(f.c.bound, true) }
+func (f *forwarding) settleWorst() { f.settle(f.c.bound, callUnseen) }
 
 // settleReport settles by the provider's own account of the call. When that
 // has something in it that the meter does not know, or comes to more than the
 // bound, the meter's rule does not hold any more, so the launch must stop.
 func (f *forwarding) settleReport(r report, model string) {
 	cost, unknown := r.price(f.m.cfg.Prices, model, f.req.class, f.day)
+	outcome := callReported
 	switch {
 	case unknown != "":
+		outcome = callUnpriced
 		f.a.stop("the meter cannot price " + string(f.m.scrub([]byte(unknown))))
 		cost = max(cost, f.c.bound)
 	case cost > f.c.bound:
+		outcome = callUnpriced
 		f.a.stop(fmt.Sprintf("a call cost %d micros, and the meter had worked out at most %d", cost.micros(), f.c.bound.micros()))
 	}
-	f.settle(cost, unknown != "")
+	f.settle(cost, outcome)
 }
 
 func (f *forwarding) run(r *http.Request, body []byte) {
 	if r.Context().Err() != nil {
-		f.settle(0, false) // the agent left before anything was sent
+		f.settle(0, callUnsent) // the agent left
 		return
 	}
 	var connected atomic.Bool
@@ -342,7 +345,7 @@ func (f *forwarding) run(r *http.Request, body []byte) {
 	f.idle.Reset(f.m.maxIdle)
 	if err != nil {
 		if !connected.Load() {
-			f.settle(0, false) // the provider never heard of it
+			f.settle(0, callUnsent)
 		}
 		f.settleWorst()
 		f.lost("the provider did not answer", err)
@@ -391,7 +394,7 @@ func (f *forwarding) runError(resp *http.Response) {
 	status := resp.StatusCode
 	timeout := status == http.StatusRequestTimeout || status == http.StatusGatewayTimeout || shape.Error.Type == "timeout_error"
 	if own && status >= 400 && !timeout {
-		f.settle(0, false)
+		f.settle(0, callFailed)
 	} else {
 		f.settleWorst()
 	}

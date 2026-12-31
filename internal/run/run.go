@@ -66,7 +66,7 @@ const (
 
 // Outage is one check failure and the tasks whose checks were repeated for it.
 type Outage struct {
-	Since     time.Time // the first repeat
+	Since     time.Time // the first repeat, or the first rebase of a row
 	LastRetry time.Time
 	// Asked is when the repeat that GitHub does not show yet was first asked
 	// for.
@@ -134,6 +134,9 @@ type PullRequest struct {
 	// ReviewOpen is whether a review holds the merge (WL-REQ-1779).
 	ReviewOpen bool
 	UpdatedAt  time.Time
+	// LeftQueueAt is when it last left the merge queue. The runner tells an old
+	// removal from a new one by it. The rules do not need it.
+	LeftQueueAt time.Time
 }
 
 // Check is one required check's latest run on the pull request's head, or on
@@ -213,7 +216,7 @@ type Action struct {
 	End       model.RunEndReason // end
 	Check     *Check             // rerun, and launch for a repair
 	HeadSHA   string             // merge
-	Outage    string             // rerun, rebase, merge: the signature of the failure this repeats
+	Outage    string             // rerun, rebase, merge: the failure this repeats, or what was asked for, as Outages names it
 	Note      string             // one plain sentence for the event log and the report
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -50,6 +51,9 @@ const (
 	// copyPatience is how long the copy of a running agent's work may take to
 	// get to GitHub. There is another one in a few minutes.
 	copyPatience = 2 * time.Minute
+	// fullFor is how long the disk counts as full after a sandbox last found no
+	// room on it.
+	fullFor = 5 * time.Minute
 )
 
 // Config is everything a Runner needs. Nothing in it is optional unless it
@@ -144,11 +148,14 @@ type Runner struct {
 	opened   map[int64]bool // the agents this process's meter serves
 	troubles map[string]*trouble
 	busy     map[int64]context.CancelFunc
+	stale    []int64 // the attempts that were busy when this pass began to look
 	said     map[string]string
 	lastNext model.NoAttemptReason
 	nextAt   time.Time
 	neutral  neutral
-	turn     int // whose pull request is asked for first
+	turn     int       // whose pull request is asked for first
+	noRoom   bool      // whether the last sandbox to start found no room on the disk
+	fullAt   time.Time // and when that was
 }
 
 // poll is what GitHub last said about an attempt's pull request.
@@ -233,6 +240,7 @@ func New(cfg Config) (*Runner, error) {
 	if err != nil {
 		return nil, err
 	}
+	st.state.Repository = cfg.Repository // written with whatever is written first
 	r := &Runner{
 		cfg: cfg, st: st,
 		started: cfg.Now(), sem: make(chan struct{}, max(cfg.Parallel, 1)), wake: make(chan struct{}, 1),
@@ -354,6 +362,7 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		return true, nil
 	}
 	r.reopenAll()
+	r.set(func() { r.stale = nil })
 	switch err := r.beat(ctx); {
 	case errors.Is(err, ErrFenced):
 		return false, r.leave(ctx)
@@ -378,6 +387,8 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 	r.quiet("beat")
 	r.resolve(ctx)
 
+	// What a job does from here on, the list and the run may show or not.
+	r.set(func() { r.stale = slices.Collect(maps.Keys(r.busy)) })
 	sctx, cancel := r.step(ctx)
 	boxes, err := r.cfg.Launcher.List(sctx, r.cfg.RunID)
 	cancel()
@@ -394,10 +405,8 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		r.sayErr("beat", err)
 		return false, nil
 	}
-	if r.cfg.PolicyVersion != "" && cur.PolicyVersion != r.cfg.PolicyVersion && cur.State != model.RunEnded {
-		return false, fmt.Errorf("run %d was authorized under version %q of the rules, and this runner has version %q: "+
-			"stop it with lode run stop %d and start this runner again to save its work, or start a runner with the older version",
-			r.cfg.RunID, cur.PolicyVersion, r.cfg.PolicyVersion, r.cfg.RunID)
+	if err := CheckPolicy(cur, r.cfg.PolicyVersion); err != nil {
+		return false, err
 	}
 
 	w := newView(cur, boxes)
@@ -423,6 +432,18 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		return true, nil
 	}
 	return false, nil
+}
+
+// CheckPolicy says why a runner whose rules have this version may not drive the
+// run: a person authorized it under others. One that has ended is only cleaned
+// up.
+func CheckPolicy(r model.Run, version string) error {
+	if version == "" || r.PolicyVersion == version || r.State == model.RunEnded {
+		return nil
+	}
+	return fmt.Errorf("run %d was authorized under version %q of the rules, and this runner has version %q: "+
+		"stop it with lode run stop %d, and this runner will save its work once it drives the run again, or use a runner with the older version",
+		r.ID, r.PolicyVersion, version, r.ID)
 }
 
 // finished reports whether the run has ended and nothing of it is left here.
@@ -623,15 +644,18 @@ func (r *Runner) alone(ctx context.Context) {
 				r.kill(ctx, box.AgentID)
 			}
 		}
+		r.cancelJobs() // what they were copying is saved again below
+		r.wg.Wait()
 	}
 	for _, box := range boxes {
 		a, l, ok := r.owner(box.AgentID)
-		if !ok || l.SavedDead || l.Keep {
+		if !ok || l.SavedDead || l.Keep || r.isBusy(a.ID) {
 			continue
 		}
 		if box.Alive && !cut {
 			r.reopen(box.AgentID, l)
-			r.saveLive(ctx, a, box)
+			// A copy that takes long must not put off the end of the agents.
+			r.do(ctx, a.ID, func(ctx context.Context) { r.saveLive(ctx, a, box) })
 			continue
 		}
 		if err := r.saveDead(ctx, a, box); err != nil {
@@ -838,8 +862,13 @@ func (r *Runner) do(ctx context.Context, attempt int64, fn func(context.Context)
 	}()
 }
 
+// isBusy reports whether a job works on the attempt, or did when this pass
+// began to look: a sandbox that started since then would count as gone.
 func (r *Runner) isBusy(attempt int64) (busy bool) {
-	r.set(func() { _, busy = r.busy[attempt] })
+	r.set(func() {
+		_, busy = r.busy[attempt]
+		busy = busy || slices.Contains(r.stale, attempt)
+	})
 	return busy
 }
 

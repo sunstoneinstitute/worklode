@@ -336,8 +336,11 @@ func (r *Runner) reconcile(ctx context.Context, s *seen, pr *run.PullRequest) {
 	}
 
 	// A change that was pushed again, or that the runner took out itself, has
-	// not been thrown out of the queue.
-	if pr.Dequeued && (st.QueuedHead == "" || pr.HeadSHA != st.QueuedHead) {
+	// not been thrown out of the queue. Nor has one that left it before this
+	// attempt began, or before the runner queued it last: GitHub may not show
+	// yet that it is back.
+	old := !pr.LeftQueueAt.IsZero() && !pr.LeftQueueAt.After(latest(s.StartedAt, st.LeftQueueAt))
+	if pr.Dequeued && (old || st.QueuedHead == "" || pr.HeadSHA != st.QueuedHead) {
 		pr.Dequeued, pr.TakenOut = false, false
 		pr.Checks = slices.DeleteFunc(pr.Checks, func(c run.Check) bool { return c.FromQueue })
 	}
@@ -449,8 +452,15 @@ func (r *Runner) lookAt(ctx context.Context, s *seen, st attemptState) error {
 	return r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Review, st.ReviewedSHA = why, sha })
 }
 
+// sentence puts one sentence after the other.
 func sentence(parts ...string) string {
-	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), " ")
+	parts = slices.DeleteFunc(parts, func(p string) bool { return p == "" })
+	for i := range max(0, len(parts)-1) {
+		if !strings.ContainsAny(parts[i][len(parts[i])-1:], ".!?:") {
+			parts[i] += "."
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 // mainFacts says how the default branch is doing, for the rules that hold

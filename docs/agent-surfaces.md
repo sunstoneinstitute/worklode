@@ -81,6 +81,13 @@ start` needs `--budget` and `--for`, and without a terminal it needs `--yes`. No
 skill names them yet, on purpose: an agent that works in a run must not learn to
 drive one.
 
+**`lode run serve [run]` (WL-REQ-31)** drives a run on the runner's machine and
+holds its credentials, so no skill names it either. With a run's number it
+drives that run and exits. Without one it stays up and drives, one after
+another, the runs whose projects work in `--github-repo`, so a service unit
+needs no number in it. The exit codes below do not say why a runner stopped; its
+output does.
+
 **`lode rule referrers <ref> [--json]` (WL-REQ-1974)** lists what points to a
 rule, one entry per edge, from `GET /api/v1/rules/{id}/referrers`. `substantive`
 marks the entries that make a new version of the rule substantive (WL-REQ-1665),

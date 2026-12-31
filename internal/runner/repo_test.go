@@ -133,9 +133,7 @@ func export(t *testing.T, dir, base string) string {
 		sh(t, dir, "reset", "--quiet")
 		refs = append(refs, runner.SnapshotRef)
 	}
-	for _, ref := range strings.Fields(sh(t, dir, "for-each-ref", "--format=%(refname)", runner.OtherRefs)) {
-		refs = append(refs, ref)
-	}
+	refs = append(refs, strings.Fields(sh(t, dir, "for-each-ref", "--format=%(refname)", runner.OtherRefs))...)
 	return bundle(t, dir, append(refs, "--not", base+"^@")...)
 }
 

@@ -222,6 +222,10 @@ func (r *Runner) start(ctx context.Context, s *seen, token string) {
 		r.quiet(key)
 		return
 	}
+	if errors.Is(err, ErrNoRoom) {
+		r.full(s, err)
+		return
+	}
 	r.sayErr(key, fmt.Errorf("%s: start its agent: %w", s.Task, err))
 	if blame && ctx.Err() == nil {
 		now := r.cfg.Now()
@@ -307,10 +311,49 @@ func (r *Runner) bringUp(ctx context.Context, s *seen, l launch, token string) (
 		Env:       r.cfg.Env(token, meterKey),
 	})
 	if err != nil {
-		return !errors.Is(err, ErrNoRoom), err
+		return true, err
 	}
+	r.room(s)
 	r.say(s.Task, fmt.Sprintf("started an agent (%s).", l.Purpose))
 	return false, r.st.updateLaunch(agent.ID, func(l *launch) { l.Started = true })
+}
+
+// full notes that the disk of this machine has no room for another sandbox. No
+// launch is to blame for that, and the paid ones wait for room.
+func (r *Runner) full(s *seen, err error) {
+	now := r.cfg.Now()
+	var again bool
+	r.set(func() { again, r.noRoom, r.fullAt = r.noRoom, true, now })
+	r.sayErr("state", r.st.update(func(all *state) {
+		if all.Full == nil {
+			all.Full = &span{From: now}
+		}
+		all.Full.To = now
+		all.forAttempt(&s.RunAttempt).NoRoom = true
+	}))
+	if !again {
+		r.say("", fmt.Sprintf("The disk of %s is too full to start an agent (%v). No new task is taken until there is room.", hostname(), err))
+	}
+}
+
+// room notes that a sandbox started.
+func (r *Runner) room(s *seen) {
+	var was bool
+	r.set(func() { was, r.noRoom = r.noRoom, false })
+	if was {
+		r.say("", "The disk has room for an agent again.")
+	}
+	if r.st.attempt(&s.RunAttempt).NoRoom {
+		r.sayErr("state", r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.NoRoom = false }))
+	}
+}
+
+// isFull is whether a new task would have to wait for room on the disk. When
+// nothing has asked for room in a while, the next task finds out.
+func (r *Runner) isFull() (full bool) {
+	now := r.cfg.Now()
+	r.set(func() { full = r.noRoom && now.Sub(r.fullAt) < fullFor })
+	return full
 }
 
 // reopen lets a live agent go on calling the model after the runner was

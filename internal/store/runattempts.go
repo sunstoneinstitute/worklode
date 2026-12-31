@@ -757,7 +757,7 @@ var (
 	attemptStates = []model.AttemptState{model.AttemptWorking, model.AttemptWaiting, model.AttemptMerging,
 		model.AttemptMerged, model.AttemptLanded, model.AttemptParked}
 	parkReasons = []model.ParkReason{model.ParkReview, model.ParkMergeOff, model.ParkChecks, model.ParkConflict,
-		model.ParkCrashed, model.ParkTaskBudget, model.ParkBudget, model.ParkBlocked, model.ParkClosed,
+		model.ParkCrashed, model.ParkUnsaved, model.ParkTaskBudget, model.ParkBudget, model.ParkBlocked, model.ParkClosed,
 		model.ParkTaken, model.ParkDeploy, model.ParkStopped, model.ParkNoChange, model.ParkOutage}
 )
 

@@ -332,7 +332,7 @@ func queueRules(h *hub) {
 func TestMergeQueueFacts(t *testing.T) {
 	const added, out, byPerson, byUs = `{"event":"added_to_merge_queue","actor":{"login":"x"}}`,
 		`{"event":"removed_from_merge_queue","actor":{"login":"github-merge-queue[bot]"}}`,
-		`{"event":"removed_from_merge_queue","actor":{"login":"ann"}}`,
+		`{"event":"removed_from_merge_queue","created_at":"2026-12-01T22:30:00Z","actor":{"login":"ann"}}`,
 		`{"event":"removed_from_merge_queue","actor":{"login":"our-app[bot]"}}`
 	for name, tc := range map[string]struct {
 		events           string
@@ -373,6 +373,9 @@ func TestMergeQueueFacts(t *testing.T) {
 			}
 			if pr.Queued != tc.queued || pr.Dequeued != tc.dequeued || pr.Dequeues != tc.times || pr.TakenOut != tc.takenOut || n != tc.fromQueue || !pr.ChecksDone {
 				t.Errorf("got %+v", pr)
+			}
+			if tc.takenOut && !pr.LeftQueueAt.Equal(time.Date(2026, 12, 1, 22, 30, 0, 0, time.UTC)) {
+				t.Errorf("it left the queue at %s", pr.LeftQueueAt)
 			}
 		})
 	}

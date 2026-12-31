@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,6 +41,7 @@ type stateDir struct {
 
 // state is the content of state.json.
 type state struct {
+	Repository string `json:"repository"` // the one the run's tasks are worked in
 	// ReachedAt is when the server last answered. A runner that starts after a
 	// long outage must know that another one may have taken over.
 	ReachedAt time.Time `json:"reached_at"`
@@ -54,6 +56,8 @@ type state struct {
 	Attempts map[int64]*attemptState `json:"attempts,omitempty"`
 	// Outages is what the rules remember of failures that were repeated.
 	Outages map[string]run.Outage `json:"outages,omitempty"`
+	// Full is when the disk of this machine had no room for a sandbox.
+	Full *span `json:"full,omitempty"`
 }
 
 // launch is an agent the server has paid for, until its sandbox is removed.
@@ -110,8 +114,10 @@ type attemptState struct {
 	// Conflict is the commit that did not rebase without help.
 	Conflict string `json:"conflict,omitempty"`
 	// QueuedHead is the commit the runner last asked GitHub to merge.
-	QueuedHead string `json:"queued_head,omitempty"`
-	Rerun      *rerun `json:"rerun,omitempty"`
+	// LeftQueueAt is when the pull request had left the merge queue before that.
+	QueuedHead  string    `json:"queued_head,omitempty"`
+	LeftQueueAt time.Time `json:"left_queue_at,omitzero"`
+	Rerun       *rerun    `json:"rerun,omitempty"`
 	// Review is why ReviewedSHA needs a person's review.
 	Review      string `json:"review,omitempty"`
 	ReviewedSHA string `json:"reviewed_sha,omitempty"`
@@ -126,6 +132,8 @@ type attemptState struct {
 	// Dropped is set when Place is needed no more, and the server may not have
 	// been told yet.
 	Dropped bool `json:"dropped,omitempty"`
+	// NoRoom is set while an agent on it waits for room on the disk.
+	NoRoom bool `json:"no_room,omitempty"`
 	// Lost is set while the newest work of the last agent is only in one of
 	// those files: what was saved before is then a part of the change.
 	Lost *lost `json:"lost,omitempty"`
@@ -143,6 +151,12 @@ func (l *lost) say() string {
 		return ""
 	}
 	return fmt.Sprintf("The last work of its agent could not be taken over (%s). It is kept in %s.", l.Why, l.Place)
+}
+
+// span is the first and the last time something was seen.
+type span struct {
+	From time.Time `json:"from"`
+	To   time.Time `json:"to"`
 }
 
 // launchRequest is a call to StartAgent whose answer has not been stored.
@@ -264,6 +278,52 @@ func (d *stateDir) load() error {
 		d.state.Outages = map[string]run.Outage{}
 	}
 	return nil
+}
+
+// Unfinished returns the runs in a repository, oldest first, that a runner on
+// this state directory left with an agent, or with a request for one.
+func Unfinished(root, repository string) ([]int64, error) {
+	dirs, err := os.ReadDir(filepath.Join(root, "runs"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("read the state directory: %w", err)
+	}
+	var out []int64
+	for _, dir := range dirs {
+		id, err := strconv.ParseInt(dir.Name(), 10, 64)
+		if err != nil {
+			continue
+		}
+		var s state
+		raw, err := os.ReadFile(filepath.Join(root, "runs", dir.Name(), "state.json")) //nolint:gosec // in the runner's own directory
+		if err != nil || json.Unmarshal(raw, &s) != nil {
+			continue // whoever opens it says what is wrong
+		}
+		open := s.Next != ""
+		for _, l := range s.Launches {
+			open = open || !l.Keep
+		}
+		for _, a := range s.Attempts {
+			open = open || a.Request != nil
+		}
+		if open && strings.EqualFold(s.Repository, repository) {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// Name is what the server knows the runner of this state directory by. It is
+// empty before the directory's first run.
+func Name(root string) string {
+	name, _ := os.ReadFile(filepath.Join(root, "runner")) //nolint:gosec // in the runner's own directory
+	return string(name)
+}
+
+// Free reports whether the server would give the run to the runner of this name:
+// nobody else drives it.
+func Free(r model.Run, name string, now time.Time) bool {
+	return r.Runner == "" || r.Runner == name || r.RunnerSeenAt == nil || now.Sub(*r.RunnerSeenAt) > takeoverAfter
 }
 
 func (d *stateDir) path() string { return filepath.Join(d.dir, "state.json") }
