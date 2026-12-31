@@ -71,7 +71,6 @@ func TestDecideBehindMain(t *testing.T) {
 
 		// It is moved only when it could merge.
 		{"it needs a review", []edit{code, landing("internal/a/a.go"), set(func(a *Attempt) { a.Change.Review = "x" })}, "park review"},
-		{"the run is paused", []edit{code, landing("internal/a/a.go"), paused}, ""},
 		{"the time is up", []edit{code, landing("internal/a/a.go"), expired(1)}, "park stopped"},
 
 		// Others land again and again.

@@ -390,9 +390,6 @@ func (w *world) turn(d time.Duration) {
 		if !w.quiet {
 			w.repaired = w.main
 		}
-		if w.run.State == model.RunPaused && w.rng.IntN(100) == 0 {
-			w.run.State = model.RunActive
-		}
 	}
 	if !w.quiet && w.chance(500) {
 		w.broken = !w.broken
@@ -425,9 +422,6 @@ func (w *world) turn(d time.Duration) {
 		case queued && !late && w.chance(40):
 			w.run.Limits.ExpiresAt = w.now
 			w.say("the time is up")
-		case w.chance(900) || queued && w.chance(30):
-			w.run.State = map[model.RunState]model.RunState{model.RunActive: model.RunPaused, model.RunPaused: model.RunActive}[w.run.State]
-			w.say("a person sets the run %s", w.run.State)
 		}
 	}
 	if w.closes && w.run.State != model.RunEnded && !w.now.Before(w.run.Limits.ExpiresAt) {
@@ -998,7 +992,7 @@ func (w *world) do(f Facts, act Action) bool {
 			ok = ok && (c.Conclusion == "success" || c.FromQueue)
 		}
 		switch {
-		case !l.MayMerge, w.run.State == model.RunPaused, !w.stopAt.IsZero(), j.review != "", j.Change.Lost != "", pr.TakenOut:
+		case !l.MayMerge, !w.stopAt.IsZero(), j.review != "", j.Change.Lost != "", pr.TakenOut:
 			w.failf("%s: a merge that is not allowed", j.Task)
 		case j.early && l.MayMerge && (pr.Asked == nil || *pr.Asked != ""):
 			w.failf("%s: a merge past what a person asked for", j.Task)
@@ -1162,9 +1156,9 @@ func (j *job) ready() bool {
 func (j *job) queued() bool { return j.open() && j.PR != nil && j.PR.Queued }
 
 // quietQueue is whether the merge queue must be empty after a pass: the run
-// is paused, stopped or an hour past its time, and everything answers.
+// is stopped or an hour past its time, and everything answers.
 func (w *world) quietQueue() bool {
-	halted := w.run.State == model.RunPaused || !w.stopAt.IsZero() || !w.now.Before(w.run.Limits.ExpiresAt.Add(time.Hour))
+	halted := !w.stopAt.IsZero() || !w.now.Before(w.run.Limits.ExpiresAt.Add(time.Hour))
 	return halted && !w.down[ServiceGitHub] && !w.down[ServiceWorklode]
 }
 

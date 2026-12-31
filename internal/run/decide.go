@@ -106,9 +106,8 @@ var infraWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 //	an earlier run finished it, and
 //	  somebody asked for a change since  park "review"
 //	part of its work is lost             park "unsaved"
-//	run over or paused, or held by a
-//	  failed deploy or by the deploy
-//	  order, and queued                  leave the merge queue
+//	run over, or held by a failed deploy
+//	  or by the deploy order, and queued leave the merge queue
 //	run over                             park, as "stopped" unless there is a better reason:
 //	                                     a finished change that needs a person parks as "review",
 //	                                     unless a check of it fails
@@ -135,8 +134,8 @@ var infraWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 //	  green, time is up, and another
 //	    task has to be deployed first    park "waits": a later run merges it
 //	  green, time is up                  park "stopped", ready to merge
-//	  green, paused, or held by a failed
-//	    deploy or by the deploy order    wait
+//	  green, held by a failed deploy or
+//	    by the deploy order              wait
 //	  green, thrown out of the queue     queue again, rebase or repair
 //	  green                              merge
 //
@@ -233,7 +232,6 @@ type pass struct {
 	// expired is whether the run's time is up, late whether nothing may begin
 	// any more: it is, or the run was stopped.
 	expired, late bool
-	paused        bool
 	// deploys are the repositories with a failed deploy.
 	deploys map[string]*deploys
 	// inOrder are the changes that wait for another task, and for nothing else.
@@ -260,7 +258,6 @@ func newPass(f Facts) *pass {
 		Facts:   f,
 		stopped: ended && f.Run.EndReason != model.RunEndExpired,
 		expired: ended && f.Run.EndReason == model.RunEndExpired,
-		paused:  f.Run.State == model.RunPaused,
 		inOrder: map[int64]bool{},
 		depends: map[[2]int64]string{},
 		failing: map[int64]map[string]bool{},
@@ -393,14 +390,9 @@ func (p *pass) attempt(a Attempt) []Action {
 	if gone := p.gone(a, pr); gone != nil {
 		return gone
 	}
-	why := ""
-	switch {
-	case p.over:
+	why := cmp.Or(p.held(a), p.order(a))
+	if p.over {
 		why = "the run is over"
-	case p.paused:
-		why = "the run is paused"
-	default:
-		why = cmp.Or(p.held(a), p.order(a))
 	}
 	refused := pr != nil && pr.Dequeued && p.Now.Sub(a.UpdatedAt) >= retryMerge
 	if held := p.overFor() >= letGoLimit; held && pr != nil && pr.Queued {
@@ -730,7 +722,7 @@ func (p *pass) relaunch(a Attempt, why model.AgentPurpose, note string, check *C
 			fmt.Sprintf("the $%.2f left of what one task may cost do not pay for another agent", float64(max(left, 0))/1e6), "it still needs one: "+note))
 	}
 	if last := lastAgent(a); why == model.AgentResume && a.Restarts >= max(1, p.Run.Limits.MaxRestarts) &&
-		last.EndedAt != nil && p.since(launchNeeds, *last.EndedAt) >= refusedLimit && !p.paused && p.slots > 0 {
+		last.EndedAt != nil && p.since(launchNeeds, *last.EndedAt) >= refusedLimit && p.slots > 0 {
 		// It has restarts left by the count here, and none by the server's,
 		// which has refused this launch on every pass.
 		return park(a, model.ParkOutage, sentences("Worklode starts no more agents on it", "it still needs one: "+note))
@@ -771,7 +763,7 @@ func (p *pass) start(launches [][]Action) (now [][]Action, waiting int) {
 		l := g[len(g)-1]
 		a := p.open[slices.IndexFunc(p.open, func(a Attempt) bool { return a.ID == l.AttemptID })]
 		switch {
-		case p.paused || p.Down[ServiceModel]:
+		case p.Down[ServiceModel]:
 			waiting++
 			continue
 		case p.money < p.needs(a) && p.Run.ReservedMicros <= 0 && !paid:
@@ -939,7 +931,7 @@ func (p *pass) rebase(a Attempt, note, signature string) []Action {
 // green decides for a change whose required checks all passed.
 func (p *pass) green(a Attempt, pr *PullRequest, doneAt time.Time) []Action {
 	held, order := p.held(a), p.order(a)
-	mayNot := p.paused || held != "" || order != ""
+	mayNot := held != "" || order != ""
 	switch {
 	case a.Change.Review != "":
 		return park(a, model.ParkReview, a.Change.Review)
@@ -1039,9 +1031,6 @@ func (p *pass) next(waiting int) []Action {
 		if idle {
 			return end(model.RunEndExpired, "its time is up")
 		}
-		return nil
-	}
-	if p.paused {
 		return nil
 	}
 	changed := p.changedAt()

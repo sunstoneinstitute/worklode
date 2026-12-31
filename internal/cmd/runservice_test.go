@@ -255,7 +255,7 @@ func TestRunServeWithoutARun(t *testing.T) {
 	n.add(2, func(r *model.Run) { r.PolicyVersion = "0" })
 	n.add(3, func(r *model.Run) { r.Limits.Projects = []string{"there"} })
 	n.add(4, func(r *model.Run) { r.Runner, r.RunnerSeenAt = "somebody-else", &now })
-	n.add(5, func(r *model.Run) { r.State = model.RunPaused })
+	n.add(5, func(r *model.Run) { r.State = model.RunEnded })
 	n.add(7, nil)
 	n.add(6, nil)
 	s := start("m")
