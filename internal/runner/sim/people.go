@@ -39,6 +39,9 @@ const (
 	// OneLogin gives the runner the token of a person, so that GitHub shows the
 	// same login for what either of them does.
 	OneLogin = "one_login"
+	// OtherApp has another App make the drafts of this night, make them ready, and
+	// open pull requests, where a person would. It is somebody else all the same.
+	OtherApp = "other_app"
 )
 
 // The moments of Params.During, and the calls of Params.Then.
@@ -54,6 +57,8 @@ const (
 )
 
 const otherBase = "release"
+
+const otherTool = "other-tool[bot]"
 
 const opensDraft, opensReady = "draft", "ready"
 
@@ -106,6 +111,14 @@ func (h *Hub) openOf(t *taskTruth) *PullRequest {
 	return nil
 }
 
+// somebody is who makes drafts, or makes them ready, when the run does not.
+func (h *Hub) somebody() string {
+	if h.otherApp {
+		return otherTool
+	}
+	return aPerson
+}
+
 // opensFirst is whether the run fails to open a pull request now. A person opens
 // one right after that. It is theirs, unless GitHub shows the login of the run.
 func (h *Hub) opensFirst(branch string) bool {
@@ -116,15 +129,19 @@ func (h *Hub) opensFirst(branch string) bool {
 	how := t.opens
 	t.opens = ""
 	h.w.logf("the run cannot open a pull request for %s", t.ID)
+	who := aWriter
+	if h.otherApp {
+		who = otherTool
+	}
 	h.w.after(minutes(0.1), func() {
-		h.w.logf("%s opens one (%s)", aWriter, how)
+		h.w.logf("%s opens one (%s)", who, how)
 		pr, err := h.openPR(branch, "Let me look at this first", "", how == opensDraft)
 		if err != nil {
 			h.w.logf("that fails: %v", err)
 			return
 		}
-		if !h.oneLogin {
-			pr.opener = aWriter
+		if !h.oneLogin || h.otherApp {
+			pr.opener = who
 		}
 	})
 	return true
@@ -335,7 +352,8 @@ func People(seed int64) *Scenario {
 // Drafts is a night of Held in which most changes may merge by themselves, and
 // people make pull requests drafts that the run has made ready, or that it works
 // on. In some of them GitHub lists events late, by seconds and now and then by
-// minutes, or shows one login for the run and a person.
+// minutes, or shows one login for the run and a person. In some it is another App
+// that does it.
 func Drafts(seed int64) *Scenario {
 	g, s := &generator{rand.New(rand.NewPCG(uint64(seed), 0xd4af))}, Held(seed)
 	s.ID, s.Source = fmt.Sprintf("drafts-%d", seed), "random, around drafts"
@@ -401,6 +419,9 @@ func Drafts(seed int64) *Scenario {
 			}
 		}
 		s.Faults = append(s.Faults, faults...)
+	}
+	if apps := (&generator{rand.New(rand.NewPCG(uint64(seed), 0xa99))}); apps.chance(0.2) {
+		at(OtherApp, Params{})
 	}
 	if err := s.check(); err != nil {
 		panic(fmt.Sprintf("simulator: the generator made a bad scenario: %v", err))

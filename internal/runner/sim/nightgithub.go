@@ -64,9 +64,12 @@ func (g githubPort) PullRequest(_ context.Context, branch string, number int64) 
 // show is a pull request as the runner's GitHub client describes one.
 func (h *Hub) show(pr *PullRequest) *run.PullRequest {
 	h.showed(pr)
+	if pr.state == "open" && pr.opener != "" { // the client asks no more about it
+		return &run.PullRequest{Number: pr.number, HeadSHA: pr.head, OpenedBy: pr.opener, Open: true, Draft: pr.draft, OtherBase: pr.base, UpdatedAt: pr.updated, Conflicting: h.conflicts(pr.head)}
+	}
 	events := h.listed(pr)
 	out := &run.PullRequest{
-		Number: pr.number, HeadSHA: pr.head, OpenedBy: pr.opener, Open: pr.state == "open", Draft: pr.draft, Merged: pr.state == "merged", MergeSHA: pr.mergeSHA, Queue: true, OtherBase: pr.base,
+		Number: pr.number, HeadSHA: pr.head, Open: pr.state == "open", Draft: pr.draft, Merged: pr.state == "merged", MergeSHA: pr.mergeSHA, Queue: true, OtherBase: pr.base,
 		Queued: events.queued, Dequeued: events.dequeued, Dequeues: events.dequeues, UpdatedAt: pr.updated,
 		ReviewOpen: pr.held() && !h.mute,
 	}
@@ -114,8 +117,11 @@ func (g githubPort) Yes(_ context.Context, branch string, number int64) (out run
 	g.proc.check()
 	g.h.spring(pr.task, duringAsk)
 	g.h.showed(pr)
-	out = runner.Yes{Number: pr.number, HeadSHA: pr.head, OpenedAt: pr.opened, OpenedBy: pr.opener, Open: pr.state == "open", Merged: pr.state == "merged", Draft: pr.draft}
+	out = runner.Yes{Number: pr.number, HeadSHA: pr.head, OpenedAt: pr.opened, Open: pr.state == "open", Merged: pr.state == "merged", Draft: pr.draft}
 	if !out.Open {
+		return out, nil
+	}
+	if out.OpenedBy = pr.opener; out.OpenedBy != "" { // the client asks no more about it
 		return out, nil
 	}
 	if out.Queued = g.h.listed(pr).queued; pr.armed && pr.byPerson {
@@ -181,9 +187,8 @@ func (g githubPort) OpenPullRequest(_ context.Context, branch, title, body strin
 	case pr == nil:
 	case pr.state != "open":
 		g.h.handsOff(pr, "the run opens a second one")
-	case pr.title != title || pr.body != body:
-		g.h.showed(pr) // this call finds it first
-		g.h.handsOff(pr, "the run gives it another title or text")
+	default: // the client changes nothing about it
+		return g.h.show(pr), nil
 	}
 	if g.h.opensFirst(branch) {
 		return nil, errNoReply
@@ -239,7 +244,7 @@ func (g githubPort) Unqueue(_ context.Context, number int64) error {
 	if err := g.ask(); err != nil {
 		return err
 	}
-	if pr := g.h.byNumber(number); pr != nil {
+	if pr := g.h.byNumber(number); pr != nil && slices.Contains(g.h.queue, pr) {
 		g.h.takeOut(pr)
 	}
 	return g.told(nil)

@@ -224,7 +224,7 @@ func (n *night) answerAll(day Day) (all []answered, named []string) {
 			ask(commenter, saidComment)
 		case DraftsIt:
 			ask(aWriter, saidChanges)
-			w.hub.setDraft(pr, true, aPerson)
+			w.hub.setDraft(pr, true, w.hub.somebody())
 		case DraftsAtWork, DraftsAway:
 			ask(commenter, saidComment)
 			w.draftsLater(pr.task, a.answer == DraftsAway)

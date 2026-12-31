@@ -174,11 +174,11 @@ func (w *World) strike(f *firing) bool {
 		if pr := w.hub.openOf(t); p.During == nil && pr != nil && pr.draft == draft {
 			return false // it is one already, and nobody can tell what they want
 		}
-		return w.hub.acts(t, p, func(pr *PullRequest) { w.hub.setDraft(pr, draft, aPerson) })
+		return w.hub.acts(t, p, func(pr *PullRequest) { w.hub.setDraft(pr, draft, w.hub.somebody()) })
 	case PersonRedrafts:
 		return w.hub.acts(t, p, func(pr *PullRequest) {
-			w.hub.setDraft(pr, false, aPerson)
-			w.hub.setDraft(pr, true, aPerson)
+			w.hub.setDraft(pr, false, w.hub.somebody())
+			w.hub.setDraft(pr, true, w.hub.somebody())
 		})
 	case PersonOpens:
 		if w.hub.openOf(t) != nil {
@@ -189,6 +189,8 @@ func (w *World) strike(f *firing) bool {
 		w.hub.late = minutes(*p.Minutes)
 	case OneLogin:
 		w.hub.oneLogin = true
+	case OtherApp:
+		w.hub.otherApp = true
 	case EdgeAdded:
 		return w.addOrder(t, *p.After)
 	case StopNight:
