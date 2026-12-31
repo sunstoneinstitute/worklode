@@ -84,10 +84,12 @@ type Attempt struct {
 	Change  Change
 	PR      *PullRequest
 	Deploy  DeployState
-	// DeployRun is the newest try of the workflow run that deploys the merge of
-	// this attempt, while Deploy is failed: its first failed job. It is nil when
-	// no run is known. DeployNewer says that a deploy of a later commit of the
-	// default branch has started since, so that this one is not to be repeated.
+	// DeployRun is the first failed job in the newest try of the workflow run
+	// that deploys the merge of this attempt. It is nil when no job failed, or
+	// no run is known. It stays when a later deploy has carried the change to
+	// dev, so that Deploy is confirmed. DeployNewer says that a deploy of a
+	// later commit of the default branch has started since: a repeat of this one
+	// would put the older commit back.
 	DeployRun   *Check
 	DeployNewer bool
 	// Taken is whether somebody else holds the task now, or its lease ended.
