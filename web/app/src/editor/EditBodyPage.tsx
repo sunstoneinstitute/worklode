@@ -2,17 +2,16 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { type BodyConflict, saveBody } from "@/api/mutations"
-import { type BodySubject, type BodyTarget, HttpError, browser, useBodySubject, useMe, useThreads } from "@/api/queries"
+import { type BodySubject, type BodyTarget, browser, useBodySubject, useMe, useThreads } from "@/api/queries"
 import { markStale } from "@/api/query-client"
 import type { components } from "@/api/schema"
 import { Button } from "@/components/ui/button"
-import { LoadError, LoadingBlock } from "@/components/ui/load-state"
 import { UnsavedChangesDialog } from "@/components/ui/unsaved-changes-dialog"
 import { Main } from "@/components/view/main"
+import { QueryPage } from "@/components/view/page"
 import { useDraft } from "@/hooks/use-draft"
 import { useLeaveGuard } from "@/hooks/use-leave-guard"
 import { usePageTitle } from "@/hooks/use-page-title"
-import { NotFound } from "@/pages/NotFound"
 import { cn } from "cn"
 import { type Blocks, BodyEditor, type BodyEditorInstance } from "./BodyEditor"
 import { BodyToolbar } from "./BodyToolbar"
@@ -44,23 +43,14 @@ function draftBlocks(raw: string): EditorBlock[] | null {
  */
 export function EditBodyPage({ target, viewHref }: { target: BodyTarget; viewHref: string }) {
   const subject = useBodySubject(target)
-  if (subject.error instanceof HttpError && subject.error.status === 404) return <NotFound />
   return (
-    <Main className="flex flex-col gap-6 p-5 pt-8 text-text-primary lg:p-page">
-      {subject.isPending ? (
-        <LoadingBlock label="Loading" className="h-80" />
-      ) : subject.isError ? (
-        <LoadError message="Couldn't load it." onRetry={() => void subject.refetch()} />
-      ) : (
-        <BodyEditPage
-          key={subject.data.lockId}
-          target={target}
-          loaded={subject.data}
-          viewHref={viewHref}
-          reload={async () => (await subject.refetch()).data}
-        />
+    <QueryPage query={subject} noun="the text">
+      {(loaded) => (
+        <Main className="flex flex-col gap-6 p-5 pt-8 text-text-primary lg:p-page">
+          <BodyEditPage key={loaded.lockId} target={target} loaded={loaded} viewHref={viewHref} reload={async () => (await subject.refetch()).data} />
+        </Main>
       )}
-    </Main>
+    </QueryPage>
   )
 }
 
@@ -240,7 +230,7 @@ function BodyEditPage({
           <ConflictPane conflict={conflict} saving={saving} onKeepMine={() => void save(conflict.body_sha256 ?? "")} onTakeTheirs={() => void takeTheirs()} />
         )}
       </div>
-      <CommentPanel subject={loaded.threads} version={loaded.version} threads={threads.data ?? []} pending={pending} onOpened={() => setPending(null)} />
+      <CommentPanel subject={loaded.threads} version={loaded.version} threads={threads.data ?? []} pending={pending} onDone={() => setPending(null)} />
       </div>
       {lock.status === "locked" && dialog && (
         <LockedDialog

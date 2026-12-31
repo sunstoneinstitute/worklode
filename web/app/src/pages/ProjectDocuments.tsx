@@ -1,14 +1,12 @@
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router"
-import type { UseQueryResult } from "@tanstack/react-query"
-import { useId, useState, type ReactNode } from "react"
+import { useId, useState } from "react"
 import { useProject, useProjectDocs, useProjectRules } from "@/api/queries"
 import { BackboneDocList } from "@/components/BackboneDocList"
 import { BackboneRuleList } from "@/components/BackboneRuleList"
 import { DocumentList } from "@/components/DocumentList"
 import { OpenReviews } from "@/components/review/OpenReviews"
-import { LoadError, LoadingBlock } from "@/components/ui/load-state"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Page } from "@/components/view/page"
+import { Page, QueryPart } from "@/components/view/page"
 import { DOCUMENT_TABS, type DocumentTab } from "@/lib/content-types"
 
 /**
@@ -52,21 +50,15 @@ export function ProjectDocuments() {
   )
 }
 
-function Loaded<T>({ query, noun, children }: { query: UseQueryResult<T>; noun: string; children: (data: T) => ReactNode }) {
-  if (query.isPending) return <LoadingBlock label={`Loading ${noun}`} className="h-64" />
-  if (query.isError) return <LoadError message={`Couldn't load ${noun}.`} onRetry={() => void query.refetch()} />
-  return children(query.data)
-}
-
 function SpecsOrPlans({ projectId, kind }: { projectId: string; kind: "spec" | "plan" }) {
   const [closed, setClosed] = useState(false)
   const docs = useProjectDocs(projectId, kind, closed)
   return (
     <>
       <ShowClosed what="superseded, withdrawn or executed" checked={closed} onChange={setClosed} />
-      <Loaded query={docs} noun={`${kind}s`}>
+      <QueryPart query={docs} noun={`${kind}s`}>
         {(data) => <BackboneDocList docs={data} label={kind === "spec" ? "Specs" : "Plans"} empty={closed ? `No ${kind}s yet` : `No open ${kind}s`} />}
-      </Loaded>
+      </QueryPart>
     </>
   )
 }
@@ -77,9 +69,9 @@ function Rules({ projectId }: { projectId: string }) {
   return (
     <>
       <ShowClosed what="superseded or withdrawn" checked={closed} onChange={setClosed} />
-      <Loaded query={rules} noun="rules">
+      <QueryPart query={rules} noun="rules">
         {(data) => <BackboneRuleList rules={data} empty={closed ? "No rules yet" : "No open rules"} />}
-      </Loaded>
+      </QueryPart>
     </>
   )
 }

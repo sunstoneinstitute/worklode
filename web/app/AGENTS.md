@@ -228,6 +228,16 @@ A write marks everything read so far as old (`markStale` in
 `useMutation` does this by itself; a write sent any other way calls `markStale`.
 A write that changes the page it is on also invalidates that page's own query.
 
+What a person types stays on its page until the server has it:
+
+- A page that has its data keeps it when a later read fails. `QueryPage` and
+  `QueryPart` do this. A page that reads `isError` itself looks at `data` first.
+- The router keeps a page's state when only a parameter in the address changes.
+  So give the part that holds typed text a `key`, the record's id.
+  `ProjectLayout` does this for the project.
+- A form sends with `useSend` (`src/hooks/use-send.ts`), so that two clicks send
+  once, and empties itself only when `send` says that the write went through.
+
 Show a missing fact as missing. A panel with no data is left out or says so in
 one line ("None."), and a page never makes up a count, a state or a record that
 the server did not send.
@@ -409,7 +419,8 @@ paints each open thread's byte range as a ProseMirror decoration, never a mark,
 and maps a selection to the anchor's bytes and quote through `bytes.ts`
 against the blocks as loaded. `CommentPanel.tsx` lists the threads and opens,
 replies to and resolves them through the thread routes; the mocks keep them in
-`db.threads`. A task body has none.
+`db.threads`. A comment with words in it stays on the text it was started on,
+whatever is selected since, until its writer moves it. A task body has none.
 
 ## DataTable: generic, schema-driven table component
 

@@ -49,7 +49,8 @@ function DocumentAt({ address }: { address: DocAddress }) {
   const query = useDocPage(address, shown)
   return (
     <QueryPage query={query} noun="the document">
-      {(page) => <DocumentPage page={page} />}
+      {/* A comment being written, and what came of an accept, belong to one document */}
+      {(page) => <DocumentPage key={page.id} page={page} />}
     </QueryPage>
   )
 }

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import { Fragment, type ReactNode } from "react"
 import { Outlet, useParams } from "@tanstack/react-router"
 import { HttpError, useProject } from "@/api/queries"
 import { ProjectToolbar } from "@/components/ProjectToolbar"
@@ -15,14 +15,17 @@ import { NotFound } from "@/pages/NotFound"
  * bottom of the window, as its own wrapper used to. A project id the
  * server doesn't know gets the Not Found page instead; any other failure
  * shows an error with Retry in place of the toolbar and page, since
- * nothing below it can be trusted without the project.
+ * nothing below it can be trusted without the project. Once the project is
+ * here a later read that fails changes nothing: the page may hold typed text.
+ * The page starts anew for each project, so what was typed in one never
+ * stands in another.
  */
 export function ProjectLayout() {
   const { projectId } = useParams({ from: "/projects/$projectId" })
   const project = useProject(projectId)
 
-  if (project.error instanceof HttpError && project.error.status === 404) return <NotFound />
-  if (project.isError) {
+  if (project.isError && !project.data) {
+    if (project.error instanceof HttpError && project.error.status === 404) return <NotFound />
     return (
       <div className="min-h-screen bg-background pt-13 lg:pt-19">
         <Main className="p-5 lg:p-page">
@@ -34,7 +37,9 @@ export function ProjectLayout() {
 
   return (
     <ProjectFrame projectId={projectId}>
-      <Outlet />
+      <Fragment key={projectId}>
+        <Outlet />
+      </Fragment>
     </ProjectFrame>
   )
 }

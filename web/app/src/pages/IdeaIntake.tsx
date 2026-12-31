@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react"
 import { useParams } from "@tanstack/react-router"
 import { format, parseISO } from "date-fns"
 import { useCreateIdeaSource, useDeleteDocument, useSaveIntake, useShareIdea, useUpdateDocument } from "@/api/mutations"
-import { HttpError, useCrew, useIdea, useIdeaSources, useLitmusTests, useMe, usePreResearch } from "@/api/queries"
+import { useCrew, useIdea, useIdeaSources, useLitmusTests, useMe, usePreResearch } from "@/api/queries"
 import type { Idea, ProjectDocument } from "@/api/types"
 import { SOURCE_COLUMNS } from "@/components/DocumentList"
 import { IdeaForm, type IdeaFormHandle } from "@/components/IdeaForm"
@@ -19,9 +19,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SidePanel, SidePanelTitle } from "@/components/ui/side-panel"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Main } from "@/components/view/main"
+import { QueryPage, QueryPart } from "@/components/view/page"
 import { useMediaQuery } from "@/hooks/use-media-query"
+import { useSend } from "@/hooks/use-send"
 import { STORY_TYPE_OPTIONS } from "@/lib/content-types"
-import { NotFound } from "@/pages/NotFound"
 
 type Intake = { pre_research_authorized: boolean; decision: string }
 type LitmusTest = NonNullable<ReturnType<typeof useLitmusTests>["data"]>[number]
@@ -154,19 +155,20 @@ function PitchCard({ idea, author, onEdit }: { idea: Idea; author: string; onEdi
 /** Shown instead of everything intake-side while the idea is private (WL-REQ-1807) */
 function PrivateIdeaPanel({ idea, canShare }: { idea: Idea; canShare: boolean }) {
   const share = useShareIdea()
+  const { sending, send } = useSend()
   const [confirming, setConfirming] = useState(false)
   return (
     <section aria-label="Private idea" className="flex flex-wrap items-center gap-4 rounded-card bg-surface p-panel text-base">
       <p className="flex-1">This idea is private: only you can see it. Share it to send it to intake.</p>
       {canShare ? (
         <>
-          <Button variant="outline" size="sm" disabled={share.isPending} onClick={() => setConfirming(true)} className={OUTLINED_BUTTON}>
+          <Button variant="outline" size="sm" disabled={sending} onClick={() => setConfirming(true)} className={OUTLINED_BUTTON}>
             Share
           </Button>
           <ConfirmDialog
             open={confirming}
             message={SHARE_IDEA_CONFIRM}
-            onConfirm={() => share.mutate(idea.id ?? "")}
+            onConfirm={() => void send(() => share.mutateAsync(idea.id ?? ""))}
             onOpenChange={setConfirming}
           />
         </>
@@ -184,8 +186,10 @@ function litmusTestLabel(date: string, index: number) {
 function LitmusTab({ tests }: { tests: ReturnType<typeof useLitmusTests> }) {
   const [testId, setTestId] = useState<string>()
 
-  if (tests.isPending) return <LoadingBlock label="Loading litmus tests" className="min-h-100" />
-  if (tests.isError) return <LoadError message="Couldn't load the litmus tests." onRetry={() => void tests.refetch()} />
+  if (!tests.data) {
+    if (tests.isError) return <LoadError message="Couldn't load the litmus tests." onRetry={() => void tests.refetch()} />
+    return <LoadingBlock label="Loading litmus tests" className="min-h-100" />
+  }
   if (tests.data.length === 0) return <p className="rounded-card bg-surface p-panel text-base">No litmus test yet.</p>
 
   // The newest test until another is picked
@@ -236,19 +240,19 @@ function PreResearchTab({ research }: { research: ReturnType<typeof usePreResear
   return (
     <div className="flex flex-col gap-5">
       <h2 className="text-2xl">AI Pre-Research</h2>
-      {research.isPending ? (
-        <LoadingBlock label="Loading pre-research" className="h-40" />
-      ) : research.isError ? (
-        <LoadError message="Couldn't load the pre-research." onRetry={() => void research.refetch()} />
-      ) : research.data.length === 0 ? (
-        <p className="rounded-card bg-surface p-panel text-base">No pre-research yet.</p>
-      ) : (
-        <ul className="list-disc space-y-2 rounded-card bg-surface p-panel pl-10">
-          {research.data.map((finding) => (
-            <li key={finding}>{finding}</li>
-          ))}
-        </ul>
-      )}
+      <QueryPart query={research} noun="the pre-research">
+        {(findings) =>
+          findings.length === 0 ? (
+            <p className="rounded-card bg-surface p-panel text-base">No pre-research yet.</p>
+          ) : (
+            <ul className="list-disc space-y-2 rounded-card bg-surface p-panel pl-10">
+              {findings.map((finding) => (
+                <li key={finding}>{finding}</li>
+              ))}
+            </ul>
+          )
+        }
+      </QueryPart>
     </div>
   )
 }
@@ -262,6 +266,7 @@ function getSourceId(source: ProjectDocument) {
 function SourcesTab({ ideaId }: { ideaId: string }) {
   const sources = useIdeaSources(ideaId)
   const createSource = useCreateIdeaSource(ideaId)
+  const { sending, send } = useSend()
   const updateMutate = useUpdateDocument().mutate
   const deleteMutate = useDeleteDocument().mutate
   const onUpdateRow = useCallback(
@@ -270,8 +275,10 @@ function SourcesTab({ ideaId }: { ideaId: string }) {
   )
   const onRemoveRow = useCallback((id: string) => deleteMutate(id), [deleteMutate])
 
-  if (sources.isPending) return <LoadingBlock label="Loading sources" className="h-80" />
-  if (sources.isError) return <LoadError message="Couldn't load the sources." onRetry={() => void sources.refetch()} />
+  if (!sources.data) {
+    if (sources.isError) return <LoadError message="Couldn't load the sources." onRetry={() => void sources.refetch()} />
+    return <LoadingBlock label="Loading sources" className="h-80" />
+  }
 
   return (
     <DataTable
@@ -285,8 +292,8 @@ function SourcesTab({ ideaId }: { ideaId: string }) {
         <Button
           variant="outline"
           size="sm"
-          disabled={createSource.isPending}
-          onClick={() => createSource.mutate({ name: "Untitled source", type: "document", status: "draft" })}
+          disabled={sending}
+          onClick={() => void send(() => createSource.mutateAsync({ name: "Untitled source", type: "document", status: "draft" }))}
           className={OUTLINED_BUTTON}
         >
           Add Source
@@ -313,34 +320,29 @@ type Section = (typeof SECTIONS)[number]["value"]
  */
 export function IdeaIntake() {
   const { ideaId } = useParams({ from: "/ideas/$ideaId/intake" })
+  const idea = useIdea(ideaId)
+  return (
+    <div className="min-h-screen bg-background pt-13 lg:flex lg:flex-col lg:pt-19">
+      <QueryPage query={idea} noun="the idea">
+        {(data) => <IntakeBody key={ideaId} idea={data} ideaId={ideaId} />}
+      </QueryPage>
+    </div>
+  )
+}
+
+function IntakeBody({ idea, ideaId }: { idea: Idea; ideaId: string }) {
   const me = useMe().id ?? ""
-  const ideaQuery = useIdea(ideaId)
-  const shared = ideaQuery.data?.status === "intake"
+  const shared = idea.status === "intake"
   const litmus = useLitmusTests(ideaId, shared)
   const research = usePreResearch(ideaId, shared)
   const crew = useCrew()
   const saveIntake = useSaveIntake()
+  const { send } = useSend()
   const [section, setSection] = useState<Section>("pitch")
   const [editingPitch, setEditingPitch] = useState(false)
   const pitchFormRef = useRef<IdeaFormHandle>(null)
   const desktop = useMediaQuery("(min-width: 1024px)")
 
-  if (ideaQuery.isError && ideaQuery.error instanceof HttpError && ideaQuery.error.status === 404) return <NotFound />
-  if (ideaQuery.isPending || ideaQuery.isError) {
-    return (
-      <div className="min-h-screen bg-background pt-13 lg:pt-19">
-        <Main className="p-5 pt-8 lg:p-page">
-          {ideaQuery.isPending ? (
-            <LoadingBlock label="Loading idea" className="h-80" />
-          ) : (
-            <LoadError message="Couldn't load the idea." onRetry={() => void ideaQuery.refetch()} />
-          )}
-        </Main>
-      </div>
-    )
-  }
-
-  const idea = ideaQuery.data
   const mine = idea.author === me
   const authorName = crew.data?.find((c) => c.actor === idea.author)?.display_name || idea.author || ""
   const storyType = STORY_TYPE_OPTIONS.find((option) => option.value === idea.story_type)
@@ -368,7 +370,7 @@ export function IdeaIntake() {
                 : "Your decision is required to authorize pre-research for this idea."
             }
           >
-            <IntakeActions intake={intake} onChange={(next) => saveIntake.mutate({ id: ideaId, patch: { intake: next } })} />
+            <IntakeActions intake={intake} onChange={(next) => void send(() => saveIntake.mutateAsync({ id: ideaId, patch: { intake: next } }))} />
           </TaskHighlight>
         </div>
       )}
@@ -376,7 +378,7 @@ export function IdeaIntake() {
   )
 
   return (
-    <div className="min-h-screen bg-background pt-13 lg:flex lg:flex-col lg:pt-19">
+    <>
       <div className="flex flex-col px-5 pb-5 lg:grid lg:flex-1 lg:grid-cols-12 lg:items-stretch lg:p-0">
         <Main className="flex min-w-0 flex-col gap-8 pt-8 text-text-primary lg:col-span-8 lg:p-page">
           <div className="flex flex-col items-start gap-2">
@@ -429,6 +431,6 @@ export function IdeaIntake() {
           />
         </SidePanel>
       ) : null}
-    </div>
+    </>
   )
 }

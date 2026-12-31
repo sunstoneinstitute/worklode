@@ -273,20 +273,15 @@ export function ProjectSummary({ projectId, name = "Project Summary" }: { projec
   const summary = useProjectSummary(projectId)
   const crew = useCrew()
 
-  if (summary.isPending || crew.isPending) {
-    return <LoadingBlock label="Loading project summary" className="h-80" />
-  }
-  if (summary.isError || crew.isError) {
-    return (
-      <LoadError
-        message="Couldn't load the project summary."
-        onRetry={() => {
-          if (summary.isError) void summary.refetch()
-          if (crew.isError) void crew.refetch()
-        }}
-      />
-    )
-  }
-
-  return <SummaryCard name={name} summary={summary.data} crew={crew.data} />
+  if (summary.data && crew.data) return <SummaryCard name={name} summary={summary.data} crew={crew.data} />
+  if (summary.isPending || crew.isPending) return <LoadingBlock label="Loading project summary" className="h-80" />
+  return (
+    <LoadError
+      message="Couldn't load the project summary."
+      onRetry={() => {
+        if (summary.isError) void summary.refetch()
+        if (crew.isError) void crew.refetch()
+      }}
+    />
+  )
 }

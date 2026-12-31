@@ -152,8 +152,10 @@ export function IdeaList() {
   )
   const onRemoveRow = useCallback((id: string) => deleteMutate(id), [deleteMutate])
 
-  if (ideas.isPending) return <LoadingBlock label="Loading ideas" className="h-80" />
-  if (ideas.isError) return <LoadError message="Couldn't load ideas." onRetry={() => void ideas.refetch()} />
+  if (!ideas.data) {
+    if (ideas.isError) return <LoadError message="Couldn't load ideas." onRetry={() => void ideas.refetch()} />
+    return <LoadingBlock label="Loading ideas" className="h-80" />
+  }
 
   return (
     <div className="flex flex-col gap-4">

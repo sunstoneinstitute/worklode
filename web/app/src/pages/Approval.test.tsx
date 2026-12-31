@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it } from "vitest"
 import { approvals } from "@/mocks/pages/approvals"
@@ -80,6 +80,57 @@ describe("/approvals/$approvalId", () => {
     await user.type(within(decision).getByRole("textbox", { name: "Why does the decision no longer hold?" }), "The header breaks")
     await user.click(within(decision).getByRole("button", { name: "Reopen" }))
     await waitFor(() => expect(approvals.rows[4]).toMatchObject({ state: "changes_requested", decision_note: "The header breaks" }))
+  })
+
+  it("keeps a note being typed when somebody else saves one, and lets its writer choose", async () => {
+    const user = userEvent.setup()
+    const { queryClient } = await renderApp("/approvals/5")
+    const note = await section("Impact note")
+    const box = within(note).getByRole("textbox", { name: "What does the upstream change mean here?" })
+    await user.clear(box)
+    await user.type(box, "My own words")
+    const arrives = async (text: string) => {
+      approvals.rows[4].note = text
+      await act(() => queryClient.refetchQueries({ queryKey: ["approvals"] }))
+      expect(await within(note).findByText(text, { selector: "blockquote" })).toBeInTheDocument()
+    }
+    await arrives("Words of another")
+    expect(box).toHaveValue("My own words")
+    expect(box).toHaveFocus()
+    expect(within(note).getByRole("status")).toHaveTextContent("This was changed while you were writing.")
+
+    // Saving replaces it
+    await user.click(within(note).getByRole("button", { name: "Save note" }))
+    expect(await within(note).findByText("My own words", { selector: "blockquote" })).toBeInTheDocument()
+    expect(within(note).getByRole("status")).toBeEmptyDOMElement()
+    expect(box).toHaveValue("My own words")
+
+    // The other's words are one click away
+    await user.type(box, " and more")
+    await arrives("Later words")
+    await user.click(within(note).getByRole("button", { name: "Use the new text instead" }))
+    expect(box).toHaveValue("Later words")
+    expect(box).toHaveFocus()
+    expect(within(note).getByRole("status")).toBeEmptyDOMElement()
+
+    // Nothing typed since, so the box follows
+    await arrives("The last words")
+    expect(box).toHaveValue("The last words")
+  })
+
+  it("keeps a note with the approval it was written for", async () => {
+    const user = userEvent.setup()
+    delete approvals.rows[4].note
+    approvals.rows.push({ ...approvals.rows[4], id: 9, title: "Read the old column" })
+    const { router } = await renderApp("/approvals/9")
+    await screen.findByRole("heading", { level: 1, name: "Read the old column" })
+    await act(() => router.navigate({ to: "/approvals/$approvalId", params: { approvalId: "5" } }))
+    await screen.findByRole("heading", { level: 1, name: "Read the new column" })
+    const box = () => within(screen.getByRole("region", { name: "Impact note" })).getByRole("textbox")
+    await user.type(box(), "About the new column")
+    await act(() => router.navigate({ to: "/approvals/$approvalId", params: { approvalId: "9" } }))
+    await screen.findByRole("heading", { level: 1, name: "Read the old column" })
+    expect(box()).toHaveValue("")
   })
 
   it("is not found for an approval that does not exist", async () => {
