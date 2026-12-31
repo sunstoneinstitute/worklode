@@ -289,12 +289,15 @@ type DecomposeInput struct {
 // It names one task, or a plan whose draft tasks are all published. The
 // acting actor is the session's (WL-REQ-1338 rule 6).
 //
-// Tasks, beside Plan, are the plan's draft tasks the caller was shown. The
-// publish is refused with a 409 when they are no longer the plan's draft tasks.
+// SHA256 is the hash of what the caller was shown, as the page's own read gave
+// it: with Task the task's title and body (TaskPage.TextSHA256), with Plan the
+// ids and titles of the plan's draft tasks (DocPublish.SHA256). The publish is
+// refused with a 409 when that has changed since. A caller that leaves it out is
+// not checked.
 type TaskPublishInput struct {
-	Task  string   `json:"task,omitempty"`
-	Plan  int64    `json:"plan,omitempty"`
-	Tasks []string `json:"tasks,omitempty"`
+	Task   string `json:"task,omitempty"`
+	Plan   int64  `json:"plan,omitempty"`
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 // TaskPublishResponse is the reply to POST /api/v1/projects/{id}/tasks/publish:

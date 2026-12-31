@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1054,15 +1053,12 @@ func (s *server) publishTasksInProject(w http.ResponseWriter, r *http.Request) {
 
 // publishTasks performs `lode task publish` (draft -> ready) for a page's
 // Publish button. The body names one task, or a plan whose draft tasks are
-// all published.
+// all published together (store.PublishTasks).
 //
 // The refusals mirror progressAccept's. A task or plan of another project is
-// a 404, because the route is project-scoped. A task that is not draft, or a
-// plan with no draft task, is a 409: the button is drawn only on a draft, so
+// a 404, because the route is project-scoped. A task that is not draft, a plan
+// with no draft task, or one that is not as the caller was shown it, is a 409:
 // the request came from a stale page.
-//
-// Each task moves in its own event, so a bulk publish refused part way leaves
-// the tasks before the refusal published and names how many.
 func (s *server) publishTasks(w http.ResponseWriter, r *http.Request, projectID string, body model.TaskPublishInput) {
 	ctx := r.Context()
 	fail := func(err error) {
@@ -1074,7 +1070,6 @@ func (s *server) publishTasks(w http.ResponseWriter, r *http.Request, projectID 
 		writeErr(w, code, msg)
 	}
 
-	var ids []string
 	switch {
 	case body.Task != "" && body.Plan == 0:
 		t, err := s.st.GetTask(ctx, body.Task)
@@ -1086,11 +1081,7 @@ func (s *server) publishTasks(w http.ResponseWriter, r *http.Request, projectID 
 			refuse(http.StatusNotFound, "refused", "not found")
 			return
 		}
-		if t.State != "draft" {
-			refuse(http.StatusConflict, "conflict", fmt.Sprintf("%s is %s, not draft", t.ID, t.State))
-			return
-		}
-		ids = []string{t.ID}
+		body.Task = t.ID // the caller may name it by an id it had before
 	case body.Plan != 0 && body.Task == "":
 		doc, err := s.st.GetDoc(ctx, body.Plan)
 		if err != nil {
@@ -1101,51 +1092,21 @@ func (s *server) publishTasks(w http.ResponseWriter, r *http.Request, projectID 
 			refuse(http.StatusNotFound, "refused", "not found")
 			return
 		}
-		tasks, err := s.st.ListTasks(ctx, store.TaskFilter{
-			Project: projectID, PlanDoc: doc.ID, States: []string{"draft"},
-		})
-		if err != nil {
-			fail(err)
-			return
-		}
-		for _, t := range tasks {
-			ids = append(ids, t.ID)
-		}
-		// Only these ids are published, so a draft minted from here on stays one.
-		if body.Tasks != nil && !slices.Equal(slices.Sorted(slices.Values(body.Tasks)), slices.Sorted(slices.Values(ids))) {
-			ref := s.withProjectKey(ctx, *doc).FormatRef()
-			s.observeProgressWrite("publish", "conflict")
-			s.mapStoreErr(w, &store.ChangedError{Act: "published", What: ref, Why: "the draft tasks of " + ref + " changed after you read them"})
-			return
-		}
-		if len(ids) == 0 {
-			refuse(http.StatusConflict, "conflict", fmt.Sprintf("plan %d has no draft tasks", doc.ID))
-			return
-		}
 	default:
 		refuse(http.StatusUnprocessableEntity, "refused", "name one task or one plan")
 		return
 	}
 
-	for i, id := range ids {
-		err := s.recordTaskEvent(ctx, "web", "task.transition", id,
-			map[string]string{"from": "draft", "to": "ready", "route": "tasks/publish"},
-			func(tx *sql.Tx, eventID int64) error {
-				return store.Transition(tx, s.st.Now(), id, "draft", "ready", eventID)
-			})
-		switch {
-		case err == nil:
-			continue
-		// The task left draft between the read above and the write.
-		case errors.Is(err, store.ErrBadTransition), errors.Is(err, store.ErrInvalidInput):
-			refuse(http.StatusConflict, "conflict", fmt.Sprintf("%s: %v (published %d before it)", id, err, i))
-		default:
-			fail(err)
-		}
-		return
+	published, err := s.st.PublishTasks(ctx, projectID, body)
+	switch {
+	case err == nil:
+		s.observeProgressWrite("publish", "ok")
+		writeJSON(w, http.StatusOK, model.TaskPublishResponse{Published: published})
+	case errors.Is(err, store.ErrBadTransition), errors.Is(err, store.ErrInvalidInput):
+		refuse(http.StatusConflict, "conflict", err.Error())
+	default:
+		fail(err)
 	}
-	s.observeProgressWrite("publish", "ok")
-	writeJSON(w, http.StatusOK, model.TaskPublishResponse{Published: ids})
 }
 
 // taskRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
@@ -1179,7 +1140,7 @@ var taskRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.Task{}, http.StatusForbidden: model.ErrorResponse{}, http.StatusUnprocessableEntity: model.ErrorResponse{}, http.StatusConflict: bodySaveConflict},
 	},
 	"POST /api/v1/projects/{id}/tasks/publish": {
-		summary:   "Publish one draft task, or every draft task of a plan, from a page; refused when the plan's draft tasks are no longer the ones the caller names",
+		summary:   "Publish one draft task, or every draft task of a plan, from a page; refused when they are no longer what the caller was shown",
 		request:   model.TaskPublishInput{},
 		responses: map[int]any{http.StatusOK: model.TaskPublishResponse{}, http.StatusConflict: model.ErrorResponse{}},
 	},
