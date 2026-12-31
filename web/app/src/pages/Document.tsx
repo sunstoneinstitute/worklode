@@ -226,7 +226,7 @@ function Contents({ page }: { page: DocPage }) {
         <TableBody>
           {contents.map((section, i) => (
             <TableRow key={section.anchor || i}>
-              <TableCell className="min-w-48 whitespace-normal" style={{ paddingInlineStart: `${Math.max((section.depth ?? 2) - 2, 0) + 0.5}rem` }}>
+              <TableCell className="min-w-48 wrap-anywhere whitespace-normal" style={{ paddingInlineStart: `${Math.max((section.depth ?? 2) - 2, 0) + 0.5}rem` }}>
                 <AppLink href={`#${section.anchor}`}>{sectionName(section)}</AppLink>
               </TableCell>
               <TableCell className="font-mono text-13">#{section.anchor}</TableCell>
@@ -453,7 +453,7 @@ function Versions({ page }: { page: DocPage }) {
           {versions.map((v) => (
             <TableRow key={v.version}>
               <TableCell>{link(v.version, v.version)}</TableCell>
-              <TableCell className="min-w-48 whitespace-normal">{link(v.version, v.title)}</TableCell>
+              <TableCell className="min-w-48 wrap-anywhere whitespace-normal">{link(v.version, v.title)}</TableCell>
               <TableCell>{v.issued}</TableCell>
               <TableCell>
                 <Time value={v.created_at} />
