@@ -12,7 +12,22 @@ type Schemas = components["schemas"]
 
 // Under "ideas", so an edited pitch refreshes the dossier that shows it
 export const intakeKeys = {
+  running: [...queryKeys.ideas.all, "intake"] as const,
+  ended: [...queryKeys.ideas.all, "intake-ended"] as const,
   detail: (task: string) => [...queryKeys.ideas.all, "intake", task] as const,
+}
+
+/** The shared ideas that wait for something, or with `ended` those that became projects or were stopped */
+export function useIntake({ ended = false, enabled = true } = {}) {
+  return useQuery({
+    queryKey: ended ? intakeKeys.ended : intakeKeys.running,
+    enabled,
+    queryFn: async () => {
+      const { data, error, response } = await api.GET("/api/v1/intake", { params: { query: ended ? { ended } : {} } })
+      if (error) throw failure(error, response)
+      return data.candidates ?? []
+    },
+  })
 }
 
 /** One idea's dossier. `task` is empty while the idea is private: then nothing is asked. */

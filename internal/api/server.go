@@ -831,7 +831,6 @@ func (s *server) registerAddresses(r *router) {
 	moved := func(to string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, to, http.StatusFound) }
 	}
-	r.web("GET /intake", moved("/ideas"))
 	r.web("GET /knowledge", moved("/docs"))
 	r.web("GET /projects/{id}/{section}", func(w http.ResponseWriter, _ *http.Request) {
 		webErr(w, http.StatusNotFound, "not found")
