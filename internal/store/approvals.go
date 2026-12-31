@@ -534,23 +534,24 @@ func OpenApprovalsForEntity(tx *sql.Tx, entityKind, entityID string) ([]Approval
 
 // ResolveApproval stamps state, resolving_actor and resolved_at for a verdict
 // given outside Worklode, as the pull request review ingest does. It carries
-// no decision note and drops the one an earlier decision left. There is no
-// state guard here: callers reach the row through OpenApprovalForLane (or
-// their own open-state check) first.
+// no decision note and is no self-review, and drops what an earlier decision
+// left of either. There is no state guard here: callers reach the row through
+// OpenApprovalForLane (or their own open-state check) first.
 func ResolveApproval(tx *sql.Tx, id int64, state string,
 	resolvingActor *string, at time.Time) error {
-	return resolveApproval(tx, id, state, resolvingActor, nil, at)
+	return resolveApproval(tx, id, state, resolvingActor, nil, nil, at)
 }
 
 // resolveApproval is the one write of a decision's columns, shared by
-// ResolveApproval and DecideApproval so the two paths cannot drift.
+// ResolveApproval and DecideApproval so the two paths cannot drift. selfReviewer
+// is the author when they decided on their own work, nil otherwise.
 func resolveApproval(tx *sql.Tx, id int64, state string,
-	resolvingActor, note *string, at time.Time) error {
+	resolvingActor, note, selfReviewer *string, at time.Time) error {
 	_, err := tx.Exec(
 		`UPDATE approvals SET state = $1, resolving_actor = $2, resolved_at = $3,
-		   decision_note = $4
-		 WHERE id = $5`,
-		state, resolvingActor, at.UTC(), note, id)
+		   decision_note = $4, exception_authorized_by = $5
+		 WHERE id = $6`,
+		state, resolvingActor, at.UTC(), note, selfReviewer, id)
 	if err != nil {
 		return fmt.Errorf("resolve approval %d: %w", id, err)
 	}
@@ -621,16 +622,12 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 	if note == nil && state != "approved" {
 		return nil, ErrNoDecisionNote
 	}
+	a.ExceptionAuthorizedBy = nil
 	if selfReview {
-		if _, err := tx.Exec(
-			`UPDATE approvals SET exception_authorized_by = $2 WHERE id = $1`,
-			a.ID, in.ActorID); err != nil {
-			return nil, fmt.Errorf("record self-review on approval %d: %w", a.ID, err)
-		}
 		a.ExceptionAuthorizedBy = &in.ActorID
 	}
 
-	if err := resolveApproval(tx, a.ID, state, &in.ActorID, note, in.Now); err != nil {
+	if err := resolveApproval(tx, a.ID, state, &in.ActorID, note, a.ExceptionAuthorizedBy, in.Now); err != nil {
 		return nil, err
 	}
 	if err := clearPatchedOnFullApproval(tx, a, state); err != nil {
@@ -673,7 +670,7 @@ func reopenDependentReview(tx *sql.Tx, now time.Time, impact *Approval) error {
 	}
 	if _, err := tx.Exec(
 		`UPDATE approvals SET state = 'awaiting', resolving_actor = NULL,
-		   resolved_at = NULL, decision_note = NULL
+		   resolved_at = NULL, decision_note = NULL, exception_authorized_by = NULL
 		 WHERE id = $1`, approved.ID); err != nil {
 		return fmt.Errorf("reopen review %d after an impact decision: %w", approved.ID, err)
 	}
@@ -784,13 +781,13 @@ func decisionFacts(ctx context.Context, db rowsQueryer, actorID string, ids []in
 }
 
 // ReopenApproval flips changes_requested back to awaiting (WL-REQ-124's
-// re-request edge), clearing resolving_actor, resolved_at and the decision's
-// note. No-op on any
-// other state, including approved.
+// re-request edge), clearing what the decision left: resolving_actor,
+// resolved_at, its note and who reviewed their own work. No-op on any other
+// state, including approved.
 func ReopenApproval(tx *sql.Tx, id int64) error {
 	_, err := tx.Exec(
 		`UPDATE approvals SET state = 'awaiting', resolving_actor = NULL,
-		   resolved_at = NULL, decision_note = NULL
+		   resolved_at = NULL, decision_note = NULL, exception_authorized_by = NULL
 		 WHERE id = $1 AND state = 'changes_requested'`,
 		id)
 	if err != nil {
