@@ -1,9 +1,11 @@
 package progress
 
 import (
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -393,5 +395,67 @@ func TestDeriveCountsNoRequirements(t *testing.T) {
 	}
 	if want := (model.ProgressCounts{Planning: 1}); out.Counts != want {
 		t.Errorf("counts = %+v, want %+v", out.Counts, want)
+	}
+}
+
+// TestDeriveByUserStory is WL-REQ-1844: a row per user story by the rules a
+// spec's row follows, over the requirements that refine it. One without a
+// requirement needs planning. Requirements outside every user story are one
+// last row that no count includes, and the bar counts a requirement once.
+func TestDeriveByUserStory(t *testing.T) {
+	req := func(n int) Section {
+		return Section{Rule: fmt.Sprintf("WL-REQ-%d", n), Heading: fmt.Sprintf("Requirement %d", n)}
+	}
+	out := DeriveByUserStory(Input{
+		Project: "p1",
+		UserStories: []UserStory{
+			{Ref: "WL-US-1", Title: "Sign in", Requirements: []Section{req(4), req(5)}},
+			{Ref: "WL-US-2", Title: "Export"},
+			{Ref: "WL-US-3", Title: "Search", Requirements: []Section{req(5)}},
+			{Ref: "WL-US-6", Title: "Print", Requirements: []Section{req(8)}},
+		},
+		NoUserStory: []Section{req(7)},
+		Plans: []Plan{
+			// Two specs arrange WL-REQ-5, so the plan's one edge is read twice.
+			{Doc: 1, Ref: "WL-PLAN-1", Status: "accepted", Tasks: []Task{{State: "merged"}}, Covers: []Cover{
+				{Spec: 10, Anchor: "sec-1", Rule: "WL-REQ-5"}, {Spec: 11, Anchor: "sec-9", Rule: "WL-REQ-5"},
+			}},
+			// No spec arranges WL-REQ-8.
+			{Doc: 2, Ref: "WL-PLAN-2", Status: "accepted", Tasks: []Task{{State: "ready", Stall: "idle"}}, Covers: []Cover{{Rule: "WL-REQ-8"}}},
+			{Doc: 3, Ref: "WL-PLAN-3", Status: "accepted", Tasks: []Task{{State: "ready"}}, Covers: []Cover{{Spec: 10, Anchor: "sec-2", Rule: "WL-REQ-99"}}},
+		},
+	})
+
+	var got []string
+	for _, g := range out.Groups {
+		if g.Specs != nil {
+			t.Errorf("group %s has specs", g.Key)
+		}
+		for _, us := range g.UserStories {
+			line := g.Key + " " + us.Group + " " + us.Ref + ": " + us.Next.Text
+			for _, s := range us.Sections {
+				line += fmt.Sprintf(" | %s %s %v", s.Rule, s.State, s.Plans)
+			}
+			for _, p := range us.Plans {
+				line += " + " + p.Ref
+			}
+			got = append(got, line)
+		}
+	}
+	want := []string{
+		"active active WL-US-6: 1 open task in WL-PLAN-2 | WL-REQ-8 not_started [WL-PLAN-2] + WL-PLAN-2",
+		"planning planning WL-US-1: 1 requirement unplanned | WL-REQ-4 unplanned [] | WL-REQ-5 built [WL-PLAN-1] + WL-PLAN-1",
+		"planning planning WL-US-2: no requirement builds it",
+		"built built WL-US-3: nothing outstanding | WL-REQ-5 built [WL-PLAN-1] + WL-PLAN-1",
+		"no_user_story no_user_story : 1 requirement unplanned | WL-REQ-7 unplanned []",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("rows =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if want := (model.ProgressCounts{Active: 1, Planning: 2, Built: 1}); out.Counts != want {
+		t.Errorf("counts = %+v, want %+v", out.Counts, want)
+	}
+	if want := []model.ProgressSlice{{State: "built", Count: 1}, {State: "not_started", Count: 1}, {State: "unplanned", Count: 2}}; !reflect.DeepEqual(out.Bar, want) {
+		t.Errorf("bar = %+v, want %+v", out.Bar, want)
 	}
 }

@@ -19,7 +19,6 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -28,33 +27,57 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/watcher"
 )
 
-// readProgress is the one read behind every progress answer: the derived
-// model for sub, narrowed to specs when it names any, with each document's
+// readProgress is the read behind every progress answer by spec: the derived
+// model for sub, narrowed to specs when it names any.
+func (s *server) readProgress(ctx context.Context, project *store.Project, sub Subject, specs []int64) (model.ProjectProgress, error) {
+	return s.deriveProgress(ctx, project, sub, progress.Derive, func() (progress.Input, error) {
+		return s.st.ProjectProgress(ctx, project.ID, sub.ActorID, specs)
+	})
+}
+
+// readProgressByUserStory is the same with a row per user story (WL-REQ-1844).
+func (s *server) readProgressByUserStory(ctx context.Context, project *store.Project, sub Subject) (model.ProjectProgress, error) {
+	return s.deriveProgress(ctx, project, sub, progress.DeriveByUserStory, func() (progress.Input, error) {
+		return s.st.ProjectProgressByUserStory(ctx, project.ID, sub.ActorID)
+	})
+}
+
+// deriveProgress derives what read finds, and adds each document's and rule's
 // URL and the acts sub may take. The event cursor is read first, so a stream
 // followed from it repeats an event this answer already shows rather than
 // missing one.
-func (s *server) readProgress(ctx context.Context, projectID string, sub Subject, specs []int64) (model.ProjectProgress, error) {
+func (s *server) deriveProgress(ctx context.Context, project *store.Project, sub Subject, derive func(progress.Input) model.ProjectProgress, read func() (progress.Input, error)) (model.ProjectProgress, error) {
 	cursor, err := s.st.EventLogHorizonID(ctx)
 	if err != nil {
 		return model.ProjectProgress{}, err
 	}
-	in, err := s.st.ProjectProgress(ctx, projectID, sub.ActorID, specs)
+	in, err := read()
 	if err != nil {
 		return model.ProjectProgress{}, err
 	}
-	p := progress.Derive(in)
+	p := derive(in)
 	p.EventCursor = cursor
+	keys := map[string]string{project.Key: project.ID}
+	urls := func(sections []model.ProgressSection, plans []model.ProgressPlan) {
+		for i := range sections {
+			sections[i].URL = ruleRefPath(sections[i].Rule, keys)
+		}
+		for i := range plans {
+			plans[i].URL = progressDocURL(project.ID, "plan", plans[i].Doc, plans[i].Ref)
+		}
+	}
 	for _, g := range p.Groups {
 		for i := range g.Specs {
 			spec := &g.Specs[i]
-			spec.URL = progressDocURL(projectID, "spec", spec.Doc, spec.Ref)
-			key, _, _ := strings.Cut(spec.Ref, "-SPEC-")
-			for j := range spec.Sections {
-				spec.Sections[j].URL = ruleRefPath(spec.Sections[j].Rule, map[string]string{key: projectID})
+			spec.URL = progressDocURL(project.ID, "spec", spec.Doc, spec.Ref)
+			urls(spec.Sections, spec.Plans)
+		}
+		for i := range g.UserStories {
+			us := &g.UserStories[i]
+			if us.Ref != "" {
+				us.URL = ruleRefPath(us.Ref, keys)
 			}
-			for j := range spec.Plans {
-				spec.Plans[j].URL = progressDocURL(projectID, "plan", spec.Plans[j].Doc, spec.Plans[j].Ref)
-			}
+			urls(us.Sections, us.Plans)
 		}
 	}
 	// The acts belong to a browser session (WL-REQ-1771), so a token's
@@ -62,12 +85,18 @@ func (s *server) readProgress(ctx context.Context, projectID string, sub Subject
 	if sub.Via != authToken {
 		var docs []int64
 		var owners []string
+		addPlans := func(plans []model.ProgressPlan) {
+			for _, plan := range plans {
+				docs, owners = append(docs, plan.Doc), append(owners, plan.Owner)
+			}
+		}
 		for _, g := range p.Groups {
 			for _, spec := range g.Specs {
 				docs, owners = append(docs, spec.Doc), append(owners, spec.Owner)
-				for _, plan := range spec.Plans {
-					docs, owners = append(docs, plan.Doc), append(owners, plan.Owner)
-				}
+				addPlans(spec.Plans)
+			}
+			for _, us := range g.UserStories {
+				addPlans(us.Plans)
 			}
 		}
 		standings, err := s.st.ReviewStandings(ctx, docs)
@@ -97,11 +126,26 @@ func progressDocURL(project, kind string, doc int64, ref string) string {
 func (s *server) getProjectProgress(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	projectID := r.PathValue("id")
-	if _, err := s.st.GetProject(ctx, projectID); err != nil {
+	var params model.ProjectProgressParams
+	if err := readQuery(r, &params); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	project, err := s.st.GetProject(ctx, projectID)
+	if err != nil {
 		s.mapStoreErr(w, err)
 		return
 	}
-	p, err := s.readProgress(ctx, projectID, subjectFrom(r), nil)
+	var p model.ProjectProgress
+	switch params.By {
+	case "", model.ProgressBySpec:
+		p, err = s.readProgress(ctx, project, subjectFrom(r), nil)
+	case model.ProgressByUserStory:
+		p, err = s.readProgressByUserStory(ctx, project, subjectFrom(r))
+	default:
+		writeErr(w, http.StatusUnprocessableEntity, "by must be "+model.ProgressBySpec+" or "+model.ProgressByUserStory)
+		return
+	}
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
@@ -121,11 +165,12 @@ func (s *server) getProgressSpec(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, err := s.st.GetProject(ctx, projectID); err != nil {
+	project, err := s.st.GetProject(ctx, projectID)
+	if err != nil {
 		s.mapStoreErr(w, err)
 		return
 	}
-	p, err := s.readProgress(ctx, projectID, subjectFrom(r), []int64{docID})
+	p, err := s.readProgress(ctx, project, subjectFrom(r), []int64{docID})
 	if err != nil {
 		s.observeProgressFragmentRender("spec", "error")
 		s.mapStoreErr(w, err)
@@ -161,11 +206,12 @@ func progressDerivedSpec(p model.ProjectProgress, doc int64) (model.ProgressSpec
 func (s *server) getProgressSummary(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	projectID := r.PathValue("id")
-	if _, err := s.st.GetProject(ctx, projectID); err != nil {
+	project, err := s.st.GetProject(ctx, projectID)
+	if err != nil {
 		s.mapStoreErr(w, err)
 		return
 	}
-	p, err := s.readProgress(ctx, projectID, subjectFrom(r), nil)
+	p, err := s.readProgress(ctx, project, subjectFrom(r), nil)
 	if err != nil {
 		s.observeProgressFragmentRender("summary", "error")
 		s.mapStoreErr(w, err)
@@ -207,6 +253,26 @@ func (s *server) offerProgressActs(p *model.ProjectProgress, sub Subject, standi
 		}
 		return o
 	}
+	offerPlans := func(plans []model.ProgressPlan) {
+		for j := range plans {
+			plan := &plans[j]
+			plan.Acts = nil
+			if plan.State == "draft" {
+				plan.Acts = append(plan.Acts, offerAccept(plan.Ref, plan.Owner, names[plan.Owner], viewer))
+			}
+			plan.Acts = append(plan.Acts, review(plan.Doc, plan.Ref, plan.URL))
+			for k := range plan.Tasks {
+				if m := plan.Tasks[k].Merge; m != nil {
+					switch {
+					case s.appAuth == nil:
+						m.Reason = "no GitHub App is configured"
+					case m.Reason == "" && viewer == "":
+						m.Reason = "sign in to merge"
+					}
+				}
+			}
+		}
+	}
 	for _, g := range p.Groups {
 		for i := range g.Specs {
 			spec := &g.Specs[i]
@@ -224,24 +290,10 @@ func (s *server) offerProgressActs(p *model.ProjectProgress, sub Subject, standi
 			// A spec with nothing outstanding is a no-op the route answers
 			// with added 0, not an act to leave out.
 			spec.Acts = append(spec.Acts, signedIn("rally", "assemble a rally"), review(spec.Doc, spec.Ref, spec.URL))
-			for j := range spec.Plans {
-				plan := &spec.Plans[j]
-				plan.Acts = nil
-				if plan.State == "draft" {
-					plan.Acts = append(plan.Acts, offerAccept(plan.Ref, plan.Owner, names[plan.Owner], viewer))
-				}
-				plan.Acts = append(plan.Acts, review(plan.Doc, plan.Ref, plan.URL))
-				for k := range plan.Tasks {
-					if m := plan.Tasks[k].Merge; m != nil {
-						switch {
-						case s.appAuth == nil:
-							m.Reason = "no GitHub App is configured"
-						case m.Reason == "" && viewer == "":
-							m.Reason = "sign in to merge"
-						}
-					}
-				}
-			}
+			offerPlans(spec.Plans)
+		}
+		for i := range g.UserStories {
+			offerPlans(g.UserStories[i].Plans)
 		}
 	}
 	if p.Draft != nil {
@@ -1025,8 +1077,13 @@ var progressRouteDocs = map[string]routeDoc{
 		},
 	},
 	"GET /api/v1/projects/{id}/progress": {
-		summary:   "Get a project's spec and plan progress",
-		responses: map[int]any{http.StatusOK: model.ProjectProgress{}},
+		summary: "Get a project's progress, by spec or by user story",
+		params:  model.ProjectProgressParams{},
+		responses: map[int]any{
+			http.StatusOK:                  model.ProjectProgress{},
+			http.StatusNotFound:            model.ErrorResponse{},
+			http.StatusUnprocessableEntity: model.ErrorResponse{},
+		},
 	},
 	"GET /api/v1/projects/{id}/progress/spec/{doc}": {
 		summary: "Get one spec's row of a project's progress",

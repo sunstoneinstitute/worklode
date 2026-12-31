@@ -74,8 +74,8 @@ Flags: --from, --to
   Flags: --bare-superseded, --deleted, --has-notes, --kind, --needs-execution, --needs-planning, --older-than, --owner, --project, --repo, --status, --unresolved
 - `lode doc note` — Leave an anchored, non-blocking note on a document section
   Flags: --body, --body-file
-- `lode doc progress` — How much of each spec in a project exists, and what moves it next
-  Flags: --project, --repo
+- `lode doc progress` — How much of each spec or user story in a project exists, and what moves it next
+  Flags: --by, --project, --repo
 - `lode doc referrers` — List the open work pointing at one section of a document
 - `lode doc rename` — Give a doc a new ref and rewrite every citation of the old one
   Flags: --dry-run, --no-files, --project, --rewrite-main, --rewrite-prs, --yes
