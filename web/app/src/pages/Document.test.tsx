@@ -256,6 +256,29 @@ test("the owner of every draft accepts them all at once", async () => {
   expect((await which()).queryByText("Drafts")).not.toBeInTheDocument()
 })
 
+test("the line about an accept takes the focus once, not again when the page is read again", async () => {
+  openDrafts({ view: "drafts" })
+  const { queryClient } = await renderApp(SPEC)
+  await confirm("Accept 1 draft", "Accept 1 draft of rules in WL-SPEC-4")
+  const line = await screen.findByText(/^Accepted 1 draft/)
+  await waitFor(() => expect(line).toHaveFocus())
+  const link = (await which()).getByRole("link", { name: "Changes" })
+  link.focus()
+  docPages[0].title = "Icon sets"
+  await act(() => queryClient.refetchQueries({ queryKey: ["docs", "page"] }))
+  await title("Icon sets")
+  expect(line).toBeInTheDocument()
+  expect(link).toHaveFocus()
+})
+
+test("a server that fails without a word has accepted nothing, and the page says so", async () => {
+  server.use(http.post("/api/v1/docs/:id/accept", () => new HttpResponse(null, { status: 503, headers: { "Content-Length": "0" } })))
+  await renderApp(PLAN)
+  await confirm("Accept", "Accept WL-PLAN-7")
+  expect(await screen.findByRole("alert")).toHaveTextContent("The server cannot answer now (error 503). Try again in a moment.")
+  expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled()
+})
+
 test("the owner of some drafts accepts those and sees whose the others are", async () => {
   openDrafts({ view: "drafts" })
   await renderApp(SPEC)
