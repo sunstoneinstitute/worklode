@@ -95,10 +95,18 @@ func (r *Runner) carryOut(ctx context.Context, w *view, actions []run.Action) {
 			todo[act.AttemptID] = append(todo[act.AttemptID], act)
 		}
 	}
+	for _, s := range w.attempts {
+		if r.st.attempt(&s.RunAttempt).Shown != "" && todo[s.ID] == nil && !s.foreign && !r.isBusy(s.ID) {
+			order = append(order, s.ID)
+		}
+	}
 	for _, id := range order {
 		s, acts := byID[id], todo[id]
 		r.do(ctx, id, func(ctx context.Context) {
-			for _, act := range acts {
+			if errors.Is(r.lookNow(ctx, s), errLeft) {
+				return
+			}
+			for i, act := range acts {
 				err := r.guarded(func() error { return r.carry(ctx, s, act) })
 				if waits := errors.Is(err, errTaken) || errors.Is(err, errHeld) || errors.Is(err, errLeft) || errors.Is(err, ErrRunBusy); !waits {
 					r.cfg.Metrics.action(act.Kind, err)
@@ -113,6 +121,9 @@ func (r *Runner) carryOut(ctx context.Context, w *view, actions []run.Action) {
 				case err != nil:
 					r.sayErr(s.Task+" "+string(act.Kind), fmt.Errorf("%s: %w", s.Task, err))
 					r.gaveUp(ctx, s, act, err)
+					if act.Kind == run.ActUnqueue && i+1 < len(acts) && (acts[i+1].Kind == run.ActKill || acts[i+1].Kind == run.ActSettle) {
+						continue // the end of an agent waits for no queue
+					}
 					return
 				}
 				r.quiet(s.Task + " " + string(act.Kind))
@@ -129,7 +140,7 @@ func (r *Runner) carryOut(ctx context.Context, w *view, actions []run.Action) {
 		}
 	}
 	for range next {
-		if r.isFenced() || r.isFull() || !r.next(ctx) {
+		if r.isFenced() || r.isFull() || r.isNotYet() || !r.next(ctx) {
 			break
 		}
 	}
@@ -488,8 +499,12 @@ func (r *Runner) clear(ctx context.Context, a model.RunAttempt, open bool, box S
 			place = r.localPlace(ctx, a)
 		}
 		if place != "" && place != a.SavedAt {
-			s := &seen{Attempt: run.Attempt{RunAttempt: a}}
-			if err := r.patch(ctx, s, model.UpdateAttemptInput{SavedAt: &place}); err != nil {
+			s, in := &seen{Attempt: run.Attempt{RunAttempt: a}}, model.UpdateAttemptInput{SavedAt: &place}
+			if more := r.st.attempt(&a).secretNote(a.Note); more != "" {
+				note := sentence(more, a.Note)
+				in.Note = &note
+			}
+			if err := r.patch(ctx, s, in); err != nil {
 				if !refused(err) {
 					return err
 				}
@@ -504,13 +519,21 @@ func (r *Runner) clear(ctx context.Context, a model.RunAttempt, open bool, box S
 // byHand leaves a change that no machine may push to a person, with the files
 // to do it from.
 func (r *Runner) byHand(ctx context.Context, s *seen, why error) error {
+	// What was not committed is in the files too, and may hold a credential.
+	if _, err := r.keepRest(ctx, s); err != nil {
+		return err
+	}
+	secret := r.st.attempt(&s.RunAttempt).Secret
+	if e := (*SecretError)(nil); errors.As(why, &e) {
+		secret = e.Error()
+	}
 	fetch, push := "git fetch "+s.Branch+" from the .bundle file", "push it and open its pull request."
 	if s.PRNumber != 0 {
 		push = fmt.Sprintf("push it to #%d, which is older.", s.PRNumber)
 	}
 	note := "It changes files under .github/workflows, so no machine may push it. If the .patch file is good, " + fetch + ", " + push
-	if secret := (*SecretError)(nil); errors.As(why, &secret) {
-		note = secret.Error() + ", so no machine may push it. Revoke that if it is real, " + fetch + ", take it out of every commit, and " + push
+	if secret != "" {
+		note = secret + ", so no machine may push it. Revoke that if it is real, " + fetch + ", take it out of every commit, and " + push
 	}
 	return r.park(ctx, s, model.ParkReview, sentence(note, r.st.attempt(&s.RunAttempt).doubt()))
 }
@@ -524,7 +547,10 @@ func (r *Runner) publish(ctx context.Context, s *seen) error {
 	if ok, err := r.stillOurs(ctx, s.ID); err != nil || !ok {
 		return err
 	}
-	sha, yes, err := r.push(ctx, s, st.Save.SHA)
+	sha, number, err := r.push(ctx, s, st.Save.SHA)
+	if errors.Is(err, errOver) {
+		return nil
+	}
 	if refused(err) && !mayNotLeave(err) && !errors.Is(err, ErrHeadMoved) {
 		// It is tried again for a while. Until then the work must not be on
 		// this machine alone.
@@ -533,12 +559,16 @@ func (r *Runner) publish(ctx context.Context, s *seen) error {
 	}
 	if errors.Is(err, ErrHeadMoved) {
 		// Nothing on GitHub may be overwritten. The rules see the foreign head
-		// when there is a pull request; without one, only the runner knows.
-		if s.PRNumber == 0 {
+		// when there is a pull request, or that it merged and its branch is
+		// gone; without one, only the runner knows.
+		if number == 0 {
 			return r.park(ctx, s, model.ParkTaken, "somebody else has pushed to "+s.Branch)
 		}
 		r.forget(s.ID)
-		return nil
+		if number == s.PRNumber {
+			return nil
+		}
+		return r.patch(ctx, s, model.UpdateAttemptInput{PRNumber: &number})
 	}
 	if err != nil {
 		return err
@@ -549,11 +579,17 @@ func (r *Runner) publish(ctx context.Context, s *seen) error {
 	}
 	title, body := r.cfg.PRText(s.RunAttempt, res)
 	sctx, cancel := r.step(ctx)
-	pr, err := r.cfg.GitHub.OpenPullRequest(sctx, s.Branch, title, body)
+	pr, err := r.cfg.GitHub.OpenPullRequest(sctx, s.Branch, title, body, r.own(s))
 	cancel()
 	r.githubAway(ctx, err)
 	if err != nil {
 		return fmt.Errorf("open the pull request: %w", err)
+	}
+	if !pr.Open {
+		if err := r.over(ctx, s, pr.Number, pr.HeadSHA); !errors.Is(err, errOver) {
+			return err
+		}
+		return nil
 	}
 	r.forget(s.ID)
 	waiting := model.AttemptWaiting
@@ -561,23 +597,22 @@ func (r *Runner) publish(ctx context.Context, s *seen) error {
 		return err
 	}
 	r.say(s.Task, fmt.Sprintf("pushed %s to pull request #%d.", short(sha), pr.Number))
-	return r.armedSince(ctx, s, yes)
+	return r.lookNow(ctx, s)
 }
 
-// push sends the attempt's branch to GitHub. The commit is written down
-// first: a head on GitHub that nobody here knows is somebody else's.
+// push sends the attempt's branch to GitHub, and returns the number of its pull
+// request if there is one already. The commit is written down first: a head on
+// GitHub that nobody here knows is somebody else's. So is what the pull request
+// shows until then, for lookBehind.
 //
-// It pushes nothing that a person would have to look at who has said yes to
-// what is there now. The attempt is parked then, and the error is errLeft. It
-// also returns what people had said just before, for armedSince.
-func (r *Runner) push(ctx context.Context, s *seen, sha string) (string, Yes, error) {
-	number := s.PRNumber
-	if number == 0 && s.PR != nil {
-		number = s.PR.Number
+// It pushes nothing when mayPush does not allow it.
+func (r *Runner) push(ctx context.Context, s *seen, sha string) (string, int64, error) {
+	if err := r.lookBehind(ctx, s); err != nil {
+		return "", 0, err
 	}
-	yes, err := r.mayPush(ctx, s, number)
+	shown, number, err := r.mayPush(ctx, s)
 	if err != nil {
-		return "", yes, err
+		return "", number, err
 	}
 	now := r.cfg.Now()
 	err = r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) {
@@ -585,25 +620,28 @@ func (r *Runner) push(ctx context.Context, s *seen, sha string) (string, Yes, er
 			heads := append(slices.Clone(st.Heads), sha)
 			st.Heads = heads[max(0, len(heads)-20):]
 		}
+		if shown != sha {
+			st.Shown = shown
+		}
 		st.PushedAt = now
 	})
 	if err != nil {
-		return "", yes, err
+		return "", number, err
 	}
 	sctx, cancel := r.step(ctx)
 	defer cancel()
 	got, err := r.cfg.Repo.Push(sctx, s.Branch)
 	switch {
 	case errors.Is(err, ErrHeadMoved):
-		return "", yes, err
+		return "", number, err
 	case err != nil:
 		r.githubAway(ctx, err)
-		return "", yes, fmt.Errorf("push %s: %w", s.Branch, err)
+		return "", number, fmt.Errorf("push %s: %w", s.Branch, err)
 	case got != sha:
-		return "", yes, fmt.Errorf("pushed %s where %s was saved", short(got), short(sha))
+		return "", number, fmt.Errorf("pushed %s where %s was saved", short(got), short(sha))
 	}
 	r.note(run.ServiceGitHub, true)
-	return got, yes, nil
+	return got, number, nil
 }
 
 // rebase moves the change onto the newest default branch.
@@ -638,12 +676,13 @@ func (r *Runner) rebase(ctx context.Context, s *seen) error {
 	if ok, err := r.stillOurs(ctx, s.ID); err != nil || !ok {
 		return err
 	}
-	_, yes, err := r.push(ctx, s, sha)
-	if err != nil {
-		if errors.Is(err, ErrHeadMoved) {
-			r.forget(s.ID)
-			return nil // the next look at GitHub shows whose head it is
-		}
+	switch _, _, err := r.push(ctx, s, sha); {
+	case errors.Is(err, errOver):
+		return nil
+	case errors.Is(err, ErrHeadMoved):
+		r.forget(s.ID)
+		return nil // the next look at GitHub shows whose head it is
+	case err != nil:
 		return err
 	}
 	r.forget(s.ID)
@@ -652,7 +691,7 @@ func (r *Runner) rebase(ctx context.Context, s *seen) error {
 		return err
 	}
 	r.say(s.Task, fmt.Sprintf("rebased onto the default branch and pushed %s.", short(sha)))
-	return r.armedSince(ctx, s, yes)
+	return r.lookNow(ctx, s)
 }
 
 // rerun repeats the failed jobs of a check on the same commit.
@@ -798,6 +837,11 @@ func (r *Runner) unqueue(ctx context.Context, s *seen) error {
 	if number == 0 {
 		return nil
 	}
+	return r.takeOut(ctx, s, number)
+}
+
+// takeOut takes a pull request of the attempt out of the merge queue.
+func (r *Runner) takeOut(ctx context.Context, s *seen, number int64) error {
 	// Written first, so that leaving the queue does not look like being
 	// thrown out of it.
 	if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.QueuedHead = "" }); err != nil {
@@ -838,7 +882,8 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 		if in.SavedAt, copies, err = r.dropLanded(ctx, s, in.SavedAt); err != nil {
 			return err
 		}
-		note = sentence(r.st.attempt(&s.RunAttempt).leftNote(true), note)
+		st := r.st.attempt(&s.RunAttempt)
+		note = sentence(st.Unseen, st.leftNote(true), note)
 		if left := slices.DeleteFunc(copies.More, func(name string) bool { return strings.Contains(note, name) }); len(left) > 0 {
 			note = sentence("Work that did not land is in "+strings.Join(left, " and ")+".", note)
 		}
@@ -902,8 +947,9 @@ func (r *Runner) park(ctx context.Context, s *seen, reason model.ParkReason, not
 	if lost := st.Lost.say(); !strings.Contains(note, lost) {
 		first = sentence(first, lost)
 	}
+	first = sentence(first, st.secretNote(note))
 	note = sentence(first, note)
-	note = sentence(note, st.leftNote(false))
+	note = sentence(note, st.leftNote(false), st.Unseen, st.Disarmed)
 	note = sentence(note, r.hiddenNote(s.ID))
 	if reason == model.ParkCrashed {
 		log := filepath.Join(r.st.dir, "logs", fmt.Sprintf("%d.log", lastAgent(s.RunAttempt)))
@@ -955,7 +1001,7 @@ func (r *Runner) keepRest(ctx context.Context, s *seen) (*string, error) {
 			}
 			r.sayErr(s.Task+" copy", err) // it is one branch too many, and nothing else
 			st.Place, st.Dropped = "", true
-			if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Place, st.PlaceOf, st.Dropped = "", "", true }); err != nil {
+			if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Place, st.PlaceOf, st.Dropped, st.Secret = "", "", true, "" }); err != nil {
 				return nil, err
 			}
 		}
@@ -1044,6 +1090,11 @@ func (r *Runner) pushCopy(ctx context.Context, a *model.RunAttempt) (string, err
 		}
 		return "", fmt.Errorf("keep the work of %s: %w", a.Task, err)
 	}
+	if st.Secret != "" {
+		if err := r.st.updateAttempt(a, func(st *attemptState) { st.Secret = "" }); err != nil {
+			return "", err
+		}
+	}
 	return r.keptAt(a, "branch "+name)
 }
 
@@ -1070,7 +1121,13 @@ func (r *Runner) pack(ctx context.Context, a *model.RunAttempt) (string, error) 
 	defer cancel()
 	base := filepath.Join(r.st.dir, "kept", esc(a.Branch))
 	r.setTrailers(a)
-	if err := r.cfg.Repo.Pack(sctx, a.Branch, base); err != nil {
+	err, secret, found := r.cfg.Repo.Pack(sctx, a.Branch, base), (*SecretError)(nil), ""
+	if errors.As(err, &secret) {
+		found = secret.Error()
+	} else if err != nil {
+		return "", err
+	}
+	if err := r.st.updateAttempt(a, func(st *attemptState) { st.Secret = found }); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%s.bundle and .patch on %s", base, hostname()), nil
@@ -1100,13 +1157,7 @@ func (r *Runner) end(ctx context.Context, act run.Action) {
 	if len(openAttempts(cur)) > 0 || r.anyBusy() || asked || cur.State == model.RunEnded {
 		return
 	}
-	r.st.read(func(s *state) {
-		if s.Full != nil {
-			act.Note = sentence(act.Note, fmt.Sprintf("The disk of %s was too full to start an agent, first at %s and last at %s.",
-				hostname(), s.Full.From.UTC().Format("15:04"), s.Full.To.UTC().Format("15:04 UTC")))
-		}
-		act.Note = sentence(append(slices.Clone(s.First), act.Note, stuckNote(s.Stuck))...)
-	})
+	act.Note = sentence(r.words(), act.Note)
 	in := model.EndRunInput{Epoch: r.epochNow(), Reason: act.End, Note: act.Note}
 	if cur, err = r.cfg.Server.EndRun(ctx, r.cfg.RunID, in); err != nil {
 		r.sayErr("end", r.serverError(ctx, "end the run", err))
@@ -1116,6 +1167,44 @@ func (r *Runner) end(ctx context.Context, act run.Action) {
 	r.cfg.Metrics.action(run.ActEnd, nil)
 	r.set(func() { r.run = cur })
 	r.say("", fmt.Sprintf("The run is over (%s)%s", act.End, orNote(act.Note)))
+}
+
+// words are what a person must know of the whole run, the most urgent first.
+func (r *Runner) words() (out string) {
+	r.st.read(func(s *state) {
+		full := ""
+		if s.Full != nil {
+			full = fmt.Sprintf("The disk of %s was too full to start an agent, first at %s and last at %s.",
+				hostname(), s.Full.From.UTC().Format("15:04"), s.Full.To.UTC().Format("15:04 UTC"))
+		}
+		out = sentence(append(slices.Clone(s.First), full, stuckNote(s.Stuck))...)
+	})
+	return out
+}
+
+// lastWords gives the server those words for a run that its time or a person
+// ended before the runner could say them. It reports whether that is done.
+func (r *Runner) lastWords(ctx context.Context) bool {
+	cur, words := r.current(), r.words()
+	if words == "" || strings.Contains(cur.EndNote, words) {
+		return true
+	}
+	cur, err := r.cfg.Server.EndRun(ctx, r.cfg.RunID, model.EndRunInput{Epoch: r.epochNow(), Reason: cur.EndReason, Note: words})
+	if err == nil {
+		r.set(func() { r.run = cur })
+		return true
+	}
+	err = r.serverError(ctx, "add to the note of the run", err)
+	r.sayErr("end", err)
+	patience := giveUpAfter // the server is away
+	if refused(err) {
+		patience = 0
+	}
+	if !errors.Is(err, ErrFenced) && !r.failed("last words", 3, patience) {
+		return false
+	}
+	r.say("", "The run ended without this note: "+words)
+	return true
 }
 
 // saveDue says whether a live agent's work is worth copying now. One copy

@@ -18,6 +18,9 @@ const (
 	// task on. It is less than a day, so that a night may begin earlier than the
 	// one before it.
 	nightWindow = 20 * time.Hour
+	// nightAfter is how long a run counts at least once it is over. A long one
+	// would else be forgotten the moment it ends.
+	nightAfter = 8 * time.Hour
 	// maxListedRuns is the most runs that the server lists at once.
 	maxListedRuns = 200
 )
@@ -43,7 +46,13 @@ func (r nightRun) money() int64 { return r.SpentMicros + r.ReservedMicros + r.Ov
 // counts returns what the run takes from the cap, and until when at the latest.
 // Zero is a time that nobody can tell yet.
 func (r nightRun) counts(name string, now time.Time) (micros int64, until time.Time) {
-	left := r.began.Add(nightWindow)
+	left, ends := r.began.Add(nightWindow), r.Limits.ExpiresAt
+	if r.EndedAt != nil {
+		ends = *r.EndedAt
+	}
+	if after := ends.Add(nightAfter); left.Before(after) {
+		left = after
+	}
 	switch {
 	case r.State == model.RunEnded && now.Before(left):
 		return r.money(), left
@@ -51,9 +60,6 @@ func (r nightRun) counts(name string, now time.Time) (micros int64, until time.T
 		return r.ReservedMicros, time.Time{} // its agents are being put away
 	case !r.began.IsZero():
 		// It may still spend the rest of its budget.
-		if left.Before(r.Limits.ExpiresAt) {
-			left = r.Limits.ExpiresAt
-		}
 		return max(r.money(), r.Limits.BudgetMicros), left
 	case !runner.Free(r.Run, name, now):
 		return r.Limits.BudgetMicros, time.Time{} // about to begin elsewhere
@@ -101,8 +107,9 @@ func (n *nightCap) recent(ctx context.Context, c *cli.Client, projects []string,
 }
 
 // refuse says why the run would take the night past the cap, and when it would
-// not. recent are all runs that may count, this one too.
-func (n *nightCap) refuse(run model.Run, recent []nightRun, name string, now time.Time) error {
+// not. recent are all runs that may count, this one too. Of two that have not
+// begun, the one with the larger number stands back. With all, both do.
+func (n *nightCap) refuse(run model.Run, recent []nightRun, name string, now time.Time, all bool) error {
 	r := nightRun{Run: run, began: n.began[run.ID]}
 	if !r.began.IsZero() && r.Runner == name {
 		return nil // it was taken before, and its agents need a runner
@@ -116,6 +123,9 @@ func (n *nightCap) refuse(run model.Run, recent []nightRun, name string, now tim
 	for _, o := range recent {
 		if o.ID == r.ID || !r.began.IsZero() && (o.began.IsZero() || o.began.After(r.began)) {
 			continue // one that began later has counted this one
+		}
+		if o.began.IsZero() && o.ID > r.ID && !all {
+			continue
 		}
 		if micros, until := o.counts(name, now); micros > 0 {
 			parts = append(parts, part{o.ID, micros, until})

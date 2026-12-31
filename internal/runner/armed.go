@@ -1,14 +1,18 @@
 package runner
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/sunstoneinstitute/worklode/internal/gitexec"
 	"github.com/sunstoneinstitute/worklode/internal/githubauth"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/run"
@@ -20,21 +24,30 @@ import (
 // pushes, as the runner does, so what the run pushes later would merge on the
 // word of a person who has not seen it. Before each push to an open pull
 // request the runner asks whether somebody has said yes, and pushes nothing
-// there that they would have to look at first.
+// there that they would have to look at first. A yes may still arrive between
+// that question and the push, so the runner asks again after it, until GitHub
+// has answered.
 
 // Yeses is implemented by a GitHub that can say whether a person wants a pull
 // request merged as it is.
 type Yeses interface {
-	// Yes returns what people have said for the merge, read now.
-	Yes(ctx context.Context, number int64) (Yes, error)
+	// Yes returns what people have said for the merge of pull request number,
+	// or when that is zero of the newest one of branch, read now. Without one
+	// it is empty.
+	Yes(ctx context.Context, branch string, number int64) (Yes, error)
 	// Disarm takes back an order to merge once the checks pass. GitHub may
 	// refuse that, so nothing may depend on it.
 	Disarm(ctx context.Context, number int64) error
 }
 
-// Yes is what people have said for the merge of an open pull request.
+// Yes is what people have said for the merge of a pull request. One that is not
+// open has nobody's yes any more.
 type Yes struct {
+	Number   int64
 	HeadSHA  string
+	OpenedAt time.Time
+	Open     bool
+	Merged   bool
 	Armed    string // who told GitHub to merge it once its checks pass
 	Queued   bool   // it is in the merge queue
 	Approved string // who approved it last, and has not taken that back
@@ -56,12 +69,12 @@ func (y Yes) say(number int64) string {
 // Unseen is implemented by a Repo that can tell a change that was moved to a
 // newer default branch from one with something new in it.
 type Unseen interface {
-	// Since returns branch's change as it was at the commit shown, as it is
-	// now, and the files of the latter that do not say the same in the former.
-	// Each is what the change does since it left the default branch, so what
-	// others landed is in none of them. Everything is new since a commit that
-	// is not here.
-	Since(ctx context.Context, branch, shown string) (was, now, fresh run.Diff, err error)
+	// Since returns branch's change as it was at the commit shown, as it is at
+	// the commit at, and the files of the latter that do not say the same in
+	// the former. An empty at is the work on branch. Each is what the change
+	// does since it left the default branch, so what others landed is in none
+	// of them. Everything is new when one of the commits is not here.
+	Since(ctx context.Context, branch, shown, at string) (was, now, fresh run.Diff, err error)
 }
 
 var (
@@ -70,53 +83,88 @@ var (
 )
 
 // Since says what is new in a change. See Unseen.
-func (g *GitRepo) Since(ctx context.Context, branch, shown string) (was, now, fresh run.Diff, err error) {
+func (g *GitRepo) Since(ctx context.Context, branch, shown, at string) (was, now, fresh run.Diff, err error) {
 	sha, main, err := g.changeOf(ctx, branch)
 	if err != nil {
 		return was, now, fresh, err
 	}
-	now, sides, err := g.diffOf(ctx, main, sha)
-	if err != nil {
+	if at != "" {
+		if at, err = g.resolve(ctx, at); err != nil {
+			return was, now, fresh, err
+		}
+		if at == "" {
+			shown = ""
+		} else {
+			sha = at
+		}
+	}
+	if now, err = g.diffOf(ctx, main, sha); err != nil {
 		return was, now, fresh, err
 	}
-	if shown, err = g.resolve(ctx, shown); err != nil || shown == "" {
+	if shown != "" {
+		shown, err = g.resolve(ctx, shown)
+	}
+	if err != nil || shown == "" {
 		return was, now, now, err
 	}
-	was, before, err := g.diffOf(ctx, main, shown)
-	if err != nil {
+	if was, err = g.diffOf(ctx, main, shown); err != nil {
 		return was, now, fresh, err
 	}
-	for i, f := range now.Files {
-		if j := slices.IndexFunc(was.Files, func(o run.DiffFile) bool { return o.Path == f.Path }); j < 0 || !sameChange(was.Files[j], f, before[j], sides[i]) {
+	differs, err := g.replayed(ctx, main, sha, shown)
+	if err != nil {
+		// A git before 2.38 cannot do that. Everything is new then.
+		return was, now, now, ctx.Err()
+	}
+	for _, f := range now.Files {
+		if differs[f.Path] || differs[f.OldPath] {
 			fresh.Files = append(fresh.Files, f)
 		}
 	}
 	return was, now, fresh, nil
 }
 
-// sameChange is whether two changes do the same to a file. Where the default
-// branch has changed the file in between, their lines are compared.
-func sameChange(a, b run.DiffFile, was, is [2]side) bool {
-	if a.Status != b.Status || a.OldPath != b.OldPath || a.Mode != b.Mode || a.Binary != b.Binary {
-		return false
+// replayed puts the change that ends in shown on top of the commit where the
+// one that ends in sha left main, and returns the files that then differ from
+// what sha has. Where the two do not merge, git writes the conflict into the
+// file, so that differs too.
+func (g *GitRepo) replayed(ctx context.Context, main, sha, shown string) (map[string]bool, error) {
+	onto, err := g.base(ctx, main, sha)
+	if err != nil {
+		return nil, err
 	}
-	if was[0] == is[0] {
-		return was[1] == is[1]
+	out, err := g.git(ctx, opt{}, "merge-tree", "--write-tree", "--no-messages", onto, shown)
+	if err != nil && gitexec.ExitCode(err) != 1 { // 1 is a conflict
+		return nil, err
 	}
-	return !a.Binary && len(a.Added)+len(a.Removed) > 0 && slices.Equal(a.Added, b.Added) && slices.Equal(a.Removed, b.Removed)
+	tree, _, _ := strings.Cut(out, "\n")
+	if out, err = g.git(ctx, opt{}, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", tree, sha); err != nil {
+		return nil, err
+	}
+	differs := map[string]bool{}
+	for name := range strings.SplitSeq(out, "\x00") {
+		differs[name] = name != "" // which stands for no old name
+	}
+	return differs, nil
 }
 
-// news says why the attempt's newest commits need a person who has seen only
-// the commit shown, or nothing when they do not. What the run did not change
-// is no reason, and neither is one that person has seen as it is.
-func (r *Runner) news(ctx context.Context, s *seen, shown string) (string, error) {
+// news says why the commit at, or the attempt's newest one when that is empty,
+// needs a person who has seen only the commit shown. It says nothing when it
+// needs none. What the run did not change is no reason, and neither is one that
+// person has seen as it is.
+func (r *Runner) news(ctx context.Context, s *seen, shown, at string) (string, error) {
+	if shown == shownUnknown {
+		if finished(&s.RunAttempt) {
+			return "", nil // the run has moved it to a newer default branch, and no more
+		}
+		return noRecord, nil
+	}
 	repo, ok := r.cfg.Repo.(Unseen)
 	if !ok {
 		return "Nobody can say what is new in it.", nil
 	}
 	sctx, cancel := r.step(ctx)
 	defer cancel()
-	was, now, fresh, err := repo.Since(sctx, s.Branch, shown)
+	was, now, fresh, err := repo.Since(sctx, s.Branch, shown, at)
 	if err != nil {
 		return "", fmt.Errorf("read what is new in the change of %s: %w", s.Task, err)
 	}
@@ -146,85 +194,211 @@ const noRecord = "No record is left of what the agent said about this change."
 // errLeft means the attempt was left to a person instead.
 var errLeft = errorString("it was left to a person")
 
+// errOver means that the attempt's pull request is not open any more. A person
+// has closed or merged it, and does not want another one.
+var errOver = errorString("its pull request is not open any more")
+
+// own says which pull requests are the attempt's.
+func (r *Runner) own(s *seen) Own {
+	return Own{Number: s.PRNumber, Since: s.StartedAt, Heads: r.st.attempt(&s.RunAttempt).Heads}
+}
+
 // mayPush reports whether the attempt's newest commits may go to its pull
-// request, or parks the attempt with them in a copy. yes is what people had
-// said just before the push, for armedSince.
-func (r *Runner) mayPush(ctx context.Context, s *seen, number int64) (yes Yes, err error) {
+// request. When a person would have to look at them first who has said yes to
+// it, the attempt is parked with them in a copy, and the error is errLeft. When
+// it is not open any more, that is written down, and the error is errOver.
+//
+// shown is what the pull request shows before the push, for lookBehind; empty when
+// there is none. number is the pull request, or zero.
+func (r *Runner) mayPush(ctx context.Context, s *seen) (shown string, number int64, err error) {
 	gh, ok := r.cfg.GitHub.(Yeses)
-	if !ok || number == 0 {
-		return Yes{}, nil
+	if !ok {
+		return "", s.PRNumber, nil
 	}
 	sctx, cancel := r.step(ctx)
-	defer cancel()
-	yes, err = gh.Yes(sctx, number)
+	yes, err := gh.Yes(sctx, s.Branch, s.PRNumber)
+	cancel()
 	r.githubAway(ctx, err)
 	if err != nil {
-		return yes, fmt.Errorf("read who wants #%d merged: %w", number, err)
+		return "", 0, fmt.Errorf("read who wants the pull request of %s merged: %w", s.Task, err)
 	}
-	said := yes.say(number)
-	ours := yes.HeadSHA == s.HeadSHA || slices.Contains(r.st.attempt(&s.RunAttempt).Heads, yes.HeadSHA)
-	if said == "" || !ours { // the push itself finds a commit of somebody else
-		return yes, nil
+	number = yes.Number
+	switch {
+	case number == 0:
+		return "", 0, nil
+	case !yes.Open && r.own(s).Is(number, yes.HeadSHA, yes.OpenedAt):
+		return "", number, r.over(ctx, s, number, yes.HeadSHA)
+	case !yes.Open:
+		return "", 0, nil // it belongs to earlier work on the same branch
 	}
-	why, err := r.news(ctx, s, yes.HeadSHA)
+	st := r.st.attempt(&s.RunAttempt)
+	ours := yes.HeadSHA == s.HeadSHA || slices.Contains(st.Heads, yes.HeadSHA) || s.Earlier != nil && yes.HeadSHA == s.Earlier.HeadSHA
+	if !ours {
+		return "", number, nil // the push itself finds a commit of somebody else
+	}
+	shown, said := cmp.Or(st.Shown, yes.HeadSHA), yes.say(number)
+	if said == "" {
+		return shown, number, nil
+	}
+	why, err := r.news(ctx, s, shown, "")
 	if err != nil || why == "" {
-		return yes, err
+		return shown, number, err
 	}
 	place, err := r.keepElsewhere(ctx, &s.RunAttempt)
 	if err != nil {
 		if !r.failed(fmt.Sprintf("keep %d", s.ID), 3, giveUpAfter) {
-			return yes, err
+			return "", number, err
 		}
 		place = r.localPlace(ctx, s.RunAttempt)
 	}
+	push := fmt.Sprintf("Push it to %s if you agree.", s.Branch)
+	if r.st.attempt(&s.RunAttempt).Secret != "" {
+		push = "" // not as it is, and park says why
+	}
 	note := sentence(fmt.Sprintf("%s, and what the run did since needs a person: %s", said, lower(why)),
-		fmt.Sprintf("It is in %s, and not on #%d.", place, number), fmt.Sprintf("Push it to %s if you agree.", s.Branch))
+		fmt.Sprintf("It is in %s, and not on #%d.", place, number), push)
 	r.cfg.Metrics.unseenCommits(unseenKept)
 	if err := r.park(ctx, s, model.ParkReview, note); err != nil {
-		return yes, err
+		return "", number, err
 	}
-	return yes, errLeft
+	return "", number, errLeft
 }
 
-// armedSince looks again after a push. Whoever told GitHub to merge the pull
-// request in the meantime meant what it showed before. before is what they had
-// said then.
-func (r *Runner) armedSince(ctx context.Context, s *seen, before Yes) error {
+// over writes down which pull request of the attempt is not open any more, and
+// what it ended with. The next pass sees whether that was a merge.
+func (r *Runner) over(ctx context.Context, s *seen, number int64, head string) error {
+	r.forget(s.ID)
+	if s.PRNumber != number || s.HeadSHA != head {
+		if err := r.patch(ctx, s, model.UpdateAttemptInput{HeadSHA: &head, PRNumber: &number}); err != nil {
+			return err
+		}
+	}
+	return errOver
+}
+
+// shownUnknown stands for what a pull request showed before the last push of
+// another runner, which this one does not know.
+const shownUnknown = "unknown"
+
+// lookBehind asks, after a push, whether somebody wants the pull request merged who
+// meant what it showed before. Until GitHub has said, attemptState.Shown stays
+// and every pass asks again. The error is errLeft when the attempt was parked.
+func (r *Runner) lookBehind(ctx context.Context, s *seen) error {
+	key := fmt.Sprintf("%d armed", s.ID)
+	err := r.lookOnce(ctx, s)
+	if err == nil || errors.Is(err, errLeft) {
+		r.worked(key)
+		return err
+	}
+	r.failed(key, 0, 0)
+	return fmt.Errorf("ask again who wants the pull request of %s merged: %w", s.Task, err)
+}
+
+// lookNow is lookBehind where nothing waits for the answer.
+func (r *Runner) lookNow(ctx context.Context, s *seen) error {
+	what := s.Task + " armed"
+	err := r.lookBehind(ctx, s)
+	switch {
+	case err == nil:
+		r.quiet(what)
+	case !errors.Is(err, errLeft):
+		r.sayErr(what, err)
+		return nil
+	}
+	return err
+}
+
+func (r *Runner) lookOnce(ctx context.Context, s *seen) error {
 	gh, ok := r.cfg.GitHub.(Yeses)
-	number := s.PRNumber
-	if !ok || before.HeadSHA == "" || before.Armed != "" {
+	st := r.st.attempt(&s.RunAttempt)
+	if !ok || st.Shown == "" || len(st.Heads) == 0 {
 		return nil
 	}
 	sctx, cancel := r.step(ctx)
 	defer cancel()
-	now, err := gh.Yes(sctx, number)
-	if err != nil || now.Armed == "" {
-		r.sayErr(s.Task+" armed", err)
-		return nil
+	yes, err := gh.Yes(sctx, s.Branch, s.PRNumber)
+	r.githubAway(ctx, err)
+	if err != nil {
+		return err
 	}
-	why, err := r.news(ctx, s, before.HeadSHA)
-	if err != nil || why == "" {
-		r.sayErr(s.Task+" armed", err)
-		return nil
+	number, at, unknown := yes.Number, yes.HeadSHA, st.Shown == shownUnknown
+	if number == 0 || !unknown && !slices.Contains(st.Heads, at) && at != st.Shown {
+		return nil // somebody else has pushed since, which the rules see
 	}
-	said := now.say(number) + " while the run pushed to it"
-	if err := gh.Disarm(sctx, number); err != nil {
-		r.sayErr(s.Task+" armed", fmt.Errorf("take back the order to merge #%d: %w", number, err))
+	// While GitHub shows an older commit, the push did not arrive or is not
+	// shown yet, and the next look says which.
+	settled := unknown || !yes.Open || at == st.Heads[len(st.Heads)-1]
+	done := func() error {
+		if !settled {
+			return nil
+		}
+		return r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Shown = "" })
+	}
+	said, why := yes.say(number), ""
+	if yes.Merged {
+		said = fmt.Sprintf("#%d has merged", number)
+	}
+	// The run asked for that merge itself.
+	asked := s.State == model.AttemptMerging && at == s.HeadSHA && yes.Armed == ""
+	if approved := yes.Armed == "" && !yes.Queued && !yes.Merged; said == "" || approved || asked || at == st.Shown {
+		return done() // an approval merges nothing
+	}
+	if why, err = r.news(ctx, s, st.Shown, at); err != nil {
+		return err
+	}
+	if why == "" {
+		return done()
+	}
+	if yes.Merged {
+		note := sentence(said+" since the run pushed to it, and nobody knows whether a person has seen that push: "+lower(why), "Look at what landed.")
 		r.cfg.Metrics.unseenCommits(unseenArmed)
-		note := sentence(said+", and that needs a person: "+lower(why),
-			fmt.Sprintf("GitHub does not let the run take the order back, so #%d merges as soon as its checks pass. Look at it first.", number))
-		if err := r.st.update(func(st *state) { st.First = append(st.First, s.Task+": "+note) }); err != nil {
-			return err
-		}
-		if err := r.park(ctx, s, model.ParkReview, note); err != nil {
-			return err
-		}
-		return errLeft
+		return r.first(s, note, func(st *attemptState) { st.Shown, st.Disarmed, st.Unseen = "", "", note })
 	}
-	r.cfg.Metrics.unseenCommits(unseenDisarmed)
-	note := said + ", and the run took the order back."
-	r.say(s.Task, note)
-	return r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Disarmed = note })
+	when := " while the run pushed to it"
+	if unknown {
+		when = ", and nobody here knows whether that was before the run's last push to it"
+	}
+	// Written down first: nobody may lose an order without being told.
+	note := said + when + ", and the run took the order back."
+	if st.Disarmed != note {
+		if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Disarmed = note }); err != nil {
+			return err
+		}
+	}
+	if yes.Armed != "" {
+		err = gh.Disarm(sctx, number)
+	} else {
+		err = r.takeOut(ctx, s, number)
+	}
+	switch {
+	case err == nil:
+		r.cfg.Metrics.unseenCommits(unseenDisarmed)
+		r.say(s.Task, note)
+		return done()
+	case !refused(err):
+		return fmt.Errorf("take back the order to merge #%d: %w", number, err)
+	}
+	r.sayErr(s.Task+" armed", fmt.Errorf("take back the order to merge #%d: %w", number, err))
+	r.cfg.Metrics.unseenCommits(unseenArmed)
+	note = sentence(said+when+", and that needs a person: "+lower(why),
+		fmt.Sprintf("GitHub does not let the run take the order back, so #%d merges as soon as its checks pass. Look at it first.", number))
+	if err := r.first(s, note, func(st *attemptState) { st.Disarmed = "" }); err != nil {
+		return err
+	}
+	if err := r.park(ctx, s, model.ParkReview, note); err != nil {
+		return err
+	}
+	return errLeft
+}
+
+// first writes down what a person must read before anything else of the run.
+func (r *Runner) first(s *seen, note string, more func(*attemptState)) error {
+	return r.st.update(func(st *state) {
+		if line := s.Task + ": " + note; !slices.Contains(st.First, line) {
+			st.First = append(st.First, line)
+		}
+		more(st.forAttempt(&s.RunAttempt))
+	})
 }
 
 // lower makes a sentence the second half of another one.
@@ -237,13 +411,14 @@ func lower(s string) string {
 }
 
 // Yes says what people have said for a merge. See Yeses.
-func (g *GitHubREST) Yes(ctx context.Context, number int64) (Yes, error) {
-	p, err := g.pull(ctx, number)
-	if err != nil {
+func (g *GitHubREST) Yes(ctx context.Context, branch string, number int64) (Yes, error) {
+	p, err := g.find(ctx, branch, number)
+	if err != nil || p == nil {
 		return Yes{}, err
 	}
-	out := Yes{HeadSHA: p.Head.SHA}
-	if p.State != "open" {
+	number = p.Number
+	out := Yes{Number: number, HeadSHA: p.Head.SHA, OpenedAt: p.CreatedAt, Open: p.State == "open", Merged: p.Merged}
+	if !out.Open {
 		return out, nil
 	}
 	if p.AutoMerge != nil {

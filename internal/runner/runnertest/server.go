@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -522,7 +523,15 @@ func (s *Server) UpdateAttempt(_ context.Context, _, attemptID int64, in model.U
 // EndRun is for runner.Server.
 func (s *Server) EndRun(_ context.Context, _ int64, in model.EndRunInput) (model.Run, error) {
 	return call(s, "server.EndRun", in.Epoch, func() (model.Run, error) {
-		s.end(in.Reason, in.Note)
+		switch {
+		case s.run.State != model.RunEnded:
+			s.end(in.Reason, in.Note)
+		case in.Note == "" || strings.Contains(s.run.EndNote, in.Note):
+		case s.OldServer || s.Clock.Now().Sub(*s.run.EndedAt) > time.Hour:
+			return s.run, errConflict
+		default:
+			s.run.EndNote = strings.TrimSpace(s.run.EndNote + " " + in.Note)
+		}
 		return s.run, nil
 	})
 }

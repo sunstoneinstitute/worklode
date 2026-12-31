@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -32,15 +33,18 @@ type Server interface {
 // GitHub is what the runner asks of GitHub's REST API for one repository.
 // Every write is safe to repeat: it checks what is already true first.
 type GitHub interface {
-	// PullRequest returns the pull request for branch, newest first, or nil.
+	// PullRequest returns the pull request number, or when that is zero the
+	// newest one of branch, or nil.
 	// Its checks are the required ones, or all there are when the repository
 	// requires none, and beside a failed one the failed jobs of its workflow
 	// run. Logs are filled for the failed ones only. Where none is required,
 	// ChecksDone means that every check there is has ended, a moment ago at
 	// least. It is also set when there is none at all: that is no pass.
-	PullRequest(ctx context.Context, branch string) (*run.PullRequest, error)
-	// OpenPullRequest opens it, or updates the title and body of the open one.
-	OpenPullRequest(ctx context.Context, branch, title, body string) (*run.PullRequest, error)
+	PullRequest(ctx context.Context, branch string, number int64) (*run.PullRequest, error)
+	// OpenPullRequest opens one for branch, or updates the title and body of
+	// the open one. When own has had one that is not open any more, it changes
+	// nothing and returns that.
+	OpenPullRequest(ctx context.Context, branch, title, body string, own Own) (*run.PullRequest, error)
 	// RerunFailed repeats the failed jobs of a workflow run. It returns
 	// ErrRunBusy while others of its jobs are still under way.
 	RerunFailed(ctx context.Context, runID int64) error
@@ -59,6 +63,22 @@ type GitHub interface {
 	DefaultBranchHead(ctx context.Context) (string, error)
 }
 
+// Own says which pull requests of its branch are an attempt's. It has one at
+// most: a person who has closed or merged that does not want another one.
+type Own struct {
+	Number int64     // zero while it is not known
+	Since  time.Time // when the attempt began
+	Heads  []string  // the commits it has pushed
+}
+
+// Is reports whether a pull request is the attempt's.
+func (o Own) Is(number int64, head string, opened time.Time) bool {
+	if o.Number != 0 {
+		return number == o.Number
+	}
+	return slices.Contains(o.Heads, head) || !o.Since.IsZero() && !opened.Before(o.Since)
+}
+
 // Repo is the runner's own bare copy of a repository. An agent never touches
 // it, and nothing in an agent's workspace is trusted: work comes out of a
 // sandbox as a git bundle, and goes in as a fresh clone.
@@ -73,7 +93,8 @@ type Repo interface {
 	Save(ctx context.Context, branch, bundle string) (Saved, error)
 	// Push sends branch to GitHub, only if the remote is where the runner last
 	// left it. It returns ErrHeadMoved when somebody else pushed, and
-	// ErrWorkflowChange or a SecretError when no machine may push it.
+	// ErrWorkflowChange or a SecretError when no machine may push it, and the
+	// latter when both hold.
 	Push(ctx context.Context, branch string) (sha string, err error)
 	// PushSaved keeps unfinished work on GitHub under another name, and
 	// returns that name for the report. A newer copy replaces the one of the
@@ -84,7 +105,8 @@ type Repo interface {
 	DropSaved(ctx context.Context, branch string) error
 	// Pack writes everything kept of branch to base+".bundle", for git fetch,
 	// and to base+".patch", for reading: work that must not reach GitHub, or
-	// cannot. It replaces both files whole.
+	// cannot. It replaces both files whole. A SecretError means that they are
+	// there, and hold a credential.
 	Pack(ctx context.Context, branch, base string) error
 	// Rebase moves branch onto the default branch. It returns ErrConflict and
 	// changes nothing when that needs a person or an agent.
@@ -278,6 +300,10 @@ var ErrWorkflowChange = errorString("the change touches .github/workflows")
 // ErrFenced means another runner drives the run. The caller has nothing left
 // to do but exit.
 var ErrFenced = errorString("another runner drives this run")
+
+// ErrNotYet is for Config.Admit: it cannot say yes now, and may later. The
+// runner keeps the run, and takes no task until then.
+var ErrNotYet = errorString("no task is taken yet")
 
 // ErrOpenServer means the server takes requests without a token. An agent could
 // drop the token of its task there and be allowed more, so no run is driven.

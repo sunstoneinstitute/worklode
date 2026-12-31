@@ -1,0 +1,164 @@
+package runner_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/run"
+	"github.com/sunstoneinstitute/worklode/internal/runner"
+	"github.com/sunstoneinstitute/worklode/internal/runner/runnertest"
+)
+
+// ends are the ways in which a person ends a pull request.
+var ends = map[string]func(*runnertest.Hub){
+	"closed": func(h *runnertest.Hub) { h.Edit(1, func(p *run.PullRequest) { p.Open = false }) },
+	"merged": func(h *runnertest.Hub) { h.MergeAs(1) },
+}
+
+// once checks that a person who has ended the one pull request of a task has
+// the last word on it: there is no second one, and work that is in neither the
+// pull request nor on the default branch is named.
+func (n *night) once(t *testing.T, how string, more string) {
+	t.Helper()
+	a := n.attempt("WL-1")
+	ok := a.State == model.AttemptLanded && len(n.hub.Merges()) == 1
+	if how == "closed" {
+		ok = a.ParkReason == model.ParkClosed && len(n.hub.Merges()) == 0
+	}
+	if !ok || n.hub.PRs() != 1 || a.PRNumber != 1 {
+		t.Errorf("%d pull requests, merged %q, and it came to %s (%s) with #%d, %q\n%s", n.hub.PRs(), n.hub.Merges(), a.State, a.ParkReason, a.PRNumber, a.Note, n.story())
+	}
+	if name := runner.SavedPrefix + a.Branch; more != "" && (n.remote.Files(name)[more] == "" || !strings.Contains(a.Note+a.SavedAt, name)) {
+		t.Errorf("nobody is told of %s: %q, kept at %q\n%s", more, a.Note, a.SavedAt, n.story())
+	}
+	if err := n.clean(); err != nil {
+		t.Error(err)
+	}
+}
+
+// TestEndedWhileTheRunPublishes has a person end the pull request between the
+// runner's last look at it and each step of the push that follows.
+func TestEndedWhileTheRunPublishes(t *testing.T) {
+	for how, end := range ends {
+		for _, call := range []string{"github.Yes", "repo.Push", "github.OpenPullRequest"} {
+			for _, queue := range []bool{false, true} {
+				for _, deletes := range []bool{false, true} {
+					n := repaired(t, "more.txt", queue, nil)
+					n.hub.Deletes = deletes
+					armed, over := false, false
+					n.calls.Fault = func(_ int, name string) runnertest.Fault {
+						as := n.server.Record().Attempts
+						armed = armed || len(as) > 0 && len(as[0].Agents) == 2 && as[0].Agents[1].EndedAt != nil
+						if armed && !over && name == call {
+							over = true
+							end(n.hub)
+						}
+						return runnertest.None
+					}
+					n.play()
+					more := "more.txt"
+					if how == "closed" && call == "github.OpenPullRequest" {
+						more = "" // it was closed with that in it
+					}
+					if n.once(t, how, more); t.Failed() {
+						t.Fatalf("%s right before %s, queue %t, its branch is deleted: %t", how, call, queue, deletes)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestEndedWhileTheRunnerIsAway kills the runner before the server knows of the
+// pull request that it has just opened.
+func TestEndedWhileTheRunnerIsAway(t *testing.T) {
+	for how, end := range ends {
+		for _, file := range []string{"a.txt", "secret/a.txt"} {
+			for _, deletes := range []bool{false, true} {
+				for _, call := range []string{"repo.Push", "github.OpenPullRequest", "server.UpdateAttempt"} {
+					n := one(t, nil, func(spec runner.Spec) runnertest.Script {
+						s := good(spec)
+						s.Last = func(dir string) {
+							runnertest.Write(dir, file, "a")
+							runnertest.CommitAll(dir, "Do it")
+						}
+						return s
+					})
+					n.hub.Deletes = deletes
+					pushed, done := false, false
+					n.calls.Fault = func(_ int, name string) runnertest.Fault {
+						if pushed = pushed || name == "repo.Push"; pushed && !done && name == call {
+							done = true
+							return runnertest.Kill
+						}
+						return runnertest.None
+					}
+					n.start()
+					for killed := false; !killed; {
+						_, killed, _ = n.pass()
+						_ = n.clock.Sleep(t.Context(), n.cfg.Interval)
+					}
+					if call == "repo.Push" {
+						// A person opens it from the branch, and ends that.
+						if _, err := n.hub.OpenPullRequest(t.Context(), runnertest.Branch("WL-1"), "Do it", "", runner.Own{}); err != nil {
+							t.Fatal(err)
+						}
+					}
+					_ = n.clock.Sleep(t.Context(), 15*time.Minute)
+					end(n.hub)
+					_ = n.clock.Sleep(t.Context(), 10*time.Minute)
+					n.play()
+					if n.once(t, how, ""); t.Failed() {
+						t.Fatalf("%s after %s, with %s, its branch is deleted: %t", how, call, file, deletes)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestNewStartAfterAClosedPullRequest: a person who puts a task back wants
+// another pull request.
+func TestNewStartAfterAClosedPullRequest(t *testing.T) {
+	n := one(t, nil, good)
+	branch := runnertest.Branch("WL-1")
+	n.remote.PushAs(branch, runnertest.Commit{Msg: "Do WL-1", Files: map[string]string{"old.txt": "a"}})
+	if _, err := n.hub.OpenPullRequest(t.Context(), branch, "Do it", "", runner.Own{}); err != nil {
+		t.Fatal(err)
+	}
+	ends["closed"](n.hub)
+	_ = n.clock.Sleep(t.Context(), time.Hour)
+	n.play()
+	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || a.PRNumber != 2 {
+		t.Errorf("it came to %s with #%d, %q\n%s", a.State, a.PRNumber, a.Note, n.story())
+	}
+}
+
+// TestMergedAtAnOlderCommit has GitHub merge what it showed while the runner's
+// push was on its way.
+func TestMergedAtAnOlderCommit(t *testing.T) {
+	for _, deletes := range []bool{false, true} {
+		n := repaired(t, "more.txt", false, nil)
+		n.hub.Deletes = deletes
+		branch, pushes, first, over := runnertest.Branch("WL-1"), 0, "", false
+		n.calls.Fault = func(_ int, name string) runnertest.Fault {
+			switch {
+			case name == "repo.Push":
+				if pushes++; pushes == 2 {
+					first = n.remote.Head(branch)
+				}
+			case name == "server.UpdateAttempt" && first != "" && !over:
+				over = true
+				n.hub.Edit(1, func(p *run.PullRequest) { p.HeadSHA = first })
+				n.hub.MergeAs(1)
+			}
+			return runnertest.None
+		}
+		n.play()
+		if n.once(t, "merged", "more.txt"); n.attempt("WL-1").HeadSHA != first {
+			t.Errorf("the server has it at %s, and it merged at %s", n.attempt("WL-1").HeadSHA, first)
+		}
+	}
+}

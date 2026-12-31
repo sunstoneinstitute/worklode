@@ -305,6 +305,47 @@ func TestRunnerKeepsToItsOwnLimits(t *testing.T) {
 	n.r.Close()
 }
 
+// TestRunnerAsksBeforeEveryTask takes none while Admit cannot say yes, and
+// sends no request for one again that the server never got.
+func TestRunnerAsksBeforeEveryTask(t *testing.T) {
+	n := newNight(t, runnertest.Limits(), good, "WL-1")
+	no := error(nil)
+	n.cfg.Admit = func(r model.Run) error {
+		if len(r.Attempts) > 0 {
+			return nil
+		}
+		return no
+	}
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		if name == "server.NextAttempt" {
+			return runnertest.Fail
+		}
+		return runnertest.None
+	}
+	n.minutes(3)
+	n.calls.Fault, no = nil, fmt.Errorf("%w: who knows", runner.ErrNotYet)
+	n.minutes(3)
+	if len(n.server.Record().Attempts) != 0 || n.server.Record().State != model.RunActive || !n.said("Trouble: no task is taken yet: who knows") {
+		t.Errorf("it did not wait:\n%s", n.story())
+	}
+	no = nil
+	n.play2()
+	if n.attempt("WL-1").State != model.AttemptLanded {
+		t.Errorf("it did not go on:\n%s", n.story())
+	}
+}
+
+// TestRunnerLeavesWhileItWaits does not wait for Admit when it is told to go.
+func TestRunnerLeavesWhileItWaits(t *testing.T) {
+	n := newNight(t, runnertest.Limits(), good, "WL-1")
+	n.cfg.Admit = func(model.Run) error { return runner.ErrNotYet }
+	n.minutes(2)
+	n.r.WindDown()
+	if done, _, err := n.pass(); err != nil || !done {
+		t.Errorf("winding down: %t, %v", done, err)
+	}
+}
+
 // TestRunnerKeepsToTheAuthorizedRules drives no run that a person authorized
 // under other rules, and still winds one down that has ended.
 func TestRunnerKeepsToTheAuthorizedRules(t *testing.T) {

@@ -135,24 +135,24 @@ func (g githubPort) Standing(_ context.Context, number int64) (runner.Standing, 
 }
 
 // Comments returns what people who may write have said since.
-func (g githubPort) Comments(_ context.Context, number int64, since time.Time) (kept []run.Comment, others int, err error) {
+func (g githubPort) Comments(_ context.Context, number int64, since time.Time) (out runner.Heard, err error) {
 	if err := g.ask(); err != nil {
-		return nil, 0, err
+		return out, err
 	}
 	pr := g.h.byNumber(number)
 	if pr == nil {
-		return nil, 0, no("read comments", "there is no #%d", number)
+		return out, no("read comments", "there is no #%d", number)
 	}
 	for _, s := range pr.said {
 		switch {
 		case s.text == "" || !s.at.After(since) || s.state == saidDismissed || s.by == aBot:
 		case mayWrite[s.by]:
-			kept = append(kept, run.Comment{By: s.by, At: s.at, Text: s.text})
+			out.Comments = append(out.Comments, run.Comment{By: s.by, At: s.at, Text: s.text})
 		default:
-			others++
+			out.Others++
 		}
 	}
-	return kept, others, nil
+	return out, nil
 }
 
 // answerAll has people answer every open pull request that a night left, each

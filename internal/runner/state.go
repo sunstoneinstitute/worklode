@@ -135,6 +135,8 @@ type attemptState struct {
 	Place   string   `json:"place,omitempty"`
 	PlaceOf string   `json:"place_of,omitempty"`
 	Held    []string `json:"held,omitempty"`
+	// Secret is the credential that the files at Place hold, if any.
+	Secret string `json:"secret,omitempty"`
 	// Requests are what people want of the change, on the pull request that the
 	// attempt goes on with. It is nil until somebody has looked.
 	// EarlierDoubt is what the agent of an earlier run was not sure of: the next
@@ -146,8 +148,13 @@ type attemptState struct {
 	// TakenUp is set once the runner's repository has the finished change that
 	// the attempt began with.
 	TakenUp bool `json:"taken_up,omitempty"`
-	// Disarmed says that a person's order to merge it was taken back.
+	// Shown is what the pull request showed before a push that nobody has
+	// looked behind yet (Runner.lookBehind). It is written before the push.
+	Shown string `json:"shown,omitempty"`
+	// Disarmed says that a person's order to merge it was taken back. Unseen
+	// says that it merged with a push that a person may not have seen.
 	Disarmed string `json:"disarmed,omitempty"`
+	Unseen   string `json:"unseen,omitempty"`
 	// Dropped is set when Place is needed no more, and the server may not have
 	// been told yet.
 	Dropped bool `json:"dropped,omitempty"`
@@ -165,6 +172,15 @@ type attemptState struct {
 	// Left is what the last agent's save left behind. The change is whole
 	// without it, as far as anybody knows.
 	Left *lost `json:"left,omitempty"`
+}
+
+// secretNote says what a person does about a credential in the files that hold
+// the work, unless the note does.
+func (s attemptState) secretNote(note string) string {
+	if s.Secret == "" || strings.Contains(note, s.Secret) {
+		return ""
+	}
+	return s.Secret + ", so no machine may push it. Revoke that if it is real, and take it out of every commit before you push."
 }
 
 // lost says why the work of an agent was given up, and where it is.
@@ -391,7 +407,7 @@ func Name(root string) string {
 }
 
 // Free reports whether the server would give the run to the runner of this name:
-// nobody else drives it.
+// nobody else drives it. now is the server's time.
 func Free(r model.Run, name string, now time.Time) bool {
 	return r.Runner == "" || r.Runner == name || r.RunnerSeenAt == nil || now.Sub(*r.RunnerSeenAt) > takeoverAfter
 }
@@ -464,6 +480,7 @@ func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 		if a.HeadSHA != "" {
 			st.Heads = []string{a.HeadSHA}
 			st.Save = &save{Saved: Saved{SHA: a.HeadSHA, Changed: true}}
+			st.Shown = shownUnknown
 		}
 		st.Before = lostWorkspace.FindAllString(a.SavedAt, -1)
 		if a.State == model.AttemptMerging {
@@ -473,6 +490,10 @@ func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 	}
 	return st
 }
+
+// begin makes the state of an attempt that this runner has just been given.
+// Nobody has pushed for it since a person looked at its pull request, if any.
+func (s *state) begin(a *model.RunAttempt) { s.forAttempt(a).Shown = "" }
 
 // attempt returns a copy of one attempt's state. What its pointers lead to is
 // never changed in place: a change replaces it.

@@ -123,6 +123,7 @@ type Origin interface {
 	Merge(sha, title string) string
 	// Files are what a branch adds, by name.
 	Files(branch string) map[string]string
+	Delete(branch string)
 }
 
 // Remote is an Origin for the pretend git.
@@ -222,6 +223,13 @@ func (r *Remote) Head(branch string) string {
 		return w.sha()
 	}
 	return ""
+}
+
+// Delete is for Origin.
+func (r *Remote) Delete(branch string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.branches, branch)
 }
 
 // Main is for Origin.
@@ -429,10 +437,10 @@ func (r *Repo) Push(_ context.Context, branch string) (sha string, err error) {
 		w := r.work[branch]
 		there := r.Remote.Head(branch)
 		switch {
-		case workflows(w):
-			return runner.ErrWorkflowChange
 		case secret(w) != nil:
 			return secret(w)
+		case workflows(w):
+			return runner.ErrWorkflowChange
 		case there == w.sha():
 		case there != r.pushed[branch]:
 			return runner.ErrHeadMoved
@@ -448,19 +456,25 @@ func (r *Repo) Push(_ context.Context, branch string) (sha string, err error) {
 	return sha, err
 }
 
+// whole is the work on a branch with what was not committed.
+func (r *Repo) whole(branch string) Work {
+	w := clone(r.work[branch])
+	if len(w.Loose) > 0 {
+		w.Commits = append(w.Commits, Commit{Msg: uncommitted, Files: w.Loose})
+		w.Loose = nil
+	}
+	return w
+}
+
 // PushSaved is for runner.Repo.
 func (r *Repo) PushSaved(_ context.Context, branch string) (name string, err error) {
 	err = r.do("repo.PushSaved", func() error {
-		w := clone(r.work[branch])
-		if len(w.Loose) > 0 {
-			w.Commits = append(w.Commits, Commit{Msg: uncommitted, Files: w.Loose})
-			w.Loose = nil
+		w := r.whole(branch)
+		if err := secret(w); err != nil {
+			return err
 		}
 		if workflows(w) {
 			return runner.ErrWorkflowChange
-		}
-		if err := secret(w); err != nil {
-			return err
 		}
 		name = runner.SavedPrefix + branch
 		there := r.Remote.Head(name)
@@ -549,7 +563,7 @@ func (r *Repo) Pack(_ context.Context, branch, base string) error {
 				return err
 			}
 		}
-		return nil
+		return secret(r.whole(branch))
 	})
 }
 
@@ -584,7 +598,7 @@ func (r *Repo) Diff(_ context.Context, branch string) (d run.Diff, err error) {
 }
 
 // Since is for runner.Unseen.
-func (r *Repo) Since(_ context.Context, branch, shown string) (was, now, fresh run.Diff, err error) {
+func (r *Repo) Since(_ context.Context, branch, shown, at string) (was, now, fresh run.Diff, err error) {
 	err = r.do("repo.Since", func() error {
 		w, ok := r.work[branch]
 		if !ok {
@@ -592,6 +606,9 @@ func (r *Repo) Since(_ context.Context, branch, shown string) (was, now, fresh r
 		}
 		r.Remote.mu.Lock()
 		old := r.Remote.known[shown]
+		if at != "" {
+			w = r.Remote.known[at]
+		}
 		r.Remote.mu.Unlock()
 		was, now = diffOf(old), diffOf(w)
 		for _, f := range now.Files {

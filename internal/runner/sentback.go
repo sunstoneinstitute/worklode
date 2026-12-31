@@ -104,11 +104,16 @@ func (r *Runner) standing(ctx context.Context, number int64) (*standing, error) 
 		r.worked(key)
 	}
 	if st.Blind != "" {
-		r.sayErr("writers", errors.New("GitHub does not say who may write to the repository, so no pull request counts as sent back: "+st.Blind))
+		r.blind(st.Blind)
 	}
 	got = &standing{st, now}
 	r.set(func() { r.standings[number] = got })
 	return got, nil
+}
+
+// blind says that GitHub does not tell who may write to the repository.
+func (r *Runner) blind(why string) {
+	r.sayErr("writers", errors.New("GitHub does not say who may write to the repository, so no pull request counts as sent back: "+why))
 }
 
 // notOurs says why no agent may go on with a pull request, or nothing.
@@ -158,7 +163,7 @@ func (r *Runner) readRequests(ctx context.Context, s *seen, first bool) (ok bool
 	case why != "":
 		r.say(s.Task, fmt.Sprintf("its agent is not told what people wrote on #%d: %s.", s.PRNumber, why))
 	case s.Earlier.AnsweredAt != nil:
-		comments, others, err := gh.Comments(sctx, s.PRNumber, *s.Earlier.AnsweredAt)
+		heard, err := gh.Comments(sctx, s.PRNumber, *s.Earlier.AnsweredAt)
 		if err != nil {
 			r.githubAway(ctx, err)
 			return false, fmt.Errorf("%s: %w", what, err)
@@ -166,12 +171,15 @@ func (r *Runner) readRequests(ctx context.Context, s *seen, first bool) (ok bool
 		if now.At.After(*s.Earlier.AnsweredAt) {
 			req.By, req.At = now.By, now.At
 		}
-		for i := range comments {
-			comments[i].Text = r.cfg.Secrets.Blank(comments[i].Text)
+		for i := range heard.Comments {
+			heard.Comments[i].Text = r.cfg.Secrets.Blank(heard.Comments[i].Text)
 		}
-		req.SetComments(comments)
-		if others > 0 {
-			r.say(s.Task, fmt.Sprintf("left out %d comments on #%d by people who may not write to the repository.", others, s.PRNumber))
+		req.SetComments(heard.Comments)
+		if heard.Others > 0 {
+			r.say(s.Task, fmt.Sprintf("left out %d comments on #%d by people who may not write to the repository.", heard.Others, s.PRNumber))
+		}
+		if heard.Blind != "" {
+			r.say(s.Task, fmt.Sprintf("left out comments on #%d, because GitHub does not say who may write to the repository: %s.", s.PRNumber, heard.Blind))
 		}
 	}
 	if len(req.Comments) > 0 {
@@ -195,7 +203,7 @@ func (r *Runner) wanted(ctx context.Context, s *seen) (*string, error) {
 	if err != nil {
 		return nil, err
 	}
-	comments, _, err := gh.Comments(sctx, s.PRNumber, *s.Earlier.AnsweredAt)
+	heard, err := gh.Comments(sctx, s.PRNumber, *s.Earlier.AnsweredAt)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +211,10 @@ func (r *Runner) wanted(ctx context.Context, s *seen) (*string, error) {
 	if now.At.After(*s.Earlier.AnsweredAt) {
 		req.By, req.At = now.By, now.At
 	}
-	req.SetComments(comments)
+	if heard.Blind != "" {
+		r.blind(heard.Blind)
+	}
+	req.SetComments(heard.Comments)
 	say := req.Say()
 	return &say, nil
 }

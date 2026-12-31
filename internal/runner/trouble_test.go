@@ -77,8 +77,8 @@ type oddHub struct {
 	main  func() error
 }
 
-func (h *oddHub) PullRequest(ctx context.Context, branch string) (*run.PullRequest, error) {
-	pr, err := h.Hub.PullRequest(ctx, branch)
+func (h *oddHub) PullRequest(ctx context.Context, branch string, number int64) (*run.PullRequest, error) {
+	pr, err := h.Hub.PullRequest(ctx, branch, number)
 	if h.pull != nil && err == nil {
 		err = h.pull(branch, pr)
 	}
@@ -685,8 +685,8 @@ type slowQueue struct {
 	behind func() bool
 }
 
-func (q slowQueue) PullRequest(ctx context.Context, branch string) (*run.PullRequest, error) {
-	pr, err := q.GitHub.PullRequest(ctx, branch)
+func (q slowQueue) PullRequest(ctx context.Context, branch string, number int64) (*run.PullRequest, error) {
+	pr, err := q.GitHub.PullRequest(ctx, branch, number)
 	if pr != nil && pr.Open && q.behind() {
 		pr.Queued, pr.Dequeued, pr.TakenOut, pr.LeftQueueAt = false, true, true, q.left
 	}

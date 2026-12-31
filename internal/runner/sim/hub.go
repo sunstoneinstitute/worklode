@@ -70,6 +70,7 @@ type PullRequest struct {
 	mergeSHA string
 	checks   *suite // on head
 	inQueue  *suite // the queue's latest run for it, on the queue's commit
+	opened   time.Time
 	updated  time.Time
 	byPerson bool      // a person merges it, who has looked at it
 	approved string    // the head that person looked at
@@ -356,12 +357,6 @@ func (h *Hub) newHead(pr *PullRequest, sha string) {
 
 // openPR opens a pull request for a branch, or updates the open one.
 func (h *Hub) openPR(branch, title, body string) (*PullRequest, error) {
-	if pr := h.pr(branch); pr != nil && pr.stale {
-		pr.stale = false
-		shown := *pr
-		shown.state, shown.mergeSHA = "open", ""
-		return &shown, nil
-	}
 	sha, ok := h.rev("refs/heads/" + branch)
 	if !ok {
 		return nil, fmt.Errorf("no branch %s on GitHub", branch)
@@ -373,7 +368,7 @@ func (h *Hub) openPR(branch, title, body string) (*PullRequest, error) {
 	if h.isOnMain(sha) {
 		return nil, fmt.Errorf("no commits between main and %s", branch)
 	}
-	pr := &PullRequest{number: int64(len(h.prs) + 1), task: h.taskOf(branch), branch: branch, title: title, body: body, head: sha, state: "open", updated: h.w.now}
+	pr := &PullRequest{number: int64(len(h.prs) + 1), task: h.taskOf(branch), branch: branch, title: title, body: body, head: sha, state: "open", opened: h.w.now, updated: h.w.now}
 	h.prs = append(h.prs, pr)
 	h.webhookPR(pr, "opened")
 	if pr.task != nil {
@@ -397,6 +392,14 @@ func (h *Hub) pr(branch string) *PullRequest {
 		}
 	}
 	return nil
+}
+
+// find is the pull request n, or the newest one for a branch when n is zero.
+func (h *Hub) find(branch string, n int64) *PullRequest {
+	if n == 0 {
+		return h.pr(branch)
+	}
+	return h.byNumber(n)
 }
 
 func (h *Hub) byNumber(n int64) *PullRequest {

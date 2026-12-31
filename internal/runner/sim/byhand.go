@@ -117,7 +117,9 @@ func (h *Hub) onMain(sha string) bool {
 // waiting are the finished changes that only their turn holds back.
 func (n *night) waiting() (out []finished) {
 	for _, t := range n.w.order {
-		open := slices.ContainsFunc(n.w.hub.prs, func(pr *PullRequest) bool { return pr.task == t && pr.state == "open" && !pr.held() && !n.w.hub.needsLook(pr) })
+		open := slices.ContainsFunc(n.w.hub.prs, func(pr *PullRequest) bool {
+			return pr.task == t && pr.state == "open" && !pr.held() && !n.w.hub.needsLook(pr)
+		})
 		if len(t.merges) == 0 && open && n.w.hub.readyFor(t) && len(n.w.sc.mergesAfter(t.Task)) > 0 {
 			out = append(out, finished{t, len(t.waitsFor()) == 0})
 		}
