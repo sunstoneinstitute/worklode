@@ -108,3 +108,21 @@ it("records nothing under the new name when the button is pressed before the pag
   expect(approvals.rows[0]).toMatchObject({ state: "awaiting" })
   expect(approvals.rows[0].decision_note).toBeUndefined()
 })
+
+it.each([{}, [], "ok"])("does not take an answer that names nobody for somebody else: %j", async (said) => {
+  const { row } = await typedByMona()
+  let asked = 0
+  server.use(
+    http.get("/api/v1/whoami", () => {
+      asked++
+      return HttpResponse.json(said)
+    }),
+  )
+  window.dispatchEvent(new Event("focus"))
+  await waitFor(() => expect(asked).toBe(1))
+  await act(() => new Promise((done) => setTimeout(done, 50)))
+  expect(reload).not.toHaveBeenCalled()
+  expect(row.getByRole("textbox")).toHaveValue(TYPED)
+  expect(localStorage.getItem("worklode:v1:draft:actor-1:idea")).toBe("{}")
+  expect(corner().queryByText("Your session has ended")).toBeNull()
+})
