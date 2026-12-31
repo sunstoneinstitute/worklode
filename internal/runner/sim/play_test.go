@@ -89,9 +89,31 @@ func TestNights(t *testing.T) {
 		})
 	}
 	for kind := range faultKinds {
-		if !kinds[kind] {
+		if !kinds[kind] && !slices.Contains([]string{EventsLate, OneLogin, PersonRedrafts, PersonOpens}, kind) { // see TestDraftNights
 			t.Errorf("no night of the suite has %s", kind)
 		}
+	}
+}
+
+// TestDraftNights: the run leaves alone what a person has made a draft, also
+// where GitHub is late to say so, cannot tell the person from the run, or never
+// answered the run.
+func TestDraftNights(t *testing.T) {
+	needsPostgres(t)
+	for id, drafts := range map[string]int{"people-drafts-events-late": 3, "people-drafts-events-very-late": 1, "people-drafts-one-login": 4, "people-drafts-lost-answer": 1, "people-drafts-again": 4, "people-drafts-again-one-login": 2, "people-opens-draft": 1, "people-opens-ready": 1, "people-opens-one-login": 0} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			r := played(t, id, PlayNight, "")
+			lost := 0
+			for _, l := range r.Losses {
+				if l.Why == "a person made its pull request a draft" || l.Why == "a person opened its pull request" {
+					lost++
+				}
+			}
+			if len(r.Findings) > 0 || lost != drafts || r.Missed+r.Never > 0 {
+				t.Errorf("%+v, %d left alone instead of %d, %d faults missed and %d never came", r.Findings, lost, drafts, r.Missed, r.Never)
+			}
+		})
 	}
 }
 

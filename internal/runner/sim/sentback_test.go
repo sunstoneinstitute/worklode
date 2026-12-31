@@ -3,6 +3,7 @@ package sim
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -61,7 +62,7 @@ func TestJudgeAnswers(t *testing.T) {
 func TestSentBack(t *testing.T) {
 	needsPostgres(t)
 	at := time.Date(2026, 12, 1, 20, 0, 0, 0, time.UTC)
-	for _, day := range []Day{DaySentBack, DayNamed} {
+	for _, day := range []Day{DaySentBack, DayNamed, DayDrafts} {
 		t.Run(string(day), func(t *testing.T) {
 			t.Parallel()
 			sc := &Scenario{Version: 1, ID: "sent-back", StartsAt: at, Hours: 2,
@@ -77,13 +78,16 @@ func TestSentBack(t *testing.T) {
 				answers[f.Answer] = f.Became
 			}
 			want := dayAnswers
-			if day == DayNamed {
+			switch day {
+			case DayDrafts:
+				want = draftAnswers
+			case DayNamed:
 				// The checks of all of them have passed, so nobody can say
 				// "once they do".
 				want = slices.DeleteFunc(slices.Clone(namedAnswers), func(a Answer) bool { return a == ArmsIt })
 			}
 			ok := p.Broken == nil && len(p.Findings) == 0 && len(p.Fates) == 8 && !slices.ContainsFunc(want, func(a Answer) bool {
-				became := map[bool]string{true: fateReady, false: fateAlone}[a.goesOn()]
+				became := map[bool]string{true: fateReady, false: fateAlone}[a.goesOn() && a != DraftsIt && a != DraftsNext]
 				if a == MergesIt {
 					became = fateOwner
 				}
@@ -94,6 +98,13 @@ func TestSentBack(t *testing.T) {
 					t.Log(line)
 				}
 				t.Errorf("%v: %+v\n%v", p.Broken, p.Findings, p.Fates)
+			}
+			// While an agent works the run has made it a draft itself.
+			trace := strings.Join(p.Trace, "\n")
+			for _, want := range []string{"FAULT person_drafts T2: missed", "FAULT person_drafts T3: hit", "FAULT person_drafts T4: hit"} {
+				if day == DayDrafts && !strings.Contains(trace, want) {
+					t.Errorf("the second night has no %q", want)
+				}
 			}
 		})
 	}

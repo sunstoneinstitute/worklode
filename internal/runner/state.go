@@ -158,9 +158,10 @@ type attemptState struct {
 	Agreed  *agreed `json:"agreed,omitempty"`
 	Ordered string  `json:"ordered,omitempty"`
 	// DraftBy is the person who has made the pull request a draft (Runner.theirs).
-	// Drafted is when the run last did, where a person has its login too.
+	// Turned is when the run itself last made it a draft or ready. A list of
+	// events that ends before that is behind.
 	DraftBy string    `json:"draft_by,omitempty"`
-	Drafted time.Time `json:"drafted,omitzero"`
+	Turned  time.Time `json:"turned,omitzero"`
 	// Moved is whether another machine had the attempt before this one.
 	Moved bool `json:"moved,omitempty"`
 	// Behind is whether an agent had finished on another machine when this runner
@@ -544,7 +545,7 @@ func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 		}
 		st.Before = lostWorkspace.FindAllString(a.SavedAt, -1)
 		if a.State == model.AttemptMerging {
-			st.QueuedHead, st.Ordered = a.HeadSHA, a.HeadSHA
+			st.QueuedHead, st.Ordered, st.Turned = a.HeadSHA, a.HeadSHA, a.UpdatedAt // it was ready then
 		}
 		s.Attempts[a.ID] = st
 	}

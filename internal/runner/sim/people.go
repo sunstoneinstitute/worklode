@@ -27,6 +27,18 @@ const (
 	// says no more.
 	PersonDrafts  = "person_drafts"
 	PersonReadies = "person_readies"
+	// PersonRedrafts is a person who makes a draft of the run ready and a draft
+	// again, between two looks of the runner. It is theirs then.
+	PersonRedrafts = "person_redrafts"
+	// PersonOpens is a person who opens a pull request on the run's branch, after
+	// the run could not. Its cause is opensDraft, unless it says opensReady.
+	PersonOpens = "person_opens"
+	// EventsLate has GitHub list events so many minutes late: who made a pull
+	// request a draft, and whether the merge queue has it.
+	EventsLate = "events_late"
+	// OneLogin gives the runner the token of a person, so that GitHub shows the
+	// same login for what either of them does.
+	OneLogin = "one_login"
 )
 
 // The moments of Params.During, and the calls of Params.Then.
@@ -42,6 +54,13 @@ const (
 )
 
 const otherBase = "release"
+
+const opensDraft, opensReady = "draft", "ready"
+
+// madeReady is the moment when the run has made a task's pull request ready.
+// The contract does not have it, and taskEvents leaves it out, so that a seed's
+// night stays what it was.
+const madeReady = "made_ready"
 
 // trap is something a person does at the runner's next call of a kind.
 type trap struct {
@@ -73,7 +92,7 @@ func checkMoment(p Params) error {
 // peopled is whether people overrule the runner in this night.
 func (s *Scenario) peopled() bool {
 	return slices.ContainsFunc(s.Faults, func(f Fault) bool {
-		return slices.Contains([]string{MergesNow, PersonAsks, BaseChanged, PersonDrafts, PersonReadies}, f.Kind) || f.Params.During != nil
+		return slices.Contains([]string{MergesNow, PersonAsks, BaseChanged, PersonDrafts, PersonReadies, PersonRedrafts, PersonOpens}, f.Kind) || f.Params.During != nil
 	})
 }
 
@@ -81,6 +100,40 @@ func (s *Scenario) peopled() bool {
 func (h *Hub) openOf(t *taskTruth) *PullRequest {
 	for _, pr := range slices.Backward(h.prs) {
 		if pr.task == t && pr.state == "open" {
+			return pr
+		}
+	}
+	return nil
+}
+
+// opensFirst is whether the run fails to open a pull request now. A person opens
+// one right after that. It is theirs, unless GitHub shows the login of the run.
+func (h *Hub) opensFirst(branch string) bool {
+	t := h.taskOf(branch)
+	if t == nil || t.opens == "" || h.openOf(t) != nil {
+		return false
+	}
+	how := t.opens
+	t.opens = ""
+	h.w.logf("the run cannot open a pull request for %s", t.ID)
+	h.w.after(minutes(0.1), func() {
+		h.w.logf("%s opens one (%s)", aWriter, how)
+		pr, err := h.openPR(branch, "Let me look at this first", "", how == opensDraft)
+		if err != nil {
+			h.w.logf("that fails: %v", err)
+			return
+		}
+		if !h.oneLogin {
+			pr.opener = aWriter
+		}
+	})
+	return true
+}
+
+// opened is the pull request of the branch that a person has opened, or nil.
+func (h *Hub) opened(branch string) *PullRequest {
+	for _, pr := range slices.Backward(h.prs) {
+		if pr.branch == branch && pr.opener != "" {
 			return pr
 		}
 	}
@@ -279,35 +332,75 @@ func People(seed int64) *Scenario {
 	return s
 }
 
-// Drafts is a night of People in which they also make pull requests drafts that
-// the run has made ready, and drafts ready. People stays as it was.
+// Drafts is a night of Held in which most changes may merge by themselves, and
+// people make pull requests drafts that the run has made ready, or that it works
+// on. In some of them GitHub lists events late, by seconds and now and then by
+// minutes, or shows one login for the run and a person.
 func Drafts(seed int64) *Scenario {
-	g, s := &generator{rand.New(rand.NewPCG(uint64(seed), 0xd4af))}, People(seed)
+	g, s := &generator{rand.New(rand.NewPCG(uint64(seed), 0xd4af))}, Held(seed)
 	s.ID, s.Source = fmt.Sprintf("drafts-%d", seed), "random, around drafts"
+	s.Faults = slices.DeleteFunc(s.Faults, func(f Fault) bool {
+		return f.Kind == PersonMerges || f.Kind == PRClosed || f.Kind == KillController || g.chance(0.5)
+	})
+	share := &generator{rand.New(rand.NewPCG(uint64(seed), 0x1a7e))}
+	at := func(kind string, p Params) {
+		s.Faults = append(s.Faults, Fault{Kind: kind, When: When{Minute: new(0.0)}, Params: p})
+	}
+	if late := float64(share.between(1, 10)) / 60; share.chance(0.4) {
+		if share.chance(0.2) {
+			late = pick(share, []float64{1, 3, 5})
+		}
+		at(EventsLate, Params{Minutes: &late})
+	}
+	if share.chance(0.4) {
+		at(OneLogin, Params{})
+	}
 	for i := range s.Tasks {
-		id := s.Tasks[i].ID
-		add := func(kind, event string, nth int, delay float64, during *string) {
-			s.Faults = append(s.Faults, Fault{Kind: kind, Task: id, When: When{Task: id, Event: event, Nth: nth, DelayMin: delay}, Params: Params{During: during}})
+		t := &s.Tasks[i]
+		if g.chance(0.8) {
+			t.Touches, t.Work.Repair.Touches = []string{fmt.Sprintf("internal/part%d/part%d.go", i+1, i+1)}, nil
 		}
-		if g.chance(0.6) {
-			switch g.between(0, 3) {
-			case 0: // ready, and not queued yet
-				add(PersonDrafts, "checks_green", g.between(1, 2), 0.1, nil)
-			case 1:
-				add(PersonDrafts, "queued", 1, float64(g.between(0, int(s.CI.Minutes))), nil)
-			default: // and the queue throws it out just before
-				s.Faults = append(s.Faults, Fault{Kind: QueueReject, Task: id, When: When{Task: id, Event: "queued", Nth: 1}, Params: Params{Cause: new(pick(g, []string{"conflict", "checks"}))}})
-				add(PersonDrafts, "queued", 1, 0.1, nil)
+		var faults []Fault
+		add := func(kind, event string, nth int, delay float64, p Params) {
+			f := Fault{Kind: kind, When: When{Task: t.ID, Event: event, Nth: nth, DelayMin: delay}, Params: p}
+			if faultKinds[kind].needsTask {
+				f.Task = t.ID
 			}
+			faults = append(faults, f)
 		}
-		if g.chance(0.4) {
-			switch g.between(0, 2) {
+		ci := int(s.CI.Minutes)
+		switch g.between(0, 6) {
+		case 0: // before it is queued
+			add(PersonDrafts, madeReady, 1, 0.1, Params{})
+		case 1: // in the queue
+			add(PersonDrafts, "queued", 1, float64(g.between(0, ci-1)), Params{})
+		case 2: // the queue has just thrown it out
+			add(QueueReject, "queued", 1, 0, Params{Cause: new(pick(g, []string{"conflict", "checks"}))})
+			add(PersonDrafts, "queued", 1, 0.1, Params{})
+		case 3, 4: // the runner has died, before or after it asked for the merge
+			event, down := pick(g, []string{madeReady, madeReady, "queued"}), g.between(3, 30)
+			add(KillController, event, 1, 0.1, Params{DownMin: new(float64(down)), AgentsToo: new(g.chance(0.3))})
+			add(PersonDrafts, event, 1, float64(g.between(1, down-1)), Params{})
+		case 5: // the runner has died, and the queue throws it out
+			add(QueueReject, "queued", 1, 1, Params{Cause: new(pick(g, []string{"conflict", "checks"}))})
+			add(KillController, "queued", 1, 0.1, Params{DownMin: new(float64(g.between(5, 30))), AgentsToo: new(false)})
+			add(PersonDrafts, "queued", 1, 2, Params{})
+		default: // ready, which nobody has asked for
+			add(PersonReadies, "pr_opened", 1, float64(g.between(0, 5)), Params{})
+			add(PersonReadies, "started", 2, 0, Params{During: new(pick(g, []string{duringAsk, duringPush, duringOpen}))})
+		}
+		if share.chance(0.35) { // one that the run has never made ready, instead
+			switch faults = nil; share.between(0, 3) {
 			case 0:
-				add(PersonReadies, "pr_opened", 1, float64(g.between(0, 5)), nil)
+				add(PersonOpens, "started", 1, 0, Params{Cause: new([]string{opensDraft, opensReady}[(seed+int64(i))%2])})
+			case 1:
+				t.Work.Defects = max(t.Work.Defects, 1)
+				add(PersonRedrafts, "started", 2, 0, Params{During: new(pick(share, []string{duringAsk, duringPush, duringOpen}))})
 			default:
-				add(PersonReadies, "started", 2, 0, new(pick(g, []string{duringAsk, duringPush, duringOpen})))
+				add(PersonRedrafts, pick(share, []string{"pr_opened", "checks_started", "checks_green"}), 1, pick(share, []float64{0, 0.1, 1}), Params{})
 			}
 		}
+		s.Faults = append(s.Faults, faults...)
 	}
 	if err := s.check(); err != nil {
 		panic(fmt.Sprintf("simulator: the generator made a bad scenario: %v", err))

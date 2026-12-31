@@ -1085,6 +1085,12 @@ func (n *randomNight) landed(l runnertest.Landing) {
 	}
 }
 
+// tooLate is whether the server had stopped to take words for the whole run when an
+// attempt was over.
+func tooLate(r model.Run, at *model.RunAttempt) bool {
+	return r.EndedAt != nil && at.EndedAt != nil && at.EndedAt.Sub(*r.EndedAt) > time.Hour
+}
+
 // judge holds the end of the night against the promises.
 func (n *randomNight) judge() {
 	for _, p := range n.calls.Problems() {
@@ -1138,7 +1144,7 @@ func (n *randomNight) judge() {
 		if l := cmp.Or(a.merged, a.elsewhere); l != nil && at.PRNumber != l.Number && !a.late {
 			n.breaks(trueReport, "%s merged as #%d, and the report names #%d", a.ref, l.Number, at.PRNumber)
 		}
-		if a.crossed != "" && !(strings.Contains(at.Note, "seen") && (n.moved || strings.Contains(r.EndNote, "seen"))) && !(at.State == model.AttemptParked && strings.Contains(at.Note, "Look first")) {
+		if a.crossed != "" && !(strings.Contains(at.Note, "seen") && (n.moved || strings.Contains(r.EndNote, "seen") || tooLate(r, at))) && !(at.State == model.AttemptParked && strings.Contains(at.Note, "Look first")) {
 			n.breaks(trueReport, "%s of %s merged unseen, and the report does not say so first: %q, %q", a.crossed, a.ref, r.EndNote, at.Note)
 		}
 		if i := slices.IndexFunc(n.prs, func(p runnertest.Shown) bool { return p.Branch == at.Branch }); i >= 0 && n.prs[i].Open && !a.everClosed && !a.late && at.PRNumber != 0 && at.State == model.AttemptParked {

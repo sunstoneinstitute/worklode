@@ -8,6 +8,9 @@ import (
 type firing struct {
 	Fault
 	armed bool // its moment is known, so it is not waited for any more
+	// second says that it belongs to the second of two nights, which has no
+	// faults of the scenario.
+	second bool
 	// outcome says what became of it: "" while its moment has not come.
 	outcome faultOutcome
 }
@@ -52,7 +55,7 @@ func (w *World) arm() {
 
 // fire makes a fault happen.
 func (w *World) fire(f *firing) {
-	if w.calm {
+	if w.calm && !f.second {
 		return
 	}
 	hit := w.strike(f)
@@ -172,6 +175,20 @@ func (w *World) strike(f *firing) bool {
 			return false // it is one already, and nobody can tell what they want
 		}
 		return w.hub.acts(t, p, func(pr *PullRequest) { w.hub.setDraft(pr, draft, aPerson) })
+	case PersonRedrafts:
+		return w.hub.acts(t, p, func(pr *PullRequest) {
+			w.hub.setDraft(pr, false, aPerson)
+			w.hub.setDraft(pr, true, aPerson)
+		})
+	case PersonOpens:
+		if w.hub.openOf(t) != nil {
+			return false
+		}
+		t.opens = value(p.Cause, opensDraft)
+	case EventsLate:
+		w.hub.late = minutes(*p.Minutes)
+	case OneLogin:
+		w.hub.oneLogin = true
 	case EdgeAdded:
 		return w.addOrder(t, *p.After)
 	case StopNight:

@@ -63,10 +63,11 @@ func (g githubPort) PullRequest(_ context.Context, branch string, number int64) 
 
 // show is a pull request as the runner's GitHub client describes one.
 func (h *Hub) show(pr *PullRequest) *run.PullRequest {
-	queued := slices.Contains(h.queue, pr)
+	h.showed(pr)
+	events := h.listed(pr)
 	out := &run.PullRequest{
-		Number: pr.number, HeadSHA: pr.head, Open: pr.state == "open", Draft: pr.draft, Merged: pr.state == "merged", MergeSHA: pr.mergeSHA, Queue: true, OtherBase: pr.base,
-		Queued: queued, Dequeued: !queued && pr.dequeued != "", Dequeues: pr.dequeues, UpdatedAt: pr.updated,
+		Number: pr.number, HeadSHA: pr.head, OpenedBy: pr.opener, Open: pr.state == "open", Draft: pr.draft, Merged: pr.state == "merged", MergeSHA: pr.mergeSHA, Queue: true, OtherBase: pr.base,
+		Queued: events.queued, Dequeued: events.dequeued, Dequeues: events.dequeues, UpdatedAt: pr.updated,
 		ReviewOpen: pr.held() && !h.mute,
 	}
 	if out.Open {
@@ -92,7 +93,7 @@ func (h *Hub) show(pr *PullRequest) *run.PullRequest {
 	if pr.checks != nil {
 		add(pr.checks, false)
 	}
-	if pr.inQueue != nil && !queued && out.Open {
+	if pr.inQueue != nil && events.dequeued && out.Open {
 		add(pr.inQueue, true)
 	}
 	return out
@@ -112,11 +113,12 @@ func (g githubPort) Yes(_ context.Context, branch string, number int64) (out run
 	}
 	g.proc.check()
 	g.h.spring(pr.task, duringAsk)
-	out = runner.Yes{Number: pr.number, HeadSHA: pr.head, OpenedAt: pr.opened, Open: pr.state == "open", Merged: pr.state == "merged", Draft: pr.draft}
+	g.h.showed(pr)
+	out = runner.Yes{Number: pr.number, HeadSHA: pr.head, OpenedAt: pr.opened, OpenedBy: pr.opener, Open: pr.state == "open", Merged: pr.state == "merged", Draft: pr.draft}
 	if !out.Open {
 		return out, nil
 	}
-	if out.Queued = slices.Contains(g.h.queue, pr); pr.armed && pr.byPerson {
+	if out.Queued = g.h.listed(pr).queued; pr.armed && pr.byPerson {
 		out.Armed = "a person"
 	}
 	if pr.approved == pr.head {
@@ -154,7 +156,10 @@ func (g githubPort) Turned(_ context.Context, number int64) (out runner.Turned, 
 		return out, err
 	}
 	if pr := g.h.byNumber(number); pr != nil {
-		out = pr.turned
+		out = g.h.listed(pr).turned
+	}
+	if g.h.allDrafts {
+		out = runner.Turned{Draft: true, At: g.h.w.now, By: theRun, Us: true}
 	}
 	return out, nil
 }
@@ -171,6 +176,17 @@ func (g githubPort) OpenPullRequest(_ context.Context, branch, title, body strin
 	}
 	if pr := g.h.find(branch, own.Number); pr != nil && pr.state != "open" && own.Is(pr.number, pr.head, pr.opened) {
 		return g.h.show(pr), nil
+	}
+	switch pr := g.h.opened(branch); {
+	case pr == nil:
+	case pr.state != "open":
+		g.h.handsOff(pr, "the run opens a second one")
+	case pr.title != title || pr.body != body:
+		g.h.showed(pr) // this call finds it first
+		g.h.handsOff(pr, "the run gives it another title or text")
+	}
+	if g.h.opensFirst(branch) {
+		return nil, errNoReply
 	}
 	pr, err := g.h.openPR(branch, title, body, true)
 	if err != nil {
@@ -215,6 +231,7 @@ func (g githubPort) Merge(_ context.Context, number int64, head string, until ti
 	if err := g.h.enqueue(pr); err != nil {
 		return no("merge", "%w", err)
 	}
+	g.h.handsOff(pr, "the run merges it")
 	return g.told(nil)
 }
 
@@ -320,12 +337,15 @@ func (p repoPort) Push(ctx context.Context, branch string) (string, error) {
 	if pr == nil || pr.task == nil {
 		return p.push(ctx, branch, p.Repo.Push)
 	}
-	was, open := pr.head, p.h.mergeable(pr)
+	was, open, theirs := pr.head, p.h.mergeable(pr), pr.theirs()
 	p.h.spring(pr.task, duringPush)
 	out, err := p.push(ctx, branch, p.Repo.Push)
 	if pr.head != was {
 		if open {
 			p.h.w.breach(PushedOpen, pr.task.ID, "the run pushes to pull request %d, which is no draft or in the merge queue", pr.number)
+		}
+		if theirs {
+			p.h.handsOff(pr, "the run pushes to it")
 		}
 		p.h.spring(pr.task, duringOpen)
 	}

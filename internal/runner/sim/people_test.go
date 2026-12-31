@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/runner"
 )
 
 // TestCouldSee asks nothing of a runner that is away, has only just started or
@@ -89,6 +91,27 @@ func TestBeginsWithUnseen(t *testing.T) {
 	}
 }
 
+// TestAwake: a second runner that the server does not let drive the run is no
+// runner who could have seen anything.
+func TestAwake(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 20, 0, 0, 0, time.UTC)
+	first, second := &seat{proc: &process{}}, &seat{proc: &process{}}
+	n := &night{b: &backend{driver: first.proc, drivesFrom: t0}, seats: []*seat{first, second}}
+	if got := n.awake(); !got.Equal(t0) {
+		t.Errorf("the first drives, since %v", got)
+	}
+	if first.proc.dead = true; !n.awake().IsZero() {
+		t.Error("the first is dead, and the second only waits")
+	}
+	n.b.driver, n.b.drivesFrom = second.proc, t0.Add(time.Hour)
+	if got := n.awake(); !got.Equal(t0.Add(time.Hour)) {
+		t.Errorf("the second has taken over, since %v", got)
+	}
+	if second.over = true; !n.awake().IsZero() {
+		t.Error("the second has left")
+	}
+}
+
 // TestDraft keeps to what GitHub does with a draft: it refuses to queue or arm
 // one, a draft loses the order to merge it for good, and one in the queue stays.
 func TestDraft(t *testing.T) {
@@ -108,5 +131,76 @@ func TestDraft(t *testing.T) {
 	h.queue = []*PullRequest{pr}
 	if h.setDraft(pr, true, aPerson); len(h.queue) != 1 || pr.notYet.IsZero() || !h.mergeable(pr) {
 		t.Errorf("a draft of a person in the queue: %+v", pr)
+	}
+}
+
+// TestEvents keeps to GitHub's list of events: a pull request that was opened as
+// a draft is not in it, it may be behind what the pull request itself shows, and
+// it knows people by their login only.
+func TestEvents(t *testing.T) {
+	h := &Hub{w: &World{now: time.Now(), ctl: nobody{}}}
+	pr := &PullRequest{number: 1, state: "open", draft: true}
+	if got := h.listed(pr); got != (listed{}) {
+		t.Errorf("opened as a draft: %+v", got)
+	}
+	h.setDraft(pr, false, theRun)
+	if got := h.listed(pr).turned; got != (runner.Turned{At: h.w.now, By: theRun, Us: true}) {
+		t.Errorf("made ready by the run: %+v", got)
+	}
+	made := h.w.now
+	h.late, h.w.now = 3*time.Minute, made.Add(4*time.Minute)
+	h.queue = []*PullRequest{pr}
+	h.setDraft(pr, true, aPerson)
+	h.leaveQueue(pr, "a test")
+	if got := h.listed(pr); !pr.draft || got.turned.At != made || got.dequeued {
+		t.Errorf("before the list has it: %+v", got)
+	}
+	h.w.now = h.w.now.Add(h.late)
+	if got := h.listed(pr); !got.turned.Draft || got.turned.Us || !got.dequeued || got.dequeues != 1 {
+		t.Errorf("once the list has it: %+v", got)
+	}
+	h.late, h.oneLogin = 0, true
+	for _, who := range []string{theRun, aPerson} {
+		h.setDraft(pr, !pr.draft, who)
+		if got := h.listed(pr).turned; got.By != theOwner || !got.Us || !got.Shared {
+			t.Errorf("%s with one login for both: %+v", who, got)
+		}
+	}
+}
+
+// TestHandsOff: a draft of a person is no business of the run, until a person
+// makes it ready. What a person has opened never is.
+func TestHandsOff(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 20, 0, 0, 0, time.UTC)
+	for name, c := range map[string]struct {
+		does func(h *Hub, pr *PullRequest)
+		bad  bool
+	}{
+		"has not seen it yet":        {func(h *Hub, pr *PullRequest) { h.handsOff(pr, "a test") }, false},
+		"has seen it":                {func(h *Hub, pr *PullRequest) { h.showed(pr); h.handsOff(pr, "a test") }, true},
+		"could have seen it":         {func(h *Hub, pr *PullRequest) { h.w.now = t0.Add(3 * time.Minute); h.handsOff(pr, "a test") }, true},
+		"makes it ready":             {func(h *Hub, pr *PullRequest) { h.showed(pr); h.setDraft(pr, false, theRun) }, true},
+		"goes on once a person does": {func(h *Hub, pr *PullRequest) { h.showed(pr); h.setDraft(pr, false, aPerson); h.handsOff(pr, "a test") }, false},
+		"has a list that is late":    {func(h *Hub, pr *PullRequest) { h.late = time.Minute; h.showed(pr); h.handsOff(pr, "a test") }, false},
+		"sees that a person opened it": {func(h *Hub, pr *PullRequest) {
+			h.late, pr.opener = time.Minute, aWriter
+			h.showed(pr)
+			h.handsOff(pr, "a test")
+		}, true},
+		"sees one that a person opened, and made ready": {func(h *Hub, pr *PullRequest) {
+			pr.opener = aWriter
+			h.setDraft(pr, false, aPerson)
+			h.showed(pr)
+			h.handsOff(pr, "a test")
+		}, true},
+	} {
+		w := &World{now: t0, ctl: nobody{}, awake: func() time.Time { return t0.Add(-time.Hour) }}
+		h := &Hub{w: w}
+		w.hub = h
+		pr := &PullRequest{number: 1, state: "open", task: &taskTruth{Task: &Task{ID: "T1"}, world: w, events: map[string]int{}}}
+		h.setDraft(pr, true, aPerson)
+		if c.does(h, pr); len(w.found) > 0 != c.bad {
+			t.Errorf("a run that %s: %v", name, w.found)
+		}
 	}
 }

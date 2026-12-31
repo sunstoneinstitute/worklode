@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -39,6 +40,9 @@ const (
 	// DayNamed has the owner name every task with an open pull request for the
 	// next run, some with a word on what to change.
 	DayNamed Day = "sent-back-named"
+	// DayDrafts is the same, and people also make the pull requests drafts: in
+	// the day, or in the next night.
+	DayDrafts Day = "sent-back-drafts"
 	// DayReviews has a person merge by hand what waits for a review, and leave
 	// the rest to the next run, without naming anything (byhand.go).
 	DayReviews Day = "reviews"
@@ -48,13 +52,13 @@ const (
 )
 
 // answers is whether people write on the pull requests.
-func (d Day) answers() bool { return d == DaySentBack || d == DayNamed }
+func (d Day) answers() bool { return d == DaySentBack || d == DayNamed || d == DayDrafts }
 
 // reviews is whether a person merges by hand what waits for a review.
 func (d Day) reviews() bool { return d == DayReviews || d == DayReviewsNamed }
 
 // Days are all of them.
-var Days = []Day{DayNobody, DayOwner, DayCloses, DaySentBack, DayNamed, DayReviews, DayReviewsNamed}
+var Days = []Day{DayNobody, DayOwner, DayCloses, DaySentBack, DayNamed, DayDrafts, DayReviews, DayReviewsNamed}
 
 // How a first night leaves a task that did not land.
 const (
@@ -179,7 +183,7 @@ func (n *night) nextNight(p *Pair, first Report, day Day, newMachine bool) (*Res
 	}
 	w.end = w.now.Add(time.Duration(w.sc.Hours * float64(time.Hour)))
 	for i := range all {
-		all[i].head = all[i].pr.head
+		all[i].head, all[i].theirs = all[i].pr.head, all[i].pr.theirs()
 	}
 	prs, prompts := len(w.hub.prs), len(n.prompts)
 	if err := n.begin(named); err != nil {
@@ -229,12 +233,20 @@ func (n *night) nextNight(p *Pair, first Report, day Day, newMachine bool) (*Res
 			f.Became = fateReady
 		case worked:
 			f.Became = fateAgain
-		case f.Answer != "" && !f.Answer.goesOn():
+		case f.Answer != "" && (!goesOn(all, t) || w.hub.openOf(t).theirs()):
 			f.Became = fateAlone
 		case refused[t.ref] != "":
 			f.Became = "not taken up: " + refused[t.ref]
 		default:
 			f.Became = fateNoRoom
+		}
+	}
+	for _, a := range all {
+		t := a.pr.task
+		left := a.theirs || a.pr.theirs() && !slices.Contains(tried, t)
+		why := cmp.Or(a.pr.opener, "draft")
+		if said := refused[t.ref] + second.Notes[t.ID]; left && slices.Contains(named, t.ref) && !strings.Contains(said, why) {
+			w.breach(Overruled, t.ID, "pull request %d is a person's, its task is named, and nobody says that it is left for that (%s): %q", a.pr.number, why, said)
 		}
 	}
 	w.scoreReport(second, tried)

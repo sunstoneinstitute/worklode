@@ -50,6 +50,10 @@ type backend struct {
 	// sawCall is told about every answered call a link carries, before a lost
 	// reply is lost. night uses it to see claims.
 	sawCall func(method, path string, status int, body []byte)
+	// driver is the process that the server has let drive the run last, and
+	// drivesFrom since when.
+	driver     *process
+	drivesFrom time.Time
 }
 
 const (
@@ -364,6 +368,9 @@ func (l *link) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if l.b.sawCall != nil {
 		l.b.sawCall(req.Method, req.URL.Path, resp.StatusCode, body)
+	}
+	if l.b.driver != l.proc && req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/runner") && resp.StatusCode/100 == 2 {
+		l.b.driver, l.b.drivesFrom = l.proc, w.now
 	}
 	l.proc.acted = l.proc.acted || req.Method == http.MethodPost && !strings.HasSuffix(req.URL.Path, "/runner")
 	l.proc.check() // the call may have been the last thing it did

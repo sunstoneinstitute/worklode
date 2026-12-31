@@ -71,14 +71,14 @@ func (r *Runner) theirs(ctx context.Context, s *seen, yes Yes, mine bool) (why s
 		return theyOpened(yes), nil
 	}
 	was := r.st.attempt(&s.RunAttempt)
-	by, drafted := "", was.Drafted
+	by, turned := "", was.Turned
 	if yes.Draft {
 		sctx, cancel := r.step(ctx)
 		last, err := r.cfg.GitHub.Turned(sctx, yes.Number)
 		cancel()
 		r.githubAway(ctx, err)
-		if err == nil && !last.Draft && !last.At.IsZero() {
-			err = errorString("GitHub shows a draft, and that somebody made it ready last") // one of the two is old
+		if err == nil && (last.At.Before(turned) || !last.Draft && !last.At.IsZero()) {
+			err = errorString("GitHub shows a draft, and does not list yet who made it one")
 		}
 		key := fmt.Sprintf("%d draft", s.ID)
 		switch {
@@ -86,17 +86,17 @@ func (r *Runner) theirs(ctx context.Context, s *seen, yes Yes, mine bool) (why s
 			return "", fmt.Errorf("ask who has made #%d a draft: %w", yes.Number, err)
 		case err != nil:
 			by = nobodyKnows
-		case last.Us && last.Shared && mine:
-			drafted = last.At
-		case !last.At.IsZero() && (!last.Us || last.Shared && !last.At.Equal(drafted)):
+		case last.Us && mine:
+			turned = last.At
+		case !last.At.IsZero() && (!last.Us || last.Shared && !last.At.Equal(turned)):
 			by = last.By
 		}
 		if err == nil {
 			r.worked(key)
 		}
 	}
-	if by != was.DraftBy || !drafted.Equal(was.Drafted) {
-		err = r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.DraftBy, st.Drafted = by, drafted })
+	if by != was.DraftBy || !turned.Equal(was.Turned) {
+		err = r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.DraftBy, st.Turned = by, turned })
 	}
 	if by == "" {
 		return "", err
@@ -531,7 +531,7 @@ func (r *Runner) undraft(ctx context.Context, s *seen) error {
 		return err
 	}
 	r.say(s.Task, fmt.Sprintf("made #%d ready to merge.", yes.Number))
-	return nil
+	return r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Turned = r.cfg.Now() })
 }
 
 // handOver makes the pull request of a finished change ready for the person who

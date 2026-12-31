@@ -144,6 +144,12 @@ func TestStillInTheQueue(t *testing.T) {
 	}
 }
 
+// noEvents is a GitHub that lists nobody who made a pull request a draft, or
+// ready.
+type noEvents struct{ *runnertest.Hub }
+
+func (noEvents) Turned(context.Context, int64) (runner.Turned, error) { return runner.Turned{}, nil }
+
 // TestQueueNotListed has GitHub's list of events not show that the change is in the
 // merge queue, where the run has put it. The run knows that itself, and takes it
 // out before it leaves it to anybody.
@@ -161,6 +167,9 @@ func TestQueueNotListed(t *testing.T) {
 			for _, gone := range []bool{false, true} {
 				n := one(t, nil, good)
 				n.hub.Queue, n.hub.QueueTime, n.hub.Late = true, 90*time.Minute, func() bool { return true }
+				if minutes%4 == 2 {
+					n.cfg.GitHub = noEvents{n.hub}
+				}
 				n.until(func() bool { return n.attempt("WL-1").State == model.AttemptMerging })
 				n.minutes(minutes)
 				if tc.does(n); gone && n.r != nil {
@@ -239,6 +248,22 @@ func TestFasterThanTheRun(t *testing.T) {
 		n.play()
 		if a := n.attempt("WL-1"); !did || a.ParkReason != model.ParkTaken || len(n.startedFor("WL-1")) != 1 || len(n.hub.Merges()) > 0 {
 			t.Errorf("late %t: it came to %s %q with %d agents\n%s", late, a.ParkReason, a.Note, len(a.Agents), n.story())
+		}
+	}
+
+	for _, oneLogin := range []bool{false, true} {
+		n, did := one(t, nil, good), false
+		n.cfg.GitHub, n.hub.OneLogin = noEvents{n.hub}, oneLogin
+		n.calls.Fault = func(int, string) runnertest.Fault {
+			if prs, _ := n.hub.Look(); !did && len(prs) > 0 && !prs[0].Draft {
+				did = true
+				n.hub.SetDraftAs(1, true)
+			}
+			return runnertest.None
+		}
+		n.play()
+		if a := n.attempt("WL-1"); !did || a.Note != nobodySays || len(n.hub.Merges()) > 0 {
+			t.Errorf("one login %t, right after the run made it ready: it came to %s %q\n%s", oneLogin, a.ParkReason, a.Note, n.story())
 		}
 	}
 

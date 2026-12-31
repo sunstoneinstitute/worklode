@@ -209,6 +209,10 @@ var faultKinds = map[string]faultKind{
 	BaseChanged:      {needsTask: true},
 	PersonDrafts:     {needsTask: true, optional: []string{"during"}},
 	PersonReadies:    {needsTask: true, optional: []string{"during"}},
+	PersonRedrafts:   {needsTask: true, optional: []string{"during"}},
+	PersonOpens:      {needsTask: true, optional: []string{"cause"}},
+	EventsLate:       {required: []string{"minutes"}},
+	OneLogin:         {},
 	EdgeAdded:        {needsTask: true, required: []string{"after"}},
 }
 
@@ -435,6 +439,9 @@ func (f *Fault) checkValues(jobs []string) error {
 		if f.Kind == QueueReject {
 			causes = []string{"conflict", "checks"}
 		}
+		if f.Kind == PersonOpens {
+			causes = []string{opensDraft, opensReady}
+		}
 		if !slices.Contains(causes, *p.Cause) {
 			return unreadable("unknown cause", "%s: cause %q", f.Kind, *p.Cause)
 		}
@@ -465,7 +472,7 @@ func (w *When) check(ids map[string]bool) error {
 		return nil
 	case !ids[w.Task]:
 		return unreadable("bad fault", "no task %q to wait for", w.Task)
-	case !slices.Contains(taskEvents, w.Event):
+	case !slices.Contains(taskEvents, w.Event) && w.Event != madeReady:
 		return unreadable("unknown event", "%q", w.Event)
 	case w.Nth < 0 || w.DelayMin < 0:
 		return unreadable("bad value", "nth %d, delay_min %v", w.Nth, w.DelayMin)
