@@ -132,6 +132,9 @@ func resolveDocRefTiers(ctx context.Context, c *cli.Client, docs []model.Doc, pr
 // included. A key no project carries returns *designdoc.UnresolvedError
 // (tier 3); a known key whose document is missing is a defect and errors
 // (the WL-REQ-199 table's "the key is known and the document is not").
+//
+// The agent of an unattended run lists its own project only, but may read a
+// document elsewhere that its task names, so the server is asked last.
 func resolveForeignDocRef(ctx context.Context, c *cli.Client, key, ref string) (model.Doc, string, error) {
 	projects, _, err := c.ListProjects(ctx)
 	if err != nil {
@@ -146,6 +149,10 @@ func resolveForeignDocRef(ctx context.Context, c *cli.Client, key, ref string) (
 			return model.Doc{}, "", fmt.Errorf("list %s docs: %w", p.ID, err)
 		}
 		return resolveDocRef(list.Docs, key, ref)
+	}
+	base, _ := designdoc.SplitFragment(ref)
+	if d, err := c.ResolveDoc(ctx, base); err == nil {
+		return resolveDocRef([]model.Doc{d}, key, ref)
 	}
 	return model.Doc{}, "", &designdoc.UnresolvedError{Key: key}
 }

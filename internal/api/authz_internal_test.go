@@ -233,6 +233,44 @@ func TestAgentWritesInARunAreAnExplicitList(t *testing.T) {
 	}
 }
 
+// TestAgentReadsInARunAreAnExplicitList is the same gate for reads. The routes
+// here narrow the answer to the agent's project and what its task builds on;
+// those left out are refused.
+func TestAgentReadsInARunAreAnExplicitList(t *testing.T) {
+	t.Parallel()
+	closed := []string{
+		"GET /api/v1/docs/{id}/referrers",
+		"GET /api/v1/ideas",
+		"GET /api/v1/ideas/{id}",
+		"GET /api/v1/ideas/{id}/litmus-tests",
+		"GET /api/v1/ideas/{id}/pre-research",
+		"GET /api/v1/ideas/{id}/sources",
+		"GET /api/v1/reviews",
+		"GET /api/v1/reviews/{id}",
+		"GET /api/v1/reviews/{id}/blob",
+		"GET /api/v1/reviews/{id}/diff",
+		"GET /api/v1/reviews/{id}/events",
+		"GET /api/v1/reviews/{id}/guide",
+		"GET /api/v1/reviews/{id}/rounds/{n}",
+		"GET /api/v1/rules/{id}/referrers",
+		"GET /api/v1/secrets/catalog",
+	}
+	var got []string
+	for pattern, g := range routeGuards {
+		read := strings.HasPrefix(pattern, "GET ")
+		if g.runRead != nil && (!read || g.taskScope != taskScopeAny) {
+			t.Errorf("%q is marked readInRun, which has no effect on it", pattern)
+		}
+		if read && g.taskScope == taskScopeAny && g.runRead == nil {
+			got = append(got, pattern)
+		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, closed) {
+		t.Errorf("the reads closed to an unattended run's agents changed.\n got: %v\nwant: %v", got, closed)
+	}
+}
+
 // TestNoWriteRouteIsPublic is a blunter cross-check on the same surface: a
 // route that mutates state must never be reachable without either an actor or
 // a signature. The signed webhooks and the two login-flow POSTs are the

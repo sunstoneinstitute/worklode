@@ -739,8 +739,11 @@ func withSubject(r *http.Request, sub Subject) *http.Request {
 
 // subjectFrom returns the request's subject, or the zero (unauthenticated)
 // Subject outside the authentication middleware.
-func subjectFrom(r *http.Request) Subject {
-	sub, _ := r.Context().Value(subjectKey{}).(Subject)
+func subjectFrom(r *http.Request) Subject { return subjectOf(r.Context()) }
+
+// subjectOf is subjectFrom for code that holds only the request's context.
+func subjectOf(ctx context.Context) Subject {
+	sub, _ := ctx.Value(subjectKey{}).(Subject)
 	return sub
 }
 
@@ -763,8 +766,9 @@ func actorIDFrom(r *http.Request) string {
 // ordinary subject passes untouched; a task-scoped one is refused unless
 // this route's guard names a task scope, and on an {id}-bound route unless
 // the path's task is the bound one. Default-deny by construction — a route
-// nobody marked is a route no task-scoped token reaches. While an unattended
-// run holds the task, a write needs a second mark, routeGuard.inRun.
+// nobody marked is a route no task-scoped token reaches. For the agent of an
+// unattended run a write needs a second mark, routeGuard.inRun, and a read of
+// more than its own task needs routeGuard.runRead.
 func (s *server) requireTaskScope(g routeGuard, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sub := subjectFrom(r)
@@ -773,14 +777,9 @@ func (s *server) requireTaskScope(g routeGuard, next http.HandlerFunc) http.Hand
 			return
 		}
 		if g.taskScope == taskScopeAny || g.taskScope == taskScopeBound && r.PathValue("id") == sub.TaskID {
-			read := r.Method == http.MethodGet || r.Method == http.MethodHead
-			if read || g.inRun || !sub.inRun() {
+			if !sub.inRun() || s.allowInRun(w, r, g, sub) {
 				next(w, r)
-				return
 			}
-			s.refuseInRun(w, r, g.perm, "so its agent may not change it, nor anything else but its own session and draft follow-ups;"+
-				" what it has to say belongs in the note of its result, or in a draft follow-up"+
-				" (lode task add --draft --follow-up-to "+sub.TaskID+"), and the run submits and finishes the task")
 			return
 		}
 		d := Decision{Reason: "task_scope"}
@@ -790,7 +789,34 @@ func (s *server) requireTaskScope(g routeGuard, next http.HandlerFunc) http.Hand
 	}
 }
 
-// refuseInRun writes the refusal of a write by a run's agent.
+// allowInRun reports whether the agent of an unattended run may use the route
+// for this request. It writes the refusal.
+func (s *server) allowInRun(w http.ResponseWriter, r *http.Request, g routeGuard, sub Subject) bool {
+	read := r.Method == http.MethodGet || r.Method == http.MethodHead
+	switch {
+	case !read && g.inRun, read && g.taskScope == taskScopeBound:
+		return true
+	case !read:
+		s.refuseInRun(w, r, g.perm, "so its agent may not change it, nor anything else but its own session and draft follow-ups;"+
+			" what it has to say belongs in the note of its result, or in a draft follow-up"+
+			" (lode task add --draft --follow-up-to "+sub.TaskID+"), and the run submits and finishes the task")
+		return false
+	case g.runRead != nil:
+		ok, err := g.runRead(s, r, sub)
+		if err != nil {
+			s.mapStoreErr(w, err)
+			return false
+		}
+		if ok {
+			return true
+		}
+	}
+	s.refuseInRun(w, r, g.perm, "so its agent reads project "+sub.RunProject+" only, and from outside it the rules and"+
+		" documents that its task and that project build on")
+	return false
+}
+
+// refuseInRun writes the refusal of a request by a run's agent.
 func (s *server) refuseInRun(w http.ResponseWriter, r *http.Request, perm Permission, why string) {
 	sub := subjectFrom(r)
 	d := Decision{Reason: "in_run"}
