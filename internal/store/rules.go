@@ -40,20 +40,9 @@ type ruleRow struct {
 // and, when unnumbered, its slug (WL-REQ-165). Plans never reach here:
 // rebuildSectionsFrom returns before calling it.
 //
-// Matching a section to a prior rule runs in three priority passes over
-// the whole document, not per section in document order: anchors are
-// positional (`--update-section-anchors` rewrites every `{#sec-N}` from tree
-// position, and authors renumber drafts by hand), so resolving matches
-// section-by-section can let a later section steal an earlier one's identity
-// through the heading fallback once its own anchor match is already taken.
-// Pass 1 claims by anchor and heading both matching; pass 2 claims the
-// remainder by heading; pass 3 claims what's left by anchor alone. Each
-// prior rule is claimed at most once. When two sections share a heading,
-// candidates are claimed in document order, one per section: the first
-// unclaimed rule with that heading wins. Only after every section has its
-// match (or none) does the second walk, in document order, bump/keep rules
-// and write doc_rules positions. minted reports whether a new rule was
-// inserted.
+// matchRules says which rule each section is. After it, the second walk, in
+// document order, bumps or keeps rules and writes doc_rules positions. minted
+// reports whether a new rule was inserted.
 func syncRules(tx *sql.Tx, docID int64, doc *designdoc.Document, priorTable string, eventID int64) (minted bool, derive func() error, err error) {
 	var project string
 	if err := tx.QueryRow(`SELECT project_id FROM docs WHERE id = $1`, docID).Scan(&project); err != nil {
@@ -63,68 +52,10 @@ func syncRules(tx *sql.Tx, docID int64, doc *designdoc.Document, priorTable stri
 	if err != nil {
 		return false, nil, err
 	}
-	byAnchor := map[string]*ruleRow{}
-	byHeading := map[string][]*ruleRow{}
-	for i := range prior {
-		byAnchor[prior[i].anchor] = &prior[i]
-		byHeading[prior[i].heading] = append(byHeading[prior[i].heading], &prior[i])
+	match, err := matchRules(tx, prior, doc)
+	if err != nil {
+		return false, nil, err
 	}
-	claimed := map[int64]bool{}
-	match := make([]*ruleRow, len(doc.Sections))
-
-	// Pass 0: a heading naming its rule (the editable form's rule=, or the
-	// ref a rendered heading prints, WL-REQ-1299) arranges that rule, from
-	// this spec or any other.
-	for i, sec := range doc.Sections {
-		ref := namedRef(sec)
-		if sec.Anchor == "" || ref == "" {
-			continue
-		}
-		c, err := namedRule(tx, prior, ref)
-		if err != nil {
-			return false, nil, err
-		}
-		if !slices.ContainsFunc(prior, func(r ruleRow) bool { return r.id == c.id }) || c.heading != sec.Title || !sameRuleBody(c.body, sec.Body) {
-			if err := refuseWithdrawnRule(tx, c.id, ref); err != nil {
-				return false, nil, err
-			}
-		}
-		if claimed[c.id] {
-			return false, nil, fmt.Errorf("%s names %s, which an earlier heading already arranges: %w", sec.Anchor, ref, ErrInvalidInput)
-		}
-		match[i], claimed[c.id] = c, true
-	}
-	// Pass 1: anchor and heading both match.
-	for i, sec := range doc.Sections {
-		if sec.Anchor == "" || match[i] != nil {
-			continue
-		}
-		if c := byAnchor[sec.Anchor]; c != nil && !claimed[c.id] && c.heading == sec.Title {
-			match[i], claimed[c.id] = c, true
-		}
-	}
-	// Pass 2: heading matches a still-unclaimed prior rule.
-	for i, sec := range doc.Sections {
-		if sec.Anchor == "" || match[i] != nil {
-			continue
-		}
-		for _, c := range byHeading[sec.Title] {
-			if !claimed[c.id] {
-				match[i], claimed[c.id] = c, true
-				break
-			}
-		}
-	}
-	// Pass 3: anchor matches a still-unclaimed prior rule.
-	for i, sec := range doc.Sections {
-		if sec.Anchor == "" || match[i] != nil {
-			continue
-		}
-		if c := byAnchor[sec.Anchor]; c != nil && !claimed[c.id] {
-			match[i], claimed[c.id] = c, true
-		}
-	}
-
 	if err := refuseStaleCopies(tx, doc, match); err != nil {
 		return false, nil, err
 	}
@@ -213,6 +144,86 @@ func syncRules(tx *sql.Tx, docID int64, doc *designdoc.Document, priorTable stri
 		}
 		return nil
 	}, nil
+}
+
+// matchRules is the rule each section of doc is: one of prior, or one its
+// heading names. nil is a section that is no rule yet.
+//
+// Matching a section to a prior rule runs in three priority passes over
+// the whole document, not per section in document order: anchors are
+// positional (`--update-section-anchors` rewrites every `{#sec-N}` from tree
+// position, and authors renumber drafts by hand), so resolving matches
+// section-by-section can let a later section steal an earlier one's identity
+// through the heading fallback once its own anchor match is already taken.
+// Pass 1 claims by anchor and heading both matching; pass 2 claims the
+// remainder by heading; pass 3 claims what's left by anchor alone. Each
+// prior rule is claimed at most once. When two sections share a heading,
+// candidates are claimed in document order, one per section: the first
+// unclaimed rule with that heading wins. Only after every section has its
+// match (or none) are rules written.
+func matchRules(tx *sql.Tx, prior []ruleRow, doc *designdoc.Document) ([]*ruleRow, error) {
+	byAnchor := map[string]*ruleRow{}
+	byHeading := map[string][]*ruleRow{}
+	for i := range prior {
+		byAnchor[prior[i].anchor] = &prior[i]
+		byHeading[prior[i].heading] = append(byHeading[prior[i].heading], &prior[i])
+	}
+	claimed := map[int64]bool{}
+	match := make([]*ruleRow, len(doc.Sections))
+
+	// Pass 0: a heading naming its rule (the editable form's rule=, or the
+	// ref a rendered heading prints, WL-REQ-1299) arranges that rule, from
+	// this spec or any other.
+	for i, sec := range doc.Sections {
+		ref := namedRef(sec)
+		if sec.Anchor == "" || ref == "" {
+			continue
+		}
+		c, err := namedRule(tx, prior, ref)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(prior, func(r ruleRow) bool { return r.id == c.id }) || c.heading != sec.Title || !sameRuleBody(c.body, sec.Body) {
+			if err := refuseWithdrawnRule(tx, c.id, ref); err != nil {
+				return nil, err
+			}
+		}
+		if claimed[c.id] {
+			return nil, fmt.Errorf("%s names %s, which an earlier heading already arranges: %w", sec.Anchor, ref, ErrInvalidInput)
+		}
+		match[i], claimed[c.id] = c, true
+	}
+	// Pass 1: anchor and heading both match.
+	for i, sec := range doc.Sections {
+		if sec.Anchor == "" || match[i] != nil {
+			continue
+		}
+		if c := byAnchor[sec.Anchor]; c != nil && !claimed[c.id] && c.heading == sec.Title {
+			match[i], claimed[c.id] = c, true
+		}
+	}
+	// Pass 2: heading matches a still-unclaimed prior rule.
+	for i, sec := range doc.Sections {
+		if sec.Anchor == "" || match[i] != nil {
+			continue
+		}
+		for _, c := range byHeading[sec.Title] {
+			if !claimed[c.id] {
+				match[i], claimed[c.id] = c, true
+				break
+			}
+		}
+	}
+	// Pass 3: anchor matches a still-unclaimed prior rule.
+	for i, sec := range doc.Sections {
+		if sec.Anchor == "" || match[i] != nil {
+			continue
+		}
+		if c := byAnchor[sec.Anchor]; c != nil && !claimed[c.id] {
+			match[i], claimed[c.id] = c, true
+		}
+	}
+	return match, nil
 }
 
 // refuseStaleCopies refuses a candidate's text edit to a rule that changed
@@ -449,8 +460,8 @@ func reviseRule(tx *sql.Tx, id int64, heading, body string, eventID int64) (int6
 }
 
 // publishDocSections marks a document's sections published and its arranged
-// rules accepted. Accepting a document accepts every draft rule version it
-// shows and writes nothing else (S11). Each accepted rule is logged under
+// rules accepted. Accepting a document accepts every draft rule it
+// arranges and writes nothing else (S11). Each accepted rule is logged under
 // eventID on its arranging documents. It returns acceptDocRules' result.
 func publishDocSections(tx *sql.Tx, docID, eventID int64) ([]int64, map[int64]int, error) {
 	if _, err := tx.Exec(`UPDATE doc_sections SET published = true WHERE doc_id = $1`, docID); err != nil {
@@ -510,14 +521,12 @@ const docAndNamedRulesSQL = `SELECT unnest($2::bigint[])
 	UNION SELECT rule_id FROM doc_rules WHERE doc_id = $1 AND rule_id IS NOT NULL
 	UNION SELECT rule_id FROM doc_revision_rules WHERE doc_id = $1 AND rule_id IS NOT NULL`
 
-// acceptDocRules accepts every draft rule version a document's current
-// arrangement holds (S11). A rule the document shows at an older version keeps
-// its newer draft: that text is not in the document its reader accepts, and it
-// is accepted on its own (AcceptRule, AcceptDocRules). Called both when a
-// document is accepted and when ensureRules backfills the arrangement of a
-// document that was already accepted before the rule tables existed. A plan
-// contains no rules (WL-REQ-165); the d.kind <> 'plan' guard keeps accepting a
-// plan from ever flipping a rule.
+// acceptDocRules accepts every draft rule a document's current
+// arrangement holds (S11). Called both when a document is accepted and when
+// ensureRules backfills the arrangement of a document that was already
+// accepted before the rule tables existed. A plan contains no rules
+// (WL-REQ-165); the d.kind <> 'plan' guard keeps accepting a plan from
+// ever flipping a rule.
 //
 // Every other spec arranging a rule this accepts moves to the accepted
 // version, an accepted one through a version bump (WL-REQ-1298). It
@@ -529,7 +538,7 @@ func acceptDocRules(tx *sql.Tx, docID int64) ([]int64, map[int64]int, error) {
 		  WHERE status = 'draft'
 		    AND id IN (
 		      SELECT dc.rule_id FROM doc_rules dc JOIN docs d ON d.id = dc.doc_id
-		       WHERE dc.doc_id = $1 AND d.kind <> 'plan' AND dc.rule_version = rules.version)
+		       WHERE dc.doc_id = $1 AND d.kind <> 'plan')
 		 RETURNING id`, docID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("accept rules of doc %d: %w", docID, err)

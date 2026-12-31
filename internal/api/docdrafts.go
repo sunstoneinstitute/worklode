@@ -14,18 +14,12 @@ import (
 // and accepts them together (WL-REQ-1924, WL-REQ-1925). The act is counted by
 // worklode_rule_ops_total{op="accept_drafts"}.
 
-// docDrafts is the drafts d's rules have beside its text, for r's caller, and
-// that text with them in place. nil when there are none.
-func (s *server) docDrafts(r *http.Request, d *model.DocDetail, projects map[string]string) (*model.DocDrafts, string, error) {
-	pending := func(sec model.DocSection) bool { return sec.Pending > 0 }
-	if d.Kind != "spec" || d.Tombstone != nil || !slices.ContainsFunc(d.Sections, pending) {
-		return nil, "", nil
+// docDrafts is rules, the drafts d's rules have beside its text, for viewer, nil
+// when there are none.
+func docDrafts(d *model.DocDetail, rules []model.DocDraft, projects map[string]string, viewer string) *model.DocDrafts {
+	if len(rules) == 0 {
+		return nil
 	}
-	rules, text, err := s.st.DocDrafts(r.Context(), d.ID)
-	if err != nil || len(rules) == 0 {
-		return nil, "", err
-	}
-	viewer := actorIDFrom(r)
 	out := &model.DocDrafts{Rules: rules}
 	mine := 0
 	for i := range rules {
@@ -44,7 +38,7 @@ func (s *server) docDrafts(r *http.Request, d *model.DocDetail, projects map[str
 	default:
 		out.Accept.Allowed = true
 	}
-	return out, text, nil
+	return out
 }
 
 // docView is what the page shows: the view p names when page has it, and

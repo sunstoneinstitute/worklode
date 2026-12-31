@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -76,20 +77,29 @@ func TestAcceptRuleAsRead(t *testing.T) {
 	}
 }
 
-// docAsRead is what a page that shows document id sends back.
+// docAsRead is what a page that shows document id sends back: the hash of a
+// plan's text, or of a spec's with the newest drafts of its rules in place.
 func docAsRead(t *testing.T, s *Store, id int64) model.AcceptDocInput {
 	t.Helper()
 	d, err := s.GetDoc(t.Context(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return model.AcceptDocInput{Version: d.Version, SHA256: TextSHA256(string(d.Body))}
+	text := string(d.Body)
+	if d.Kind == "spec" {
+		drafts, with := docDrafts(t, s, id)
+		if len(drafts) == 0 && with != text {
+			t.Errorf("document %d has no newer drafts, and reads\n%s\nor with them\n%s", id, text, with)
+		}
+		text = with
+	}
+	return model.AcceptDocInput{Version: d.Version, SHA256: TextSHA256(text)}
 }
 
 func acceptDocAsRead(t *testing.T, s *Store, id int64, in model.AcceptDocInput) error {
 	t.Helper()
 	return s.Tx(t.Context(), func(tx *sql.Tx) error {
-		if err := CheckDocSeen(tx, id, in); err != nil {
+		if err := CheckDocSeen(t.Context(), tx, id, in); err != nil {
 			return err
 		}
 		_, _, err := AcceptDoc(tx, s.Now(), id, "stig", testEvent(t, tx))
@@ -189,43 +199,79 @@ func waitForLock(t *testing.T, s *Store) {
 	t.Fatal("nothing waited for a lock")
 }
 
-// TestAcceptSpecLeavesDraftsItDoesNotShow: a rule the spec shows at its
-// accepted version keeps the newer draft that is not in the spec's text, when
-// the spec is accepted and when its revision lands.
-func TestAcceptSpecLeavesDraftsItDoesNotShow(t *testing.T) {
-	t.Parallel()
-	s, a, _ := draftedSpecs(t)
-	other := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "c", CreatedBy: "stig",
-		Body: "---\nstatus: draft\n---\n# C\n\n## 1. Its own {#sec-1}\n\nY.\n"})
-	if _, err := arrangeRule(t, s, other.ID, model.ArrangeRuleInput{Rule: "P1-REQ-1"}); err != nil {
+// specOnAcceptedRule is a draft spec of draftedSpecs' store that shows rule 1 at
+// its accepted version, beside the rule's newer draft.
+func specOnAcceptedRule(t *testing.T, s *Store) int64 {
+	t.Helper()
+	id := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "c", CreatedBy: "stig",
+		Body: "---\nstatus: draft\n---\n# C\n\n## 1. Its own {#sec-1}\n\nY.\n"}).ID
+	if _, err := arrangeRule(t, s, id, model.ArrangeRuleInput{Rule: "P1-REQ-1"}); err != nil {
 		t.Fatal(err)
 	}
-	d, err := s.GetDoc(t.Context(), other.ID)
+	return id
+}
+
+// TestAcceptDraftSpecWithNewerDraft: accepting a spec accepts every draft rule
+// it arranges, also one newer than the version it shows (WL-REQ-1296), so its
+// reader answers for that draft as well.
+func TestAcceptDraftSpecWithNewerDraft(t *testing.T) {
+	t.Parallel()
+	s, _, _ := draftedSpecs(t)
+	id := specOnAcceptedRule(t, s)
+	d, err := s.GetDoc(t.Context(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(d.Body), "Draft 1.") {
-		t.Fatalf("the draft spec shows rule 1's newer draft:\n%s", d.Body)
+	drafts, text := docDrafts(t, s, id)
+	if len(drafts) != 1 || drafts[0].Rule != "P1-REQ-1" || strings.Contains(string(d.Body), "Draft 1.") || !strings.Contains(text, "Draft 1.") {
+		t.Fatalf("drafts %+v; the spec reads\n%s\nand with its drafts\n%s", drafts, d.Body, text)
 	}
-	if err := acceptDocAsRead(t, s, other.ID, docAsRead(t, s, other.ID)); err != nil {
-		t.Fatal(err)
-	}
+	wantChanged(t, "the text without the newer draft", acceptDocAsRead(t, s, id,
+		model.AcceptDocInput{Version: d.Version, SHA256: TextSHA256(string(d.Body))}), "P1-SPEC-3")
+	old := docAsRead(t, s, id)
+	draftRule(t, s, 1, "Draft 1, rewritten.")
+	wantChanged(t, "a newer draft rewritten in place", acceptDocAsRead(t, s, id, old), "P1-SPEC-3")
 	if got := ruleAt(t, s, 1); got != "draft v2" {
-		t.Errorf("after the draft spec was accepted rule 1 is %s, want draft v2", got)
+		t.Errorf("after the refusals rule 1 is %s, want draft v2", got)
 	}
-	if err := reviseDoc(t, s, a, "stig"); err != nil {
+	if err := acceptDocAsRead(t, s, id, docAsRead(t, s, id)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := acceptRevision(t, s, a, "stig"); err != nil {
+	if got := docStatus(t, s, id) + ", " + ruleAt(t, s, 1); got != "accepted, accepted v2" {
+		t.Errorf("the spec and rule 1 are %s; want both accepted, the rule at v2", got)
+	}
+	if got := ruleAt(t, s, 2); got != "draft v2" {
+		t.Errorf("rule 2, which the spec does not arrange, is %s, want draft v2", got)
+	}
+}
+
+// TestAcceptDocWaitsForANewDraft: an accepted rule gets no draft between the
+// check and the accept that would take the draft along.
+func TestAcceptDocWaitsForANewDraft(t *testing.T) {
+	t.Parallel()
+	s, _, _ := draftedSpecs(t)
+	id := specOnAcceptedRule(t, s)
+	if _, err := s.AcceptRule(t.Context(), "P1", 1, model.AcceptRuleInput{}, "stig"); err != nil {
 		t.Fatal(err)
 	}
-	for _, n := range []int64{2, 3} {
-		if got := ruleAt(t, s, n); got != "draft v2" {
-			t.Errorf("after the revision landed rule %d is %s, want draft v2", n, got)
-		}
+	read := docAsRead(t, s, id)
+	edit := mustBegin(t, s)
+	var rule int64
+	if err := edit.QueryRow(`SELECT id FROM rules WHERE number = 1`).Scan(&rule); err != nil {
+		t.Fatal(err)
 	}
-	if d, err := s.GetDoc(t.Context(), a); err != nil || strings.Contains(string(d.Body), "Draft 3.") {
-		t.Errorf("the landed spec shows a draft nobody accepted: %v\n%s", err, d.Body)
+	if _, err := bumpRuleVersion(edit, rule, "One", "Late.", "edit", testEvent(t, edit)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- acceptDocAsRead(t, s, id, read) }()
+	waitForLock(t, s)
+	if err := edit.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	wantChanged(t, "a new draft under way", <-done, "P1-SPEC-3")
+	if got := docStatus(t, s, id) + ", " + ruleAt(t, s, 1); got != "draft, draft v3" {
+		t.Errorf("the spec and rule 1 are %s; want both still drafts", got)
 	}
 }
 
@@ -235,45 +281,82 @@ func TestLandRevisionAsRead(t *testing.T) {
 	if err := reviseDoc(t, s, a, "stig"); err != nil {
 		t.Fatal(err)
 	}
-	read := func() model.AcceptDocInput {
+	read := func(drafts ...string) model.AcceptDocInput {
 		t.Helper()
-		rev, err := s.GetDocRevision(t.Context(), a)
+		rules, text, err := s.RevisionDrafts(t.Context(), a)
 		if err != nil {
 			t.Fatal(err)
 		}
-		text, err := s.RevisionText(t.Context(), rev)
-		if err != nil {
-			t.Fatal(err)
+		if !slices.Equal(rules, drafts) {
+			t.Errorf("landing accepts the newer drafts of %v, want %v", rules, drafts)
+		}
+		for _, ref := range drafts {
+			if want := "Draft " + strings.TrimPrefix(ref, "P1-REQ-"); !strings.Contains(text, want) {
+				t.Errorf("%q is not in the text that lands:\n%s", want, text)
+			}
+		}
+		if shown, err := s.RevisionText(t.Context(), a); err != nil || strings.Contains(shown, "Draft") {
+			t.Errorf("the revision shows a draft (%v):\n%s", err, shown)
 		}
 		return model.AcceptDocInput{Version: docVersions(t, s, a)[0], SHA256: TextSHA256(text)}
 	}
-	check := func(in model.AcceptDocInput) error {
-		return s.Tx(t.Context(), func(tx *sql.Tx) error { return CheckRevisionSeen(t.Context(), tx, a, in) })
+	land := func(in model.AcceptDocInput) error {
+		return s.Tx(t.Context(), func(tx *sql.Tx) error {
+			if err := CheckRevisionSeen(t.Context(), tx, a, in); err != nil {
+				return err
+			}
+			_, err := AcceptRevision(tx, s.Now(), a, "stig", testEvent(t, tx))
+			return err
+		})
 	}
-	old := read()
-	if err := check(old); err != nil {
-		t.Errorf("the revision as read: %v", err)
+	update := func(body string) {
+		t.Helper()
+		if err := updateRevision(t, s, a, body); err != nil {
+			t.Fatal(err)
+		}
 	}
-	rev, err := s.GetDocRevision(t.Context(), a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := updateRevision(t, s, a, strings.Replace(rev.Body, "Intro.", "Another intro.", 1)); err != nil {
-		t.Fatal(err)
-	}
-	wantChanged(t, "a revision edited since", check(old), "P1-SPEC-1")
-	old = read()
+	old := read("P1-REQ-1", "P1-REQ-2", "P1-REQ-3")
+	draftRule(t, s, 3, "Draft 3, rewritten.")
+	wantChanged(t, "a newer draft rewritten in place", land(old), "P1-SPEC-1")
+
+	old = read("P1-REQ-1", "P1-REQ-2", "P1-REQ-3")
+	update("# T\n\nAnother intro.\n\n## 1. One {#sec-1}\n\nA.\n\n### 1.1 Sub {#sec-1.1}\n\nB.\n\n## 2. Two {#sec-2}\n\nC.\n")
+	wantChanged(t, "a revision edited since", land(old), "P1-SPEC-1")
+
+	// Sections that moved, and one that names a rule the spec did not arrange yet
+	draftRule(t, s, 4, "Draft 4.")
+	update("# T\n\nIntro.\n\n## 1. Two {#sec-1}\n\nC.\n\n## 2. One {#sec-2}\n\nA.\n\n### 2.1 Sub {#sec-2.1}\n\nB.\n\n## 3. Own {#sec-3 rule=P1-REQ-4}\n\nX.\n")
+	old = read("P1-REQ-3", "P1-REQ-1", "P1-REQ-2", "P1-REQ-4")
+
 	if _, err := s.AcceptRule(t.Context(), "P1", 1, model.AcceptRuleInput{}, "stig"); err != nil {
 		t.Fatal(err)
 	}
-	wantChanged(t, "a spec that moved on beneath its revision", check(old), "P1-SPEC-1")
-	if err := check(read()); err != nil {
-		t.Errorf("the revision as read again: %v", err)
+	wantChanged(t, "a spec that moved on beneath its revision", land(old), "P1-SPEC-1")
+	draftRule(t, s, 1, "Draft 1 again.")
+	for n, want := range map[int64]string{1: "draft v3", 2: "draft v2", 3: "draft v2", 4: "draft v2"} {
+		if got := ruleAt(t, s, n); got != want {
+			t.Errorf("after the refusals rule %d is %s, want %s", n, got, want)
+		}
 	}
-	if _, err := discardRevision(t, s, a, "stig"); err != nil {
+	if _, err := s.AcceptRule(t.Context(), "P1", 1, model.AcceptRuleInput{}, "stig"); err != nil {
 		t.Fatal(err)
 	}
-	wantChanged(t, "a discarded revision", check(old), "P1-SPEC-1")
+	old = func() model.AcceptDocInput {
+		rules, text, err := s.RevisionDrafts(t.Context(), a)
+		if err != nil || slices.Contains(rules, "P1-REQ-1") {
+			t.Errorf("rule 1 has no newer draft, but landing accepts one: %v, %v", rules, err)
+		}
+		return model.AcceptDocInput{Version: docVersions(t, s, a)[0], SHA256: TextSHA256(text)}
+	}()
+	if err := land(old); err != nil {
+		t.Fatalf("land the revision as read: %v", err)
+	}
+	for n, want := range map[int64]string{1: "accepted v3", 2: "accepted v2", 3: "accepted v2", 4: "accepted v2"} {
+		if got := ruleAt(t, s, n); got != want {
+			t.Errorf("rule %d is %s, want %s", n, got, want)
+		}
+	}
+	wantChanged(t, "a revision that has landed", land(old), "P1-SPEC-1")
 }
 
 func TestDecideApprovalAsShown(t *testing.T) {

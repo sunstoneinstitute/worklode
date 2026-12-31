@@ -27,11 +27,8 @@ type DocPage struct {
 	// Drafts is set on a spec that arranges a rule with a draft its text does
 	// not show (WL-REQ-1924).
 	Drafts *DocDrafts `json:"drafts,omitempty"`
-	// TextSHA256 is the hash of Body, which an accept sends back
-	// (AcceptDocInput).
-	TextSHA256 string `json:"text_sha256"`
 	// Accept is set on a draft document, Publish on a plan with draft tasks.
-	Accept  *DocAct     `json:"accept,omitempty"`
+	Accept  *DocAccept  `json:"accept,omitempty"`
 	Publish *DocPublish `json:"publish,omitempty"`
 	// Approvals are the document's approvals that await a decision.
 	Approvals []AwaitingApproval `json:"approvals,omitempty"`
@@ -74,6 +71,17 @@ type DocAct struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
+// DocAccept is the act of accepting a document, or its candidate revision.
+// SHA256 is the hash of the text that comes into force, which the act sends back
+// (AcceptDocInput): a spec's text with the newest draft of each of its rules.
+// Drafts names the rules among them whose draft the text does not show, in
+// document order. They are accepted with it (WL-REQ-1296).
+type DocAccept struct {
+	DocAct
+	SHA256 string   `json:"sha256"`
+	Drafts []string `json:"drafts,omitempty"`
+}
+
 // DocPublish is the act of publishing a plan's draft tasks: Tasks of them, by
 // their ids.
 type DocPublish struct {
@@ -82,13 +90,12 @@ type DocPublish struct {
 	TaskIDs []string `json:"task_ids"`
 }
 
-// DocCandidate is an open candidate revision: who made it, when, the hash of its
-// text, and whether the caller may accept it.
+// DocCandidate is an open candidate revision: who made it, when, and whether
+// the caller may accept it.
 type DocCandidate struct {
-	CreatedBy  string    `json:"created_by"`
-	CreatedAt  time.Time `json:"created_at"`
-	TextSHA256 string    `json:"text_sha256"`
-	Accept     DocAct    `json:"accept"`
+	CreatedBy string    `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
+	Accept    DocAccept `json:"accept"`
 }
 
 // DocCompare names two texts of a document: From is its last accepted

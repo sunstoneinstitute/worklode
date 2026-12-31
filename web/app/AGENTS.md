@@ -241,8 +241,11 @@ What a person types stays on its page until the server has it:
 An act by which someone agrees to what they read, such as an accept, an approval
 or an answer, sends back what the page showed: the version, and the hash the
 server gave with the text (WL-REQ-1925). The server refuses it with a 409 that
-names what changed. The mutation reads the page again before it settles, and
-`HttpError.changed` marks the refusal. A page that shows the text sets
+names what changed. The mutation reads the page again before it settles
+(`readAgain`), the refusal says whether the page has the newest version since,
+and `HttpError.changed` marks it. An accept of a spec takes the newest draft of
+each of its rules along (WL-REQ-1296): its hash is of the text with those drafts,
+and the page names them where it asks. A page that shows the text sets
 `refetchOnWindowFocus: false` on its query, so the text a reader accepts is the
 one they read. A row about a text that is read elsewhere sends what it first
 showed, which `src/hooks/use-as-read.ts` keeps. The mocks refuse an act that

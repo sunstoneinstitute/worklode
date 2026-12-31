@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "./client"
-import { failure } from "./queries"
+import { failure, readAgain } from "./queries"
 import type { components, paths } from "./schema"
 
 export type Approval = components["schemas"]["AwaitingApproval"]
@@ -54,7 +54,7 @@ export function useDecideApproval() {
       if (error) throw failure(error, response)
       return data
     },
-    onSettled: () => queryClient.invalidateQueries(),
+    onSettled: (_, error) => readAgain(queryClient, error),
   })
 }
 
