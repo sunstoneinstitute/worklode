@@ -464,7 +464,7 @@ func (r *Repo) Diff(_ context.Context, branch string) (d run.Diff, err error) {
 		}
 		files := w.files()
 		for _, name := range slices.Sorted(maps.Keys(files)) {
-			d.Files = append(d.Files, run.DiffFile{Path: name, Status: "M", Added: strings.Split(files[name], "\n")})
+			d.Files = append(d.Files, run.DiffFile{Path: name, Status: "A", Added: strings.Split(files[name], "\n"), New: files[name], Whole: true})
 		}
 		return nil
 	})

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/sunstoneinstitute/worklode/internal/run"
 )
@@ -659,7 +660,7 @@ func (g *GitRepo) Diff(ctx context.Context, branch string) (run.Diff, error) {
 		return run.Diff{}, err
 	}
 	how := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--diff-algorithm=histogram"}
-	raw, err := g.git(ctx, opt{}, append(how, "--raw", "-z", base, sha)...)
+	raw, err := g.git(ctx, opt{}, append(how, "--raw", "--no-abbrev", "-z", base, sha)...)
 	if err != nil {
 		return run.Diff{}, err
 	}
@@ -667,22 +668,122 @@ func (g *GitRepo) Diff(ctx context.Context, branch string) (run.Diff, error) {
 	if err != nil {
 		return run.Diff{}, err
 	}
-	return parseDiff(raw, patch)
+	d, sides, err := parseDiff(raw, patch)
+	if err != nil {
+		return run.Diff{}, err
+	}
+	return d, g.readWhole(ctx, d.Files, sides)
+}
+
+const (
+	maxText  = 4 << 20  // of one side of a file, for the rules to read it whole
+	maxTexts = 64 << 20 // of one change
+)
+
+// side is a changed file before or after the change, as git stores it.
+type side struct{ mode, blob string }
+
+// readWhole fills in the text of each file before and after the change. It
+// reads git's objects, so no attribute or filter has a say in it. A file with a
+// side that is no text, or too long, gets neither.
+func (g *GitRepo) readWhole(ctx context.Context, files []run.DiffFile, sides [][2]side) error {
+	const none = "000000"
+	var ask strings.Builder
+	for _, two := range sides {
+		for _, s := range two {
+			if s.mode == "100644" || s.mode == "100755" {
+				ask.WriteString(s.blob + "\n")
+			}
+		}
+	}
+	if ask.Len() == 0 {
+		return nil
+	}
+	out, err := g.git(ctx, opt{stdin: ask.String()}, "cat-file", "--buffer", "--batch-check=%(objectname) %(objectsize)")
+	if err != nil {
+		return err
+	}
+	size := map[string]int{}
+	for l := range strings.Lines(out) {
+		blob, n, _ := strings.Cut(strings.TrimSpace(l), " ")
+		if size[blob], err = strconv.Atoi(n); err != nil {
+			return fmt.Errorf("git cannot read %s", short(blob))
+		}
+	}
+
+	// What does not fit is left out here, before anything is read.
+	text, left := map[string]string{}, maxTexts
+	fits := make([]bool, len(files))
+	ask.Reset()
+	for i, two := range sides {
+		var more []string
+		sum := 0
+		fits[i] = true
+		for _, s := range two {
+			n, known := size[s.blob]
+			switch _, have := text[s.blob]; {
+			case s.mode == none:
+			case !known, n > maxText:
+				fits[i] = false
+			case !have && !slices.Contains(more, s.blob):
+				more, sum = append(more, s.blob), sum+n
+			}
+		}
+		if fits[i] = fits[i] && sum <= left; !fits[i] {
+			continue
+		}
+		left -= sum
+		for _, blob := range more {
+			text[blob] = ""
+			ask.WriteString(blob + "\n")
+		}
+	}
+	if ask.Len() > 0 {
+		if out, err = g.git(ctx, opt{stdin: ask.String()}, "cat-file", "--buffer", "--batch=%(objectname) %(objectsize)"); err != nil {
+			return err
+		}
+	}
+	for ask.Len() > 0 && out != "" {
+		head, rest, _ := strings.Cut(out, "\n")
+		blob, n, _ := strings.Cut(head, " ")
+		at, err := strconv.Atoi(n)
+		if err != nil || at >= len(rest) {
+			return fmt.Errorf("git cannot read %s", short(blob))
+		}
+		text[blob], out = rest[:at], rest[at+1:]
+	}
+	isText := func(s side) bool {
+		return s.mode == none || (utf8.ValidString(text[s.blob]) && !strings.Contains(text[s.blob], "\x00"))
+	}
+	for i, two := range sides {
+		if !fits[i] || !isText(two[0]) || !isText(two[1]) {
+			continue
+		}
+		files[i].Whole = true
+		if two[0].mode != none {
+			files[i].Old = text[two[0].blob]
+		}
+		if two[1].mode != none {
+			files[i].New = text[two[1].blob]
+		}
+	}
+	return nil
 }
 
 // parseDiff joins the two forms git writes the same diff in: one names the
 // files without quoting, the other holds the lines.
-func parseDiff(raw, patch string) (run.Diff, error) {
-	var d run.Diff
+func parseDiff(raw, patch string) (d run.Diff, sides [][2]side, err error) {
+	bad := func(what string) (run.Diff, [][2]side, error) { return run.Diff{}, nil, errors.New(what) }
 	fields := strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
 	var each []int // how many patches each file has
 	for i := 0; i < len(fields) && fields[i] != ""; {
 		meta := strings.Fields(fields[i])
 		if len(meta) != 5 || i+1 >= len(fields) {
-			return d, errors.New("git wrote a diff nobody here can read")
+			return bad("git wrote a diff nobody here can read")
 		}
+		two := [2]side{{strings.TrimPrefix(meta[0], ":"), meta[2]}, {meta[1], meta[3]}}
 		f := run.DiffFile{Status: meta[4][:1], Path: fields[i+1]}
-		if was, is := strings.TrimPrefix(meta[0], ":"), meta[1]; is != was && is != "100644" && is != "000000" {
+		if was, is := two[0].mode, two[1].mode; is != was && is != "100644" && is != "000000" {
 			f.Mode = is
 		}
 		n := 1
@@ -690,17 +791,17 @@ func parseDiff(raw, patch string) (run.Diff, error) {
 		switch f.Status {
 		case "R", "C":
 			if i >= len(fields) {
-				return d, errors.New("git wrote a diff nobody here can read")
+				return bad("git wrote a diff nobody here can read")
 			}
 			f.OldPath, f.Path = f.Path, fields[i]
 			i++
 			if f.Status == "C" {
-				f.Status, f.OldPath = "A", ""
+				f.Status, f.OldPath, two[0].mode = "A", "", "000000"
 			}
 		case "T":
 			f.Status, n = "M", 2 // taken away as one kind of file, added as another
 		}
-		d.Files = append(d.Files, f)
+		d.Files, sides = append(d.Files, f), append(sides, two)
 		each = append(each, n)
 	}
 	file, left, inHunk := -1, 0, false
@@ -710,7 +811,7 @@ func parseDiff(raw, patch string) (run.Diff, error) {
 		case strings.HasPrefix(text, "diff --git "):
 			if left--; left <= 0 {
 				if file++; file >= len(d.Files) {
-					return d, errors.New("git wrote a diff nobody here can read")
+					return bad("git wrote a diff nobody here can read")
 				}
 				left = each[file]
 			}
@@ -727,7 +828,7 @@ func parseDiff(raw, patch string) (run.Diff, error) {
 		}
 	}
 	if file != len(d.Files)-1 {
-		return d, errors.New("git wrote two diffs that do not fit each other")
+		return bad("git wrote two diffs that do not fit each other")
 	}
-	return d, nil
+	return d, sides, nil
 }

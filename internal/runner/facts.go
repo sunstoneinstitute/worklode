@@ -422,25 +422,32 @@ func (r *Runner) changeFacts(ctx context.Context, s *seen, look bool) {
 // lookAt reads the saved change and asks the rules whether a person must see
 // it. Both are done once per commit.
 func (r *Runner) lookAt(ctx context.Context, s *seen, st attemptState) error {
-	sha := s.Change.SHA
+	sha, judged, why := s.Change.SHA, st.ReviewedSHA == s.Change.SHA, ""
 	var known *diffOf
 	r.set(func() { known = r.diffs[s.ID] })
-	if known == nil || known.sha != sha {
+	if known == nil || known.sha != sha || !judged {
 		sctx, cancel := r.step(ctx)
 		d, err := r.cfg.Repo.Diff(sctx, s.Branch)
 		cancel()
 		if err != nil {
 			return fmt.Errorf("read the change of %s: %w", s.Task, err)
 		}
+		if !judged {
+			why = r.cfg.Review(d)
+		}
+		// Only the verdict needs whole files, and they are many times larger
+		// than the rest. The rules must not take a missing one for an empty one.
+		for i := range d.Files {
+			d.Files[i].Old, d.Files[i].New, d.Files[i].Whole = "", "", false
+		}
 		known = &diffOf{sha: sha, diff: d}
 		r.set(func() { r.diffs[s.ID] = known })
 	}
 	s.Change.Diff = known.diff
-	if st.ReviewedSHA == sha {
+	if judged {
 		s.Change.Review = st.Review
 		return nil
 	}
-	why := r.cfg.Review(known.diff)
 	switch {
 	case st.Result == nil:
 		// The runner that heard the agent out is gone, and a doubt may be gone
