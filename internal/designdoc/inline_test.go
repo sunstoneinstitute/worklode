@@ -16,13 +16,33 @@ func baseDoc() *model.DocDetail {
 	return base
 }
 
-func ruleFixtureFetch(rules map[string]*model.Rule) func(string) (*model.Rule, error) {
-	return func(ref string) (*model.Rule, error) {
-		r, ok := rules[ref]
-		if !ok {
-			return nil, fmt.Errorf("no rule %s", ref)
+// ruleFixture reads rules, and in place of a drafted one its version accepted.
+func ruleFixture(rules, accepted map[string]*model.Rule) RuleSource {
+	read := func(from map[string]*model.Rule, ref string) (*model.Rule, error) {
+		if r, ok := from[ref]; ok {
+			return r, nil
 		}
-		return r, nil
+		return nil, fmt.Errorf("no rule %s", ref)
+	}
+	return RuleSource{
+		Rule: func(ref string) (*model.RuleDetail, error) {
+			r, err := read(rules, ref)
+			if err != nil {
+				return nil, err
+			}
+			d := &model.RuleDetail{Rule: *r}
+			if a, ok := accepted[ref]; ok {
+				d.LastAcceptedVersion = a.Version
+			}
+			return d, nil
+		},
+		Version: func(ref string, n int) (*model.Rule, error) {
+			r, err := read(accepted, ref)
+			if err == nil && r.Version != n {
+				err = fmt.Errorf("no rule %s v%d", ref, n)
+			}
+			return r, err
+		},
 	}
 }
 
@@ -55,7 +75,7 @@ func TestConsolidateRuleAmends(t *testing.T) {
 		{Anchor: "sec-2", Rule: "WL-RULE-2", By: "WL-RULE-12"},
 		{Anchor: "sec-2", Rule: "WL-RULE-2", By: "WL-RULE-13"},
 	}
-	in := NewInliner(ruleFixtureFetch(ruleAmendsFixture()))
+	in := NewInliner(ruleFixture(ruleAmendsFixture(), nil))
 	out, err := in.Consolidate(&base, "")
 	if err != nil {
 		t.Fatalf("consolidate: %v", err)
@@ -86,7 +106,7 @@ func TestConsolidateRuleAmends(t *testing.T) {
 	}
 
 	// Section mode: only §2's subtree, folds intact.
-	out, err = NewInliner(ruleFixtureFetch(ruleAmendsFixture())).Consolidate(&base, "sec-2")
+	out, err = NewInliner(ruleFixture(ruleAmendsFixture(), nil)).Consolidate(&base, "sec-2")
 	if err != nil {
 		t.Fatalf("consolidate sec-2: %v", err)
 	}
@@ -103,11 +123,35 @@ func TestConsolidateRuleAmends(t *testing.T) {
 	// WL-RULE-13 is emitted once, nested under WL-RULE-10 where it is met
 	// first, not again as a direct amender (body-once).
 	rules := ruleAmendsFixture()
-	blocks, pending, err := NewInliner(ruleFixtureFetch(rules)).RuleAmendments(rules["WL-RULE-2"])
+	blocks, pending, err := NewInliner(ruleFixture(rules, nil)).RuleAmendments(rules["WL-RULE-2"])
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(blocks) != 1 || len(pending) != 1 || !strings.Contains(blocks[0], "Meta rule text.") {
 		t.Errorf("RuleAmendments = %q, pending %q", blocks, pending)
+	}
+}
+
+// TestFoldKeepsTheAcceptedAmendment: a new draft of an amending rule leaves the
+// amendment as it was accepted, on the section and on what it folds in itself,
+// until the draft is accepted (WL-REQ-1298). Before any accept it is pending.
+func TestFoldKeepsTheAcceptedAmendment(t *testing.T) {
+	rules, accepted := ruleAmendsFixture(), map[string]*model.Rule{}
+	for _, ref := range []string{"WL-RULE-10", "WL-RULE-13"} {
+		was, draft := *rules[ref], *rules[ref]
+		was.Version, was.Status = 2, "draft" // a version reads with the rule's own status
+		draft.Version, draft.Status, draft.Body = 3, "draft", "Not agreed yet.\n"
+		accepted[ref], rules[ref] = &was, &draft
+	}
+	blocks, pending, err := NewInliner(ruleFixture(rules, accepted)).RuleAmendments(rules["WL-RULE-2"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 1 || !strings.Contains(blocks[0], "Amending rule text.") || !strings.Contains(blocks[0], "Meta rule text.") ||
+		strings.Contains(blocks[0], "Not agreed yet.") {
+		t.Errorf("folds %q, want both amendments as accepted", blocks)
+	}
+	if len(pending) != 1 || pending[0] != "amendment by WL-RULE-11" {
+		t.Errorf("pending %q, want only the rule never accepted", pending)
 	}
 }
