@@ -133,12 +133,12 @@ const specRows = (s: ProgressSpec, hidden: Set<ProgressPlan>, actor: string, sel
     rows.push(planRow(p, hidden.has(p), actor, self))
     if (!hidden.has(p)) rows.push(...open(p, self).sort((a, b) => rank(a) - rank(b)).map(t => taskRow(t, p.ref)))
   }
-  // The line links its first section's rule; a heading has none, so its anchor stands in.
+  // Each section is a requirement; one an older server names no rule for is linked by its anchor.
   const unplanned = (s.sections ?? []).filter(x => x.state === 'unplanned').map(x => x.rule || `${s.ref}#${x.anchor}`)
   const n = unplanned.length
   if (n) {
     const entity: Entity = { kind: 'section', ref: unplanned[0]!, rules: unplanned }
-    rows.push([{ text: '  ' }, { text: `${n} section${n > 1 ? 's' : ''} unplanned`, dim: true, ref: { entity, reason: 'unplanned' } }])
+    rows.push([{ text: '  ' }, { text: `${n} requirement${n > 1 ? 's' : ''} unplanned`, dim: true, ref: { entity, reason: 'unplanned' } }])
   }
 
   return rows

@@ -51,7 +51,7 @@ export type ProgressSpec = {
   // WL-REQ-1335's next act, as the Progress page prints it. A focus stored
   // before the pane read it has none.
   next?: { kind: string; text: string }
-  // rule is the rule arranged at the section, absent for a heading.
+  // The requirements of the spec, and nothing else in it. rule is its ref.
   sections: { anchor: string; state: string; rule?: string }[] | null
   plans: ProgressPlan[] | null
   // Open tasks per stall reason, in WL-REQ-1962's order.
