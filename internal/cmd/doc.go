@@ -484,7 +484,7 @@ func runDocLintFile(cmd *cobra.Command, path string) error {
 		if findings == nil {
 			findings = []string{}
 		}
-		return json.NewEncoder(out).Encode(docLintFileReport{
+		return json.NewEncoder(cli.Raw(out)).Encode(docLintFileReport{
 			File: path, Plan: isPlanFile(doc), Findings: findings,
 		})
 	}
@@ -558,7 +558,7 @@ func newDocShowCmd() *cobra.Command {
 				return err
 			}
 			if editable {
-				cli.DocEditableRender(cmd.OutOrStdout(), d)
+				cli.DocEditableRender(cli.Exact(cmd.OutOrStdout()), d)
 				return nil
 			}
 			if anchors != "" {
@@ -595,7 +595,7 @@ func writeAnchored(cmd *cobra.Command, d model.DocDetail, anchors, out string) e
 		return err
 	}
 	if out == "" {
-		_, err = io.WriteString(cmd.OutOrStdout(), string(d.Body))
+		_, err = io.WriteString(cli.Exact(cmd.OutOrStdout()), string(d.Body))
 		return err
 	}
 	return os.WriteFile(out, []byte(d.Body), 0o644)

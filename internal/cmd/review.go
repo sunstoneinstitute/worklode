@@ -721,7 +721,7 @@ func execDesk(cmd *cobra.Command, id int64, focused bool, worktreeDir string) er
 	crit := exec.CommandContext(ctx, critPath, critArgs...)
 	crit.Dir = critDir
 	crit.Env = deskEnv(os.Environ(), tmp, cfg, focused)
-	crit.Stdin, crit.Stdout, crit.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), w
+	crit.Stdin, crit.Stdout, crit.Stderr = cmd.InOrStdin(), cli.Raw(cmd.OutOrStdout()), cli.Raw(w)
 	runErr := crit.Run()
 
 	// crit keeps a hook's stdout to itself, so the landed rounds are read back.

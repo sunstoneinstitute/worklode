@@ -95,7 +95,7 @@ func runListen(cmd *cobra.Command, c *cli.Client, in model.ClaimNextInput, inter
 
 	out := cmd.OutOrStdout()
 	asJSON := jsonOut(cmd)
-	enc := json.NewEncoder(out)
+	enc := json.NewEncoder(cli.Raw(out))
 	header := false
 
 	// lastID suppresses the repeat: an unclaimed pick is returned by every

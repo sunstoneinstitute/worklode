@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
@@ -133,7 +132,7 @@ func RefStatsTable(w io.Writer, st model.RefStats) {
 		fmt.Fprintln(w, "No classifications.")
 		return
 	}
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	tw := newTabwriter(w)
 	fmt.Fprintln(tw, "CLASSIFIER\tVERSION\tPREDICATE\tCONFIDENCE\tKEPT\tADJUSTED\tREJECTED\tMISSED")
 	pct := func(n int, rate float64) string { return fmt.Sprintf("%d (%.0f%%)", n, rate*100) }
 	for _, r := range st.Rows {

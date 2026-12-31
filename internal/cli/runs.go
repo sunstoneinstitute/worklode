@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
@@ -818,7 +817,7 @@ const workflowChange = "It changes files under .github/workflows,"
 // commits from the bundle and, unless something in them has to go first, push
 // them. It is nothing for any other task.
 func byHand(i model.RunReportItem) []string {
-	at := keptFiles.FindStringSubmatch(printable(i.SavedAt))
+	at := keptFiles.FindStringSubmatch(Clean(i.SavedAt))
 	if at == nil || i.Reason != model.ParkReview || i.Branch == "" {
 		return nil
 	}
@@ -857,7 +856,7 @@ const (
 // own words come in as far as there is room. It names a pull request only when
 // there is one, and has nobody merge one while newer work is beside it.
 func parkedAdvice(i model.RunReportItem) string {
-	saved, pr := printable(i.SavedAt), ""
+	saved, pr := Clean(i.SavedAt), ""
 	if i.PRNumber > 0 {
 		pr = fmt.Sprintf("#%d", i.PRNumber)
 	}
@@ -1014,7 +1013,7 @@ const sentenceRunes = 160
 // noteSentences splits a note into sentences, and says whether it had to cut
 // one that has no end.
 func noteSentences(note string) (out []string, cut bool) {
-	words := strings.Fields(printable(note))
+	words := strings.Fields(Clean(note))
 	for from, n := 0, 0; n < len(words); n++ {
 		last := n == len(words)-1
 		ends := strings.ContainsAny(words[n][len(words[n])-1:], ".!?")
@@ -1038,22 +1037,8 @@ func noteSentences(note string) (out []string, cut bool) {
 	return out, cut
 }
 
-// printable drops what a terminal would obey instead of show, and makes a space
-// of every other white space than a tab and the end of a line.
-func printable(s string) string {
-	return strings.Map(func(r rune) rune {
-		switch {
-		case r == '\n' || r == '\t' || unicode.IsPrint(r):
-			return r
-		case unicode.IsSpace(r):
-			return ' '
-		}
-		return -1
-	}, s)
-}
-
 // oneLine is how a run's pages print what a task or an agent says. On a line of
 // its own such text could pass for the page's, with a command to copy.
 func oneLine(s string) string {
-	return strings.Join(strings.Fields(printable(s)), " ")
+	return strings.Join(strings.Fields(Clean(s)), " ")
 }

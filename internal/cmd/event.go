@@ -134,7 +134,7 @@ func followEvents(cmd *cobra.Command, bus cli.EventBus, sub model.EventBusSubscr
 	defer stop()
 
 	out := cmd.OutOrStdout()
-	enc := json.NewEncoder(out)
+	enc := json.NewEncoder(cli.Raw(out))
 	asJSON := jsonOut(cmd)
 	if !asJSON {
 		cli.EventStreamHeader(out)

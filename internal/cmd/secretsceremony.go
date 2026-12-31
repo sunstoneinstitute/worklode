@@ -42,8 +42,8 @@ func runOpPack(dir, envFile, taskID string, names, declined []string, stdout, st
 	}
 	cmd := exec.Command("op", args...)
 	cmd.Dir = dir
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
+	cmd.Stdout = cli.Raw(stdout)
+	cmd.Stderr = cli.Raw(stderr)
 	return cmd.Run()
 }
 

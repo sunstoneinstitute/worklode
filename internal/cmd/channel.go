@@ -61,7 +61,7 @@ serve takes no task or worktree argument.`,
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			return runChannel(ctx, c, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr(), interval)
+			return runChannel(ctx, c, cmd.InOrStdin(), cli.Raw(cmd.OutOrStdout()), cmd.ErrOrStderr(), interval)
 		},
 	}
 	cmd.Flags().DurationVar(&interval, "interval", 3*time.Second, "poll interval for claiming pending steering instructions")

@@ -4,14 +4,110 @@
 package cli
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
+
+// Much of what lode prints was written by somebody else: titles, bodies,
+// comments, names, a server's error message. A terminal obeys the escape
+// sequences in such text, and one of them writes the clipboard. So whatever a
+// command prints passes through Printable, which internal/cmd puts around the
+// output of the whole command tree.
+//
+// Sequences of lode's own (colour, styled markdown, links) would not get
+// through. A renderer that adds some cleans the text first, with Clean, and
+// then writes to Raw.
+
+// Clean drops what a terminal obeys or does not show: control and format
+// characters. Tabs, line breaks and the joiners inside emoji and words stay.
+// The visible rest of an escape sequence stays too, so a reader sees that
+// something was there.
+func Clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t' || r == '\u200c' || r == '\u200d':
+			return r
+		case r == '\r' || r == '\v' || r == '\f' || r == '\u0085' || r == '\u2028' || r == '\u2029':
+			return ' '
+		case unicode.In(r, unicode.Cc, unicode.Cf):
+			return -1
+		}
+		return r
+	}, strings.ReplaceAll(s, "\r\n", "\n"))
+}
+
+// Printable returns a writer that cleans what goes to w. To a renderer it is
+// the same terminal as w.
+func Printable(w io.Writer) io.Writer {
+	if _, ok := w.(*printable); ok {
+		return w
+	}
+	return &printable{w: w}
+}
+
+type printable struct {
+	mu   sync.Mutex
+	w    io.Writer
+	rest []byte // the start of a character whose end is in the next write
+}
+
+func (p *printable) Write(b []byte) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	text := append(p.rest, b...)
+	n := wholeRunes(text)
+	p.rest = bytes.Clone(text[n:])
+	if _, err := io.WriteString(p.w, Clean(string(text[:n]))); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
+// wholeRunes is how much of b can be cleaned now. The rest is the beginning of
+// a character, or a carriage return that may belong to a line break.
+func wholeRunes(b []byte) int {
+	if len(b) > 0 && b[len(b)-1] == '\r' {
+		return len(b) - 1
+	}
+	for i := len(b) - 1; i >= 0 && i >= len(b)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(b[i]) {
+			if !utf8.FullRune(b[i:]) {
+				return i
+			}
+			break
+		}
+	}
+	return len(b)
+}
+
+// Raw returns the writer under Printable, or w itself. It is for JSON, for a
+// child program that gets the terminal, and for text that Clean has seen and
+// lode has styled since.
+func Raw(w io.Writer) io.Writer {
+	if p, ok := w.(*printable); ok {
+		return p.w
+	}
+	return w
+}
+
+// Exact returns the writer for text that a program or a file takes back byte
+// for byte, such as a body to edit. On a terminal it is w, cleaning and all.
+func Exact(w io.Writer) io.Writer {
+	if _, isTTY := terminalFd(w); isTTY {
+		return w
+	}
+	return Raw(w)
+}
 
 // newTabwriter returns a tabwriter configured the same way for every table
 // in this package: 2 spaces of padding between columns.

@@ -43,6 +43,8 @@ func Main() int {
 func run(args []string, stdout, stderr io.Writer) int {
 	root := newRootCmd()
 	root.SetArgs(args)
+	// Most of what a command prints was written by somebody else.
+	stdout, stderr = cli.Printable(stdout), cli.Printable(stderr)
 	root.SetOut(stdout)
 	root.SetErr(stderr)
 	ran := false
@@ -72,7 +74,7 @@ func report(c *cobra.Command, args []string, err error, ran bool, stderr io.Writ
 		b, _ := json.Marshal(map[string]any{"error": map[string]any{
 			"class": class, "status": status, "message": err.Error(),
 		}})
-		fmt.Fprintln(stderr, string(b))
+		fmt.Fprintln(cli.Raw(stderr), string(b))
 	}
 	return class, code
 }

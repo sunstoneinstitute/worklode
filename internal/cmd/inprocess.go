@@ -78,6 +78,7 @@ func RunRemote(ctx context.Context, c *cli.Client, project, key string, args []s
 	}
 	root.SetArgs(args)
 	root.SetIn(stdin)
+	stdout, stderr = cli.Printable(stdout), cli.Printable(stderr)
 	root.SetOut(stdout)
 	root.SetErr(stderr)
 	ran := false

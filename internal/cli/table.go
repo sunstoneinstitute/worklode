@@ -65,9 +65,15 @@ type table struct {
 
 func newTable(cols ...column) *table { return &table{cols: cols} }
 
-// add appends one row. Cell count must match the column count.
+// add appends one row. Cell count must match the column count. A cell is
+// cleaned here, before its width is taken, and a line break in it becomes a
+// space: a title must not be able to print a row of its own.
 func (t *table) add(cells ...string) {
-	t.rows = append(t.rows, cells)
+	row := make([]string, len(cells))
+	for i, c := range cells {
+		row[i] = strings.NewReplacer("\n", " ", "\t", " ").Replace(Clean(c))
+	}
+	t.rows = append(t.rows, row)
 }
 
 // flush renders the table to w, wrapping to w's terminal width. A writer that
