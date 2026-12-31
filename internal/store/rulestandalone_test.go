@@ -12,6 +12,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
+	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
@@ -64,17 +65,21 @@ func TestAddRuleStandalone(t *testing.T) {
 	}
 }
 
-// TestAddRuleCapability: a capability is added with a WL-RULE ref
-// (WL-REQ-1642).
-func TestAddRuleCapability(t *testing.T) {
+// TestAddRuleUserStory: a user story is added with a WL-US ref, and capability
+// is refused by an error that lists the kinds (WL-REQ-1642).
+func TestAddRuleUserStory(t *testing.T) {
 	s := openDocStore(t)
 	mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "t", Body: ruleDocV1, CreatedBy: "stig"})
-	r, err := s.AddRule(context.Background(), model.AddRuleInput{Project: "p1", Heading: "Do things", Body: "B.", Kind: "capability"}, "stig")
+	r, err := s.AddRule(context.Background(), model.AddRuleInput{Project: "p1", Heading: "Do things", Body: "B.", Kind: "userstory"}, "stig")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Ref != "P1-RULE-4" || r.Kind != "capability" {
-		t.Errorf("added rule = %s %s, want P1-RULE-4 capability", r.Ref, r.Kind)
+	if r.Ref != "P1-US-4" || r.Kind != "userstory" {
+		t.Errorf("added rule = %s %s, want P1-US-4 userstory", r.Ref, r.Kind)
+	}
+	_, err = s.AddRule(context.Background(), model.AddRuleInput{Project: "p1", Heading: "H", Kind: "capability"}, "stig")
+	if !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), strings.Join(designdoc.RuleKinds, ", ")) {
+		t.Errorf("capability: %v, want ErrInvalidInput listing the kinds", err)
 	}
 }
 

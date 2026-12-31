@@ -10,12 +10,12 @@ import (
 
 // Renames maps an old ref to the ref that replaced it (WL-REQ-1945):
 // "WL-7" → "WL-912", "WL-REQ-15" → "WL-REQ-2000", "WL-SPEC-9" → "DP-SPEC-3".
-// A rule is matched under either rule infix, so a key written WL-RULE-15
+// A rule is matched under every rule infix, so a key written WL-RULE-15
 // finds a citation spelled WL-REQ-15 and the other way round.
 type Renames map[string]string
 
 // canon is the key a ref is looked up under: a rule's infix is folded to
-// RULE, because both infixes name one rule (WL-REQ-1642).
+// RULE, because every rule infix names one rule (WL-REQ-1642).
 func canon(key, infix string, number int64) string {
 	if t, _ := refkind.Lookup(infix); t == refkind.Rule {
 		infix = refkind.RULE

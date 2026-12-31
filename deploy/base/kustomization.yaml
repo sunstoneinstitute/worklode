@@ -113,5 +113,7 @@ configMapGenerator:
       - migrations/NEW-event-type-index.down.sql
       - migrations/NEW-rule-version-authors.up.sql
       - migrations/NEW-rule-version-authors.down.sql
+      - migrations/NEW-userstory-rule-kind.up.sql
+      - migrations/NEW-userstory-rule-kind.down.sql
       - migrations/NEW-version-accepted.up.sql
       - migrations/NEW-version-accepted.down.sql

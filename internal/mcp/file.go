@@ -8,6 +8,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/sunstoneinstitute/worklode/internal/cli"
+	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/ns"
 )
@@ -73,5 +74,5 @@ func (s *server) file(ctx context.Context, c *cli.Client, req *mcp.CallToolReque
 			return nil, fmt.Errorf("Added %s, but it is not arranged in %s: %w", r.Ref, cli.DocRef(d), err)
 		}
 	}
-	return say(fmt.Sprintf("Added the draft %s %s: %s.", r.Kind, r.Ref, r.Heading), nil), nil
+	return say(fmt.Sprintf("Added the draft %s %s: %s.", designdoc.RuleKindName(r.Kind), r.Ref, r.Heading), nil), nil
 }

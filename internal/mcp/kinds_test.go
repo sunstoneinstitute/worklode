@@ -25,6 +25,7 @@ func TestKindAliasesTable(t *testing.T) {
 		{"rule", "definition", []string{"definition"}},
 		{"rule", "principle", []string{"principle"}},
 		{"rule", "catalogue", []string{"catalogue"}},
+		{"rule", "userstory", []string{"userstory"}},
 	} {
 		for _, w := range r.words {
 			rows[normalizeKindWord(w)] = KindTarget{r.entity, r.kind}

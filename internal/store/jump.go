@@ -30,13 +30,14 @@ var (
 	jumpKindInput  = regexp.MustCompile(`^(` + refkind.KeyPattern + `)-([A-Z]*)$`)
 	jumpTaskInput  = regexp.MustCompile(`^(` + refkind.KeyPattern + `)-\d+$`)
 	jumpInfixInput = regexp.MustCompile(`^(` + refkind.KeyPattern + `)-(` +
-		refkind.REQ + `|` + refkind.RULE + `|` + refkind.SPEC + `|` + refkind.PLAN + `)-\d*$`)
+		refkind.Alternation(refkind.Rule) + `|` + refkind.SPEC + `|` + refkind.PLAN + `)-\d*$`)
 )
 
 // jumpInfixes are the infix entries, in the order they are listed.
 var jumpInfixes = []struct{ infix, plural string }{
 	{refkind.REQ, "Requirements"},
 	{refkind.RULE, "Rules"},
+	{refkind.US, "User stories"},
 	{refkind.SPEC, "Specs"},
 	{refkind.PLAN, "Plans"},
 }
@@ -61,7 +62,7 @@ func (s *Store) Jump(ctx context.Context, actorID, q string) (stage string, entr
 	case jumpInfixInput.MatchString(q):
 		stage = JumpStageNarrowed
 		m := jumpInfixInput.FindStringSubmatch(q)
-		if m[2] == refkind.REQ || m[2] == refkind.RULE {
+		if t, _ := refkind.Lookup(m[2]); t == refkind.Rule {
 			entries, err = s.jumpRules(ctx, m[1], q)
 		} else {
 			entries, err = s.jumpDocs(ctx, m[1], actor, q)

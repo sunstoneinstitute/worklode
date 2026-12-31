@@ -23,4 +23,7 @@ func TestRegistry(t *testing.T) {
 	if got := Alternation(Doc); got != "SPEC|ADR|PLAN" {
 		t.Errorf("Alternation(Doc) = %q", got)
 	}
+	if got := Alternation(Rule); got != "REQ|RULE|US" {
+		t.Errorf("Alternation(Rule) = %q", got)
+	}
 }

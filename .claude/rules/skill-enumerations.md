@@ -56,7 +56,7 @@ The table names files, not lines, because lines move. "Skills" means
 | Kinds a plan may mint, plan task keys | `internal/designdoc/plantasks.go` | `writing-docs` |
 | Task states | `internal/model/task.go`; latest state migration in `deploy/base/migrations/` | `worklode/SKILL.md`, `worklode/references/entities-and-edges.md`, `worklode/references/webhooks.md`, `writing-docs`, `done` |
 | Task priorities, concerns | `internal/model/task.go` | `writing-docs`, `worklode/SKILL.md`, `.claude/skills/filing-follow-ups` |
-| Rule kinds and ref infixes | `ns/concept.ttl`, `internal/designdoc/resolve.go`, `internal/refkind/refkind.go` | `writing-docs`, `worklode/SKILL.md`, `worklode/references/specs-and-docs.md`, `worklode/references/entities-and-edges.md`, `consolidate-specs`, `splitting-specs-into-plans` |
+| Rule kinds and ref infixes | `ns/concept.ttl`, `internal/designdoc/resolve.go`, `internal/refkind/refkind.go` | `writing-docs`, `worklode/SKILL.md`, `worklode/references/specs-and-docs.md`, `worklode/references/entities-and-edges.md`, `consolidate-specs`, `splitting-specs-into-plans`, `tidy-tasks` (`find.py`) |
 | Rule statuses | `rules` CHECK constraint in `deploy/base/migrations/`; `internal/store/rules.go` | `worklode/references/specs-and-docs.md` |
 | Rule edges | `ns/ontology.ttl`; `rule_edges` CHECK constraint; `internal/store/ruleedges.go` | `writing-docs`, `worklode/SKILL.md`, `worklode/references/entities-and-edges.md`, `worklode/references/specs-and-docs.md`, `splitting-specs-into-plans`, `tidy-tasks` |
 | Task edges | `ns/ontology.ttl`; task edge CHECK constraint | `worklode/SKILL.md`, `worklode/references/entities-and-edges.md`, `writing-docs` |

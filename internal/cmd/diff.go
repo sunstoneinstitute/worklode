@@ -34,7 +34,7 @@ func newDiffCmd() *cobra.Command {
 		Use:         "diff <ref>",
 		Annotations: remote(),
 		Short:       "Show what changed between two versions of a rule, spec or plan",
-		Long: "Word-level diff between two versions of a rule (WL-REQ-<n>, WL-RULE-<n>),\n" +
+		Long: "Word-level diff between two versions of a rule (WL-REQ-<n>, WL-RULE-<n>, WL-US-<n>),\n" +
 			"a spec or a plan. Deleted words show as [-old-] and inserted words as\n" +
 			"{+new+}, or in red and green on a terminal.\n\n" +
 			"With no flags the newest version is compared with the one before it.\n" +
@@ -51,7 +51,7 @@ func newDiffCmd() *cobra.Command {
 			case targetDoc:
 				load = loadDocDiff
 			default:
-				return fmt.Errorf("lode diff takes a rule (WL-REQ-<n>, WL-RULE-<n>), a spec or a plan; %s is not one", args[0])
+				return fmt.Errorf("lode diff takes a rule (WL-REQ-<n>, WL-RULE-<n>, WL-US-<n>), a spec or a plan; %s is not one", args[0])
 			}
 			c, err := newAPIClient(cmd)
 			if err != nil {

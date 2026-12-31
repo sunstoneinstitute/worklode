@@ -29,16 +29,16 @@ func TestPatchRuleKindCovered(t *testing.T) {
 	if rr := doReq(t, h, http.MethodPatch, "/api/v1/rules/WL-REQ-1", token, model.RuleMetaInput{Kind: &kind}); rr.Code != http.StatusConflict {
 		t.Errorf("covered rule to informative: status %d, want 409", rr.Code)
 	}
-	kind = "capability"
+	kind = "userstory"
 	if rr := doReq(t, h, http.MethodPatch, "/api/v1/rules/WL-REQ-1", token, model.RuleMetaInput{Kind: &kind}); rr.Code != http.StatusConflict {
-		t.Errorf("covered rule to capability: status %d, want 409", rr.Code)
+		t.Errorf("covered rule to userstory: status %d, want 409", rr.Code)
 	}
 }
 
 // TestGetRule reads a rule over the API by its ref, and answers 400 for
-// a malformed ref and 404 for one that doesn't resolve. WL-REQ-1 and
-// WL-RULE-1 name the same rule, and the ref printed carries the infix of
-// the rule's current kind, which PATCH sets (WL-REQ-165).
+// a malformed ref and 404 for one that doesn't resolve. WL-REQ-1, WL-RULE-1
+// and WL-US-1 name the same rule, and the ref printed carries the infix of
+// the rule's current kind, which PATCH sets (WL-REQ-1642).
 func TestGetRule(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
@@ -47,7 +47,7 @@ func TestGetRule(t *testing.T) {
 		Project: projID, Kind: "spec", Slug: "t", Body: ruleDocV1,
 	})
 
-	for _, ref := range []string{"WL-REQ-1", "WL-RULE-1"} {
+	for _, ref := range []string{"WL-REQ-1", "WL-RULE-1", "WL-US-1"} {
 		rr := doReq(t, h, http.MethodGet, "/api/v1/rules/"+ref, token, nil)
 		var c model.Rule
 		decodeInto(t, rr, &c)
@@ -62,9 +62,19 @@ func TestGetRule(t *testing.T) {
 	if rr.Code != http.StatusOK || c.Ref != "WL-RULE-1" || c.Kind != "invariant" {
 		t.Errorf("PATCH kind: status %d, rule %+v; want invariant WL-RULE-1", rr.Code, c)
 	}
-	bad := "obligation"
-	if rr := doReq(t, h, http.MethodPatch, "/api/v1/rules/WL-REQ-1", token, model.RuleMetaInput{Kind: &bad}); rr.Code != http.StatusUnprocessableEntity {
-		t.Errorf("PATCH unknown kind: status = %d, want 422", rr.Code)
+	kind = "userstory"
+	rr = doReq(t, h, http.MethodPatch, "/api/v1/rules/WL-REQ-1", token, model.RuleMetaInput{Kind: &kind})
+	decodeInto(t, rr, &c)
+	if rr.Code != http.StatusOK || c.Ref != "WL-US-1" || c.Kind != "userstory" {
+		t.Errorf("PATCH kind: status %d, rule %+v; want userstory WL-US-1", rr.Code, c)
+	}
+	for _, bad := range []string{"obligation", "capability"} {
+		if rr := doReq(t, h, http.MethodPatch, "/api/v1/rules/WL-REQ-1", token, model.RuleMetaInput{Kind: &bad}); rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "principle, requirement, userstory") {
+			t.Errorf("PATCH kind %s: %d %s, want 422 listing the kinds", bad, rr.Code, rr.Body)
+		}
+	}
+	if rr := doReq(t, h, http.MethodPost, "/api/v1/rules", token, model.AddRuleInput{Project: projID, Heading: "H", Kind: "capability"}); rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "userstory") {
+		t.Errorf("POST kind capability: %d %s, want 422 listing the kinds", rr.Code, rr.Body)
 	}
 	if rr := doReq(t, h, http.MethodGet, "/api/v1/rules/nonsense", token, nil); rr.Code != http.StatusBadRequest {
 		t.Errorf("malformed ref: status = %d", rr.Code)

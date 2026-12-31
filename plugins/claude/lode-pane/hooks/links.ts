@@ -16,7 +16,7 @@ export function linkRefs(
     return text
   }
   const key = keys.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
-  const ref = `(?<![\\w/#-])(?:${key})-(?:(?:SPEC|PLAN|REQ|RULE)-)?\\d+(?:#sec-\\d+(?:\\.\\d+)*)?(?![\\w-])`
+  const ref = `(?<![\\w/#-])(?:${key})-(?:(?:SPEC|PLAN|REQ|RULE|US)-)?\\d+(?:#sec-\\d+(?:\\.\\d+)*)?(?![\\w-])`
   // Protected spans first, so a ref inside one is matched as part of it.
   const inline = new RegExp(
     `(\`+).*?\\1|\\[[^\\]]*\\]\\([^)]*\\)|<[^>\\s]+>|(${ref})`,

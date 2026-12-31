@@ -83,6 +83,14 @@ test("each section shows its rule, the amendments in force and what is still a d
   expect(screen.getByRole("heading", { name: "2.1 Sizes" })).toHaveAttribute("id", "sec-2.1")
 })
 
+test("a section that shows a user story names its kind in words", async () => {
+  docPages[0].text!.sections![2].rule = { ref: "WL-US-14", path: "/projects/p1/rule/14", kind: "userstory", status: "accepted" }
+  await renderApp(SPEC)
+  const link = await screen.findByRole("link", { name: "WL-US-14" })
+  expect(link).toHaveAttribute("href", "/projects/p1/rule/14")
+  expect(link.parentElement).toHaveTextContent("user story")
+})
+
 test("the stored source leaves the amendments out and has its own address", async () => {
   const { router } = await renderApp(SPEC)
   const which = within(await screen.findByRole("navigation", { name: "Which text" }))
