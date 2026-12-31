@@ -201,7 +201,7 @@ export function BodyEditor({ blocks, onChange, readOnly = false, onEditor, comme
   }
   return (
     <BlockNoteView
-      className="bn-field flex min-h-80 flex-col rounded-lg border border-border p-4 focus-within:border-ring"
+      className="bn-field flex min-h-80 flex-col rounded-lg border border-input p-4 focus-within:border-ring"
       editor={editor}
       editable={!readOnly}
       theme={isDark ? "dark" : "light"}

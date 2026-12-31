@@ -74,10 +74,19 @@ are intentionally asymmetric:
   mapped to `--color-highlight`, used for hover/emphasis states) — exposing
   both under the same utility name would silently let one override the
   other. Reference them via `var(--color-accent-warn)` etc. (see
-  `--destructive`, which does exactly this) until something needs a real
+  `--destructive`, which does this, darker in light mode so it reads as text)
+  until something needs a real
   `bg-accent-warn`-style utility, at which point give it a non-colliding
   name.
-
+- Outlines have their own tokens, since WL-REQ-1761 wants 3:1 for them on the
+  page and on cards. `border-input` is the outline of anything a person can
+  use; `border-border` is for dividers and card edges, and is much fainter.
+  `bg-input-fill` is what a control is filled with. `--ring` marks focus: the
+  primary blue in light mode, the highlight in dark mode, where the primary is
+  1.5:1. Whatever Tab reaches gets an outline in it, 2px clear. A component that
+  drops that (`outline-none`) draws `ring-ring/80` in its place, and a ground
+  that is blue in both modes sets `[--ring:var(--color-text-light)]`. `TestBrowser`
+  measures all of this, and the contrast of text, on the pages it opens at 320px.
 
 The dark-mode toggle (`src/hooks/use-dark-mode.ts`) keeps the choice in
 `localStorage` under `worklode.theme` (WL-REQ-1772).
@@ -268,6 +277,9 @@ A page that shows what changed between two versions uses
   its `rule-<n>` id and a link to edit it.
 - `<TextChange before={text} after={text} />` does the same for a heading or a
   title. Give `Page` a `tabTitle` beside it.
+- `switchClass` and `choiceClass` (`src/components/view/switch.ts`) are the look
+  of a switch between the texts of one page. It follows from `aria-current` on a
+  link or `aria-pressed` on a button, so set that and nothing else.
 - `<ChangesSwitch from={n} to={n} newer="Draft" />` switches between the changes
   and `?view=draft`, the newer text alone. Draw it when the newest version is
   not accepted and `last_accepted_version` is set. The page reads `view` itself.

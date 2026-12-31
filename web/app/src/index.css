@@ -27,6 +27,7 @@
     --color-chart-1: var(--chart-1);
     --color-ring: var(--ring);
     --color-input: var(--input);
+    --color-input-fill: var(--input-fill);
     --color-border: var(--border);
     --color-destructive: var(--destructive);
     --color-accent-foreground: var(--accent-foreground);
@@ -160,9 +161,15 @@
     --muted-foreground: var(--color-divider-line);
     --accent: var(--color-highlight);
     --accent-foreground: var(--color-text-primary);
-    --destructive: var(--color-accent-warn);
+    /* Darker than the accent: 5:1 as text, 3:1 as the outline of a field with an error */
+    --destructive: color-mix(in srgb, var(--color-accent-warn) 70%, var(--color-text-primary));
     --border: color-mix(in srgb, var(--color-divider-line) 25%, transparent);
-    --input: color-mix(in srgb, var(--color-divider-line) 25%, transparent);
+    /* The outline of a control, at 3:1 or more on the page, a card and --muted
+       (WL-REQ-1761). --border is for dividers and card edges, --input-fill for
+       what a control is filled with: neither says where a control is. */
+    --input: color-mix(in srgb, var(--color-divider-line) 67%, transparent);
+    --input-fill: color-mix(in srgb, var(--color-divider-line) 25%, transparent);
+    /* The mark of focus, at 3:1 or more there too, also at the 80% of a halo */
     --ring: var(--color-primary);
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
@@ -247,8 +254,10 @@
     --accent-foreground: var(--color-text-primary);
     --destructive: var(--color-accent-warn);
     --border: color-mix(in srgb, var(--color-divider-line) 25%, transparent);
-    --input: color-mix(in srgb, var(--color-divider-line) 25%, transparent);
-    --ring: var(--color-primary);
+    --input: color-mix(in srgb, var(--color-divider-line) 43%, transparent);
+    --input-fill: color-mix(in srgb, var(--color-divider-line) 25%, transparent);
+    /* The primary blue is 1.5:1 on this background */
+    --ring: var(--color-highlight);
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
@@ -266,7 +275,12 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
+    }
+  /* The mark of focus where a component draws none of its own (WL-REQ-1761) */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
     }
   body {
     @apply bg-background text-foreground;
@@ -479,7 +493,8 @@ body[data-scroll-locked] {
   --bn-font-family: inherit;
 }
 .dark .bn-container.bn-root[data-color-scheme] {
-  --bn-link-color: var(--color-highlight);
+  /* 4.5:1 on a callout's lighter ground too */
+  --bn-link-color: color-mix(in srgb, var(--color-highlight) 80%, white);
 }
 /* BlockNote also hardcodes its Inter stack on this class */
 .bn-container .bn-default-styles {
@@ -515,6 +530,9 @@ body[data-scroll-locked] {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
 }
+.bn-field .bn-source {
+  border-color: var(--input);
+}
 .bn-container .bn-callout {
   display: flex;
   flex-direction: column;
@@ -536,7 +554,7 @@ body[data-scroll-locked] {
 /* The keyboard is in this text: a frame around it, and the caret BodyKeys moves */
 .bn-view.bn-container .bn-editor:focus-visible {
   border-radius: var(--radius-md);
-  outline: 2px solid var(--bn-link-color);
+  outline: 2px solid var(--ring);
   outline-offset: calc(var(--spacing) * 1.5);
 }
 .bn-caret {

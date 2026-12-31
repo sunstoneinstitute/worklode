@@ -27,7 +27,7 @@ export function SkipLink() {
         focusMain()
         window.scrollTo(0, 0)
       }}
-      className="fixed top-2 left-2 z-60 -translate-y-20 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground no-underline focus:translate-y-0 focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="fixed top-2 left-2 z-60 -translate-y-20 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground no-underline focus:translate-y-0 focus-visible:ring-3 focus-visible:ring-ring/80"
     >
       Skip to content
     </a>

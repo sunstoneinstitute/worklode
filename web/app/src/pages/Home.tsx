@@ -147,7 +147,7 @@ function Happened({ label, kinds }: { label: string; kinds: Schemas["MorningBrie
               <BriefEvent entry={lines[0]} />
             ) : (
               <details>
-                <summary className="cursor-pointer rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50">{many}</summary>
+                <summary className="cursor-pointer rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/80">{many}</summary>
                 <ul className="flex min-w-0 flex-col gap-1 py-1 pl-4">
                   {lines.map((entry) => (
                     <li key={entry.id}>
