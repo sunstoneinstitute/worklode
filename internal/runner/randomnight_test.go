@@ -916,6 +916,15 @@ func (n *randomNight) judge() {
 		if a.mustSay != "" && !strings.Contains(says+r.EndNote, a.mustSay) {
 			n.breaks(trueReport, "%s of %s merged unseen, and the report does not say so: %q", a.mustSay, a.ref, at.Note)
 		}
+		if at.State == model.AttemptLanded && strings.Contains(says, "the machine that ran it") {
+			missing := false
+			for file, m := range a.made {
+				missing = missing || n.on(a, file) != m.text
+			}
+			if !missing {
+				n.breaks(trueReport, "all that agents made of %s has merged, and the report sends a person to look for more: %q", a.ref, at.Note)
+			}
+		}
 		copied := n.copies(a)
 		branch, _ := n.remote.Branch(a.branch)
 		heard := map[int64]bool{}
