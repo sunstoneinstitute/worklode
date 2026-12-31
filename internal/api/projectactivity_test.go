@@ -119,6 +119,52 @@ func TestProjectActivity(t *testing.T) {
 	}
 }
 
+// TestProjectActivityOfDeleted: deleting hides a task and a document and keeps
+// their events (WL-REQ-1601), so a project where both are gone still has a
+// history, which leads to where they are restored.
+func TestProjectActivityOfDeleted(t *testing.T) {
+	t.Parallel()
+	f := newDeleteFixture(t, api.InstanceDev)
+	reader := seedActor(t, f.st, "bob", "human", "Bob", false)
+	for _, path := range []string{f.taskPath(""), f.docPath("")} {
+		if rr := doReq(t, f.h, "DELETE", path, f.token, model.DeleteInput{Justification: "no longer needed"}); rr.Code != http.StatusOK {
+			t.Fatalf("delete %s: %d %s", path, rr.Code, rr.Body.String())
+		}
+	}
+	var spec model.Doc
+	decodeInto(t, doReq(t, f.h, "GET", f.docPath(""), f.token, nil), &spec)
+	task, doc := f.task+" Doomed", spec.Ref+" "+string(spec.Title)
+	lines := func(n int) []string {
+		var out []string
+		for _, e := range awaitActivity(t, f.h, reader, "proj", "", n).Entries {
+			line := sentence(e)
+			for _, p := range e.Sentence {
+				if p.URL != "" {
+					line += " -> " + p.URL
+				}
+			}
+			out = append(out, line)
+		}
+		return out
+	}
+	want := []string{
+		"Alice deleted " + doc + " -> /projects/proj/deleted",
+		"Alice deleted " + task + " -> /projects/proj/deleted",
+		"Alice created " + doc + " (deleted) -> /projects/proj/deleted",
+		"Alice created " + task + " (deleted) -> /projects/proj/deleted",
+	}
+	if got := lines(4); !slices.Equal(got, want) {
+		t.Fatalf("entries:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	if rr := doReq(t, f.h, "POST", f.taskPath("/undelete"), f.token, nil); rr.Code != http.StatusOK {
+		t.Fatalf("undelete: %d %s", rr.Code, rr.Body.String())
+	}
+	if got := lines(5); len(got) != 5 || got[4] != "Alice created "+task+" -> /projects/proj/feature/1" {
+		t.Errorf("after the restore the oldest entries read %q, want the task linked to its page", got)
+	}
+}
+
 // TestProjectActivityPages pages across another project's events: a page
 // examines ten times its limit, so it can come back short with a next_before,
 // and the pages together hold each event once.

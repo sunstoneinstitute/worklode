@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"reflect"
 	"strconv"
@@ -39,6 +40,26 @@ func TestAttributeEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A deleted task or document is still what its events are about. The new
+	// spec takes the deleted one's number, and with it its IRI.
+	gone := createTask(t, s, s.Now(), TaskInput{ProjectID: "p1", Title: "gone", Kind: "feature", Priority: "medium", CreatedBy: "stig"})
+	goneSpec := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "gone", Body: ruleDocV1, CreatedBy: "stig"})
+	gonePlan := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "plan", Slug: "gone-plan", Body: "# Gone\n", CreatedBy: "stig"})
+	if _, _, err := s.RecordEvent(ctx, "cli", nextExt(t), "test.deleted", nil, func(tx *sql.Tx, eventID int64) error {
+		for _, id := range []int64{goneSpec.ID, gonePlan.ID} {
+			if err := DeleteDoc(tx, s.Now(), id, "stig", "", eventID); err != nil {
+				return err
+			}
+		}
+		return DeleteTask(tx, s.Now(), gone.ID, "stig", "", eventID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	taker := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "taker", Body: ruleDocV1, CreatedBy: "stig"})
+	if _, err := s.db.Exec(`UPDATE docs SET number = $2 WHERE id = $1`, taker.ID, goneSpec.Number); err != nil {
+		t.Fatal(err)
+	}
+
 	task := func(id string) model.EventAttribution {
 		return model.EventAttribution{Kind: "task", ID: id, Project: "p1", State: "ready"}
 	}
@@ -59,6 +80,10 @@ func TestAttributeEvents(t *testing.T) {
 		{"private idea", map[string]any{"idea": private.ID, "actor": "stig"}, model.EventAttribution{Kind: "idea", ID: private.ID}},
 		{"shared idea", map[string]any{"idea": shared.ID, "actor": "stig"}, model.EventAttribution{Kind: "idea", ID: shared.ID, Project: "p1"}},
 		{"project", map[string]any{"project": "p1", "focus": "f"}, model.EventAttribution{Kind: "project", ID: "p1", Project: "p1"}},
+		{"deleted task", map[string]any{"task": gone.ID}, task(gone.ID)},
+		{"deleted doc id", map[string]any{"doc": goneSpec.ID}, model.EventAttribution{Kind: "doc", ID: strconv.FormatInt(goneSpec.ID, 10), Project: "p1"}},
+		{"deleted doc IRI", map[string]any{"doc": DocIRI(*gonePlan)}, model.EventAttribution{Kind: "doc", ID: strconv.FormatInt(gonePlan.ID, 10), Project: "p1"}},
+		{"IRI of a reused number", map[string]any{"doc": DocIRI(*goneSpec)}, model.EventAttribution{Kind: "doc", ID: strconv.FormatInt(taker.ID, 10), Project: "p1"}},
 		{"no key", map[string]any{"repo": "r"}, model.EventAttribution{}},
 		// The first key present decides: a missing task is not rescued by
 		// the doc that follows it.

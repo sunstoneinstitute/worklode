@@ -775,6 +775,21 @@ func (a *activityEvent) tasks() []model.Task {
 	return out
 }
 
+// named is a task or document the event is about, linked to its page. A deleted
+// one links to the project's deleted things, where it is restored, and is
+// called deleted unless the event says so itself.
+func (a *activityEvent) named(text, page, project string, tombstone *model.Tombstone) []model.SentencePart {
+	part := model.SentencePart{Text: strings.TrimSpace(text), URL: page}
+	if tombstone == nil {
+		return []model.SentencePart{part}
+	}
+	part.URL = "/projects/" + project + "/deleted"
+	if strings.HasSuffix(a.event.Type, ".deleted") {
+		return []model.SentencePart{part}
+	}
+	return []model.SentencePart{part, {Text: " (deleted)"}}
+}
+
 // subject names what the event is about: its tasks, its document, rule or
 // idea.
 func (a *activityEvent) subject() []model.SentencePart {
@@ -795,7 +810,7 @@ func (a *activityEvent) subject() []model.SentencePart {
 				out = append(out, model.SentencePart{Text: sep})
 			}
 			link := firstNonEmpty(taskCanonicalURL(&t, a.names.Keys[t.Project]), "/tasks/"+t.ID)
-			out = append(out, model.SentencePart{Text: strings.TrimSpace(t.ID + " " + string(t.Title)), URL: link})
+			out = append(out, a.named(t.ID+" "+string(t.Title), link, t.Project, t.Tombstone)...)
 		}
 		return out
 	case model.EventEntityDoc:
@@ -803,7 +818,7 @@ func (a *activityEvent) subject() []model.SentencePart {
 		if !ok {
 			return []model.SentencePart{{Text: "a document"}}
 		}
-		return []model.SentencePart{{Text: strings.TrimSpace(d.FormatRef() + " " + string(d.Title)), URL: model.DocCanonicalURL(d)}}
+		return a.named(d.FormatRef()+" "+string(d.Title), model.DocCanonicalURL(d), d.Project, d.Tombstone)
 	case model.EventEntityRule:
 		part := a.ref(a.attr.ID, "")
 		part[0].Text = strings.TrimSpace(a.attr.ID + " " + a.names.Rules[a.attr.ID])

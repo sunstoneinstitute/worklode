@@ -142,7 +142,7 @@ type EventAttribution struct {
 	ID      string `json:"id,omitempty"`
 	Project string `json:"project,omitempty"`
 	State   string `json:"state,omitempty"`
-	// Tasks is every live task a "tasks" payload names, in payload order. The
+	// Tasks is every known task a "tasks" payload names, in payload order. The
 	// first is also ID, Project and State. Empty for every other payload.
 	Tasks []EventTask `json:"tasks,omitempty"`
 }

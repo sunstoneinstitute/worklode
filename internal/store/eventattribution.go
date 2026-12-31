@@ -107,7 +107,9 @@ func AttributeEventToDeliverable(tx *sql.Tx, eventID int64, id string) error {
 // AttributeEvents returns one attribution per event, in the order given
 // (WL-REQ-1916). It reads each entity kind at most once for the whole batch.
 // An event whose payload names none of the keys, or names an entity that no
-// longer exists, gets the zero attribution: unattributed.
+// longer exists, gets the zero attribution: unattributed. A deleted task or
+// document still exists: its row is only hidden from lists, and its events stay
+// (WL-REQ-1601).
 func (s *Store) AttributeEvents(ctx context.Context, events []Event) ([]model.EventAttribution, error) {
 	keys := make([]eventKey, len(events))
 	var taskIDs, docIRIs, ruleRefs, ideaIDs, projectIDs []string
@@ -203,7 +205,7 @@ func (s *Store) attributionTasks(ctx context.Context, ids []string) (map[string]
 		return out, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, project_id, state FROM tasks WHERE id = ANY($1) AND deleted_at IS NULL`, ids)
+SELECT id, project_id, state FROM tasks WHERE id = ANY($1)`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("attribute event tasks: %w", err)
 	}
@@ -224,7 +226,8 @@ type attributedDoc struct {
 }
 
 // attributionDocs reads every document the batch names, by row id or by
-// subject IRI, in one query.
+// subject IRI, in one query. A live document can carry the number, so the IRI,
+// of a deleted one: the live one comes last and has it.
 func (s *Store) attributionDocs(ctx context.Context, ids []int64, iris []string) (map[int64]attributedDoc, map[string]attributedDoc, error) {
 	byID, byIRI := map[int64]attributedDoc{}, map[string]attributedDoc{}
 	if len(ids) == 0 && len(iris) == 0 {
@@ -232,7 +235,8 @@ func (s *Store) attributionDocs(ctx context.Context, ids []int64, iris []string)
 	}
 	rows, err := s.db.QueryContext(ctx, `
 SELECT id, project_id, `+docIRIExpr+` FROM docs
- WHERE (id = ANY($1) OR `+docIRIExpr+` = ANY($2)) AND deleted_at IS NULL`, ids, iris)
+ WHERE id = ANY($1) OR `+docIRIExpr+` = ANY($2)
+ ORDER BY deleted_at NULLS LAST`, ids, iris)
 	if err != nil {
 		return nil, nil, fmt.Errorf("attribute event docs: %w", err)
 	}
