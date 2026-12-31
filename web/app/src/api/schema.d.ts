@@ -11315,6 +11315,7 @@ export interface components {
             /** Format: date-time */
             answered_at?: null | string;
             branch?: string;
+            finished?: boolean;
             head_sha?: string;
             /** Format: int64 */
             pr_number?: number;
@@ -11689,6 +11690,10 @@ export interface components {
             lock?: components["schemas"]["BodyLock"];
             reason?: string;
         };
+        MergeOrder: {
+            after?: string[] | null;
+            waits_for?: components["schemas"]["MergeWait"][] | null;
+        };
         MergeReport: {
             repo?: string;
             results?: components["schemas"]["MergeResult"][] | null;
@@ -11702,6 +11707,12 @@ export interface components {
         MergeResult: {
             result?: string;
             task?: string;
+        };
+        MergeWait: {
+            needs?: string;
+            state?: string;
+            task?: string;
+            title?: string;
         };
         Milestone: {
             /** Format: date-time */
@@ -12572,6 +12583,7 @@ export interface components {
             /** Format: int64 */
             id?: number;
             lease_lost?: boolean;
+            merge_order?: components["schemas"]["MergeOrder"];
             merge_sha?: string;
             note?: string;
             park_reason?: string;
@@ -12629,6 +12641,9 @@ export interface components {
         RunPreview: {
             eligible?: components["schemas"]["Task"][] | null;
             left?: components["schemas"]["RunLeftOut"][] | null;
+            waits_for?: {
+                [key: string]: components["schemas"]["MergeWait"][];
+            } | null;
         };
         RunPullRequest: {
             branch?: string;
@@ -12663,6 +12678,7 @@ export interface components {
             title?: string;
             /** Format: int64 */
             unconfirmed_micros?: number;
+            waits_for?: components["schemas"]["MergeWait"][] | null;
         };
         RunnerInput: {
             agents?: components["schemas"]["AgentSpend"][];

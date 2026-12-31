@@ -11,10 +11,11 @@ import (
 
 // parkOrder is how soon a person should look at what a run left, most urgent
 // first: a broken deploy, then a change that waits only for them, then work
-// that went wrong, then what the next run picks up by itself.
+// that went wrong, then what waits for another task, then what the next run
+// picks up by itself.
 var parkOrder = []model.ParkReason{model.ParkDeploy, model.ParkReview, model.ParkMergeOff, model.ParkBlocked,
 	model.ParkChecks, model.ParkConflict, model.ParkClosed, model.ParkTaken, model.ParkCrashed, model.ParkUnsaved, model.ParkNoChange,
-	model.ParkTaskBudget, model.ParkOutage, model.ParkBudget, model.ParkStopped}
+	model.ParkTaskBudget, model.ParkWaits, model.ParkOutage, model.ParkBudget, model.ParkStopped}
 
 // RunReport is the morning report, worked out from the run's rows and where
 // its tasks are now (WL-SPEC-86). A task a person has dealt with since is not
@@ -52,7 +53,7 @@ func (s *Store) RunReport(ctx context.Context, runID int64) (*model.RunReport, e
 		item := model.RunReportItem{
 			Task: a.Task, Title: a.TaskTitle, State: a.State, Reason: a.ParkReason, Note: a.Note,
 			PRNumber: a.PRNumber, Repo: a.Repo, SavedAt: a.SavedAt, SpentMicros: a.SpentMicros,
-			UnconfirmedMicros: a.UnconfirmedMicros,
+			UnconfirmedMicros: a.UnconfirmedMicros, WaitsFor: a.MergeOrder.WaitsFor,
 		}
 		switch where := reportList(a, states[a.Task]); where {
 		case "landed":

@@ -212,3 +212,41 @@ SELECT DISTINCT de.environment, b.id, b.title, b.state, CAST(split_part(b.id, '-
 			return d, r.Scan(&d.Environment, &d.ID, &d.Title, &d.State, &n)
 		})
 }
+
+// mergeOrder renders, as a JSON model.MergeOrder, what the deployDependsOn edges
+// of task say about the merge of its change into repo, both SQL expressions. A
+// prerequisite holds the merge as long as it does not pass deploySatisfied,
+// which is also what the merge status goes by. Where merged holds, nothing does.
+//
+// It is more careful than the status in one case. To deploySatisfied a
+// repository without an env_deploys row deploys nowhere. Where the project says
+// that its repository deploys, the row is missing because this server has heard
+// of no deploy, and that is no reason to merge what depends on one.
+//
+// It binds `we`, `wb`, `wr`, `ws`, `ww` and `wd`.
+func mergeOrder(task, repo, merged string) string {
+	work := `(SELECT ww.repo FROM github_pull_requests ww WHERE ww.task_id = wb.id
+	          UNION SELECT ww.repo FROM task_commits ww WHERE ww.task_id = wb.id)`
+	// The other repositories of the prerequisite: where its work is or, before
+	// it has any, those of its project.
+	elsewhere := `EXISTS (SELECT 1 FROM project_repos wr
+	   WHERE wr.repo <> ` + repo + `
+	     AND CASE WHEN EXISTS ` + work + ` THEN wr.repo IN ` + work + ` ELSE wr.project_id = wb.project_id END AND `
+	heard := `EXISTS (SELECT 1 FROM env_deploys wd WHERE wd.repo = wr.repo)`
+	number := `CAST(split_part(wb.id, '-', 2) AS INTEGER), wb.id`
+	return `(SELECT jsonb_build_object(
+	     'after', coalesce(jsonb_agg(wb.id ORDER BY ` + number + `), '[]'),
+	     'waits_for', coalesce(jsonb_agg(jsonb_build_object(
+	          'task', wb.id, 'title', wb.title, 'state', wb.state, 'needs', ws.needs) ORDER BY ` + number + `)
+	        FILTER (WHERE ws.needs IS NOT NULL), '[]'))
+	  FROM task_edges we JOIN tasks wb ON wb.id = we.to_task AND wb.deleted_at IS NULL
+	  CROSS JOIN LATERAL (SELECT CASE
+	        WHEN ` + merged + ` THEN NULL
+	        WHEN ` + deploySatisfied("wb", repo) + ` THEN
+	             CASE WHEN wb.state NOT IN ('abandoned', 'completed')
+	                   AND ` + elsewhere + `wr.done_state = 'deployed_prod' AND NOT ` + heard + `)
+	                  THEN '` + string(model.NeedsLook) + `' END
+	        WHEN ` + elsewhere + `(wr.done_state = 'deployed_prod' OR ` + heard + `)) THEN '` + string(model.NeedsDeploy) + `'
+	        ELSE '` + string(model.NeedsMerge) + `' END AS needs) ws
+	 WHERE we.from_task = ` + task + ` AND we.type = 'deployDependsOn')`
+}
