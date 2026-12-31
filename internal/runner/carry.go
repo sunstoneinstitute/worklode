@@ -599,15 +599,7 @@ func (r *Runner) rebase(ctx context.Context, s *seen) error {
 	if sha != old {
 		next := *st.Save
 		next.SHA = sha
-		// A rebase changes no line the agent wrote, so what was said about the
-		// change still holds.
-		err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) {
-			st.Save = &next
-			if st.ReviewedSHA == old {
-				st.ReviewedSHA = sha
-			}
-		})
-		if err != nil {
+		if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Save = &next }); err != nil {
 			return err
 		}
 	}

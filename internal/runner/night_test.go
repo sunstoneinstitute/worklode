@@ -348,3 +348,24 @@ func TestTextsGoOnceTheChangeIsJudged(t *testing.T) {
 		t.Errorf("judged %d files, and saw %d", judged, seen)
 	}
 }
+
+// TestRebasedChangeIsJudgedAgain asks the rules about every commit that may
+// merge: they read whole files, and a rebase brings in what others wrote.
+func TestRebasedChangeIsJudgedAgain(t *testing.T) {
+	n := one(t, nil, good)
+	judged := 0
+	n.cfg.Review = func(run.Diff) string { judged++; return "" }
+	decide, rebased := n.cfg.Decide, false
+	n.cfg.Decide = func(f run.Facts) []run.Action {
+		if len(f.Attempts) == 1 && f.Attempts[0].PRNumber != 0 && !rebased {
+			rebased = true
+			n.remote.Land(runnertest.Commit{Msg: "Theirs", Files: map[string]string{"theirs.txt": "x"}})
+			return []run.Action{{Kind: run.ActRebase, AttemptID: f.Attempts[0].ID}}
+		}
+		return decide(f)
+	}
+	n.play()
+	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || judged != 2 {
+		t.Errorf("judged %d times, and it came to\n%s", judged, n.story())
+	}
+}
