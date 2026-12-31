@@ -107,8 +107,13 @@ func (s *Store) AcceptDocRules(ctx context.Context, id int64, in []model.AcceptD
 	}
 	now := s.Now()
 	err = s.Tx(ctx, func(tx *sql.Tx) error {
-		// Ahead of the locks below, as every recorded act checks it (projectclose.go).
-		about, err := EventPayload(map[string]any{"doc": id})
+		// Every project the events below are about, in one order and ahead of
+		// the documents and rules, as every recorded act locks (projectclose.go).
+		rules := make([]string, len(in))
+		for i, a := range in {
+			rules[i] = a.Rule
+		}
+		about, err := EventPayload(map[string]any{"doc": id, "rules": rules})
 		if err != nil {
 			return err
 		}
@@ -132,9 +137,6 @@ func (s *Store) AcceptDocRules(ctx context.Context, id int64, in []model.AcceptD
 			out.Rules = append(out.Rules, rd.ref)
 			payload, err := EventPayload(map[string]any{"actor": actor, "rule": rd.ref, "substantive": in[i].Substantive})
 			if err != nil {
-				return err
-			}
-			if err := s.refuseClosedAct(tx, "cli", "rule.accepted", payload); err != nil {
 				return err
 			}
 			extID, err := randomExternalID()

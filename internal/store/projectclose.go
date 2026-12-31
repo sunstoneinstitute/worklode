@@ -288,6 +288,10 @@ func eventSubjects(typ string, about map[string]any) []eventSubject {
 	}
 	if strings.HasPrefix(typ, "rule.") {
 		add("rule", about["rule"])
+		rules, _ := about["rules"].([]any)
+		for _, ref := range rules {
+			add("rule", ref)
+		}
 	}
 	return out
 }

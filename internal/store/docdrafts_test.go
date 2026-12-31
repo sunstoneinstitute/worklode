@@ -253,3 +253,56 @@ func TestAcceptDocRulesClosedSpec(t *testing.T) {
 		t.Errorf("withdrawn spec: %v, want ErrBadTransition", err)
 	}
 }
+
+// TestAcceptDocRulesLocksProjectsFirst: every write takes the projects it
+// changes before their documents and rules, in one order. While another write
+// holds the project of a rule that the spec shares with it, accepting the
+// spec's drafts has locked nothing the other one still needs.
+func TestAcceptDocRulesLocksProjectsFirst(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	if err := s.CreateProject(t.Context(), "p0", "Shared", "P0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddRule(t.Context(), model.AddRuleInput{Project: "p0", Heading: "Shared", Body: "S."}, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	spec := specArranging(t, s, "c", "P0-REQ-1")
+	if _, err := s.db.Exec(`UPDATE projects SET approval_flow_name = 'story', approval_flow_rev = 'r1', approval_flow =
+		'{"flow": {"name": "story", "milestones": [{"title": "Report", "deliverables": [{"name": "Report", "stage": "report"}]}]}}'`); err != nil {
+		t.Fatal(err)
+	}
+	accept := func() error {
+		_, err := s.AcceptDocRules(t.Context(), spec, []model.AcceptDocRule{{Rule: "P1-REQ-1", Version: 1}, {Rule: "P0-REQ-1", Version: 1}}, "stig")
+		return err
+	}
+
+	other := mustBegin(t, s)
+	if _, err := other.Exec(`UPDATE projects SET closed_at = now(), closed_by = 'stig' WHERE id = 'p0'`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- accept() }()
+	waitForLock(t, s)
+	for table, want := range map[string]int{"projects": 1, "docs": 1, "rules": 2} {
+		rows, err := s.db.Query(`SELECT 1 FROM ` + table + ` WHERE id::text <> 'p0' FOR UPDATE SKIP LOCKED`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if free, err := scanColumn[int](rows, table); err != nil || len(free) != want {
+			t.Errorf("%s not locked while it waits for the first project = %d, %v, want all %d", table, len(free), err, want)
+		}
+	}
+	if err := other.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, ErrProjectClosed) {
+		t.Errorf("accept a rule of a project that was closed meanwhile = %v, want ErrProjectClosed", err)
+	}
+	if _, err := s.db.Exec(`UPDATE projects SET closed_at = NULL, closed_by = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if err := accept(); err != nil {
+		t.Errorf("accept once it is open = %v", err)
+	}
+}
