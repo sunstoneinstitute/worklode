@@ -5,7 +5,8 @@ import { useDeletedDocs, useDeletedTasks, useRestoreDoc, useRestoreTask } from "
 import type { components } from "@/api/schema"
 import { useProject } from "@/api/queries"
 import { AppLink, RefLink } from "@/components/view/app-link"
-import { Empty, Page, QueryPart, Section } from "@/components/view/page"
+import { People } from "@/components/view/names"
+import { Empty, Fact, Page, QueryPart, Section } from "@/components/view/page"
 import { Row, RowList } from "@/components/view/row-list"
 import { Time } from "@/components/view/time"
 import { TwoStepButton } from "@/components/view/two-step-button"
@@ -118,7 +119,11 @@ function DeletedRow({
       <p className="wrap-anywhere">
         {link} {title}
       </p>
-      {slug ? <p className="font-mono text-xs wrap-anywhere text-text-primary/75">{slug}</p> : null}
+      {slug ? (
+        <p className="wrap-anywhere text-text-primary/75">
+          Short name <span className="font-mono text-xs">{slug}</span>
+        </p>
+      ) : null}
       <p className="text-text-primary/75">
         {facts
           .filter(Boolean)
@@ -126,12 +131,20 @@ function DeletedRow({
           .join(" · ")}
       </p>
       <p className="text-text-primary/75">
-        Deleted{tombstone?.deleted_by ? ` by ${tombstone.deleted_by}` : ""} · <Time value={tombstone?.deleted_at} />
+        Deleted{" "}
+        {tombstone?.deleted_by ? (
+          <>
+            by <People ids={[tombstone.deleted_by]} />
+          </>
+        ) : null}{" "}
+        · <Time value={tombstone?.deleted_at} />
       </p>
       {tombstone?.justification ? (
-        <p className="max-w-prose wrap-anywhere">{tombstone.justification}</p>
+        <p className="max-w-prose wrap-anywhere">
+          <Fact label="Reason">{tombstone.justification}</Fact>
+        </p>
       ) : (
-        <p className="text-text-primary/75">No justification was recorded.</p>
+        <p className="text-text-primary/75">No reason was given.</p>
       )}
     </Row>
   )

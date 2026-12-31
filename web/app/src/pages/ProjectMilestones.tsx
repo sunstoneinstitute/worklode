@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { RefLink } from "@/components/view/app-link"
 import { StateChip } from "@/components/view/chip"
+import { People } from "@/components/view/names"
 import { Empty, Page, QueryPart, Section } from "@/components/view/page"
 import { RowList } from "@/components/view/row-list"
 import { useHashTarget } from "@/hooks/use-hash-target"
@@ -48,9 +49,10 @@ function MilestoneSection({ milestone: m, states, target }: { milestone: Milesto
   const tasks = m.children?.tasks ?? []
   const deliverables = m.children?.deliverables ?? []
   return (
-    <Section title={`${m.id} — ${m.title}`} id={m.id} className="scroll-mt-32">
+    <Section title={m.title || (m.id ?? "")} id={m.id} className="scroll-mt-32">
       <p className="text-text-primary/75">
-        {tasks_closed}/{tasks_total} tasks closed · {deliverables_live}/{deliverables_total} deliverables live
+        <span className="font-mono text-xs">{m.id}</span> · {tasks_closed} of {tasks_total} {tasks_total === 1 ? "task" : "tasks"} closed · {deliverables_live} of{" "}
+        {deliverables_total} {deliverables_total === 1 ? "deliverable" : "deliverables"} live
       </p>
       {tasks.length + deliverables.length === 0 ? <Empty>Nothing is attached to this milestone yet.</Empty> : null}
       {tasks.length > 0 ? <TaskTable label={`${m.title} tasks`} tasks={tasks} /> : null}
@@ -88,7 +90,7 @@ function TaskTable({ label, tasks }: { label: string; tasks: components["schemas
               <TableCell>
                 <StateChip state={t.state ?? ""} />
               </TableCell>
-              <TableCell>{t.assignee || <span className="text-text-primary/75">unassigned</span>}</TableCell>
+              <TableCell>{t.assignee ? <People ids={[t.assignee]} /> : <span className="text-text-primary/75">unassigned</span>}</TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -102,12 +104,12 @@ function References({ milestone: m }: { milestone: Milestone }) {
   const rows = m.children?.references ?? []
   return (
     <div className="flex flex-col gap-3 pt-2">
-      <h3 className="text-base font-medium">References</h3>
+      <h3 className="text-base font-medium">Depends on</h3>
       {rows.length === 0 ? (
-        <Empty>No deliverable references.</Empty>
+        <Empty>This milestone depends on no deliverable.</Empty>
       ) : (
         <div className="rounded-card bg-surface px-3 py-2">
-          <Table aria-label={`${m.title} references`}>
+          <Table aria-label={`Deliverables ${m.title} depends on`}>
             <TableHeader>
               <TableRow>
                 <TableHead>Deliverable</TableHead>
@@ -155,7 +157,7 @@ function AddReference({ milestone: m }: { milestone: Milestone }) {
       {
         onSuccess: () => {
           setDeliverable("")
-          toast.success(`${m.id} now references ${typed}`)
+          toast.success(`${m.title || m.id} now depends on ${typed}`)
         },
       },
     )
@@ -164,7 +166,7 @@ function AddReference({ milestone: m }: { milestone: Milestone }) {
   return (
     <form onSubmit={submit} noValidate className="flex max-w-md flex-col items-start gap-3">
       <Field data-invalid={refusal ? true : undefined}>
-        <FieldLabel htmlFor={id}>Deliverable id</FieldLabel>
+        <FieldLabel htmlFor={id}>Add a deliverable it depends on</FieldLabel>
         <Input
           id={id}
           value={deliverable}
@@ -178,11 +180,11 @@ function AddReference({ milestone: m }: { milestone: Milestone }) {
           aria-invalid={refusal ? true : undefined}
           aria-describedby={refusal ? `${id}-hint ${id}-error` : `${id}-hint`}
         />
-        <FieldDescription id={`${id}-hint`}>A deliverable this milestone depends on, in this project or another (for example COW-DEL-3).</FieldDescription>
+        <FieldDescription id={`${id}-hint`}>Its id, from this project or another, such as COW-DEL-3. The Deliverables page shows it under the name.</FieldDescription>
         {refusal ? <FieldError id={`${id}-error`}>{refusal}</FieldError> : null}
       </Field>
       <Button type="submit" variant="outline" disabled={add.isPending}>
-        {add.isPending ? "Adding…" : "Add reference"}
+        {add.isPending ? "Adding…" : "Add"}
       </Button>
     </form>
   )

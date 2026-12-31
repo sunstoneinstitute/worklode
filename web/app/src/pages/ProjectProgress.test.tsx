@@ -90,7 +90,7 @@ describe("/projects/$projectId/progress: what it shows (WL-REQ-1334, WL-REQ-1336
     const band = screen.getByRole("region", { name: "Rally" })
     expect(within(band).getByRole("link", { name: "WL-90" })).toHaveAttribute("href", "/tasks/WL-90")
     expect(band).toHaveTextContent("October rally")
-    expect(band).toHaveTextContent("2 of 5 members landed")
+    expect(band).toHaveTextContent("2 of 5 tasks landed")
     expect(screen.getAllByRole("term").map((term) => `${term.textContent} ${term.nextElementSibling?.textContent}`)).toEqual([
       "Active 1",
       "Needs planning 1",
@@ -100,12 +100,12 @@ describe("/projects/$projectId/progress: what it shows (WL-REQ-1334, WL-REQ-1336
     expect(screen.getByRole("img", { name: "Built: 1 section, In progress: 2 sections, Accepted, no execution record: 1 section, Unplanned: 1 section" })).toBeInTheDocument()
     expect(screen.getByTitle("In progress: 2 sections")).toBeInTheDocument()
     for (const legend of [
-      "Built 1 every covering plan's tasks have landed",
-      "In progress 2 a covering plan has work under way",
-      "Accepted, not started 0 a covering plan is accepted and no task has started",
-      "Accepted, no execution record 1 a covering plan is accepted with no minted task",
-      "Plan awaiting acceptance 0 every covering plan is still a draft",
-      "Unplanned 1 no plan covers this section",
+      "Built 1 all tasks of a plan for it have landed",
+      "In progress 2 work on a plan for it is under way",
+      "Accepted, not started 0 a plan for it is accepted, and no task has started",
+      "Accepted, no execution record 1 a plan for it is accepted, but has no tasks that would show the work",
+      "Plan awaiting acceptance 0 the plans for it are still drafts",
+      "Unplanned 1 no plan covers it",
     ])
       expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toContain(legend)
     expect(document.body.textContent).not.toContain("%")
@@ -115,9 +115,9 @@ describe("/projects/$projectId/progress: what it shows (WL-REQ-1334, WL-REQ-1336
     await openPage()
     const headings = within(screen.getByRole("main")).getAllByRole("heading", { level: 2 })
     expect(headings.map((heading) => heading.textContent)).toEqual(["Sections", "Active 1", "Needs planning 1", "No execution record 1"])
-    expect(group("Active")).toHaveTextContent("work is claimable now")
-    expect(group("Needs planning")).toHaveTextContent("a human has to plan or accept")
-    expect(group("No execution record")).toHaveTextContent("the record is missing, not the work")
+    expect(group("Active")).toHaveTextContent("Accepted plans have open tasks.")
+    expect(group("Needs planning")).toHaveTextContent("Somebody has to write or accept a plan.")
+    expect(group("No execution record")).toHaveTextContent("A plan is accepted but has no tasks. The work may be done all the same.")
   })
 
   it("shows a spec's link, title, cells, next act, open work and planning task", async () => {
@@ -125,7 +125,7 @@ describe("/projects/$projectId/progress: what it shows (WL-REQ-1334, WL-REQ-1336
     const icons = row("WL-SPEC-4")
     expect(within(icons).getByRole("link", { name: "WL-SPEC-4" })).toHaveAttribute("href", "/WL-SPEC-4")
     expect(within(icons).getByRole("link", { name: "WL-SPEC-4" })).toHaveAttribute("title", "WL-SPEC-4 · Icon set")
-    expect(icons).toHaveTextContent("2 open task(s) in WL-PLAN-5")
+    expect(icons).toHaveTextContent("2 open tasks in WL-PLAN-5")
     expect(icons).toHaveTextContent("1 your turn · 1 failing")
     const cells = within(within(icons).getByRole("group", { name: "Sections of WL-SPEC-4" })).getAllByRole("button")
     expect(cells.map((cell) => cell.getAttribute("aria-label"))).toEqual([
@@ -260,7 +260,7 @@ describe("cells (WL-REQ-1782)", () => {
 describe("the acts (WL-REQ-1337, WL-REQ-1783)", () => {
   it.each([
     { button: "Accept", confirm: "Accept WL-SPEC-3", path: `${base}/accept` },
-    { button: "Plan", confirm: "Mint a planning task for WL-SPEC-3", path: `${base}/plan` },
+    { button: "Plan", confirm: "Create a planning task for WL-SPEC-3", path: `${base}/plan` },
     { button: "Rally", confirm: "Add WL-SPEC-3 to the rally", path: `${base}/rally/add` },
   ])("$button asks, then posts the spec", async ({ button, confirm, path }) => {
     await openPage()
@@ -270,7 +270,7 @@ describe("the acts (WL-REQ-1337, WL-REQ-1783)", () => {
 
   it("reads the row again after a write instead of applying it", async () => {
     await openPage()
-    await press("Plan", "Mint a planning task for WL-SPEC-3", row("WL-SPEC-3"))
+    await press("Plan", "Create a planning task for WL-SPEC-3", row("WL-SPEC-3"))
     expect(await within(row("WL-SPEC-3")).findByRole("link", { name: "Planning: WL-99" })).toBeInTheDocument()
     expect(within(row("WL-SPEC-3")).queryByRole("button", { name: "Plan" })).not.toBeInTheDocument()
     expect(reads(`${base}/spec/1`)).toBeGreaterThan(0)

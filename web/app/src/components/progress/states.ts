@@ -1,24 +1,24 @@
 /** A section's or a plan's state: what it is called, what it means, and its cell (WL-REQ-1335). In the order the section bar draws them. */
 export const SECTION_STATES = [
-  { state: "built", label: "Built", help: "every covering plan's tasks have landed", fill: "border-(--color-accent-success) bg-(--color-accent-success)" },
-  { state: "in_progress", label: "In progress", help: "a covering plan has work under way", fill: "border-primary bg-primary dark:border-highlight dark:bg-highlight" },
+  { state: "built", label: "Built", help: "all tasks of a plan for it have landed", fill: "border-(--color-accent-success) bg-(--color-accent-success)" },
+  { state: "in_progress", label: "In progress", help: "work on a plan for it is under way", fill: "border-primary bg-primary dark:border-highlight dark:bg-highlight" },
   {
     state: "not_started",
     label: "Accepted, not started",
-    help: "a covering plan is accepted and no task has started",
+    help: "a plan for it is accepted, and no task has started",
     fill: "border-primary bg-highlight/30 dark:border-highlight",
   },
   {
     state: "no_record",
     label: "Accepted, no execution record",
-    help: "a covering plan is accepted with no minted task",
+    help: "a plan for it is accepted, but has no tasks that would show the work",
     fill: "border-divider-line/70 bg-[repeating-linear-gradient(135deg,color-mix(in_srgb,var(--color-divider-line)_50%,transparent)_0_2px,transparent_2px_4px)]",
   },
-  { state: "draft", label: "Plan awaiting acceptance", help: "every covering plan is still a draft", fill: "border-dashed border-primary dark:border-highlight" },
+  { state: "draft", label: "Plan awaiting acceptance", help: "the plans for it are still drafts", fill: "border-dashed border-primary dark:border-highlight" },
   {
     state: "unplanned",
     label: "Unplanned",
-    help: "no plan covers this section",
+    help: "no plan covers it",
     fill: "border-[color-mix(in_srgb,var(--color-accent)_75%,var(--color-text-primary))] bg-(--color-accent)/30",
   },
 ] as const

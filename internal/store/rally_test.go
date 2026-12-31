@@ -859,6 +859,26 @@ func TestMintAcceptDecision(t *testing.T) {
 	if rows[0].Key != "accept" || rows[0].ResponseType != "yes_no" || rows[0].Question != task.Title {
 		t.Errorf("decision = %+v, want key accept, yes_no, question %q", rows[0], task.Title)
 	}
+
+	// The project's list names the plan while it is a draft, so that a reader
+	// learns the answer does not accept it
+	asks := func() *model.Doc {
+		t.Helper()
+		listed, err := s.ListProjectDecisions(ctx, "p1", "stig")
+		if err != nil || len(listed) != 1 {
+			t.Fatalf("ListProjectDecisions = %+v, %v", listed, err)
+		}
+		return listed[0].Accepting
+	}
+	if doc := asks(); doc == nil || doc.ID != plan.ID || doc.FormatRef() != "P1-PLAN-7" {
+		t.Errorf("the question asks to accept %+v, want P1-PLAN-7", doc)
+	}
+	if _, err := s.db.Exec(`UPDATE docs SET status = 'accepted' WHERE id = $1`, plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	if doc := asks(); doc != nil {
+		t.Errorf("the question still asks to accept %+v once the plan is accepted", doc)
+	}
 }
 
 // TestMintAcceptDecisionRefusesNonPlan: the prompt is about a plan. A spec
