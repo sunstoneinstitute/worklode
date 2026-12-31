@@ -52,6 +52,8 @@ func TestDecideDeployOrder(t *testing.T) {
 	}
 	busy := but(attempt(3), func(a *Attempt) { running(model.AgentBuild, 1)(new(Facts), a) })
 	elsewhere := func(a *Attempt) { a.Repo = "acme/api" }
+	// WL-20 is a parent, and WL-2 one of its children.
+	parentWaits := func(a *Attempt) { waits("WL-20")(a); after("WL-2")(a) }
 	edited := func(e edit) func(a *Attempt) { return func(a *Attempt) { e(new(Facts), a) } }
 	const merges = "1 state merging, 1 merge"
 	for _, tt := range []struct {
@@ -88,6 +90,7 @@ func TestDecideDeployOrder(t *testing.T) {
 		{"two wait for each other", nil, []Attempt{but(green(1, orders), waits("WL-2"), since(16)), but(green(2, stock), waits("WL-1"), since(16))},
 			"1 park waits, 2 park waits"},
 		{"the deploy it waits for is repeated", nil, []Attempt{but(green(1, orders), waits("WL-2"), since(200)), but(undeployed(2, 4, 20, stock), elsewhere)}, ""},
+		{"the deploy of a child of what it waits for is repeated", nil, []Attempt{but(green(1, orders), parentWaits, since(200)), but(undeployed(2, 4, 20, stock), elsewhere)}, ""},
 		{"the broken deploy is another one", nil, []Attempt{but(green(1, orders), waits("WL-9"), since(200)), but(undeployed(2, 4, 20, stock), elsewhere)},
 			"1 park waits, 2 park deploy"},
 		{"a broken deploy holds it too, and is repeated", nil, []Attempt{but(green(1, orders), waits("WL-9"), since(200)), undeployed(2, 4, 20, orders)}, ""},
@@ -103,9 +106,16 @@ func TestDecideDeployOrder(t *testing.T) {
 		{"time is up, and it needs a person", []func(f *Facts){late}, []Attempt{but(green(1, orders), waits("WL-9"), edited(review))}, "1 park review"},
 		{"the run may not merge", []func(f *Facts){mayNot}, []Attempt{but(green(1, orders), waits("WL-9"))}, "1 park merge-off"},
 
+		// In one repository the merge frees it, and not the deploy.
+		{"the one before it is in the queue", nil, []Attempt{but(green(1, orders), waits("WL-2")), but(green(2, stock), inQueue)}, ""},
+		{"the one before it merged, and its deploy is on its way", nil, []Attempt{but(green(1, orders), after("WL-2")), but(onMain(2, orders), justMerged)}, merges},
+		{"the one before it is in another repository, and its deploy is on its way", nil,
+			[]Attempt{but(green(1, orders), waits("WL-2")), but(onMain(2, stock), elsewhere, justMerged)}, ""},
+
 		// An edge to a change whose deploy failed.
 		{"no edge to the broken deploy", nil, []Attempt{green(1, orders), undeployed(2, 4, 20, stock)}, merges},
 		{"an edge to the broken deploy", nil, []Attempt{but(green(1, orders), after("WL-2")), undeployed(2, 4, 20, stock)}, ""},
+		{"an edge to the parent of the broken deploy", nil, []Attempt{but(green(1, orders), after("WL-2", "WL-20")), undeployed(2, 4, 20, stock)}, ""},
 		{"no edge, and the same folder", nil, []Attempt{green(1, orders), undeployed(2, 4, 20, orders)}, ""},
 
 		// The next run.

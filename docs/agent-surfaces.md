@@ -85,9 +85,9 @@ drive one.
 holds its credentials, so no skill names it either. With a run's number it
 drives that run and exits. Without one it stays up and drives, one after
 another, the runs whose projects work in `--github-repo`, so a service unit
-needs no number in it. It then needs `--max-budget`, and `--allow-starter`
-names whose runs it takes. The exit codes below do not say why a runner stopped; its
-output does.
+needs no number in it. It then needs `--max-budget`, a cap for the runs of one
+night together, and `--allow-starter` names whose runs it takes. The exit codes
+below do not say why a runner stopped; its output does.
 
 **`lode rule referrers <ref> [--json]` (WL-REQ-1974)** lists what points to a
 rule, one entry per edge, from `GET /api/v1/rules/{id}/referrers`. `substantive`

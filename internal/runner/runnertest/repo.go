@@ -115,6 +115,8 @@ type Origin interface {
 	Head(branch string) string // empty when there is no such branch
 	Main() string
 	Behind(sha string) bool
+	// Since are the files that changed on the default branch since sha left it.
+	Since(sha string) []string
 	Conflicts(sha string) bool
 	// Merge puts the change that ends in sha on the default branch, and
 	// returns its commit there.
@@ -232,6 +234,17 @@ func (r *Remote) Behind(sha string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.known[sha].Base < len(r.main)
+}
+
+// Since is for Origin.
+func (r *Remote) Since(sha string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := []string{}
+	for _, c := range r.main[r.known[sha].Base:] {
+		out = append(out, slices.Sorted(maps.Keys(c.Files))...)
+	}
+	return out
 }
 
 // Conflicts is for Origin.

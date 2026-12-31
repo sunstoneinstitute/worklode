@@ -48,8 +48,10 @@ func (p *pass) order(a Attempt) string {
 	return ""
 }
 
-func waitsForTask(o *model.MergeOrder, task string) bool {
-	return o != nil && slices.ContainsFunc(o.WaitsFor, func(w model.MergeWait) bool { return w.Task == task })
+// goesAfter is whether the work of a task goes before a change. A parent's work is
+// that of all its children, so the task need not be the one an edge names.
+func goesAfter(a Attempt, task string) bool {
+	return a.MergeOrder != nil && slices.Contains(a.MergeOrder.After, task)
 }
 
 // waitsInVain is whether nothing that this run still does can free a change
@@ -57,7 +59,7 @@ func waitsForTask(o *model.MergeOrder, task string) bool {
 // the change waits for is being repeated.
 func (p *pass) waitsInVain(a Attempt) bool {
 	return p.since(hubNeeds, p.changedAt(), a.UpdatedAt) >= orderLimit &&
-		!slices.ContainsFunc(p.open, func(b Attempt) bool { return isMerged(b) && waitsForTask(a.MergeOrder, b.Task) })
+		!slices.ContainsFunc(p.open, func(b Attempt) bool { return isMerged(b) && goesAfter(a, b.Task) })
 }
 
 // orderNote is what the report says about a change that still waits for its
