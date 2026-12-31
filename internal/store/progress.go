@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/progress"
 )
@@ -761,26 +762,30 @@ SELECT count(*) FROM (
 	return n, nil
 }
 
-// ProgressPlacement places one attributed task or document on the Progress
-// page (WL-REQ-1339): a task through its plan_doc or about_doc to the specs
-// that plan covers, a plan through its covers edges, a spec to itself. Which
-// project the entity belongs to, and a task's state, are event attribution's
-// answer (WL-REQ-1916), not this read's.
+// ProgressPlacement places one attributed task, document or rule on the
+// Progress page (WL-REQ-1339): a task through its plan_doc or about_doc to the
+// specs that plan covers, a plan through its covers edges, a spec to itself, a
+// rule to the specs that arrange it. Which project the entity belongs to, and a
+// task's state, are event attribution's answer (WL-REQ-1916), not this read's.
 type ProgressPlacement struct {
 	Task  string
+	Rule  string // the ref the placement was asked for by
 	Plan  int64
 	Specs []int64
 	Rally *model.RallyBand // set when Task is a rally or a rally member
 }
 
-// ProgressPlacements places tasks and docs under the specs WL-SPEC-85's
-// Progress page groups them by, one query per id family — no per-id round
-// trips. A task's plan_doc wins over its about_doc when both are set; either
-// way the referenced doc is joined on kind and deleted_at only, so a plan
-// stuck at the "no_record" progress state still resolves through plan_doc —
-// that state is progress.Derive's judgment, not a fact this read filters on.
-func (s *Store) ProgressPlacements(ctx context.Context, tasks []string, docs []int64) ([]ProgressPlacement, error) {
-	if len(tasks) == 0 && len(docs) == 0 {
+// ProgressPlacements places tasks, docs and rules (by ref) under the specs
+// WL-SPEC-85's Progress page groups them by, one query per id family — no
+// per-id round trips. A task's plan_doc wins over its about_doc when both are
+// set; either way the referenced doc is joined on kind only, so a plan stuck at
+// the "no_record" progress state still resolves through plan_doc — that state is
+// progress.Derive's judgment, not a fact this read filters on.
+//
+// A deleted task or document is placed like any other: an open page has to take
+// its row away, and hears of the delete only through the frame this places.
+func (s *Store) ProgressPlacements(ctx context.Context, tasks []string, docs []int64, rules []string) ([]ProgressPlacement, error) {
+	if len(tasks) == 0 && len(docs) == 0 && len(rules) == 0 {
 		return nil, nil
 	}
 
@@ -840,7 +845,50 @@ func (s *Store) ProgressPlacements(ctx context.Context, tasks []string, docs []i
 		}
 		out = append(out, p)
 	}
+	arrangedIn, err := s.progressRefRules(ctx, rules)
+	if err != nil {
+		return nil, err
+	}
+	for _, ref := range rules {
+		if specs := arrangedIn[ref]; len(specs) > 0 {
+			out = append(out, ProgressPlacement{Rule: ref, Specs: specs})
+		}
+	}
 	return out, nil
+}
+
+// progressRefRules maps each rule ref to the specs that arrange the rule. One
+// that no spec arranges is on no Progress page, and is left out.
+func (s *Store) progressRefRules(ctx context.Context, refs []string) (map[string][]int64, error) {
+	out := map[string][]int64{}
+	keys, numbers, asWritten := parseRuleRefs(refs)
+	if len(keys) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT DISTINCT p.key, r.number, dr.doc_id
+  FROM rules r
+  JOIN projects p ON p.id = r.project_id
+  JOIN doc_rules dr ON dr.rule_id = r.id
+  JOIN docs d ON d.id = dr.doc_id AND d.kind = 'spec'
+ WHERE (p.key, r.number) IN (SELECT * FROM unnest($1::text[], $2::bigint[]))
+ ORDER BY dr.doc_id`, keys, numbers)
+	if err != nil {
+		return nil, fmt.Errorf("progress ref rules: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var key designdoc.RuleRef
+		var spec int64
+		if err := rows.Scan(&key.Key, &key.Number, &spec); err != nil {
+			return nil, fmt.Errorf("scan progress ref rule: %w", err)
+		}
+		for _, ref := range asWritten[key] {
+			out[ref] = append(out[ref], spec)
+		}
+	}
+	return out, rows.Err()
 }
 
 // progressRefTask is one task's id plus the single doc id its plan_doc or
@@ -857,7 +905,7 @@ func (s *Store) progressRefTasks(ctx context.Context, ids []string) ([]progressR
 	rows, err := s.db.QueryContext(ctx, `
 SELECT id, coalesce(plan_doc, about_doc, 0)
   FROM tasks
- WHERE id = ANY($1) AND deleted_at IS NULL`, ids)
+ WHERE id = ANY($1)`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("progress ref tasks: %w", err)
 	}
@@ -874,8 +922,8 @@ SELECT id, coalesce(plan_doc, about_doc, 0)
 	return out, rows.Err()
 }
 
-// progressRefDocs maps each live doc to its kind: enough to tell a spec
-// from a plan.
+// progressRefDocs maps each doc to its kind: enough to tell a spec from a
+// plan.
 func (s *Store) progressRefDocs(ctx context.Context, ids []int64) (map[int64]string, error) {
 	out := map[int64]string{}
 	if len(ids) == 0 {
@@ -884,7 +932,7 @@ func (s *Store) progressRefDocs(ctx context.Context, ids []int64) (map[int64]str
 	rows, err := s.db.QueryContext(ctx, `
 SELECT id, kind
   FROM docs
- WHERE id = ANY($1) AND deleted_at IS NULL`, ids)
+ WHERE id = ANY($1)`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("progress ref docs: %w", err)
 	}
@@ -951,7 +999,7 @@ SELECT t.id, r.id, r.title, r.state
   LEFT JOIN task_edges e ON e.to_task = t.id AND e.type IN `+blockingTypes+`
   JOIN tasks r ON r.id = CASE WHEN t.kind = 'rally' THEN t.id ELSE e.from_task END
               AND r.kind = 'rally' AND r.deleted_at IS NULL
- WHERE t.id = ANY($1) AND t.deleted_at IS NULL`, taskIDs)
+ WHERE t.id = ANY($1)`, taskIDs)
 	if err != nil {
 		return nil, nil, fmt.Errorf("progress ref rallies: %w", err)
 	}

@@ -317,6 +317,54 @@ func TestProgressEventsDocumentFrames(t *testing.T) {
 	}
 }
 
+// TestProgressEventsReachTheirSpec: whatever changes what a Progress page shows
+// sends a frame that names the spec whose row it is in. A delete is the case
+// that is easy to lose: the row it names is hidden from every list by the time
+// the stream looks for its place, and without a frame the page goes on showing
+// what is gone (WL-REQ-1339). One stream per step, for the reason
+// TestProgressEventsDocumentFrames gives.
+func TestProgressEventsReachTheirSpec(t *testing.T) {
+	t.Parallel()
+	api.SetStreamPollInterval(t, 20*time.Millisecond)
+	api.SetStreamHeartbeatInterval(t, 50*time.Millisecond)
+	st, h, _, token := newTestServerWithAdmin(t)
+	createProject(t, st, "proj")
+	spec := seedProgressProject(t, h, token, "proj")
+	row, _ := specIn(t, progressOf(t, h, "proj", ""), "WL-SPEC-66")
+	plan := row.Plans[0]
+	task := plan.Tasks[0].ID
+	rule := row.Sections[0].Rule
+
+	why := map[string]any{"justification": "filed twice"}
+	for _, step := range []struct {
+		method, path string
+		body         any
+		event        string
+	}{
+		{"DELETE", "/api/v1/tasks/" + task, why, "task.deleted"},
+		{"POST", "/api/v1/tasks/" + task + "/undelete", nil, "task.undeleted"},
+		{"DELETE", docPath(plan.Doc, ""), why, "doc.deleted"},
+		{"POST", docPath(plan.Doc, "/undelete"), nil, "doc.undeleted"},
+		{"DELETE", docPath(spec.ID, ""), why, "doc.deleted"},
+		{"POST", docPath(spec.ID, "/undelete"), nil, "doc.undeleted"},
+		{"PATCH", "/api/v1/rules/" + rule, map[string]any{"tags": []string{"net"}}, "rule.updated"},
+		{"POST", "/api/v1/approvals", map[string]any{"entity_kind": "task", "entity_id": task}, "approval.required"},
+		{"POST", "/api/v1/merges", map[string]any{"repo": "acme/app", "sha": "abcdef1", "tasks": []string{task}}, "merge.local"},
+	} {
+		if rr := doReq(t, h, step.method, step.path, token, step.body); rr.Code/100 != 2 {
+			t.Fatalf("%s %s = %d, body %s", step.method, step.path, rr.Code, rr.Body)
+		}
+		// See TestProgressEventsHandler on why this wait is bounded at 20s
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		body := openProgressEvents(t, ctx, h, "proj", `"event":"`+step.event+`"`).Body.String()
+		cancel()
+		frames := progressFramesOfType(t, body, step.event)
+		if !slices.ContainsFunc(frames, func(f model.ProgressEventFrame) bool { return slices.Contains(f.Specs, spec.ID) }) {
+			t.Errorf("after %s %s: %s frames %+v, want one that names spec doc %d", step.method, step.path, step.event, frames, spec.ID)
+		}
+	}
+}
+
 // TestProgressEventsDeliveryFansOut is WL-775: a delivery event transitions a
 // set of tasks at once, so its payload names them in "tasks" and the stream
 // must emit one frame per task. Before the fix the touch carried a kind and

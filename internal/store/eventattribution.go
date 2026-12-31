@@ -261,17 +261,7 @@ type attributedRule struct {
 // parse names no rule.
 func (s *Store) attributionRules(ctx context.Context, refs []string) (map[string]attributedRule, error) {
 	out := map[string]attributedRule{}
-	var keys []string
-	var numbers []int64
-	asWritten := map[designdoc.RuleRef][]string{}
-	for _, ref := range refs {
-		r, ok := designdoc.ParseRuleRef(ref)
-		if !ok {
-			continue
-		}
-		keys, numbers = append(keys, r.Key), append(numbers, r.Number)
-		asWritten[r] = append(asWritten[r], ref)
-	}
+	keys, numbers, asWritten := parseRuleRefs(refs)
 	if len(keys) == 0 {
 		return out, nil
 	}
@@ -294,6 +284,22 @@ SELECT p.key, r.number, `+ruleRefSQL("p", "r")+`, r.project_id
 		}
 	}
 	return out, rows.Err()
+}
+
+// parseRuleRefs splits rule refs into the project keys and numbers a query
+// unnests, and says which refs named each rule. A ref that does not parse is
+// left out.
+func parseRuleRefs(refs []string) (keys []string, numbers []int64, asWritten map[designdoc.RuleRef][]string) {
+	asWritten = map[designdoc.RuleRef][]string{}
+	for _, ref := range refs {
+		r, ok := designdoc.ParseRuleRef(ref)
+		if !ok {
+			continue
+		}
+		keys, numbers = append(keys, r.Key), append(numbers, r.Number)
+		asWritten[r] = append(asWritten[r], ref)
+	}
+	return keys, numbers, asWritten
 }
 
 // attributionIdeas maps each live idea to its project: its intake task's

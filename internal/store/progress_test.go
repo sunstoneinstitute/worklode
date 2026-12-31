@@ -466,7 +466,7 @@ func TestProgressPlacements(t *testing.T) {
 	}
 
 	refs, err := s.ProgressPlacements(t.Context(),
-		[]string{taskIDs[0], taskIDs[1], planning.ID}, nil)
+		[]string{taskIDs[0], taskIDs[1], planning.ID}, nil, nil)
 	if err != nil {
 		t.Fatalf("ProgressPlacements: %v", err)
 	}
@@ -508,6 +508,41 @@ func TestProgressPlacements(t *testing.T) {
 	}
 	if other := byTask[taskIDs[1]]; other.Rally != nil {
 		t.Errorf("non-member %s: Rally = %+v, want nil", taskIDs[1], other.Rally)
+	}
+
+	in, err := s.ProjectProgress(t.Context(), "p1", "", nil)
+	if err != nil {
+		t.Fatalf("ProjectProgress: %v", err)
+	}
+	rule := in.Specs[0].Sections[0].Rule
+
+	// A deleted row keeps its place, so an open page hears that it is gone.
+	if err := deleteTask(t, s, taskIDs[0], "stig", "filed twice"); err != nil {
+		t.Fatalf("delete task: %v", err)
+	}
+	for _, id := range []int64{planID, specID} {
+		if err := deleteDoc(t, s, id, "stig", "filed twice"); err != nil {
+			t.Fatalf("delete doc %d: %v", id, err)
+		}
+	}
+	refs, err = s.ProgressPlacements(t.Context(), taskIDs[:1], []int64{planID, specID}, []string{rule, "P1-REQ-999", "no ref"})
+	if err != nil {
+		t.Fatalf("ProgressPlacements of deleted rows: %v", err)
+	}
+	want := []ProgressPlacement{
+		{Plan: planID, Specs: []int64{specID}},
+		{Specs: []int64{specID}},
+		{Task: taskIDs[0], Plan: planID, Specs: []int64{specID}, Rally: member.Rally},
+		{Rule: rule, Specs: []int64{specID}},
+	}
+	for i := range refs {
+		// The band is the rally's as it is now: this member no longer counts
+		if refs[i].Rally != nil && refs[i].Rally.ID == rally.ID {
+			refs[i].Rally = member.Rally
+		}
+	}
+	if !reflect.DeepEqual(refs, want) {
+		t.Errorf("placements of deleted rows = %+v, want %+v", refs, want)
 	}
 }
 
