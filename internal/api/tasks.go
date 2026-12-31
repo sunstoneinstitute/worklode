@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1107,12 +1108,19 @@ func (s *server) publishTasks(w http.ResponseWriter, r *http.Request, projectID 
 			fail(err)
 			return
 		}
-		if len(tasks) == 0 {
-			refuse(http.StatusConflict, "conflict", fmt.Sprintf("plan %d has no draft tasks", doc.ID))
-			return
-		}
 		for _, t := range tasks {
 			ids = append(ids, t.ID)
+		}
+		// Only these ids are published, so a draft minted from here on stays one.
+		if body.Tasks != nil && !slices.Equal(slices.Sorted(slices.Values(body.Tasks)), slices.Sorted(slices.Values(ids))) {
+			ref := s.withProjectKey(ctx, *doc).FormatRef()
+			s.observeProgressWrite("publish", "conflict")
+			s.mapStoreErr(w, &store.ChangedError{Act: "published", What: ref, Why: "the draft tasks of " + ref + " changed after you read them"})
+			return
+		}
+		if len(ids) == 0 {
+			refuse(http.StatusConflict, "conflict", fmt.Sprintf("plan %d has no draft tasks", doc.ID))
+			return
 		}
 	default:
 		refuse(http.StatusUnprocessableEntity, "refused", "name one task or one plan")
@@ -1171,9 +1179,9 @@ var taskRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.Task{}, http.StatusForbidden: model.ErrorResponse{}, http.StatusUnprocessableEntity: model.ErrorResponse{}, http.StatusConflict: bodySaveConflict},
 	},
 	"POST /api/v1/projects/{id}/tasks/publish": {
-		summary:   "Publish one draft task, or every draft task of a plan, from a page",
+		summary:   "Publish one draft task, or every draft task of a plan, from a page; refused when the plan's draft tasks are no longer the ones the caller names",
 		request:   model.TaskPublishInput{},
-		responses: map[int]any{http.StatusOK: model.TaskPublishResponse{}},
+		responses: map[int]any{http.StatusOK: model.TaskPublishResponse{}, http.StatusConflict: model.ErrorResponse{}},
 	},
 	"PUT /api/v1/tasks/{id}/skills": {
 		summary:   "Set a task's pinned skills",
