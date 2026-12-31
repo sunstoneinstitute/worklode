@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -54,7 +55,10 @@ func TestAcceptWhatThePageShowed(t *testing.T) {
 	}
 	read := func(kind string) model.DocPage { return readDocPage(t, h, token, "/projects/"+projID+"/"+kind+"/1") }
 	asRead := func(p model.DocPage) model.AcceptDocInput {
-		return model.AcceptDocInput{Version: p.Version, SHA256: p.TextSHA256}
+		if p.Accept == nil {
+			return model.AcceptDocInput{Version: p.Version}
+		}
+		return model.AcceptDocInput{Version: p.Version, SHA256: p.Accept.SHA256}
 	}
 	accept := func(id int64, suffix string, in any) *httptest.ResponseRecorder {
 		return doReq(t, h, http.MethodPost, docPath(id, suffix), token, in)
@@ -75,8 +79,8 @@ func TestAcceptWhatThePageShowed(t *testing.T) {
 	// A draft spec keeps its version while a rule of it is rewritten.
 	old = read("spec")
 	do(http.MethodPut, "/api/v1/rules/WL-REQ-2", model.EditRuleInput{Heading: "Second", Body: "Another text."})
-	if now := read("spec"); now.Version != old.Version || now.TextSHA256 == old.TextSHA256 {
-		t.Errorf("a rule edit took the page from version %d to %d and its hash from %s to %s", old.Version, now.Version, old.TextSHA256, now.TextSHA256)
+	if now := read("spec"); now.Version != old.Version || now.Accept.SHA256 == old.Accept.SHA256 {
+		t.Errorf("a rule edit took the page from version %d to %d and its hash from %s to %s", old.Version, now.Version, old.Accept.SHA256, now.Accept.SHA256)
 	}
 	refused = "nothing was accepted, because someone changed WL-SPEC-1 after you read it"
 	wantStale(t, "accept of a spec with another rule text", accept(spec.ID, "/accept", asRead(old)), "WL-SPEC-1", refused)
@@ -122,7 +126,7 @@ func TestAcceptWhatThePageShowed(t *testing.T) {
 		t.Fatal("no candidate on the page")
 	}
 	candidate := func(p model.DocPage) model.AcceptDocInput {
-		return model.AcceptDocInput{Version: p.Version, SHA256: p.Candidate.TextSHA256}
+		return model.AcceptDocInput{Version: p.Version, SHA256: p.Candidate.Accept.SHA256}
 	}
 	revised("Another intro.")
 	wantStale(t, "accept of an edited revision", accept(spec.ID, "/revision/accept", candidate(old)), "WL-SPEC-1", refused)
@@ -132,6 +136,87 @@ func TestAcceptWhatThePageShowed(t *testing.T) {
 	wantOK(t, "accept of the revision as it is", accept(spec.ID, "/revision/accept", candidate(read("spec"))))
 	wantStale(t, "accept of a revision that has landed", accept(spec.ID, "/revision/accept", candidate(old)), "WL-SPEC-1",
 		"nothing was accepted, because someone accepted or discarded the change to WL-SPEC-1 after you read it")
+}
+
+// TestAcceptNamesTheNewerDrafts: accepting a draft spec or landing a revision
+// accepts the newer drafts of the rules it arranges too (WL-REQ-1296). The page
+// names them, and an accept is refused when one was added or changed since.
+func TestAcceptNamesTheNewerDrafts(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	projID := seedProjectWithKey(t, st, "WL")
+	must := func(method, path string, body any) {
+		t.Helper()
+		if rr := doReq(t, h, method, path, token, body); rr.Code/100 != 2 {
+			t.Fatalf("%s %s = %d, body %s", method, path, rr.Code, rr.Body)
+		}
+	}
+	draft := func(rule, text string) {
+		t.Helper()
+		must(http.MethodPut, "/api/v1/rules/"+rule, model.EditRuleInput{Heading: "First", Body: model.Markdown(text)})
+	}
+	shared := createDocViaAPI(t, h, token, model.CreateDocInput{Project: projID, Kind: "spec", Slug: "a", Body: ruleDocV1})
+	must(http.MethodPost, docPath(shared.ID, "/accept"), nil)
+	spec := createDocViaAPI(t, h, token, model.CreateDocInput{Project: projID, Kind: "spec", Slug: "b", Body: "# B\n\nIntro.\n\n## 1. Its own {#sec-1}\n\nY.\n"})
+	must(http.MethodPost, docPath(spec.ID, "/rules"), model.ArrangeRuleInput{Rule: "WL-REQ-1"})
+
+	read := func(n int) model.DocPage {
+		return readDocPage(t, h, token, fmt.Sprintf("/projects/%s/spec/%d", projID, n))
+	}
+	accept := func(id int64, suffix string, version int, a *model.DocAccept) *httptest.ResponseRecorder {
+		return doReq(t, h, http.MethodPost, docPath(id, suffix), token, model.AcceptDocInput{Version: version, SHA256: a.SHA256})
+	}
+	names := func(name string, a *model.DocAccept, want ...string) {
+		t.Helper()
+		if a == nil || !a.Allowed || !slices.Equal(a.Drafts, want) {
+			t.Fatalf("%s: Accept is %+v, want it to name %v", name, a, want)
+		}
+	}
+	rule := func(want string) {
+		t.Helper()
+		var d model.RuleDetail
+		decodeInto(t, doReq(t, h, http.MethodGet, "/api/v1/rules/WL-REQ-1", token, nil), &d)
+		if got := fmt.Sprintf("%s v%d", d.Status, d.Version); got != want {
+			t.Errorf("WL-REQ-1 is %s, want %s", got, want)
+		}
+	}
+
+	// A draft spec
+	old := read(2)
+	names("no newer draft", old.Accept)
+	if old.Accept.SHA256 != store.TextSHA256(string(old.Body)) {
+		t.Error("without newer drafts the hash is not of the text the page shows")
+	}
+	refused := "nothing was accepted, because someone changed WL-SPEC-2 after you read it"
+	draft("WL-REQ-1", "Newer.")
+	wantStale(t, "accept with a draft added since", accept(spec.ID, "/accept", old.Version, old.Accept), "WL-SPEC-2", refused)
+	old = read(2)
+	names("a newer draft", old.Accept, "WL-REQ-1")
+	draft("WL-REQ-1", "Newer still.")
+	wantStale(t, "accept with a draft changed since", accept(spec.ID, "/accept", old.Version, old.Accept), "WL-SPEC-2", refused)
+	rule("draft v2")
+	now := read(2)
+	if now.Status != "draft" {
+		t.Errorf("the refused spec is %s", now.Status)
+	}
+	wantOK(t, "accept of the spec as it is", accept(spec.ID, "/accept", now.Version, now.Accept))
+	rule("accepted v2")
+
+	// A revision of an accepted spec
+	must(http.MethodPost, docPath(shared.ID, "/revise"), nil)
+	old = read(1)
+	names("a revision without newer drafts", &old.Candidate.Accept)
+	refused = "nothing was accepted, because someone changed WL-SPEC-1 after you read it"
+	draft("WL-REQ-1", "Third.")
+	wantStale(t, "landing with a draft added since", accept(shared.ID, "/revision/accept", old.Version, &old.Candidate.Accept), "WL-SPEC-1", refused)
+	old = read(1)
+	names("a revision with a newer draft", &old.Candidate.Accept, "WL-REQ-1")
+	draft("WL-REQ-1", "Third, again.")
+	wantStale(t, "landing with a draft changed since", accept(shared.ID, "/revision/accept", old.Version, &old.Candidate.Accept), "WL-SPEC-1", refused)
+	rule("draft v3")
+	now = read(1)
+	wantOK(t, "accept of the revision as it is", accept(shared.ID, "/revision/accept", now.Version, &now.Candidate.Accept))
+	rule("accepted v3")
 }
 
 // TestDecideWhatThePageShowed: a verdict is about the commit or the text the

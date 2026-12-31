@@ -5,7 +5,7 @@ import { type AcceptedDrafts, type DocAddress, type DocPage, type DocShown, useA
 import { DocApprovals } from "@/components/document/DocApprovals"
 import { DocChanges } from "@/components/document/DocChanges"
 import { SectionList, Text } from "@/components/document/SectionList"
-import { AcceptDrafts, DraftsNotice, DraftsOutcome } from "@/components/document/SpecDrafts"
+import { AcceptDrafts, AlsoAccepts, DraftsNotice, DraftsOutcome, andDrafts } from "@/components/document/SpecDrafts"
 import { NUMBER, ruleAnchor, useDocAddress, versionsPath } from "@/components/document/use-doc-address"
 import { hashElement } from "@/components/document/use-landing"
 import { useThreads } from "@/api/queries"
@@ -135,11 +135,14 @@ function Candidate({ page }: { page: DocPage }) {
   const candidate = page.candidate!
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-card border border-divider-line/40 p-4">
-      <p className="max-w-[75ch] min-w-0 flex-1 basis-80">
-        <strong className="font-medium">A candidate revision is open</strong>, by <People ids={[candidate.created_by]} /> (<Time value={candidate.created_at} />
-        ). The accepted version stays authoritative until it lands.
-      </p>
-      <TwoStepButton confirm={`Accept the candidate revision of ${page.ref}`} disabledReason={candidate.accept?.reason} onConfirm={() => accept.mutateAsync()}>
+      <div className="flex max-w-[75ch] min-w-0 flex-1 basis-80 flex-col gap-2">
+        <p>
+          <strong className="font-medium">A candidate revision is open</strong>, by <People ids={[candidate.created_by]} /> (<Time value={candidate.created_at} />
+          ). The accepted version stays authoritative until it lands.
+        </p>
+        <AlsoAccepts act="Accepting the revision" accept={candidate.accept} page={page} />
+      </div>
+      <TwoStepButton confirm={`Accept the candidate revision of ${page.ref}${andDrafts(candidate.accept)}`} disabledReason={candidate.accept?.reason} onConfirm={() => accept.mutateAsync()}>
         Accept revision
       </TwoStepButton>
     </div>
@@ -159,7 +162,7 @@ function Review({ page }: { page: DocPage }) {
         page.accept || page.publish ? (
           <div className="flex flex-wrap items-center gap-2.5">
             {page.accept ? (
-              <TwoStepButton confirm={`Accept ${page.ref}`} disabledReason={page.accept.reason} onConfirm={() => accept.mutateAsync()}>
+              <TwoStepButton confirm={`Accept ${page.ref}${andDrafts(page.accept)}`} disabledReason={page.accept.reason} onConfirm={() => accept.mutateAsync()}>
                 Accept
               </TwoStepButton>
             ) : null}
@@ -172,6 +175,7 @@ function Review({ page }: { page: DocPage }) {
         ) : undefined
       }
     >
+      <AlsoAccepts act="Accepting this spec" accept={page.accept} page={page} />
       {reviewers.length === 0 ? (
         <Empty>No reviewers assigned.{approvals.length === 0 ? " No approvals open." : null}</Empty>
       ) : (
@@ -294,7 +298,7 @@ function Body({ page }: { page: DocPage }) {
             <p role="status">
               This shows what {compare.candidate ? `the candidate, version ${compare.to},` : `version ${compare.to}`} changes in version {compare.from}, the last accepted one.
             </p>
-            <DocChanges id={page.id ?? 0} from={compare.from ?? 0} to={compare.candidate ? "candidate" : (compare.to ?? 0)} sha={compare.candidate ? page.candidate?.text_sha256 : page.text_sha256} rules={rules} />
+            <DocChanges id={page.id ?? 0} from={compare.from ?? 0} to={compare.candidate ? "candidate" : (compare.to ?? 0)} sha={(compare.candidate ? page.candidate?.accept : page.accept)?.sha256} rules={rules} />
           </>
         ) : (
           <>

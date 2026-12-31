@@ -605,12 +605,11 @@ type DocListResponse struct {
 
 // AcceptDocInput is the optional body of POST /api/v1/docs/{id}/accept and of
 // POST /api/v1/docs/{id}/revision/accept: what the caller read. The accept is
-// refused with a 409 when the document is no longer at Version, or the SHA-256
-// in hex of its text is no longer SHA256. A spec's text holds the text of its
-// rules, and a draft is rewritten in place, so Version alone does not say that
-// the text is the same. For a candidate revision Version is the accepted version
-// it was compared with, and SHA256 is of the candidate. A field left out is not
-// checked.
+// refused with a 409 when the document is no longer at Version, or SHA256 is no
+// longer the hash of the text that comes into force (DocAccept). A spec's text
+// holds the newest text of its rules, and a draft is rewritten in place, so
+// Version alone does not say that the text is the same. For a candidate revision
+// Version is the accepted version it replaces. A field left out is not checked.
 type AcceptDocInput struct {
 	Version int    `json:"version,omitempty"`
 	SHA256  string `json:"sha256,omitempty"`

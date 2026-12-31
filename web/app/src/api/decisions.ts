@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "./client"
-import { failure } from "./queries"
+import { failure, readAgain } from "./queries"
 import type { components } from "./schema"
 
 export type Decision = components["schemas"]["ProjectDecision"]
@@ -36,6 +36,6 @@ export function useAnswerDecision() {
       if (error) throw failure(error, response)
       return data
     },
-    onSettled: () => queryClient.invalidateQueries(),
+    onSettled: (_, error) => readAgain(queryClient, error),
   })
 }

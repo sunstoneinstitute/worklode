@@ -13614,6 +13614,12 @@ export interface components {
             version?: number;
             warnings?: string[];
         };
+        DocAccept: {
+            allowed?: boolean;
+            drafts?: string[];
+            reason?: string;
+            sha256?: string;
+        };
         DocAct: {
             allowed?: boolean;
             reason?: string;
@@ -13624,11 +13630,10 @@ export interface components {
             rule?: string;
         };
         DocCandidate: {
-            accept?: components["schemas"]["DocAct"];
+            accept?: components["schemas"]["DocAccept"];
             /** Format: date-time */
             created_at?: string;
             created_by?: string;
-            text_sha256?: string;
         };
         DocColumnsInput: {
             issued?: null | string;
@@ -13761,7 +13766,7 @@ export interface components {
             task?: string;
         };
         DocPage: {
-            accept?: components["schemas"]["DocAct"];
+            accept?: components["schemas"]["DocAccept"];
             approvals?: components["schemas"]["AwaitingApproval"][];
             body?: string;
             candidate?: components["schemas"]["DocCandidate"];
@@ -13792,7 +13797,6 @@ export interface components {
             slug?: string;
             status?: string;
             text?: components["schemas"]["DocText"];
-            text_sha256?: string;
             title?: string;
             tombstone?: components["schemas"]["Tombstone"];
             /** Format: date-time */

@@ -1,4 +1,4 @@
-import { keepPreviousData, queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query"
+import { type QueryClient, type QueryKey, keepPreviousData, queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query"
 import { asSentence } from "@/lib/sentence"
 import { api, wordless } from "./client"
 import type { components } from "./schema"
@@ -42,9 +42,20 @@ const AROUND = new RegExp(`^${KIND}: |: ${KIND}$`, "g")
 export function failure(error: ErrorResponse | object, response: Response) {
   const e = error as ErrorResponse
   const reason = e.error?.replace(AROUND, "") || wordless(response.status)
-  // Every write that sends what the page showed reads the page again before it says how it went
-  const message = e.changed ? `${asSentence(reason)} The page now has the newest version.` : reason
-  return new HttpError(response.status, message, e.fields, e.changed)
+  return new HttpError(response.status, reason, e.fields, e.changed)
+}
+
+/**
+ * Reads what is on screen under `keys` again, after a write that sent what the
+ * page showed (WL-REQ-1925). A refusal of what changed since then also says
+ * whether the page has the newest version now, and so does the answer.
+ */
+export async function readAgain(queryClient: QueryClient, error: Error | null, keys: readonly QueryKey[] = [[]]) {
+  await Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })))
+  const behind = keys.some((queryKey) => queryClient.getQueryCache().findAll({ queryKey, type: "active" }).some(({ state }) => state.isInvalidated))
+  const now = behind ? "The page could not load the newest version. Load the page again to see it." : "The page now has the newest version."
+  if (error instanceof HttpError && error.changed) error.message = `${asSentence(error.message)} ${now}`
+  return now
 }
 
 /**

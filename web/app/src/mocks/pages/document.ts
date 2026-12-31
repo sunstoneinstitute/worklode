@@ -186,14 +186,18 @@ export function openDrafts({ view, owns = ["WL-RULE-11"] }: { view?: DocPage["vi
 /** The text an open candidate revision would land */
 const candidateOf = (page: DocPage) => (page.body ?? "").replace("16 and 24", "16 and 32")
 
-/** The page with the hashes of the texts it shows */
+/** The hash of what accepting `body` puts into force: the newest drafts of the rules with it */
+const inForce = (page: DocPage, body = page.body) => shaOf(page.drafts ? [body, page.drafts.rules?.map(({ rule, sha256 }) => [rule, sha256])] : body)
+
+/** The page with what each act on it sends back, and the drafts an accept takes along */
 function hashed(page: DocPage): DocPage {
-  const text_sha256 = shaOf(page.body)
+  const drafts = page.drafts?.rules?.map(({ rule }) => rule!)
+  const { accept, candidate } = page
   return {
     ...page,
-    text_sha256,
-    candidate: page.candidate && { ...page.candidate, text_sha256: shaOf(candidateOf(page)) },
-    approvals: page.approvals?.map((approval) => ({ ...approval, text_sha256 })),
+    accept: accept && { drafts, ...accept, sha256: inForce(page) },
+    candidate: candidate && { ...candidate, accept: { drafts, ...candidate.accept, sha256: inForce(page, candidateOf(page)) } },
+    approvals: page.approvals?.map((approval) => ({ ...approval, text_sha256: shaOf(page.body) })),
   }
 }
 
@@ -284,16 +288,16 @@ export const handlers = [
     const page = docPages.find((p) => p.id === Number(params.id))
     if (!page) return notFound()
     const read = (await request.json()) as AsRead
-    if (read.version !== page.version || read.sha256 !== shaOf(page.body)) return refuseChanged("accepted", page.ref!)
-    Object.assign(page, { status: "accepted", accept: undefined })
+    if (read.version !== page.version || read.sha256 !== inForce(page)) return refuseChanged("accepted", page.ref!)
+    Object.assign(page, { status: "accepted", accept: undefined, drafts: undefined })
     return ok()
   }),
   http.post("/api/v1/docs/:id/revision/accept", async ({ params, request }) => {
     const page = docPages.find((p) => p.id === Number(params.id))
     if (!page) return notFound()
     const read = (await request.json()) as AsRead
-    if (read.version !== page.version || read.sha256 !== shaOf(candidateOf(page))) return refuseChanged("accepted", page.ref!)
-    Object.assign(page, { version: 3, candidate: undefined, compare: undefined })
+    if (read.version !== page.version || read.sha256 !== inForce(page, candidateOf(page))) return refuseChanged("accepted", page.ref!)
+    Object.assign(page, { version: 3, candidate: undefined, compare: undefined, drafts: undefined })
     return ok()
   }),
   http.post("/api/v1/docs/:id/rules/accept", async ({ params, request }) => {

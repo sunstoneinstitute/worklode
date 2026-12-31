@@ -612,7 +612,7 @@ func (s *server) getDoc(w http.ResponseWriter, r *http.Request) {
 			s.mapStoreErr(w, fmt.Errorf("doc %d has no open candidate revision: %w", id, store.ErrNotFound))
 			return
 		}
-		text, err := s.st.RevisionText(r.Context(), detail.Revision)
+		text, err := s.st.RevisionText(r.Context(), id)
 		if err != nil {
 			s.mapStoreErr(w, err)
 			return
@@ -1020,7 +1020,7 @@ func (s *server) emitDocAccepted(ctx context.Context, doc *model.Doc, actorID st
 	}
 	_, inserted, err = eventbus.Emit(ctx, s.st, docSource, ev,
 		func(tx *sql.Tx, eventID int64) error {
-			if err := store.CheckDocSeen(tx, doc.ID, seen); err != nil {
+			if err := store.CheckDocSeen(ctx, tx, doc.ID, seen); err != nil {
 				return err
 			}
 			d, tasks, err := store.AcceptDoc(tx, now, doc.ID, actorID, eventID)
@@ -1081,7 +1081,7 @@ func (s *server) acceptDoc(w http.ResponseWriter, r *http.Request) {
 		// here instead. Typing the event must not quietly change what the
 		// endpoint answers.
 		var settled bool
-		err := s.st.Tx(r.Context(), func(tx *sql.Tx) error { return store.CheckDocSeen(tx, id, seen) })
+		err := s.st.Tx(r.Context(), func(tx *sql.Tx) error { return store.CheckDocSeen(r.Context(), tx, id, seen) })
 		if err == nil {
 			settled, err = s.st.CheckDocAcceptable(r.Context(), id, actorID)
 		}

@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
@@ -50,9 +49,12 @@ func sameSHA(sha, text string) bool {
 }
 
 // CheckDocSeen refuses to accept document id unless it is still at the version
-// and text of in. A spec's text is the rendered one, with the text of its rules,
-// so they are locked too, in the order AcceptDoc locks them.
-func CheckDocSeen(tx *sql.Tx, id int64, in model.AcceptDocInput) error {
+// of in, and in.SHA256 is the hash of the text the accept puts into force: a
+// plan's own, or a spec's with the newest draft of each of its rules in place
+// (DocDrafts), because those are accepted with it. The locks are the ones
+// AcceptDoc takes. They hold the accepted rules too, so none gets a new draft
+// before the accept that would take it along.
+func CheckDocSeen(ctx context.Context, tx *sql.Tx, id int64, in model.AcceptDocInput) error {
 	if in == (model.AcceptDocInput{}) {
 		return nil
 	}
@@ -62,6 +64,13 @@ func CheckDocSeen(tx *sql.Tx, id int64, in model.AcceptDocInput) error {
 	d, err := lockDoc(tx, id)
 	if err != nil {
 		return err
+	}
+	if d.kind != "plan" {
+		body, texts, err := textsWithDrafts(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		d.body = renderBody(body, texts)
 	}
 	if (in.Version == 0 || in.Version == d.version) && sameSHA(in.SHA256, d.body) {
 		return nil
@@ -70,21 +79,26 @@ func CheckDocSeen(tx *sql.Tx, id int64, in model.AcceptDocInput) error {
 }
 
 // CheckRevisionSeen refuses to land document id's candidate revision unless
-// in.Version is still the version it replaces and in.SHA256 the hash of the text
-// it lands (RevisionText).
+// in.Version is still the version it replaces, and in.SHA256 the hash of the
+// text that landing it puts into force (RevisionDrafts). The locks are as for
+// CheckDocSeen, with the rules the candidate names and the document lacks.
 func CheckRevisionSeen(ctx context.Context, tx *sql.Tx, id int64, in model.AcceptDocInput) error {
 	if in == (model.AcceptDocInput{}) {
 		return nil
 	}
-	if err := lockDocsThenRules(tx, id); err != nil {
+	l, err := readLanding(ctx, tx, id, true)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	if err := lockDocsThenRules(tx, id, l.rules...); err != nil {
 		return err
 	}
 	d, err := lockDoc(tx, id)
 	if err != nil {
 		return err
 	}
-	rev := model.DocRevision{Doc: id}
-	err = tx.QueryRowContext(ctx, `SELECT body FROM doc_revisions WHERE doc_id = $1 FOR UPDATE`, id).Scan(&rev.Body)
+	var open bool
+	err = tx.QueryRowContext(ctx, `SELECT true FROM doc_revisions WHERE doc_id = $1 FOR UPDATE`, id).Scan(&open)
 	if errors.Is(err, sql.ErrNoRows) {
 		gone := docChanged(tx, "accepted", id)
 		if ce := (*ChangedError)(nil); errors.As(gone, &ce) {
@@ -93,14 +107,13 @@ func CheckRevisionSeen(ctx context.Context, tx *sql.Tx, id int64, in model.Accep
 		return gone
 	}
 	if err != nil {
-		return fmt.Errorf("load revision of doc %d: %w", id, err)
+		return fmt.Errorf("lock revision of doc %d: %w", id, err)
 	}
-	rev.Body = designdoc.StripRuleRefs(rev.Body) // as GetDocRevision serves it
-	text, err := revisionText(ctx, tx, &rev)
-	if err != nil {
+	// Read again: the text may have moved until the locks were held.
+	if l, err = readLanding(ctx, tx, id, true); err != nil {
 		return err
 	}
-	if (in.Version == 0 || in.Version == d.version) && sameSHA(in.SHA256, text) {
+	if (in.Version == 0 || in.Version == d.version) && sameSHA(in.SHA256, l.text) {
 		return nil
 	}
 	return docChanged(tx, "accepted", id)

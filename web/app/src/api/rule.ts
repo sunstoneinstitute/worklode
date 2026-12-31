@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "./client"
-import { failure, queryKeys } from "./queries"
+import { failure, queryKeys, readAgain } from "./queries"
 import type { components } from "./schema"
 
 // The rule page's reads and its one write (WL-REQ-1756). Every key starts with
@@ -62,10 +62,6 @@ export function useAcceptRule({ ref = "", version, accept }: RuleDetail) {
       return data
     },
     // Accepting as substantive can mint a review task
-    onSettled: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["rules"] }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all }),
-      ]),
+    onSettled: (_, error) => readAgain(queryClient, error, [["rules"], queryKeys.tasks.all]),
   })
 }

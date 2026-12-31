@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef } from "react"
+import { Fragment, type ReactNode, useEffect, useRef } from "react"
 import { type AcceptedDrafts, type DocDraft, type DocPage, useAcceptDrafts } from "@/api/docs"
 import { ruleAnchor } from "@/components/document/use-doc-address"
 import { AppLink } from "@/components/view/app-link"
@@ -8,6 +8,31 @@ import { usePersonName } from "@/hooks/use-person-name"
 import { listed } from "@/lib/sentence"
 
 // What stands above a spec's text while its rules have drafts (WL-REQ-1924, WL-REQ-1925)
+
+/** More rules than this are counted where an accept takes their drafts along */
+const NAMED = 5
+type Accept = NonNullable<DocPage["accept"]>
+
+const newerDrafts = (rules: string[]) => `the newer ${rules.length === 1 ? "draft" : "drafts"} of ${rules.length > NAMED ? `${rules.length} rules` : listed(rules)}`
+
+/** Ends the question of an accept that takes newer drafts of rules along (WL-REQ-1296, WL-REQ-1337) */
+export const andDrafts = (accept: Accept | undefined) => (accept?.drafts?.length ? ` and ${newerDrafts(accept.drafts)}` : "")
+
+/** Says beside such an accept that it takes them along, and leads to them. `act` is "Accepting this spec". */
+export function AlsoAccepts({ act, accept, page }: { act: string; accept: Accept | undefined; page: DocPage }) {
+  const rules = accept?.drafts ?? []
+  if (!accept?.allowed || rules.length === 0) return null
+  const inView = (page.drafts?.rules ?? []).filter(({ rule }) => rules.includes(rule!))
+  // A candidate can arrange a rule that the spec does not
+  const elsewhere = rules.filter((ref) => !inView.some(({ rule }) => rule === ref))
+  return (
+    <p>
+      {act} also accepts {newerDrafts(rules)}.
+      {elsewhere.length > 0 ? <> See {elsewhere.map((ref, i) => <Fragment key={ref}>{i ? ", " : null}<AppLink href={`/rules/${ref}`}>{ref}</AppLink></Fragment>)}.</> : null}
+      {inView.length > 0 && page.view !== "drafts" ? <> <AppLink href={`${page.path}?view=drafts#${ruleAnchor(inView[0].rule)}`}>Show the drafts</AppLink></> : null}
+    </p>
+  )
+}
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`
 
@@ -86,7 +111,7 @@ export function DraftsOutcome({ outcome, page }: { outcome: AcceptedDrafts; page
     return (
       <div role="alert" className="flex flex-col gap-2 rounded-card border border-accent-warn p-4">
         <p>
-          <strong className="font-medium">Nothing was accepted</strong>, because someone changed {outcome.changed.length === 1 ? "this rule" : "these rules"} after the page showed you the text. The page now has the newest text.
+          <strong className="font-medium">Nothing was accepted</strong>, because someone changed {outcome.changed.length === 1 ? "this rule" : "these rules"} after the page showed you the text. {outcome.now}
         </p>
         <ul aria-label="Rules that changed" className="flex flex-wrap gap-x-4 gap-y-1">
           {outcome.changed.map((rule) => (
