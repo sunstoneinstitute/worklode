@@ -21,6 +21,12 @@ type Metrics struct {
 	skimmed         *prometheus.CounterVec
 	skimsRefused    *prometheus.CounterVec
 	intentsClassed  *prometheus.CounterVec
+	gateChanges     *prometheus.GaugeVec
+	gateReviews     *prometheus.CounterVec
+	statusPosts     *prometheus.CounterVec
+	landings        *prometheus.CounterVec
+	gateSyncs       *prometheus.CounterVec
+	roundsRefused   *prometheus.CounterVec
 }
 
 var (
@@ -33,6 +39,24 @@ var (
 	refusalRules  = []string{"non-mechanical", "no-diff", "document"}
 	// intentOutcomes are how a crit thread's intent was set (WL-REQ-1885).
 	intentOutcomes = []string{"jev", "default_unconfigured", "default_error"}
+
+	// gateActions are what the review gate loop does to a review.
+	gateActions = []string{"opened", "refreshed", "adopted", "closed", "error"}
+	// statusOutcomes are the state posted, "held" for a success that GitHub's
+	// own facts did not bear out and that went out as pending, and "error" when
+	// GitHub did not take it.
+	statusOutcomes = []string{"success", "pending", "failure", "held", "error"}
+	// landingOps are what Worklode asks of GitHub for an approved pull request,
+	// and cancel for taking it back.
+	landingOps = []string{"merge", "enqueue", "auto_merge", "cancel"}
+	// landingOutcomes: waiting is a pull request GitHub would not land yet, so
+	// that nothing was asked.
+	landingOutcomes = []string{"ok", "refused", "waiting", "error"}
+	// syncOutcomes: repaired is a pull request or a merge queue entry whose
+	// delivery was lost, ok and error are one repository read.
+	syncOutcomes = []string{"ok", "repaired", "error"}
+	// roundRefusals are why a reviewer round was not stored.
+	roundRefusals = []string{"heads", "reviewer", "files", "other"}
 )
 
 // NewMetrics registers the review instruments on reg and pre-initialises
@@ -77,8 +101,53 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "worklode_review_intent_classifications_total",
 			Help: "Intents set by lode-server for crit threads, by outcome and intent (WL-REQ-1885).",
 		}, []string{"outcome", "intent"}),
+		gateChanges: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "worklode_review_gate_changes",
+			Help: "Open changes in repositories with the review gate on, by gate state (WL-REQ-1777).",
+		}, []string{"state"}),
+		gateReviews: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "worklode_review_gate_reviews_total",
+			Help: "What the review gate loop did to change reviews, by action (WL-REQ-1777).",
+		}, []string{"action"}),
+		statusPosts: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "worklode_review_status_posts_total",
+			Help: "Review statuses posted to GitHub, by outcome (WL-REQ-1777).",
+		}, []string{"outcome"}),
+		landings: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "worklode_review_landings_total",
+			Help: "Landings of approved pull requests, by operation and outcome (WL-REQ-1777).",
+		}, []string{"op", "outcome"}),
+		gateSyncs: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "worklode_review_gate_syncs_total",
+			Help: "Reads of GitHub for deliveries that were lost, by outcome (WL-REQ-1777).",
+		}, []string{"outcome"}),
+		roundsRefused: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "worklode_review_rounds_refused_total",
+			Help: "Reviewer rounds that were refused, by reason (WL-REQ-1777).",
+		}, []string{"reason"}),
 	}
-	reg.MustRegister(m.rounds, m.threads, m.openThreads, m.questionLatency, m.timeToVerdict, m.verdicts, m.skimmed, m.skimsRefused, m.intentsClassed)
+	reg.MustRegister(m.rounds, m.threads, m.openThreads, m.questionLatency, m.timeToVerdict, m.verdicts, m.skimmed, m.skimsRefused, m.intentsClassed,
+		m.gateChanges, m.gateReviews, m.statusPosts, m.landings, m.gateSyncs, m.roundsRefused)
+	for _, s := range GateStates {
+		m.gateChanges.WithLabelValues(s)
+	}
+	for _, a := range gateActions {
+		m.gateReviews.WithLabelValues(a)
+	}
+	for _, o := range statusOutcomes {
+		m.statusPosts.WithLabelValues(o)
+	}
+	for _, op := range landingOps {
+		for _, o := range landingOutcomes {
+			m.landings.WithLabelValues(op, o)
+		}
+	}
+	for _, o := range syncOutcomes {
+		m.gateSyncs.WithLabelValues(o)
+	}
+	for _, o := range roundRefusals {
+		m.roundsRefused.WithLabelValues(o)
+	}
 	for _, o := range intentOutcomes {
 		for _, i := range intents {
 			m.intentsClassed.WithLabelValues(o, i)
@@ -180,4 +249,59 @@ func (m *Metrics) IntentClassified(outcome, intent string) {
 		return
 	}
 	m.intentsClassed.WithLabelValues(outcome, intent).Inc()
+}
+
+// SetGateChanges sets the gauge of open changes from a count per gate state; a
+// state the map leaves out is 0.
+func (m *Metrics) SetGateChanges(counts map[string]int) {
+	if m == nil {
+		return
+	}
+	for _, s := range GateStates {
+		m.gateChanges.WithLabelValues(s).Set(float64(counts[s]))
+	}
+}
+
+// GateReview counts one thing the gate loop did to a review; action is one of
+// gateActions.
+func (m *Metrics) GateReview(action string) {
+	if m == nil {
+		return
+	}
+	m.gateReviews.WithLabelValues(action).Inc()
+}
+
+// StatusPost counts one review status; outcome is one of statusOutcomes.
+func (m *Metrics) StatusPost(outcome string) {
+	if m == nil {
+		return
+	}
+	m.statusPosts.WithLabelValues(outcome).Inc()
+}
+
+// Landing counts one try to land a pull request; op is one of landingOps and
+// outcome one of landingOutcomes.
+func (m *Metrics) Landing(op, outcome string) {
+	if m == nil {
+		return
+	}
+	m.landings.WithLabelValues(op, outcome).Inc()
+}
+
+// GateSync counts one outcome of the search for lost deliveries, one of
+// syncOutcomes.
+func (m *Metrics) GateSync(outcome string) {
+	if m == nil {
+		return
+	}
+	m.gateSyncs.WithLabelValues(outcome).Inc()
+}
+
+// RoundRefused counts one reviewer round that was not stored; reason is one of
+// roundRefusals.
+func (m *Metrics) RoundRefused(reason string) {
+	if m == nil {
+		return
+	}
+	m.roundsRefused.WithLabelValues(reason).Inc()
 }

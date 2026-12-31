@@ -353,6 +353,22 @@ func (s *Store) BootstrapAdmin(ctx context.Context, plaintextToken string) error
 	})
 }
 
+// MCPTokenDescription is the description of a token an MCP client gets when a
+// person connects it.
+const MCPTokenDescription = "mcp: worklode-mcp"
+
+// IsMCPToken reports whether plaintext is a token an MCP client holds. It acts as
+// the person who connected the client, but what uses it is an agent.
+func (s *Store) IsMCPToken(ctx context.Context, plaintext string) (bool, error) {
+	var is bool
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM tokens WHERE token_hash = $1 AND description = $2)`,
+		tokenHashOf(plaintext), MCPTokenDescription).Scan(&is); err != nil {
+		return false, fmt.Errorf("look up token: %w", err)
+	}
+	return is, nil
+}
+
 // RevokeToken revokes a token, identified by either its plaintext ("wl_"
 // prefix) or its stored hex hash.
 func (s *Store) RevokeToken(ctx context.Context, plaintextOrHash string) error {

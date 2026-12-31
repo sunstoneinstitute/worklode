@@ -32,15 +32,17 @@ const maxQueueAhead = 100
 
 // RecordMergeGroup stores a merge queue entry, ended when it has left the
 // queue. An entry that has ended stays ended, whatever order the deliveries
-// arrive in.
+// arrive in. It keeps the head the pull request had then, the commit the entry
+// was built from as far as Worklode knows: GitHub's delivery names none.
 func RecordMergeGroup(tx *sql.Tx, g MergeGroup, now time.Time, ended bool) error {
 	var endedAt sql.NullTime
 	if ended {
 		endedAt = sql.NullTime{Time: now.UTC(), Valid: true}
 	}
 	if _, err := tx.Exec(
-		`INSERT INTO github_merge_groups (repo, head_sha, base_sha, pr_number, created_at, ended_at)
-		 VALUES ($1, $2, $3, $4, $5, $6)
+		`INSERT INTO github_merge_groups (repo, head_sha, base_sha, pr_number, created_at, ended_at, pr_head_sha)
+		 VALUES ($1, $2, $3, $4, $5, $6,
+		         (SELECT nullif(head_sha, '') FROM github_pull_requests WHERE repo = $1 AND number = $4))
 		 ON CONFLICT (repo, head_sha) DO UPDATE SET
 		   ended_at = COALESCE(github_merge_groups.ended_at, excluded.ended_at)`,
 		g.Repo, g.HeadSHA, g.BaseSHA, g.PRNumber, now.UTC(), endedAt); err != nil {
@@ -118,25 +120,28 @@ SELECT w.repo, w.sha, w.waits_for
 
 // LockMergeStatuses lets one server at a time post statuses, because a slower one
 // could overwrite a newer status with an older one. ok is false when another
-// holds the lock; otherwise the caller calls unlock. The lock is held on its own
-// connection for the whole pass, as ExpireLeases does.
+// holds the lock; otherwise the caller calls unlock.
 func (s *Store) LockMergeStatuses(ctx context.Context) (unlock func(), ok bool, err error) {
+	return s.tryLock(ctx, "worklode-merge-status")
+}
+
+// tryLock takes the advisory lock called name, if nobody holds it. The lock is held
+// on its own connection until unlock, as ExpireLeases does.
+func (s *Store) tryLock(ctx context.Context, name string) (unlock func(), ok bool, err error) {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
-		return nil, false, fmt.Errorf("get merge status connection: %w", err)
+		return nil, false, fmt.Errorf("get connection for lock %s: %w", name, err)
 	}
-	if err := conn.QueryRowContext(ctx,
-		`SELECT pg_try_advisory_lock(hashtext('worklode-merge-status'))`).Scan(&ok); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(hashtext($1))`, name).Scan(&ok); err != nil {
 		conn.Close()
-		return nil, false, fmt.Errorf("try merge status advisory lock: %w", err)
+		return nil, false, fmt.Errorf("try advisory lock %s: %w", name, err)
 	}
 	if !ok {
 		return nil, false, conn.Close()
 	}
 	return func() {
 		// Not cancellable, or the lock would leak into the pool.
-		_, _ = conn.ExecContext(context.WithoutCancel(ctx),
-			`SELECT pg_advisory_unlock(hashtext('worklode-merge-status'))`)
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(hashtext($1))`, name)
 		conn.Close()
 	}, true, nil
 }

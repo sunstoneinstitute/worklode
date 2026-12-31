@@ -6,9 +6,11 @@ package githubauth
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 )
 
@@ -50,6 +52,27 @@ type PRFacts struct {
 		Ref string `json:"ref"`
 		SHA string `json:"sha"`
 	} `json:"head"`
+	// Base.Ref is the branch the PR merges into, and Draft whether it is still
+	// a draft: a review verdict covers the first, and a draft never lands
+	// (WL-REQ-1777).
+	Base struct {
+		Ref  string `json:"ref"`
+		Repo struct {
+			DefaultBranch string `json:"default_branch"`
+		} `json:"repo"`
+	} `json:"base"`
+	Draft bool `json:"draft"`
+	// ChangedFiles is how many files the PR changes, and MergeableState what
+	// GitHub makes of merging it now. Only a read of one PR carries them, not
+	// a list.
+	ChangedFiles   int    `json:"changed_files"`
+	MergeableState string `json:"mergeable_state"`
+	// NodeID is the PR's GraphQL id. AutoMerge is null unless GitHub merges the
+	// PR when its checks pass.
+	NodeID    string          `json:"node_id"`
+	AutoMerge json.RawMessage `json:"auto_merge"`
+	// Raw is the whole object as GitHub sent it, the pull_request of a delivery.
+	Raw json.RawMessage `json:"-"`
 	// User.Login is the PR's author (store.PullRequest.Author). Leaving it
 	// unread would let a PR the poller first observes sit with a NULL
 	// author — and therefore an unrefusable self-approval (WL-REQ-118) —
@@ -63,18 +86,109 @@ type PRFacts struct {
 func (p *PRFacts) HeadRef() string { return p.Head.Ref }
 func (p *PRFacts) HeadSHA() string { return p.Head.SHA }
 
+// AutoMergeArmed reports whether GitHub merges the PR when its checks pass.
+func (p *PRFacts) AutoMergeArmed() bool {
+	return len(p.AutoMerge) > 0 && string(p.AutoMerge) != "null"
+}
+
+func decodePR(raw json.RawMessage) (*PRFacts, error) {
+	pr := PRFacts{Raw: raw}
+	if err := json.Unmarshal(raw, &pr); err != nil {
+		return nil, fmt.Errorf("decode pull request: %w", err)
+	}
+	return &pr, nil
+}
+
 // PR reads one pull request's current truth.
 func (c *RepoClient) PR(ctx context.Context, number int64) (*PRFacts, error) {
-	var pr PRFacts
+	var raw json.RawMessage
 	u := fmt.Sprintf("%s/repos/%s/pulls/%d", c.base, c.path, number)
-	code, err := githubJSON(ctx, http.MethodGet, u, c.auth, &pr)
+	code, err := githubJSON(ctx, http.MethodGet, u, c.auth, &raw)
 	if err != nil {
 		return nil, err
 	}
 	if code != http.StatusOK {
 		return nil, fmt.Errorf("get PR %s#%d: status %d", c.path, number, code)
 	}
-	return &pr, nil
+	return decodePR(raw)
+}
+
+// maxOpenPRPages caps OpenPRs' pagination, so that a repo that answers with full
+// pages for ever does not hold the caller.
+const maxOpenPRPages = 20
+
+// OpenPRs lists the repo's open pull requests. It is an error when there are more
+// than it reads: a caller takes a pull request that is not listed for closed.
+func (c *RepoClient) OpenPRs(ctx context.Context) ([]*PRFacts, error) {
+	var out []*PRFacts
+	for page := 1; page <= maxOpenPRPages; page++ {
+		prs, err := c.listPRs(ctx, fmt.Sprintf("/pulls?state=open&per_page=%d&page=%d", maxPerPage, page))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, prs...)
+		if len(prs) < maxPerPage {
+			return out, nil
+		}
+	}
+	return nil, fmt.Errorf("list open PRs of %s: more than %d", c.path, maxPerPage*maxOpenPRPages)
+}
+
+// OpenPRsAt lists the open pull requests whose head is commit sha.
+func (c *RepoClient) OpenPRsAt(ctx context.Context, sha string) ([]*PRFacts, error) {
+	prs, err := c.listPRs(ctx, fmt.Sprintf("/commits/%s/pulls?per_page=%d", url.PathEscape(sha), maxPerPage))
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(prs, func(pr *PRFacts) bool { return pr.State != "open" || pr.HeadSHA() != sha }), nil
+}
+
+// QueueRef is the branch GitHub makes for one merge queue entry. Ref is its full
+// name, which ends in pr-<number>-<base sha>, and SHA the commit it tests.
+type QueueRef struct {
+	Ref string
+	SHA string
+}
+
+// QueueRefs lists the branches of the repo's merge queue entries.
+func (c *RepoClient) QueueRefs(ctx context.Context) ([]QueueRef, error) {
+	var refs []struct {
+		Ref    string `json:"ref"`
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	u := c.base + "/repos/" + c.path + "/git/matching-refs/heads/gh-readonly-queue/"
+	code, err := githubJSON(ctx, http.MethodGet, u, c.auth, &refs)
+	if err != nil {
+		return nil, err
+	}
+	if code != http.StatusOK {
+		return nil, fmt.Errorf("list merge queue branches of %s: status %d", c.path, code)
+	}
+	out := make([]QueueRef, len(refs))
+	for i, r := range refs {
+		out[i] = QueueRef{Ref: r.Ref, SHA: r.Object.SHA}
+	}
+	return out, nil
+}
+
+func (c *RepoClient) listPRs(ctx context.Context, path string) ([]*PRFacts, error) {
+	var raw []json.RawMessage
+	code, err := githubJSON(ctx, http.MethodGet, c.base+"/repos/"+c.path+path, c.auth, &raw)
+	if err != nil {
+		return nil, err
+	}
+	if code != http.StatusOK {
+		return nil, fmt.Errorf("list PRs of %s: status %d", c.path, code)
+	}
+	out := make([]*PRFacts, len(raw))
+	for i := range raw {
+		if out[i], err = decodePR(raw[i]); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // DefaultBranch reads the repo's default branch name.

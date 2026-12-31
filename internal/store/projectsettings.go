@@ -3,7 +3,12 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/sunstoneinstitute/worklode/internal/review"
 )
 
 // allowedProjectSettings is the server-side allowlist of projects.settings
@@ -13,6 +18,8 @@ import (
 var allowedProjectSettings = map[string]func(json.RawMessage) error{
 	"plan_tokens_soft": positiveInt,
 	"plan_tokens_hard": positiveInt,
+	"review_gate":      gateMode,
+	"review_agent":     actorID,
 }
 
 // positiveInt validates a projects.settings value that must be a positive
@@ -25,9 +32,30 @@ func positiveInt(v json.RawMessage) error {
 	return nil
 }
 
+// gateMode validates review_gate: whether the project's changes need a verdict
+// before they merge (WL-REQ-1777). A project without the key has it off.
+func gateMode(v json.RawMessage) error {
+	var mode string
+	if err := json.Unmarshal(v, &mode); err != nil || !slices.Contains(review.GateModes, mode) {
+		return fmt.Errorf("want one of %s, got %s", strings.Join(review.GateModes, ", "), string(v))
+	}
+	return nil
+}
+
+// actorID validates the shape of an actor id. SetProjectSettings checks that
+// the actor exists.
+func actorID(v json.RawMessage) error {
+	var id string
+	if err := json.Unmarshal(v, &id); err != nil || id == "" {
+		return fmt.Errorf("want an actor id, got %s", string(v))
+	}
+	return nil
+}
+
 // SetProjectSettings merges patch into projects.settings. A null value
 // removes the key. Unknown keys and values of the wrong shape are refused
-// with ErrInvalidInput naming the key, before anything is written.
+// with ErrInvalidInput naming the key, before anything is written. review_agent,
+// the actor whose verdict decides the review gate, must be an existing agent.
 func (s *Store) SetProjectSettings(ctx context.Context, projectID string, patch map[string]json.RawMessage) error {
 	for k, v := range patch {
 		check, ok := allowedProjectSettings[k]
@@ -39,6 +67,22 @@ func (s *Store) SetProjectSettings(ctx context.Context, projectID string, patch 
 		}
 		if err := check(v); err != nil {
 			return fmt.Errorf("project setting %q: %v: %w", k, err, ErrInvalidInput)
+		}
+	}
+	if v, ok := patch["review_agent"]; ok && string(v) != "null" {
+		var id string
+		if err := json.Unmarshal(v, &id); err != nil {
+			return fmt.Errorf("project setting review_agent: %v: %w", err, ErrInvalidInput)
+		}
+		a, err := s.GetActor(ctx, id)
+		if errors.Is(err, ErrNotFound) {
+			return fmt.Errorf("project setting \"review_agent\": there is no actor %q: %w", id, ErrInvalidInput)
+		}
+		if err != nil {
+			return err
+		}
+		if a.Kind != "agent" {
+			return fmt.Errorf("project setting \"review_agent\": %s is a %s, not an agent: %w", id, a.Kind, ErrInvalidInput)
 		}
 	}
 	raw, err := json.Marshal(patch)

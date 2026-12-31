@@ -444,6 +444,10 @@ type server struct {
 	// pass. Nil in a server that starts no loop; the send has a default, so
 	// a kick then drops instead of blocking the delivery.
 	branchRulesKick chan struct{}
+	// reviewGateKick pokes the review gate loop (reviewgate.go) after a round or
+	// a delivery that can change its answer. Nil without a GitHub App, where a
+	// kick does nothing.
+	reviewGateKick chan struct{}
 
 	// cliCodes holds pending one-time codes for the server-mediated CLI login.
 	cliCodes *cliCodeStore
@@ -934,7 +938,8 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	s.hookMetrics = hookMetrics
 	s.pollMetrics = reconcile.NewMetrics(reg)
 	s.reviewMetrics = review.NewMetrics(reg)
-	r.public("POST /hooks/github", hooks.NewGitHubHandler(s.st, s.cfg.GitHubWebhookSecret, s.log, onSkillPush, s.appAuth, s.kickBranchRules, hookMetrics))
+	r.public("POST /hooks/github", s.kickAfterDelivery(
+		hooks.NewGitHubHandler(s.st, s.cfg.GitHubWebhookSecret, s.log, onSkillPush, s.appAuth, s.kickBranchRules, hookMetrics)))
 	r.public("POST /hooks/flux", hooks.NewFluxHandler(s.st, s.cfg.FluxWebhookSecret, s.cfg.ClusterEnvMap, s.log, hookMetrics))
 	r.public("POST /hooks/catalog", hooks.NewCatalogHandler(s.st, s.cfg.CatalogWebhookSecret, s.log, hookMetrics))
 	r.public("POST /hooks/ci", hooks.NewCIHandler(s.st, s.cfg.CIWebhookSecret, s.log, hookMetrics))
@@ -1564,6 +1569,13 @@ func NewServer(st *store.Store, cfg Config) (http.Handler, http.Handler, error) 
 			// The merge status (WL-REQ-1901), which needs the App as well.
 			poster := &mergeStatusPoster{s: s, retries: map[string]mergeStatusRetry{}}
 			go lockSweepLoop(cfg.BackgroundCtx, cmp.Or(cfg.EventPoll, mergeStatusEvery), poster.post)
+			// The review gate (WL-REQ-1777): it opens reviews as its own actor.
+			if err := st.EnsureServiceActor(context.Background(), store.GateActorID, "Worklode"); err != nil {
+				return nil, nil, fmt.Errorf("ensure %s actor: %w", store.GateActorID, err)
+			}
+			s.reviewGateKick = make(chan struct{}, 1)
+			go newReviewGateLoop(s, cmp.Or(cfg.EventPoll, reviewGateEvery)).run(cfg.BackgroundCtx)
+			go lockSweepLoop(cfg.BackgroundCtx, cmp.Or(cfg.EventPoll, reviewSyncEvery), s.syncGatedRepos)
 		}
 
 		// The body lock sweep (WL-REQ-1868), gated like the loops above.
@@ -1823,8 +1835,8 @@ func readQuery(r *http.Request, v any) error {
 // ErrForbidden → 403, ErrBadTransition/ErrCycle/ErrInvalidInput → 422,
 // ErrLeased/ErrBlocked/ErrRepoTaken/ErrEdgeExists/ErrDocExists/
 // ErrRevisionExists/ErrReferenceExists/ErrActorExists/ErrProjectExists/
-// ErrReviewOpen/ErrReviewerLocked → 409, and so are a run's refusals
-// (ErrRunExists/ErrNotRunner/ErrRunConflict/ErrOverReservation),
+// ErrReviewOpen/ErrHeadsMoved/ErrReviewerLocked → 409, and so are a run's
+// refusals (ErrRunExists/ErrNotRunner/ErrRunConflict/ErrOverReservation),
 // ErrUnknownBlob → 422, anything else → 500 with a generic body (the detail
 // is logged, not leaked).
 func (s *server) mapStoreErr(w http.ResponseWriter, err error) {
@@ -1865,6 +1877,7 @@ func (s *server) mapStoreErr(w http.ResponseWriter, err error) {
 		errors.Is(err, store.ErrRuleCovered),
 		errors.Is(err, store.ErrNotShared),
 		errors.Is(err, store.ErrReviewOpen),
+		errors.Is(err, store.ErrHeadsMoved),
 		errors.Is(err, store.ErrReviewerLocked),
 		errors.Is(err, store.ErrRunExists),
 		errors.Is(err, store.ErrNotRunner),

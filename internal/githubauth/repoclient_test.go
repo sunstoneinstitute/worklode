@@ -3,9 +3,11 @@ package githubauth_test
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -128,5 +130,51 @@ func TestRepoClientReleases(t *testing.T) {
 	rels, err := rc.Releases(t.Context())
 	if err != nil || len(rels) != 2 || rels[0].TagName != "v2" {
 		t.Fatalf("Releases = %+v, %v; want 2 releases, v2 first", rels, err)
+	}
+}
+
+// The open pull requests are read page by page, and the ones at a commit leave out
+// those that only contain it.
+func TestRepoClientOpenPRs(t *testing.T) {
+	page := func(n int) string {
+		prs := make([]string, n)
+		for i := range prs {
+			prs[i] = fmt.Sprintf(`{"number":%d,"state":"open","draft":true,"node_id":"PR_x","auto_merge":null,"base":{"ref":"main"},"head":{"sha":"c0ffee"}}`, i+1)
+		}
+		return "[" + strings.Join(prs, ",") + "]"
+	}
+	rc, rec := newRepoFileClient(t, map[string]func(http.ResponseWriter, *http.Request){
+		"/repos/acme/app/pulls": func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("page") == "1" {
+				io.WriteString(w, page(100))
+			} else {
+				io.WriteString(w, page(3))
+			}
+		},
+		"/repos/acme/app/commits/c0ffee/pulls": func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, `[{"number":1,"state":"open","head":{"sha":"c0ffee"},"auto_merge":{"merge_method":"squash"}},
+				{"number":2,"state":"open","head":{"sha":"other"}},{"number":3,"state":"closed","head":{"sha":"c0ffee"}}]`)
+		},
+		"/repos/acme/app/git/matching-refs/heads/gh-readonly-queue/": func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, `[{"ref":"refs/heads/gh-readonly-queue/main/pr-7-ba5e","object":{"sha":"9ueue","type":"commit"}}]`)
+		},
+	})
+	prs, err := rc.OpenPRs(t.Context())
+	if err != nil || len(prs) != 103 {
+		t.Fatalf("OpenPRs = %d, %v, want 103", len(prs), err)
+	}
+	if q := rec.last().query; q.Get("state") != "open" || q.Get("page") != "2" {
+		t.Errorf("last query = %v", q)
+	}
+	if pr := prs[0]; !pr.Draft || pr.Base.Ref != "main" || pr.NodeID != "PR_x" || pr.AutoMergeArmed() || !strings.Contains(string(pr.Raw), `"node_id"`) {
+		t.Errorf("pull request = %+v", pr)
+	}
+	at, err := rc.OpenPRsAt(t.Context(), "c0ffee")
+	if err != nil || len(at) != 1 || at[0].Number != 1 || !at[0].AutoMergeArmed() {
+		t.Errorf("OpenPRsAt = %+v, %v, want #1 alone, armed", at, err)
+	}
+	refs, err := rc.QueueRefs(t.Context())
+	if err != nil || len(refs) != 1 || refs[0].SHA != "9ueue" || !strings.HasSuffix(refs[0].Ref, "/pr-7-ba5e") {
+		t.Errorf("QueueRefs = %+v, %v", refs, err)
 	}
 }

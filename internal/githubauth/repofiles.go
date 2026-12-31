@@ -78,32 +78,63 @@ const maxPerPage = 100
 // boundary it was meant to sit outside.
 const maxPRFilesPages = 31
 
+// PRFile is one file a pull request changes, with its old path when the pull
+// request renames it.
+type PRFile struct {
+	Filename string `json:"filename"`
+	Previous string `json:"previous_filename"`
+}
+
+// maxChangedFiles is how many files GitHub lists for a pull request, however many
+// it changes.
+const maxChangedFiles = 3000
+
 // PRFiles lists a pull request's changed file paths: per_page=maxPerPage,
 // page-number pagination, a short page means the list is done. The PR files endpoint
 // has no Link-header alternative worth using here, since the rest of this
 // package already standardizes on page-number paging.
 func (c *RepoClient) PRFiles(ctx context.Context, number int64) ([]string, error) {
+	files, done, err := c.listPRFiles(ctx, number)
+	if err != nil {
+		return nil, err
+	}
+	if !done {
+		return nil, fmt.Errorf("list pr files %s#%d: %d full pages with no short page (%d changed files, past GitHub's 3000-file cap for this endpoint)",
+			c.path, number, maxPRFilesPages, maxPerPage*maxPRFilesPages)
+	}
 	var out []string
+	for _, f := range files {
+		out = append(out, f.Filename)
+	}
+	return out, nil
+}
+
+// ChangedFiles lists the files pull request pr changes, renames with both names.
+// truncated is true when GitHub does not list them all. pr is the pull request as
+// it was read, whose count of changed files the list is held to.
+func (c *RepoClient) ChangedFiles(ctx context.Context, pr *PRFacts) (files []PRFile, truncated bool, err error) {
+	files, done, err := c.listPRFiles(ctx, pr.Number)
+	return files, !done || len(files) >= maxChangedFiles || len(files) < pr.ChangedFiles, err
+}
+
+// listPRFiles reads the file list page by page. done is false when it has no end
+// within maxPRFilesPages.
+func (c *RepoClient) listPRFiles(ctx context.Context, number int64) (files []PRFile, done bool, err error) {
 	for page := 1; page <= maxPRFilesPages; page++ {
-		var raw []struct {
-			Filename string `json:"filename"`
-		}
+		var raw []PRFile
 		u := c.base + "/repos/" + c.path + "/pulls/" + strconv.FormatInt(number, 10) +
 			"/files?per_page=" + strconv.Itoa(maxPerPage) + "&page=" + strconv.Itoa(page)
 		code, err := githubJSON(ctx, http.MethodGet, u, c.auth, &raw)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if code != http.StatusOK {
-			return nil, fmt.Errorf("list pr files %s#%d: status %d", c.path, number, code)
+			return nil, false, fmt.Errorf("list pr files %s#%d: status %d", c.path, number, code)
 		}
-		for _, f := range raw {
-			out = append(out, f.Filename)
-		}
+		files = append(files, raw...)
 		if len(raw) < maxPerPage {
-			return out, nil
+			return files, true, nil
 		}
 	}
-	return nil, fmt.Errorf("list pr files %s#%d: %d full pages with no short page (%d changed files, past GitHub's 3000-file cap for this endpoint)",
-		c.path, number, maxPRFilesPages, maxPerPage*maxPRFilesPages)
+	return files, false, nil
 }

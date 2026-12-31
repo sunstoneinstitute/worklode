@@ -322,6 +322,7 @@ var renderers = map[string]any{
 	"TermsTable":              TermsTable,
 	"TimelineRender":          TimelineRender,
 	"TreeRender":              TreeRender,
+	"VerdictHeadsRender":      VerdictHeadsRender,
 	"WorkerPickRow":           WorkerPickRow,
 }
 

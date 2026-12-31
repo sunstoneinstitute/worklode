@@ -158,7 +158,7 @@ func renameRemote(cmd *cobra.Command, _ []string) error {
 }
 
 // docReviewOnly lets a review command run remotely on a document review only:
-// on a change review it reads the task's checkout.
+// on a change review it reads the change's checkout.
 func docReviewOnly(cmd *cobra.Command, idArg, what string) error {
 	id, err := parseID(idArg, "review")
 	if err != nil {
@@ -172,8 +172,8 @@ func docReviewOnly(cmd *cobra.Command, idArg, what string) error {
 	if err != nil {
 		return err
 	}
-	if r.Task != "" {
-		return refused(what, "on a change review it reads the task's checkout")
+	if r.IsChange() {
+		return refused(what, "on a change review it reads the change's checkout")
 	}
 	return nil
 }

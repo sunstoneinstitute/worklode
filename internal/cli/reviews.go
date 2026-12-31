@@ -93,9 +93,10 @@ func (c *Client) GetReviewRound(ctx context.Context, id int64, n int) (model.Rev
 	return doJSON[model.ReviewRound](ctx, c, http.MethodGet, reviewPath(id, "/rounds/"+strconv.Itoa(n)), nil, "round")
 }
 
-// GetReviewDiff calls GET /api/v1/reviews/{id}/diff.
-func (c *Client) GetReviewDiff(ctx context.Context, id int64) (model.ReviewDiff, []byte, error) {
-	return doJSON[model.ReviewDiff](ctx, c, http.MethodGet, reviewPath(id, "/diff"), nil, "review diff")
+// GetReviewDiff calls GET /api/v1/reviews/{id}/diff: of the pull request p names,
+// or at the review's base_ref.
+func (c *Client) GetReviewDiff(ctx context.Context, id int64, p model.ReviewDiffParams) (model.ReviewDiff, []byte, error) {
+	return doJSON[model.ReviewDiff](ctx, c, http.MethodGet, withParams(reviewPath(id, "/diff"), p), nil, "review diff")
 }
 
 // GetReviewBlob calls GET /api/v1/reviews/{id}/blob.
@@ -163,13 +164,16 @@ func FindQuote(body, quote, what string) (int, error) {
 		quote, len(hits), what, strings.Join(hits, ", "))
 }
 
-// reviewSubject names a review's subject: "doc 12", "rule 4", or the task.
+// reviewSubject names a review's subject: "doc 12", "rule 4", the task, or the
+// pull request that has none, "acme/widgets#7".
 func reviewSubject(r model.Review) string {
 	switch {
 	case r.Doc != 0:
 		return "doc " + strconv.FormatInt(r.Doc, 10)
 	case r.Rule != 0:
 		return "rule " + strconv.FormatInt(r.Rule, 10)
+	case r.PRNumber != 0:
+		return fmt.Sprintf("%s#%d", r.PRRepo, r.PRNumber)
 	}
 	return dash(r.Task)
 }
@@ -207,7 +211,8 @@ func ReviewVerdicts(r model.Review) map[string]string {
 	return out
 }
 
-// ReviewRender writes one review in full: header, the roster with each
+// ReviewRender writes one review in full: header, the pull requests it covers
+// at their commits and what the gate says of them, the roster with each
 // reviewer's current verdict, threads grouped by subject and section with
 // their quote and messages, and the rounds.
 func ReviewRender(w io.Writer, r model.Review) {
@@ -215,6 +220,15 @@ func ReviewRender(w io.Writer, r model.Review) {
 	Fprintf(w, "  opened %s by %s\n", LocalTime(r.OpenedAt), r.OpenedBy)
 	if r.ClosedAt != nil {
 		Fprintf(w, "  closed %s\n", LocalTime(*r.ClosedAt))
+	}
+	if r.Gate != nil && r.Gate.Mode != "off" {
+		Fprintf(w, "  gate (%s)  %s  %s\n", r.Gate.Mode, r.Gate.State, r.Gate.Summary)
+	}
+	for _, p := range r.Pulls {
+		Fprintf(w, "  %s#%d  %s  %s\n", p.Repo, p.Number, headAt(p.ReviewHead), p.Title)
+		if p.Landing != "" {
+			Fprintf(w, "  %s#%d has not merged yet: %s\n", p.Repo, p.Number, p.Landing)
+		}
 	}
 	fmt.Fprintln(w, "\nreviewers:")
 	verdicts := ReviewVerdicts(r)

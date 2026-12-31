@@ -74,11 +74,16 @@ func DefaultPolicy() Policy {
 				// The runner runs git with it, outside every sandbox.
 				"internal/gitexec/**"}},
 			{"the review gate", []string{
-				"**/gate/**", "**/gate.*", "**/*gate-check*/**", "internal/review/**", "internal/watcher/**", "internal/api/docwatch*",
+				"**/gate/**", "**/gate.*", "**/*gate-check*/**", "internal/review*/**", "internal/watcher/**", "internal/api/docwatch*",
 				// A feature has the same name in every layer: the server, its
 				// wire types, the commands, the MCP tools and the pages.
 				"internal/*/review*", "internal/*/approval*", "internal/*/approval*/**", "internal/*/doc*review*", "internal/*/branchrules*",
-				"internal/*/merge.*", "internal/*/merges*", "internal/*/mergestatus*"}},
+				"internal/*/merge.*", "internal/*/merges*", "internal/*/mergestatus*", "internal/*/progressmerge*",
+				// A project's settings turn the gate on and name its reviewer agent.
+				"internal/*/projectsettings*",
+				// It stores the heads, base branches and authors that the gate goes
+				// by, as internal/hooks does.
+				"internal/reconcile/**"}},
 			{"the deploy settings", []string{
 				"deploy/**", "deployment/**", "deployments/**", "**/k8s/**", "**/kubernetes/**", "**/helm/**", "charts/**",
 				"**/terraform/**", "**/*.tf", "**/*.tfvars", "infra/**", "infrastructure/**", "ansible/**", "clusters/**", "flux/**",

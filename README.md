@@ -208,7 +208,8 @@ Create a GitHub App on the `sunstoneinstitute` org and install it org-wide
   read (deployment statuses), Actions: read (environment discovery), Commit
   statuses: write (the deploy order status, `docs/github-advanced-setup.md`). Without
   Actions: read, repos stay at `done_state = merged` and tasks stop advancing
-  there.
+  there. The change review gate needs more, listed in
+  `docs/github-advanced-setup.md`.
 - **App credentials**: set `LODE_GITHUB_APP_ID` and
   `LODE_GITHUB_APP_PRIVATE_KEY` (the PEM) on the server so it can mint
   installation tokens for repo discovery.
@@ -362,6 +363,31 @@ A plan document's body is bounded by a token budget the server enforces
 `64000`) the write is refused. A project may override either bound with
 `lode project set settings <id> plan_tokens_soft=<n> plan_tokens_hard=<n>`.
 Only plan bodies are measured; specs and ADRs are unaffected.
+
+## Change review gate
+
+A project can hold its pull requests until they are reviewed (WL-REQ-1777):
+
+```bash
+lode project set settings <id> review_agent=<actor> review_gate=advisory
+```
+
+- `review_agent` is the agent actor whose approval counts. Without one, only a
+  person decides.
+- `review_gate` is `off` (the default), `advisory` or `enforce`. Unless it is
+  `off`, Worklode opens a review for every open pull request of the project's repos and
+  posts the commit status `worklode/review`. Under `advisory` the status is
+  always `success`, and its description says what the gate found. Under `enforce`
+  it is `success` only while the change is approved, and Worklode then lands the
+  pull request.
+
+An approval counts for the exact commits and base branches it was given for. A
+change to a migration, sign-in code, deploy files or the gate itself needs a
+person too. So does a change after a person asked for changes: a push does not end
+that, and neither does closing the pull request and opening it again. A person
+decides on the web page or with a `lode login` token.
+`docs/github-advanced-setup.md` covers the App permissions and how to make the
+status required, which `enforce` relies on.
 
 ## Task secrets
 

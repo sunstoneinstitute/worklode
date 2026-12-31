@@ -5575,6 +5575,7 @@ export interface paths {
                     reviewer?: string;
                     state?: string;
                     open?: boolean;
+                    waiting?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -5677,7 +5678,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a review with its threads, messages and rounds */
+        /** Get a review with its threads, messages and rounds, and for a change its open pull requests and gate */
         get: {
             parameters: {
                 query?: never;
@@ -5724,11 +5725,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get the git blob sha of a file at a change review's base_ref, from GitHub */
+        /** Get the git blob sha of a file at a change review's base_ref, or at the head of the pull request repo and number name, from GitHub */
         get: {
             parameters: {
                 query?: {
                     path?: string;
+                    repo?: string;
+                    number?: number;
                 };
                 header?: never;
                 path: {
@@ -5818,10 +5821,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a change review's diff, from GitHub: base_ref from its merge base with the default branch */
+        /** Get a change review's diff, from GitHub: the head of the pull request repo and number name against its base branch, or base_ref from its merge base with the default branch */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    repo?: string;
+                    number?: number;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -5839,8 +5845,26 @@ export interface paths {
                         "application/json": components["schemas"]["ReviewDiff"];
                     };
                 };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Not Found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Request Entity Too Large */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -6096,6 +6120,15 @@ export interface paths {
                         "application/json": components["schemas"]["Review"];
                     };
                 };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Forbidden */
                 403: {
                     headers: {
@@ -6105,8 +6138,53 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Request Entity Too Large */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Unprocessable Entity */
                 422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Bad Gateway */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Service Unavailable */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -12266,12 +12344,17 @@ export interface components {
             closed_at?: null | string;
             /** Format: int64 */
             doc?: number;
+            gate?: components["schemas"]["ReviewGate"];
             guide?: components["schemas"]["ReviewGuide"];
             /** Format: int64 */
             id?: number;
             /** Format: date-time */
             opened_at?: string;
             opened_by?: string;
+            /** Format: int64 */
+            pr_number?: number;
+            pr_repo?: string;
+            pulls?: components["schemas"]["ReviewPull"][];
             reason?: string;
             reviewers?: string[] | null;
             round?: number;
@@ -12306,6 +12389,9 @@ export interface components {
         };
         ReviewDiff: {
             diff?: string;
+            head_sha?: string;
+            /** Format: int64 */
+            number?: number;
             repo?: string;
         };
         ReviewEvents: {
@@ -12313,6 +12399,12 @@ export interface components {
             after?: number;
             messages?: components["schemas"]["ReviewMessage"][] | null;
             threads?: components["schemas"]["ReviewThread"][] | null;
+        };
+        ReviewGate: {
+            mode?: string;
+            needs_person?: string[];
+            state?: string;
+            summary?: string;
         };
         ReviewGuide: {
             diff_blob?: string;
@@ -12324,6 +12416,13 @@ export interface components {
         ReviewGuideResult: {
             guide?: components["schemas"]["ReviewGuide"];
             refused?: components["schemas"]["GuideRefusal"][] | null;
+        };
+        ReviewHead: {
+            base_ref?: string;
+            head_sha?: string;
+            /** Format: int64 */
+            number?: number;
+            repo?: string;
         };
         ReviewMessage: {
             author?: string;
@@ -12337,15 +12436,30 @@ export interface components {
             /** Format: int64 */
             thread?: number;
         };
+        ReviewPull: {
+            author?: string;
+            base_ref?: string;
+            draft?: boolean;
+            head_sha?: string;
+            landing?: string;
+            /** Format: int64 */
+            number?: number;
+            repo?: string;
+            title?: string;
+            url?: string;
+        };
         ReviewRound: {
             actor?: string;
             base_ref?: string;
             client?: string;
             focused?: boolean;
+            heads?: components["schemas"]["ReviewHead"][];
+            needs_person?: string[];
             overall_note?: string;
             /** Format: int64 */
             review?: number;
             round?: number;
+            self_review?: boolean;
             /** Format: date-time */
             submitted_at?: string;
             verdict?: string;
@@ -12354,8 +12468,11 @@ export interface components {
             base_ref?: string;
             client?: string;
             focused?: boolean;
+            heads?: components["schemas"]["ReviewHead"][];
+            needs_person?: string[];
             overall_note?: string;
             reanchors?: components["schemas"]["ThreadReanchor"][];
+            resolve?: number[];
             threads?: components["schemas"]["OpenThreadInput"][];
             verdict?: string;
         };

@@ -35,6 +35,12 @@ type PullRequest struct {
 	// has or has since left it. Set via SetPRQueued (WL-REQ-1340), not
 	// UpsertPR — it isn't part of GitHub's pull_request payload.
 	QueuedAt *time.Time
+	// BaseRef is the branch the PR merges into, "" when unknown (a row
+	// ingested before the column existed). A review verdict covers a head and
+	// a base branch, because a new base branch changes the diff without a new
+	// commit (WL-REQ-1777).
+	BaseRef string
+	Draft   bool
 }
 
 // CIRun is one workflow run reported for a commit.
@@ -198,8 +204,8 @@ func UpsertPR(tx *sql.Tx, pr PullRequest, body string) (*PullRequest, bool, erro
 	}
 
 	result, err := tx.Exec(
-		`INSERT INTO github_pull_requests (repo, number, title, state, task_id, head_ref, head_sha, merge_sha, url, opened_at, merged_at, updated_at, author)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, nullif($13, ''))
+		`INSERT INTO github_pull_requests (repo, number, title, state, task_id, head_ref, head_sha, merge_sha, url, opened_at, merged_at, updated_at, author, base_ref, draft)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, nullif($13, ''), nullif($14, ''), $15)
 		 ON CONFLICT (repo, number) DO UPDATE SET
 		   title = excluded.title,
 		   state = excluded.state,
@@ -209,9 +215,11 @@ func UpsertPR(tx *sql.Tx, pr PullRequest, body string) (*PullRequest, bool, erro
 		   merged_at = excluded.merged_at,
 		   updated_at = excluded.updated_at,
 		   author = coalesce(excluded.author, github_pull_requests.author),
+		   base_ref = coalesce(excluded.base_ref, github_pull_requests.base_ref),
+		   draft = excluded.draft,
 		   task_id = CASE WHEN github_pull_requests.task_id IS NULL THEN excluded.task_id ELSE github_pull_requests.task_id END
 		 WHERE coalesce(excluded.updated_at, '-infinity') >= coalesce(github_pull_requests.updated_at, '-infinity')`,
-		pr.Repo, pr.Number, pr.Title, pr.State, taskIDArg, pr.HeadRef, pr.HeadSHA, mergeSHA, pr.URL, openedAt, mergedAt, updatedAt, pr.Author,
+		pr.Repo, pr.Number, pr.Title, pr.State, taskIDArg, pr.HeadRef, pr.HeadSHA, mergeSHA, pr.URL, openedAt, mergedAt, updatedAt, pr.Author, pr.BaseRef, pr.Draft,
 	)
 	if err != nil {
 		return nil, false, fmt.Errorf("upsert PR %s#%d: %w", pr.Repo, pr.Number, err)
@@ -232,18 +240,19 @@ func UpsertPR(tx *sql.Tx, pr PullRequest, body string) (*PullRequest, bool, erro
 }
 
 // prColumns is the SELECT list scanPR expects, in order.
-const prColumns = `repo, number, title, state, task_id, head_ref, head_sha, merge_sha, url, opened_at, merged_at, updated_at, author, queued_at`
+const prColumns = `repo, number, title, state, task_id, head_ref, head_sha, merge_sha, url, opened_at, merged_at, updated_at, author, queued_at, base_ref, draft`
 
 func scanPR(row rowScanner) (*PullRequest, error) {
 	var pr PullRequest
-	var title, state, taskID, headRef, headSHA, mergeSHA, url, author sql.NullString
+	var title, state, taskID, headRef, headSHA, mergeSHA, url, author, baseRef sql.NullString
 	var openedAt, mergedAt, updatedAt, queuedAt sql.NullTime
 	if err := row.Scan(&pr.Repo, &pr.Number, &title, &state, &taskID,
 		&headRef, &headSHA, &mergeSHA, &url, &openedAt, &mergedAt, &updatedAt,
-		&author, &queuedAt); err != nil {
+		&author, &queuedAt, &baseRef, &pr.Draft); err != nil {
 		return nil, err
 	}
 	pr.Author = author.String
+	pr.BaseRef = baseRef.String
 	pr.Title = title.String
 	pr.State = state.String
 	pr.HeadRef = headRef.String

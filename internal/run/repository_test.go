@@ -109,7 +109,7 @@ var wholeFolders = []string{
 	"plugins", "scripts", "www",
 	"internal/api/approvalflows", "internal/disttest", "internal/gate", "internal/gitexec", "internal/githooks", "internal/githubauth",
 	"internal/graphserver", "internal/harness", "internal/hookcmd", "internal/hookrun", "internal/hooks", "internal/migrateapp", "internal/oidc",
-	"internal/review", "internal/run", "internal/runner", "internal/serverapp", "internal/skillhash", "internal/skillstore", "internal/skillsync", "internal/watcher",
+	"internal/reconcile", "internal/review", "internal/run", "internal/runner", "internal/serverapp", "internal/skillhash", "internal/skillstore", "internal/skillsync", "internal/watcher",
 	"internal/worktree",
 }
 
@@ -195,7 +195,7 @@ func TestFilesAboutApprovalsAreDecided(t *testing.T) {
 	// server decides, in the files that are held.
 	harmless := []string{
 		"internal/api/brief.go", "internal/api/cockpit.go", "internal/api/deliverables.go", "internal/api/home.go", "internal/api/inbox.go",
-		"internal/api/metrics.go", "internal/api/morningbrief.go", "internal/api/openapi.go", "internal/api/progressmerge.go",
+		"internal/api/metrics.go", "internal/api/morningbrief.go", "internal/api/openapi.go",
 		"internal/api/render.go", "internal/api/rules.go", "internal/api/timeline.go", "internal/api/web.go", "internal/cli/docs.go",
 		"internal/cli/tasks.go", "internal/cli/timeline.go", "internal/cmd/completion.go", "internal/cmd/doc.go", "internal/cmd/doctor.go",
 		"internal/cmd/project.go", "internal/cmd/root.go", "internal/cmd/rule.go", "internal/cmd/task.go", "internal/model/brief.go",

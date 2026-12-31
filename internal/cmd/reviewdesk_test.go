@@ -14,18 +14,17 @@ import (
 )
 
 // TestReviewDeskConfig checks the crit config `lode review exec` writes: the
-// user's keys kept, both finish hooks on `lode review import`, --anchors only
-// for a document, author set.
+// user's keys kept, both finish hooks on the import command, author set.
 func TestReviewDeskConfig(t *testing.T) {
 	user := `{"auth_token":"tok","no_open":true,"author":"someone","hooks":{"on_finish_unresolved:diff":"inline:other"}}`
 	for _, tc := range []struct {
-		name, user, sidecar, hook string
+		name, user, land string
 	}{
-		{"change, no user config", "", "", "inline:lode review import --review 7"},
-		{"document, user config", user, "/tmp/d/x.anchors.json", "inline:lode review import --review 7 --anchors '/tmp/d/x.anchors.json'"},
+		{"change, no user config", "", "lode review import --review 7"},
+		{"document, user config", user, "lode review import --review 7 --anchors '/tmp/d/x.anchors.json'"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			b, err := deskConfig([]byte(tc.user), 7, tc.sidecar, "bob")
+			b, err := deskConfig([]byte(tc.user), tc.land, "bob")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -34,8 +33,8 @@ func TestReviewDeskConfig(t *testing.T) {
 				t.Fatal(err)
 			}
 			hooks := got["hooks"].(map[string]any)
-			if len(hooks) != 2 || hooks["on_finish_unresolved"] != tc.hook || hooks["on_finish_approved"] != tc.hook {
-				t.Errorf("hooks = %v, want both %q and nothing else", hooks, tc.hook)
+			if len(hooks) != 2 || hooks["on_finish_unresolved"] != "inline:"+tc.land || hooks["on_finish_approved"] != "inline:"+tc.land {
+				t.Errorf("hooks = %v, want both on %q and nothing else", hooks, tc.land)
 			}
 			if got["author"] != "bob" {
 				t.Errorf("author = %v, want bob", got["author"])
