@@ -70,7 +70,7 @@ type Repo interface {
 	Save(ctx context.Context, branch, bundle string) (Saved, error)
 	// Push sends branch to GitHub, only if the remote is where the runner last
 	// left it. It returns ErrHeadMoved when somebody else pushed, and
-	// ErrWorkflowChange when no machine may push it.
+	// ErrWorkflowChange or a SecretError when no machine may push it.
 	Push(ctx context.Context, branch string) (sha string, err error)
 	// PushSaved keeps unfinished work on GitHub under another name, and
 	// returns that name for the report. A newer copy replaces the one of the
@@ -109,6 +109,10 @@ type Saved struct {
 	Snapshot string // commit holding the uncommitted files; empty when clean
 	Changed  bool   // whether the branch differs from the default branch
 	Other    int    // commits kept beside the branch, from OtherRefs or a rebase it was in
+	Added    bool   // whether the branch moved since the workspace was prepared
+	// Left says what of the bundle was not taken over, and why. The branch
+	// always is, or Save fails.
+	Left string
 }
 
 // Beginner is implemented by a Repo that may still hold work of an earlier

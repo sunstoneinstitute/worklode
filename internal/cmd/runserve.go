@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/mail"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -71,6 +73,8 @@ type serveOptions struct {
 	credentials  string
 	parallel     int
 	interval     time.Duration
+	maxBudget    int64    // in millionths of a USD; 0 is no limit
+	starters     []string // who may start a run here; empty is everybody
 	stop         stopOptions
 
 	// Only tests change these.
@@ -87,6 +91,7 @@ type stopOptions struct {
 
 func newRunServeCmd() *cobra.Command {
 	o := serveOptions{askEvery: time.Minute}
+	var maxBudget string
 	cmd := &cobra.Command{
 		Use:         "serve [run]",
 		Annotations: local(),
@@ -101,6 +106,12 @@ itself before a restart. With nothing to do it asks the server once a minute.
 A run it has to refuse is named once and skipped. It reads its credentials
 again for each run.
 
+Whoever may start runs on the server decides what such a runner spends. So it
+needs --max-budget, the most that one run may cost, and takes the runs of
+everybody unless --allow-starter names who may start them here. A run with a
+larger budget, or by somebody else, is skipped. With a number both are optional,
+and hold when they are given.
+
 The runner holds the credentials that no agent may see. Each one comes from
 one of three places: a variable, a file that the same variable with _FILE after
 it names, or a file in $CREDENTIALS_DIRECTORY, where systemd's LoadCredential
@@ -114,6 +125,19 @@ puts it.
 It takes them out of its environment, so no program that it starts has them.
 Files are safer: every program of the same user can read the environment that a
 process was started with.
+
+The GitHub App needs these permissions on the repository:
+
+  Contents (read and write)         fetch it, and push the agents' branches
+  Pull requests (read and write)    open, update and merge theirs
+  Actions (read and write)          read failed logs, and repeat failed jobs
+  Checks (read)                     see what passed
+  Commit statuses (read)            the same, for older kinds of checks
+  Deployments (read)                see whether a merge arrived (--environment)
+
+The runner asks for one of each before the first task. When GitHub refuses, it
+says which permission is missing and starts nothing. It never needs Workflows:
+a change to .github/workflows is left to a person.
 
 An agent reaches the model through the runner, the Worklode server and the
 common package registries, and nothing else. A project names more hosts in
@@ -136,13 +160,22 @@ need the model.`,
 		Example: `  lode run serve 12 --github-repo acme/shop --github-app 123456 --model <model> \
     --image <worker image> --author "Acme agents <agents@acme.example>"
   lode run serve --github-repo acme/shop --github-app 123456 --model <model> \
-    --image <worker image> --author "Acme agents <agents@acme.example>"`,
+    --image <worker image> --author "Acme agents <agents@acme.example>" \
+    --max-budget 50 --allow-starter alice --allow-starter bob`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			var err error
+			if maxBudget != "" {
+				if o.maxBudget, err = parseUSD("max-budget", maxBudget); err != nil {
+					return err
+				}
+			}
 			if len(args) == 0 {
+				if o.maxBudget == 0 {
+					return errors.New("without a number it drives runs that others start: say with --max-budget what one of them may cost at most, in USD")
+				}
 				return runServe(cmd, o)
 			}
-			var err error
 			if o.runID, err = strconv.ParseInt(args[0], 10, 64); err != nil || o.runID <= 0 {
 				return fmt.Errorf("a run is named by its number, not %q; see `lode run list`", args[0])
 			}
@@ -161,6 +194,8 @@ need the model.`,
 	f.StringVar(&o.effort, "effort", "", "the agents' reasoning effort (default: the model's own)")
 	f.IntVar(&o.outputTokens, "max-output-tokens", 32_000, "the longest answer an agent may ask the model for; each call holds back the money for it")
 	f.StringVar(&o.author, "author", "", `who the agents' commits are by, as "Name <address>" (required)`)
+	f.StringVar(&maxBudget, "max-budget", "", "drive no run with a larger budget than this, in USD, e.g. 50 (required without a number)")
+	f.StringArrayVar(&o.starters, "allow-starter", nil, "drive only runs that this person started, by the name lode run show prints; may be repeated")
 	f.StringVar(&o.providerURL, "provider-url", "https://api.anthropic.com", "the model provider's address")
 	f.StringVar(&o.credentials, "credentials-dir", "", "directory with the credential files (default $CREDENTIALS_DIRECTORY)")
 	f.IntVar(&o.parallel, "parallel", 4, "how many tasks it works on at the same time, so that a slow one holds nobody up")
@@ -301,28 +336,56 @@ func dropCredentials() {
 	}
 }
 
-// githubCredential returns what the runner acts on GitHub with.
-func githubCredential(o serveOptions, creds map[string]string) (runner.Credential, error) {
+// admit says why this machine does not drive a run, by its own flags.
+func (o serveOptions) admit(r model.Run) error {
+	switch {
+	case o.maxBudget > 0 && r.Limits.BudgetMicros > o.maxBudget:
+		return fmt.Errorf("its budget is %s, and this runner takes up to %s (--max-budget)",
+			cli.USD(r.Limits.BudgetMicros), cli.USD(o.maxBudget))
+	case len(o.starters) > 0 && !slices.Contains(o.starters, r.AuthorizedBy):
+		return fmt.Errorf("%s started it, and this runner only takes runs of %s (--allow-starter)", r.AuthorizedBy, strings.Join(o.starters, ", "))
+	}
+	return nil
+}
+
+// githubAccess is what the runner acts on GitHub with. granted is set for an
+// App: what it may do there, see runner.GitHubConfig.
+type githubAccess struct {
+	token   runner.Credential
+	granted func(context.Context) (map[string]string, error)
+}
+
+func (o serveOptions) github(a githubAccess) (*runner.GitHubREST, error) {
+	return runner.NewGitHub(runner.GitHubConfig{
+		Repository: o.githubRepo, Token: a.token, Granted: a.granted, BaseURL: o.githubURL, Environment: o.environment,
+	})
+}
+
+// githubCredential returns what the credentials given here allow.
+func githubCredential(o serveOptions, creds map[string]string) (githubAccess, error) {
 	token, key := creds[credGitHubToken], creds[credGitHubAppKey]
 	switch {
 	case token != "" && (key != "" || o.appID != ""):
-		return nil, errors.New("give a GitHub token or a GitHub App, not both")
+		return githubAccess{}, errors.New("give a GitHub token or a GitHub App, not both")
 	case token != "" && !strings.HasPrefix(token, "ghs_") && !o.userToken:
-		return nil, fmt.Errorf("the GitHub token (%s) is not an App's, so GitHub takes the agents' changes for a person's: "+
+		return githubAccess{}, fmt.Errorf("the GitHub token (%s) is not an App's, so GitHub takes the agents' changes for a person's: "+
 			"use a GitHub App, or allow it with --allow-user-token", credGitHubToken)
 	case token != "":
-		return runner.FixedToken(token), nil
+		return githubAccess{token: runner.FixedToken(token)}, nil
 	case o.appID != "" && key != "":
 		parsed, err := githubauth.ParseAppPrivateKey([]byte(key))
 		if err != nil {
-			return nil, err
+			return githubAccess{}, err
 		}
 		app := &githubauth.AppAuth{AppID: o.appID, Key: parsed, BaseURL: o.githubURL}
-		return runner.AppToken(app, o.githubRepo, time.Now), nil
+		return githubAccess{
+			token:   runner.AppToken(app, o.githubRepo, time.Now),
+			granted: func(ctx context.Context) (map[string]string, error) { return app.Permissions(ctx, o.githubRepo) },
+		}, nil
 	case o.appID != "" || key != "":
-		return nil, fmt.Errorf("a GitHub App needs both --github-app and its private key (%s)", credGitHubAppKey)
+		return githubAccess{}, fmt.Errorf("a GitHub App needs both --github-app and its private key (%s)", credGitHubAppKey)
 	}
-	return nil, fmt.Errorf("the runner needs a GitHub App (--github-app and %s) or a token (%s)", credGitHubAppKey, credGitHubToken)
+	return githubAccess{}, fmt.Errorf("the runner needs a GitHub App (--github-app and %s) or a token (%s)", credGitHubAppKey, credGitHubToken)
 }
 
 // served is a runner with everything it runs on.
@@ -334,16 +397,16 @@ type served struct {
 }
 
 // check looks at everything that does not depend on a run.
-func (o serveOptions) check(creds map[string]string) (author *mail.Address, github runner.Credential, err error) {
+func (o serveOptions) check(creds map[string]string) (author *mail.Address, github githubAccess, err error) {
 	author, err = mail.ParseAddress(o.author)
 	if err != nil || author.Name == "" {
-		return nil, nil, fmt.Errorf("--author must be like %q", "Acme agents <agents@acme.example>")
+		return nil, github, fmt.Errorf("--author must be like %q", "Acme agents <agents@acme.example>")
 	}
 	if creds[credProviderKey] == "" {
-		return nil, nil, fmt.Errorf("the runner needs the model provider's key (%s)", credProviderKey)
+		return nil, github, fmt.Errorf("the runner needs the model provider's key (%s)", credProviderKey)
 	}
 	if github, err = githubCredential(o, creds); err != nil {
-		return nil, nil, err
+		return nil, github, err
 	}
 	_, err = newLauncher(o, o.stateDir, func(int64) string { return "" })
 	return author, github, err
@@ -367,13 +430,14 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	if err := s.prices.start(ctx, o.model); err != nil {
 		return nil, err
 	}
-	gh, err := runner.NewGitHub(runner.GitHubConfig{
-		Repository: o.githubRepo, Token: github, BaseURL: o.githubURL, Environment: o.environment,
-	})
+	gh, err := o.github(github)
 	if err != nil {
 		return nil, err
 	}
-	repo, err := runner.NewRepo(repoConfig(o, github, author))
+	secrets := runner.NewSecrets(slices.Collect(maps.Values(creds))...)
+	rc := repoConfig(o, github.token, author)
+	rc.Secrets = secrets
+	repo, err := runner.NewRepo(rc)
 	if err != nil {
 		return nil, err
 	}
@@ -398,8 +462,8 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	s.runner, err = runner.New(runner.Config{
 		RunID: o.runID, StateDir: o.stateDir, Repository: o.githubRepo,
 		Server: &closedServer{Server: c, url: cfg.ServerURL}, GitHub: gh, Repo: repo, Launcher: launcher, Meter: s.meter,
-		Decide: rules.Decide, Remember: rules.Remember, Review: rules.ReviewReason, PRText: prText,
-		PolicyVersion: rules.PolicyVersion,
+		Decide: rules.Decide, Remember: rules.Remember, Review: rules.ReviewReason, PRText: prText, Secrets: secrets,
+		PolicyVersion: rules.PolicyVersion, Admit: o.admit,
 		Prompt: func(p model.AgentPurpose, a model.RunAttempt, check *rules.Check) (string, error) {
 			main, err := repo.DefaultBranch(ctx)
 			if err != nil {

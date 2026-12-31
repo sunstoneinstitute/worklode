@@ -271,6 +271,22 @@ func good(spec runner.Spec) runnertest.Script {
 	}
 }
 
+// TestRunnerKeepsToItsOwnLimits drives no run that this machine is not for, and
+// still winds one down that has ended.
+func TestRunnerKeepsToItsOwnLimits(t *testing.T) {
+	n := newNight(t, runnertest.Limits(), nil, "WL-1")
+	n.cfg.Admit = func(model.Run) error { return errors.New("too dear") }
+	n.start()
+	if _, _, err := n.pass(); err == nil || !strings.Contains(err.Error(), "too dear") || len(n.server.Record().Attempts) != 0 {
+		t.Fatalf("%v\n%s", err, n.story())
+	}
+	n.server.Stop()
+	if done, _, err := n.pass(); err != nil || !done {
+		t.Errorf("winding down: %t, %v", done, err)
+	}
+	n.r.Close()
+}
+
 // TestRunnerKeepsToTheAuthorizedRules drives no run that a person authorized
 // under other rules, and still winds one down that has ended.
 func TestRunnerKeepsToTheAuthorizedRules(t *testing.T) {
@@ -289,4 +305,33 @@ func TestRunnerKeepsToTheAuthorizedRules(t *testing.T) {
 		t.Errorf("winding down: %t, %v", done, err)
 	}
 	n.r.Close()
+}
+
+// TestTextsGoOnceTheChangeIsJudged keeps no whole files between two passes.
+func TestTextsGoOnceTheChangeIsJudged(t *testing.T) {
+	n := one(t, nil, good)
+	var judged, seen int
+	n.cfg.Review = func(d run.Diff) string {
+		for _, f := range d.Files {
+			if f.Whole && f.New != "" {
+				judged++
+			}
+		}
+		return ""
+	}
+	decide := n.cfg.Decide
+	n.cfg.Decide = func(f run.Facts) []run.Action {
+		for _, a := range f.Attempts {
+			for _, file := range a.Change.Diff.Files {
+				if seen++; file.Whole || file.Old+file.New != "" {
+					t.Errorf("%s still has its text", file.Path)
+				}
+			}
+		}
+		return decide(f)
+	}
+	n.play()
+	if judged != 1 || seen == 0 {
+		t.Errorf("judged %d files, and saw %d", judged, seen)
+	}
 }

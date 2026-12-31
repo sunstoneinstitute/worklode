@@ -118,7 +118,7 @@ func TestGitHubCredentialIsAnAppOrAToken(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if got, err := c(t.Context()); got != tc.token || err != nil {
+				if got, err := c.token(t.Context()); got != tc.token || err != nil {
 					t.Errorf("got %q, %v", got, err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -395,5 +395,40 @@ func TestRunServe(t *testing.T) {
 	n.open = true
 	if _, err := serve(); err == nil || !strings.Contains(err.Error(), "without a token") {
 		t.Errorf("a server that anybody may use: %v", err)
+	}
+}
+
+// TestRunServeNeedsABudget starts no service that takes any run.
+func TestRunServeNeedsABudget(t *testing.T) {
+	run := func(args ...string) error {
+		cmd := newRunServeCmd()
+		cmd.SetArgs(append(args, "--github-repo", "o/r", "--model", "m", "--author", "A <a@example.com>"))
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		return cmd.ExecuteContext(t.Context())
+	}
+	if err := run(); err == nil || !strings.Contains(err.Error(), "--max-budget") {
+		t.Errorf("without one: %v", err)
+	}
+	if err := run("--max-budget", "0"); err == nil || !strings.Contains(err.Error(), "positive") {
+		t.Errorf("with none: %v", err)
+	}
+}
+
+// TestAdmit is what a run with a number is held to as well.
+func TestAdmit(t *testing.T) {
+	r := model.Run{AuthorizedBy: "alice", Limits: model.RunLimits{BudgetMicros: 40_000_000}}
+	for name, tc := range map[string]struct {
+		o  serveOptions
+		ok bool
+	}{
+		"no limits":       {serveOptions{}, true},
+		"just enough":     {serveOptions{maxBudget: 40_000_000, starters: []string{"bob", "alice"}}, true},
+		"too dear":        {serveOptions{maxBudget: 39_999_999}, false},
+		"somebody else's": {serveOptions{starters: []string{"bob"}}, false},
+		"another case":    {serveOptions{starters: []string{"Alice"}}, false},
+	} {
+		if err := tc.o.admit(r); (err == nil) != tc.ok {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

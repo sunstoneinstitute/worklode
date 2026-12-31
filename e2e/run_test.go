@@ -313,7 +313,8 @@ func (h *nightHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(http.StatusCreated, obj{"token": nightHubToken, "expires_at": time.Now().Add(time.Hour)})
 		return
 	case path == "/installation":
-		reply(http.StatusOK, obj{"id": 9})
+		reply(http.StatusOK, obj{"id": 9, "permissions": obj{"contents": "write", "pull_requests": "write", "actions": "write",
+			"checks": "read", "statuses": "read", "deployments": "read", "metadata": "read"}})
 		return
 	case !ok || r.Header.Get("Authorization") != "Bearer "+nightHubToken:
 		h.t.Errorf("GitHub was asked for %s %s without the App's token", r.Method, r.URL)
@@ -391,6 +392,8 @@ func (h *nightHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			reply(http.StatusOK, list{})
 		}
+	case "GET actions":
+		reply(http.StatusOK, obj{"workflow_runs": list{}})
 	case "GET compare":
 		from, to, _ := strings.Cut(rest, "...")
 		behind, _ := strconv.Atoi(h.git("rev-list", "--count", to+".."+from))

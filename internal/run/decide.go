@@ -110,7 +110,7 @@ var infraWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 //	  budget                             resume if there is money for more than last time,
 //	                                     else park "task-budget", or "budget" when the run has no more
 //	  killed                             resume, or park "outage" after five
-//	  done, without a change             park "no-change"
+//	  done, without a change             park "no-change", or "unsaved" when work is known elsewhere
 //	  done, and not pushed               publish
 //
 //	by the pull request:
@@ -694,6 +694,9 @@ func (p *pass) start(launches [][]Action) (now [][]Action, waiting int) {
 // finished decides for a change its agent calls done.
 func (p *pass) finished(a Attempt, pr *PullRequest, last model.RunAgent) []Action {
 	if a.Change.SHA == "" {
+		if where := keptAt(a); where != "" {
+			return park(a, model.ParkUnsaved, "the agent finished, and its work is not published; look at "+where)
+		}
 		return park(a, model.ParkNoChange, "the agent finished and changed nothing")
 	}
 	ended := time.Time{}
@@ -752,6 +755,24 @@ func (p *pass) finished(a Attempt, pr *PullRequest, last model.RunAgent) []Actio
 		return p.failed(a, pr, bad, ended)
 	}
 	return p.green(a, pr, doneAt)
+}
+
+// keptAt is where there is work of an attempt of which this runner has no
+// commit, by all that anybody says; empty when nobody knows of any.
+func keptAt(a Attempt) string {
+	switch {
+	case a.Change.Kept != "":
+		return a.Change.Kept
+	case a.SavedAt != "":
+		return a.SavedAt
+	case a.PRNumber != 0:
+		return fmt.Sprintf("pull request #%d", a.PRNumber)
+	case a.PR != nil:
+		return fmt.Sprintf("pull request #%d", a.PR.Number)
+	case a.HeadSHA != "":
+		return "branch " + a.Branch
+	}
+	return ""
 }
 
 // askedAt is when something was last repeated or rebased for a task, or after

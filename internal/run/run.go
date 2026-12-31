@@ -62,6 +62,9 @@ const (
 	ServiceGitHub   Service = "github"
 	ServiceWorklode Service = "worklode"
 	ServiceModel    Service = "model"
+	// ServiceDev is the cluster that changes are deployed to. A runner that
+	// cannot tell leaves it out.
+	ServiceDev Service = "dev"
 )
 
 // Outage is one check failure and the tasks whose checks were repeated for it.
@@ -81,6 +84,12 @@ type Attempt struct {
 	Change  Change
 	PR      *PullRequest
 	Deploy  DeployState
+	// DeployRun is the newest try of the workflow run that deploys the merge of
+	// this attempt, while Deploy is failed: its first failed job. It is nil when
+	// no run is known. DeployNewer says that a deploy of a later commit of the
+	// default branch has started since, so that this one is not to be repeated.
+	DeployRun   *Check
+	DeployNewer bool
 	// Taken is whether somebody else holds the task now, or its lease ended.
 	Taken bool
 }
@@ -109,10 +118,11 @@ type Change struct {
 	SHA      string // newest finished commit saved; empty when there is none
 	Unsaved  bool   // the sandbox may hold work newer than the last save
 	Lost     string // why the last agent's newest work was given up, so that SHA is only part of it; empty otherwise
+	Kept     string // where work is kept that is not in SHA, in plain words, as far as anybody knows; empty when there is none
 	Pushed   bool   // SHA is what the runner last pushed
 	Review   string // why the change needs a person's review (WL-REQ-1325); empty when it does not
 	Conflict bool   // SHA does not rebase onto main without help; false again for a new SHA
-	Diff     Diff   // the change itself, for Classify
+	Diff     Diff   // the change itself, for Classify; also after the merge, until its deploy is confirmed
 }
 
 // PullRequest is the attempt's pull request on GitHub.
@@ -131,6 +141,8 @@ type PullRequest struct {
 	Checks      []Check
 	// ChecksDone is whether every required check on HeadSHA has a conclusion.
 	ChecksDone bool
+	// MergedAt is when it merged; zero before.
+	MergedAt time.Time
 	// ReviewOpen is whether a review holds the merge (WL-REQ-1779).
 	ReviewOpen bool
 	UpdatedAt  time.Time
@@ -191,6 +203,9 @@ const (
 	ActRebase ActionKind = "rebase"
 	// ActRerun repeats the failed jobs of Check on the same commit.
 	ActRerun ActionKind = "rerun"
+	// ActRedeploy repeats the failed jobs of Check, the workflow run that
+	// deployed the attempt's merge.
+	ActRedeploy ActionKind = "redeploy"
 	// ActMerge queues the pull request, or merges it where there is no queue,
 	// only if its head is still HeadSHA.
 	ActMerge ActionKind = "merge"
@@ -214,9 +229,9 @@ type Action struct {
 	State     model.AttemptState // state
 	Park      model.ParkReason   // park
 	End       model.RunEndReason // end
-	Check     *Check             // rerun, and launch for a repair
+	Check     *Check             // rerun, redeploy, and launch for a repair
 	HeadSHA   string             // merge
-	Outage    string             // rerun, rebase, merge: the failure this repeats, or what was asked for, as Outages names it
+	Outage    string             // rerun, redeploy, rebase, merge: the failure this repeats, or what was asked for, as Outages names it
 	Note      string             // one plain sentence for the event log and the report
 }
 
@@ -237,6 +252,12 @@ type DiffFile struct {
 	Mode    string
 	Added   []string
 	Removed []string
+	// Old and New are the file's whole text before and after the change. A new
+	// file has no Old, and a deleted one no New. Whole says that they were
+	// read: it is false for a file that is not text, is over 4 MiB, or is a
+	// link or a submodule. Files git shows no lines for have them too.
+	Old, New string
+	Whole    bool
 }
 
 var reSpace = regexp.MustCompile(`\s+`)

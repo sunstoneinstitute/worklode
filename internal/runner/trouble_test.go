@@ -2,6 +2,7 @@ package runner_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -676,6 +677,35 @@ func TestTakenOutOfTheQueueBefore(t *testing.T) {
 		if a := n.attempt("WL-1"); !asked || a.ParkReason != tc.want {
 			t.Errorf("%s: it came to\n%s", name, n.story())
 		}
+	}
+}
+
+// TestForgottenOutages says that a failure is over when several changes had it,
+// and nothing when a merge or a rebase of one is forgotten.
+func TestForgottenOutages(t *testing.T) {
+	for name, tasks := range map[string][]string{"rebase of WL-1": {"WL-1"}, "lint: no space left": {"WL-1", "WL-2"}} {
+		t.Run(name, func(t *testing.T) {
+			n := one(t, nil, nil)
+			long := n.clock.Now().Add(-5 * time.Hour)
+			raw, err := json.Marshal(map[string]any{"outages": map[string]run.Outage{name: {Since: long, LastRetry: long, Tasks: tasks}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(n.dir, "runs", "1", "state.json")
+			if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			n.minutes(70) // the rules forget after an hour in which GitHub was there
+			if got, want := strings.Contains(n.story(), "were repeated for is over"), len(tasks) > 1; got != want {
+				t.Errorf("it says so: %t, want %t\n%s", got, want, n.story())
+			}
+			if raw, err = os.ReadFile(file); err != nil || strings.Contains(string(raw), name) {
+				t.Errorf("it is still remembered: %v\n%s", err, raw)
+			}
+		})
 	}
 }
 

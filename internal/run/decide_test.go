@@ -167,6 +167,8 @@ func paused(f *Facts, _ *Attempt) { f.Run.State = model.RunPaused }
 func queued(_ *Facts, a *Attempt) { a.State, a.PR.Queued = model.AttemptMerging, true }
 func behind(_ *Facts, a *Attempt) { a.PR.Behind = true }
 
+func kept(_ *Facts, a *Attempt) { a.Change.Kept = "branch worklode/saved/WL-1-x" }
+
 func conflicting(_ *Facts, a *Attempt) { a.PR.Conflicting = true }
 
 // rebased remembers that rebases of WL-1 were asked for, from the first to the
@@ -316,6 +318,13 @@ func TestDecide(t *testing.T) {
 		{"a person took it after a crash", []edit{ran("build", "crashed", 1), set(func(a *Attempt) { a.Taken = true })}, "park taken"},
 		{resumeCheck, []edit{red(ownLog, 1, 30), ran("repair", "crashed", 1), set(func(a *Attempt) { a.State = "working" })}, "launch resume"},
 		{"it changed nothing", []edit{ran("build", "done", 1)}, "park no-change"},
+		{"it finished, and its work is kept elsewhere", []edit{ran("build", "done", 1), kept}, "park unsaved"},
+		{"the server knows of saved work", []edit{ran("build", "done", 1), set(func(a *Attempt) { a.SavedAt = "branch worklode/saved/WL-1-x" })}, "park unsaved"},
+		{"the server knows of a commit", []edit{ran("build", "done", 1), set(func(a *Attempt) { a.HeadSHA = "aaa" })}, "park unsaved"},
+		{"it has a pull request, and nothing is known here", []edit{ran("build", "done", 1), set(func(a *Attempt) { a.PRNumber = 7 })}, "park unsaved"},
+		{"some is kept elsewhere, and there is a change", []edit{pushed, kept}, "state merging, merge"},
+		{"some is kept elsewhere, and some is lost", []edit{pushed, kept, lost}, "park unsaved"},
+		{"it crashed, and its work is kept elsewhere", []edit{ran("build", "crashed", 1), kept}, "launch resume"},
 		{"it finished", []edit{ran("build", "done", 1), set(func(a *Attempt) { a.Change.SHA = "aaa" })}, "publish"},
 		{"it finished, and the run was stopped", []edit{ran("build", "done", 1), set(func(a *Attempt) { a.Change.SHA = "aaa" }), stopped}, "park stopped"},
 		{"it finished a repair", []edit{pushed, set(func(a *Attempt) { a.Change.SHA, a.Change.Pushed = "bbb", false })}, "publish"},
@@ -727,6 +736,7 @@ func TestParkNotes(t *testing.T) {
 		{[]edit{pushed, lost}, "the rest is in /srv/runs/1.bundle"},
 		{[]edit{pushed, queued, expired(70)}, "it may still merge"},
 		{[]edit{pushed, down(ServiceGitHub), stopped}, "what became of its pull request is not known"},
+		{[]edit{ran("build", "done", 1), kept}, "its work is not published; look at branch worklode/saved/WL-1-x"},
 		{[]edit{pushed, takenOut}, "somebody took pull request #7 out of the merge queue"},
 		{[]edit{broke(1_200_000, 0), set(func(a *Attempt) { a.SpentMicros = 2_800_000 })}, "the $1.20 left"},
 	} {

@@ -178,7 +178,8 @@ func (r *Runner) resolve(ctx context.Context) {
 // goOn starts the launches that are paid for and have no sandbox yet.
 func (r *Runner) goOn(ctx context.Context, w *view) {
 	for _, s := range w.attempts {
-		if !s.starting || s.foreign || s.Sandbox.Agent == nil || r.isBusy(s.ID) || r.isFenced() {
+		// A job may be changing what it says about the sandbox.
+		if !s.starting || s.foreign || r.isBusy(s.ID) || s.Sandbox.Agent == nil || r.isFenced() {
 			continue
 		}
 		if r.isDraining() || w.run.State == model.RunEnded {
