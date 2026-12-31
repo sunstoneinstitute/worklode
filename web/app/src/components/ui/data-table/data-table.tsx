@@ -169,7 +169,7 @@ export function DataTable<T>({
           full narrow width, and drops the rounded corners that would look
           odd flush against the viewport edge. Desktop: back to the normal
           70px-margin-respecting, rounded box. */}
-      <div className="-mx-5 w-[calc(100%+40px)] overflow-hidden rounded-none lg:mx-0 lg:w-full lg:rounded-lg">
+      <div className="-mx-5 w-[calc(100%+40px)] max-w-none overflow-hidden rounded-none lg:mx-0 lg:w-full lg:rounded-lg">
         <Table className="w-full min-w-250">
           <TableHeader>
             {table.getHeaderGroups().map((headerGroup) => (
@@ -266,7 +266,14 @@ export function DataTable<T>({
                       .filter(Boolean)
                       .join(" ")}
                   >
-                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                    {(cell.column.columnDef.meta as { column: DataTableColumn<T> }).column.type === "text" ? (
+                      // One line, until it is so long that it would push the other columns out of sight
+                      <div className="w-max max-w-62 whitespace-normal lg:max-w-150">
+                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      </div>
+                    ) : (
+                      flexRender(cell.column.columnDef.cell, cell.getContext())
+                    )}
                   </TableCell>
                 ))}
               </TableRow>

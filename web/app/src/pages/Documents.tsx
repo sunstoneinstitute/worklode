@@ -131,7 +131,7 @@ function DocumentTable({ docs, names }: { docs: Doc[]; names: Map<string | undef
             </AppLink>
           </TableCell>
           <TableCell>
-            <AppLink href={`/projects/${doc.project}`} title={doc.project}>
+            <AppLink href={`/projects/${doc.project}`} title={doc.project} className="block w-max max-w-60 whitespace-normal">
               {names.get(doc.project) || doc.project}
             </AppLink>
           </TableCell>
