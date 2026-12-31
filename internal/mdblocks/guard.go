@@ -2,6 +2,7 @@ package mdblocks
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -51,14 +52,17 @@ type part struct {
 func guard(md []byte, opts ...Option) (blocks []model.EditorBlock, saved []byte, err error) {
 	stored := md
 	md = md[:textEnd(md)] // source leaves out blank lines at the end
-	parsed, err := parse(md, opts...)
-	if err != nil {
-		return nil, nil, err
-	}
 	asSource := func() ([]model.EditorBlock, []byte, error) {
 		blocks := []model.EditorBlock{source(md, model.ByteRange{End: len(md)})}
 		saved, err := Write(blocks)
 		return blocks, saved, err
+	}
+	parsed, err := parse(md, opts...)
+	if errors.Is(err, errTooDeep) {
+		return asSource()
+	}
+	if err != nil {
+		return nil, nil, err
 	}
 	// A body in its stored form, the usual one, needs no rendering.
 	if saved, err = Write(parsed); err != nil || bytes.Equal(saved, stored) {
@@ -160,7 +164,7 @@ func (c partContext) Reference(label string) (gparser.Reference, bool) {
 // toHTML reads a body as the cockpit does. It leaves out what only decorates
 // the page: syntax colours, diagrams and the links on task refs.
 var toHTML = goldmark.New(
-	goldmark.WithExtensions(extension.GFM, mdrender.Emoji, mdrender.Callout, mdrender.CalloutFence),
+	goldmark.WithExtensions(extension.GFM, mdrender.Emoji, mdrender.Callout, mdrender.CalloutFence, mdrender.Bounded),
 	goldmark.WithRendererOptions(html.WithUnsafe(), renderer.WithNodeRenderers(util.Prioritized(allText{}, 1))))
 
 // allText renders the text of a tight list as that of a loose one, since the

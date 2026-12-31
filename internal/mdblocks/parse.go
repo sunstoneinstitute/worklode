@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -28,17 +29,20 @@ import (
 // blocks. The footnote transformer is left out: it drops unreferenced
 // definitions. mdrender.CalloutFence reads Quarto's callout fence.
 func newParser(opts ...gparser.Option) gparser.Parser {
-	p := goldmark.New(
+	md := goldmark.New(
 		goldmark.WithExtensions(
 			extension.Table, extension.Strikethrough, extension.Linkify, extension.TaskList,
 			extension.DefinitionList, mdrender.Emoji, mdrender.CalloutFence,
 		),
 		goldmark.WithParserOptions(append(opts,
 			gparser.WithBlockParsers(util.Prioritized(footnoteInPlace{extension.NewFootnoteBlockParser()}, 999)),
-			gparser.WithInlineParsers(util.Prioritized(extension.NewFootnoteParser(), 101)),
+			gparser.WithInlineParsers(util.Prioritized(footnoteRef{}, 101)),
 		)...),
-	).Parser()
-	p.AddOptions(fixPositions{}) // last, so it reaches the extensions' parsers
+	)
+	p := md.Parser()
+	// Last, so they reach the extensions' parsers.
+	mdrender.Bounded.Extend(md)
+	p.AddOptions(fixPositions{})
 	return p
 }
 
@@ -91,14 +95,42 @@ func (p positioned) SetOption(name gparser.OptionName, value any) {
 
 // footnoteInPlace leaves a footnote definition where it is written. Goldmark's
 // parser moves each one to a list at the first one's place, and loses a
-// definition nested in another. That list, by which a reference finds its
-// definition, gets a copy outside the document.
+// definition nested in another.
 type footnoteInPlace struct{ gparser.BlockParser }
 
-func (p footnoteInPlace) Close(n ast.Node, reader text.Reader, pc gparser.Context) {
-	outside, def := ast.NewDocument(), east.NewFootnote(n.(*east.Footnote).Ref)
-	outside.AppendChild(outside, def)
-	p.BlockParser.Close(def, reader, pc)
+func (p footnoteInPlace) Close(n ast.Node, _ text.Reader, pc gparser.Context) {
+	defined := pc.ComputeIfAbsent(footnotes, func() any { return map[string]bool{} }).(map[string]bool)
+	defined[string(n.(*east.Footnote).Ref)] = true
+}
+
+// footnotes holds the labels of the body's footnotes.
+var footnotes = gparser.NewContextKey()
+
+// footnoteRef reads `[^label]` as a reference to a footnote of the body.
+// Goldmark's own parser goes through every definition for each reference.
+type footnoteRef struct{}
+
+func (footnoteRef) Trigger() []byte { return []byte{'!', '['} }
+
+func (footnoteRef) Parse(parent ast.Node, block text.Reader, pc gparser.Context) ast.Node {
+	line, seg := block.PeekLine()
+	label := 2 // after `[^`, or after `![^`, which is text and a reference
+	if line[0] == '!' {
+		label = 3
+	}
+	if len(line) < label || line[label-1] != '^' {
+		return nil
+	}
+	end := util.FindClosure(line[label:], '[', ']', false, false) //nolint:staticcheck // as goldmark's parser reads it
+	defined, _ := pc.Get(footnotes).(map[string]bool)
+	if end < 0 || !defined[string(line[label:label+end])] {
+		return nil
+	}
+	block.Advance(label + end + 1)
+	if line[0] == '!' {
+		parent.AppendChild(parent, ast.NewTextSegment(seg.WithStop(seg.Start+1)))
+	}
+	return east.NewFootnoteLink(1)
 }
 
 var (
@@ -117,6 +149,10 @@ type config struct{ subject string }
 // no subject is given, `{#id}` stays heading text.
 func Subject(s string) Option { return func(c *config) { c.subject = s } }
 
+// errTooDeep is parse's error for a body with more lists or quotes in each other
+// than mdrender.Bounded reads.
+var errTooDeep = errors.New("mdblocks: blocks nested too deep")
+
 // parse returns md's top-level blocks, before Parse checks what a save keeps.
 func parse(md []byte, opts ...Option) ([]model.EditorBlock, error) {
 	var c config
@@ -127,7 +163,11 @@ func parse(md []byte, opts ...Option) ([]model.EditorBlock, error) {
 	if c.subject == "doc" || c.subject == "rule" {
 		p = attrParser
 	}
-	doc := p.Parse(text.NewReader(md))
+	pc := gparser.NewContext()
+	doc := p.Parse(text.NewReader(md), gparser.WithContext(pc))
+	if mdrender.TooDeep(pc) {
+		return nil, errTooDeep
+	}
 	return blocks(md, doc.FirstChild()), nil
 }
 
@@ -419,6 +459,7 @@ func inProfile(src []byte, n ast.Node, cell bool) bool {
 func hasText(src []byte, l *ast.Link) bool {
 	c := inlineConv{src: src, end: l.Pos()}
 	c.walk(l, nil)
+	c.flush()
 	return strings.Trim(plainText(c.out), "\n") != ""
 }
 
@@ -554,19 +595,20 @@ func last(src []byte, n ast.Node) int {
 	if m < 0 {
 		return m
 	}
-	next := lineEnd(src, m) + 1
-	if next >= len(src) {
-		return m
-	}
 	switch n := n.(type) {
 	case *ast.Heading:
-		if !isATX(n) {
-			return next
+		if isATX(n) {
+			return m
 		}
 	case *east.Table:
-		if n.ChildCount() == 1 { // no body row: the delimiter row is last
-			return next
+		if n.ChildCount() > 1 { // no body row: the delimiter row is last
+			return m
 		}
+	default:
+		return m
+	}
+	if next := lineEnd(src, m) + 1; next < len(src) {
+		return next
 	}
 	return m
 }

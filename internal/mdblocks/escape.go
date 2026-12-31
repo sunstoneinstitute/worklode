@@ -103,10 +103,19 @@ func flatten(runs []model.InlineContent) []styledRune {
 // the characters on both sides of each one.
 func mergeText(runs []model.InlineContent) []model.InlineContent {
 	var out []model.InlineContent
-	for _, r := range runs {
-		if l := len(out) - 1; l >= 0 && r.Type == "text" && out[l].Type == "text" && maps.Equal(out[l].Styles, r.Styles) {
-			out[l].Text += r.Text
-			continue
+	for i := 0; i < len(runs); {
+		r, from := runs[i], i
+		joins := func(q model.InlineContent) bool {
+			return r.Type == "text" && q.Type == "text" && maps.Equal(r.Styles, q.Styles)
+		}
+		for i++; i < len(runs) && joins(runs[i]); i++ {
+		}
+		if i > from+1 {
+			var text strings.Builder
+			for _, q := range runs[from:i] {
+				text.WriteString(q.Text)
+			}
+			r.Text = text.String()
 		}
 		out = append(out, r)
 	}

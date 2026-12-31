@@ -28,6 +28,11 @@ type inlineConv struct {
 	src []byte
 	out []model.InlineContent
 	end int // source offset just past the last run, for finding a shortcode
+	// tail is the text of out's last run while more may join it: a run can take
+	// in one piece for each line or escape of a long paragraph. emoji says its
+	// text is not the source's bytes. runs and the next run put it in out.
+	tail  []byte
+	emoji bool
 	// Offsets of the backslashes before a bracket, still in out: runs drops them.
 	brackets map[int]bool
 }
@@ -35,6 +40,7 @@ type inlineConv struct {
 // runs is c.out without its bracket escapes, except those that keep the text
 // from being a term mark (markBrackets).
 func (c *inlineConv) runs() []model.InlineContent {
+	c.flush()
 	if len(c.brackets) == 0 {
 		return c.out
 	}
@@ -140,28 +146,40 @@ func (c *inlineConv) text(t string, at int, styles map[string]bool, emoji bool) 
 		return
 	}
 	c.end = at + len(t)
-	if l := len(c.out) - 1; !emoji && l >= 0 {
-		p := &c.out[l]
-		if p.Type == "text" && !c.isEmoji(*p) && p.Offset+len(p.Text) == at && maps.Equal(p.Styles, styles) {
-			p.Text += t
+	if len(c.tail) > 0 && !emoji && !c.emoji {
+		p := &c.out[len(c.out)-1]
+		if p.Offset+len(c.tail) == at && maps.Equal(p.Styles, styles) {
+			c.tail = append(c.tail, t...)
+			c.emoji = !c.inSource(t, at)
 			return
 		}
 	}
-	c.out = append(c.out, model.InlineContent{Type: "text", Text: t, Styles: styles, Offset: at})
+	c.flush()
+	c.out = append(c.out, model.InlineContent{Type: "text", Styles: styles, Offset: at})
+	c.tail = append(c.tail, t...)
+	c.emoji = !c.inSource(t, at)
 }
 
-// isEmoji reports whether r is an emoji run: its text is not the source's
-// bytes, where a soft break's space stands for a newline.
-func (c *inlineConv) isEmoji(r model.InlineContent) bool {
-	if r.Offset+len(r.Text) > len(c.src) {
-		return true
+// flush puts the last run's text in out.
+func (c *inlineConv) flush() {
+	if len(c.tail) > 0 {
+		c.out[len(c.out)-1].Text = string(c.tail)
+		c.tail = c.tail[:0]
 	}
-	for i := range len(r.Text) {
-		if s := c.src[r.Offset+i]; s != r.Text[i] && (s != '\n' || r.Text[i] != ' ') {
-			return true
+}
+
+// inSource reports whether t is the source's bytes at at, where a soft break's
+// space stands for a newline. An emoji's text is not.
+func (c *inlineConv) inSource(t string, at int) bool {
+	if at+len(t) > len(c.src) {
+		return false
+	}
+	for i := range len(t) {
+		if s := c.src[at+i]; s != t[i] && (s != '\n' || t[i] != ' ') {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 func (c *inlineConv) link(href string, pos int, fill func(*inlineConv)) {
@@ -171,6 +189,7 @@ func (c *inlineConv) link(href string, pos int, fill func(*inlineConv)) {
 	if len(l.Content) > 0 {
 		l.Offset = l.Content[0].Offset
 	}
+	c.flush()
 	c.out = append(c.out, l)
 	c.end = sub.end
 }

@@ -13,22 +13,20 @@ import (
 // Cache memoises Body's output so a body is rendered once per edit rather
 // than once per page view.
 //
-// Rendering an untrusted body is expensive in a way no cap fixes. goldmark's
-// inline parser is quadratic on repeated "[x](" — a hostile 64 KiB body,
-// exactly what maxBody still admits, measured at 1.584s of CPU — and balance() hands the sanitised
-// fragment to html.ParseFragment before maxRendered can bite, building a
-// ~1.9M-node DOM and allocating 315 MB for output that is then discarded.
-// maxBody and maxRendered bound how far each can grow; neither makes the
-// worst admissible body cheap. Paying that per view is the defect. Paying it
-// once per distinct body is not, so the cache — not a redesigned balance
-// pass — is the fix for both (WL-222).
+// Rendering an untrusted body is expensive in a way no cap fixes. balance()
+// hands the sanitised fragment to html.ParseFragment before maxRendered can
+// bite, building a ~1.9M-node DOM and allocating 315 MB for output that is
+// then discarded. Bounded, maxBody and maxRendered limit how far each step can
+// grow; none makes the worst admissible body cheap. Paying that per view is the
+// defect. Paying it once per distinct body is not, so the cache — not a
+// redesigned balance pass — is the fix for it (WL-222).
 //
 // The key is the body's SHA-256, which is what "per revision" means here:
 // tasks carry no revision counter, and the content hash is strictly better
 // than the (id, updated_at) pair that would stand in for one. It cannot go
 // stale, it collapses identical bodies across tasks into one entry, and it
 // keeps this package unaware of what a task is. Hashing 64 KiB costs tens of
-// microseconds against the 1.584s it replaces. SHA-256 rather than a fast
+// microseconds against the render it replaces. SHA-256 rather than a fast
 // non-cryptographic hash because bodies are attacker-controlled: a forgeable
 // key would let one task's HTML be served under another's.
 type Cache struct {
@@ -41,8 +39,8 @@ type Cache struct {
 
 	// flight coalesces concurrent misses on the same body. Without it the
 	// cache would not bound a burst: N simultaneous views of one hostile
-	// task would each start their own 1.584s render, which is the cost this
-	// type exists to charge only once.
+	// task would each start their own render, which is the cost this type
+	// exists to charge only once.
 	flight singleflight.Group
 
 	metrics *Metrics

@@ -44,10 +44,12 @@
 package mdrender
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -287,14 +289,17 @@ func hyphenAdjacent(value []byte, start, end int) bool {
 // the heading value sits in, "" outside one: a rule ref in the heading of its
 // own section links to the rule, since an in-page link would point at itself.
 func findRefs(value []byte, keys ProjectKeys, self string) []refMatch {
+	// out holds the earlier patterns' matches in document order, and after them
+	// this pattern's, which never overlap each other. next puts them in order.
 	var out []refMatch
+	ordered := 0
+	next := func() {
+		slices.SortFunc(out, func(a, b refMatch) int { return cmp.Compare(a.start, b.start) })
+		ordered = len(out)
+	}
 	taken := func(s, e int) bool {
-		for _, m := range out {
-			if s < m.end && e > m.start {
-				return true
-			}
-		}
-		return false
+		i := sort.Search(ordered, func(i int) bool { return out[i].end > s })
+		return i < ordered && out[i].start < e
 	}
 	for _, loc := range shorthandRef.FindAllIndex(value, -1) {
 		if taken(loc[0], loc[1]) {
@@ -303,6 +308,7 @@ func findRefs(value []byte, keys ProjectKeys, self string) []refMatch {
 		end := trimDot(value, loc[1])
 		out = append(out, refMatch{loc[0], end, "/" + string(value[loc[0]:end])})
 	}
+	next()
 	for _, loc := range ruleRefRe.FindAllIndex(value, -1) {
 		if taken(loc[0], loc[1]) {
 			continue
@@ -314,6 +320,7 @@ func findRefs(value []byte, keys ProjectKeys, self string) []refMatch {
 		}
 		out = append(out, refMatch{loc[0], loc[1], href})
 	}
+	next()
 	for _, loc := range entityRef.FindAllIndex(value, -1) {
 		if taken(loc[0], loc[1]) {
 			continue
@@ -334,12 +341,14 @@ func findRefs(value []byte, keys ProjectKeys, self string) []refMatch {
 		}
 		return refMatch{loc[0], end, href}
 	}
+	next()
 	for _, loc := range keywordRef.FindAllSubmatchIndex(value, -1) {
 		if keys.home == "" || taken(loc[0], loc[1]) {
 			continue
 		}
 		out = append(out, section(loc, loc[2], loc[3], loc[4], loc[5]))
 	}
+	next()
 	for _, loc := range bareRef.FindAllSubmatchIndex(value, -1) {
 		if keys.home == "" || taken(loc[0], loc[1]) {
 			continue
@@ -348,6 +357,7 @@ func findRefs(value []byte, keys ProjectKeys, self string) []refMatch {
 	}
 	// Task ids last: a document shorthand (WL-SPEC-74) contains a token this
 	// pattern also matches, and running last lets the shorthand win.
+	next()
 	for _, loc := range taskRef.FindAllSubmatchIndex(value, -1) {
 		if !keys.has(string(value[loc[2]:loc[3]])) || hyphenAdjacent(value, loc[0], loc[1]) {
 			continue
@@ -357,11 +367,7 @@ func findRefs(value []byte, keys ProjectKeys, self string) []refMatch {
 		}
 		out = append(out, refMatch{loc[0], loc[1], taskRefPrefix + string(value[loc[0]:loc[1]])})
 	}
-	for i := 1; i < len(out); i++ {
-		for j := i; j > 0 && out[j].start < out[j-1].start; j-- {
-			out[j], out[j-1] = out[j-1], out[j]
-		}
-	}
+	next()
 	return out
 }
 

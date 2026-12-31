@@ -334,8 +334,9 @@ func TestFallbackEscapes(t *testing.T) {
 		// Over maxBody: goldmark is quadratic on some inline shapes, so
 		// oversize input is never handed to the parser.
 		{"over size", payload + strings.Repeat("x", 64<<10)},
-		// Over the parser's 512 open elements. 1.2 KB of plain markdown.
-		{"over nesting", payload + "\n\n" + strings.Repeat("> ", 600) + "x"},
+		// Over the HTML parser's 512 open elements. Bounded keeps Markdown's own
+		// quotes and lists below that.
+		{"over nesting", payload + "\n\n" + strings.Repeat("<div>", 600) + "x"},
 		// Over maxRendered: distinct titles defeat the Noah's Ark clause, so
 		// every following block re-opens all 400 formatting elements.
 		{"over rendered", payload + "\n\n" + amplifier(400, 4700)},
