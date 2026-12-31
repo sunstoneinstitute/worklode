@@ -1,6 +1,6 @@
 // Package meter is the way out of an agent's sandbox. It passes the agent's
 // calls to the model provider and makes the launch's spending limit hold, and
-// it lets the agent reach the few hosts it needs.
+// it lets the agent reach the few hosts and packages it needs.
 //
 // The limit holds because of one rule: a call is forwarded only when the most
 // it can cost fits in what is left of the launch's reservation, with every
@@ -10,17 +10,20 @@
 //
 // Each agent has a socket of its own. The sandbox has no network, only that
 // socket, so the socket tells the meter which launch is calling. One listener
-// takes three forms of request:
+// takes four forms of request:
 //
 //   - POST /v1/messages and its token counter are calls to the model.
 //   - CONNECT host:443 is a tunnel to an allowed host, for TLS that asks for the
 //     same host.
+//   - GET /packages/ is a file that a lock file of the project names, from a
+//     package registry.
 //   - An absolute http:// address is allowed for one configured Worklode
 //     server, which has no TLS in development.
 package meter
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -67,11 +70,19 @@ type Config struct {
 	ProviderKey string
 	Prices      Prices
 
-	// Hosts returns the hosts that an agent may reach besides the package
-	// registries: the Worklode server, the project's git hosts and the lines of
-	// .worklode/egress.txt (see ParseEgress). The file must come from the
-	// default branch: an agent can write to its own copy. Optional.
+	// Hosts returns the hosts that an agent may reach: the Worklode server, the
+	// project's git hosts and the lines of .worklode/egress.txt (see
+	// ParseEgress). The file must come from the default branch: an agent can
+	// write to its own copy. A package registry in it stays refused. Optional.
 	Hosts func(agentID int64) ([]string, error)
+	// Locks returns the files that say which packages an agent may fetch: every
+	// one for which IsLockFile is true, from commits of the default branch. An
+	// agent could name anything in its own copy. The same path can come twice,
+	// from two commits. Optional: without it no package is served.
+	Locks func(agentID int64) ([]LockFile, error)
+	// Packages is a directory for fetched packages. All runs on a host can share
+	// one, and it can be deleted while none is on. Optional: Dir/packages.
+	Packages string
 	// Plain is the Worklode server when it has no TLS. Optional.
 	Plain PlainServer
 	// Proxy is the runner's own way out. Optional: http.ProxyFromEnvironment
@@ -106,6 +117,7 @@ type Meter struct {
 	// plainTransport goes to the Worklode server on this host, so it uses no
 	// proxy.
 	plainTransport *http.Transport
+	packages       *packages
 	journal        *journal
 	paused         atomic.Bool
 	tcp            *listener
@@ -188,6 +200,10 @@ func New(cfg Config) (*Meter, error) {
 	}
 	m.journal = j
 	if err := m.replay(entries); err != nil {
+		j.close()
+		return nil, err
+	}
+	if m.packages, err = newPackages(m, cmp.Or(cfg.Packages, filepath.Join(cfg.Dir, "packages"))); err != nil {
 		j.close()
 		return nil, err
 	}
@@ -320,6 +336,10 @@ func (m *Meter) Open(agentID int64, reservedMicros int64) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	pins, err := m.allowedPackages(agentID)
+	if err != nil {
+		return "", err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a := m.accounts[agentID]
@@ -353,7 +373,7 @@ func (m *Meter) Open(agentID int64, reservedMicros int64) (string, error) {
 			return "", err
 		}
 	}
-	a.hosts = hosts
+	a.hosts, a.pins = hosts, pins
 	if a.server == nil {
 		ln, err := listenSocket(m.SocketDir(agentID))
 		if err != nil {
@@ -415,6 +435,7 @@ func (m *Meter) Shutdown() error {
 	}
 	m.transport.CloseIdleConnections()
 	m.plainTransport.CloseIdleConnections()
+	m.packages.close()
 	return m.journal.close()
 }
 

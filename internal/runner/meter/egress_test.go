@@ -146,7 +146,7 @@ func TestTunnel(t *testing.T) {
 		agent  int64
 		target string
 		want   int
-	}{{1, "GIT.example.com.:443", 200}, {1, "other.example.com:443", 403}, {2, "other.example.com:443", 200}, {2, "git.example.com:443", 403}, {1, "proxy.golang.org:443", 200}} {
+	}{{1, "GIT.example.com.:443", 200}, {1, "other.example.com:443", 403}, {2, "other.example.com:443", 200}, {2, "git.example.com:443", 403}, {1, "proxy.golang.org:443", 403}} {
 		if _, _, resp := b.tunnel(c.agent, c.target, ""); resp.StatusCode != c.want {
 			t.Errorf("agent %d to %s: got %d, want %d", c.agent, c.target, resp.StatusCode, c.want)
 		}

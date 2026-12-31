@@ -51,6 +51,7 @@ type account struct {
 
 	slots     chan struct{}   // one for each request being read, waiting or under way
 	hosts     map[string]bool // where its tunnels may go
+	pins      *pins           // the packages that it may fetch
 	server    *listener
 	tunnels   map[net.Conn]bool
 	ctx       context.Context // ends with the launch
