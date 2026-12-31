@@ -82,6 +82,14 @@ describe("/approvals/$approvalId", () => {
     await waitFor(() => expect(approvals.rows[4]).toMatchObject({ state: "changes_requested", decision_note: "The header breaks" }))
   })
 
+  it("says in words what an impact review of a task is about", async () => {
+    const moment = "2026-12-13T10:15:30.12472Z"
+    Object.assign(approvals.rows[4], { entity_kind: "task", entity_id: "WL-1", reviewed_revision: moment, subject_revision: `${moment}+acme/pipeline#12@068c7fc03eb53958c936a9f2bb446b888524a515` })
+    await renderApp("/approvals/5")
+    expect(await screen.findByText(/Approved before/)).toHaveTextContent("Approved before, as it was on 2026-12-13 10:15")
+    expect(within(await section("Decision history")).getByRole("link", { name: "As it was on 2026-12-13 10:15 with acme/pipeline#12 at 068c7fc" })).toBeInTheDocument()
+  })
+
   it("keeps a note being typed when somebody else saves one, and lets its writer choose", async () => {
     const user = userEvent.setup()
     const { queryClient } = await renderApp("/approvals/5")

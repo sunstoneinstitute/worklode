@@ -6,7 +6,7 @@ import { Fact } from "@/components/view/page"
 import { Row } from "@/components/view/row-list"
 import { Time } from "@/components/view/time"
 import { ApprovalDecision } from "./ApprovalDecision"
-import { Version } from "./Version"
+import { SubjectVersion, Version } from "./Version"
 import { hasLane, isMoment, kindName, subjectName, waitsFor } from "./words"
 
 /** One approval that waits for a decision: what it is about, who it waits for, and the decision itself (WL-REQ-1765). `loading` is whether its list is still being read. */
@@ -27,7 +27,7 @@ export function ApprovalRow({ approval, inProject = false, loading, onDecided }:
         {/* A pull request's version is a commit, named here as GitHub does; its approval page has it in full. An impact review's is a pair. */}
         {version && (approval.entity_kind !== "pr" || approval.review_kind !== "impact") ? (
           <Fact label={approval.entity_kind === "pr" ? "Commit" : isMoment(version) ? "As it was on" : "Version"}>
-            <Version value={approval.entity_kind === "pr" ? version.slice(0, 7) : version} />
+            {approval.entity_kind === "pr" ? <Version value={version.slice(0, 7)} /> : <SubjectVersion approval={approval} />}
           </Fact>
         ) : null}
         {hasLane(approval) ? (

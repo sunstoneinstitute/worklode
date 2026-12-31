@@ -46,6 +46,17 @@ describe("/reviews", () => {
     expect(within(task).getByRole("link", { name: /^History of Draw the legend, as it was on 2026-12-13/ })).toBeInTheDocument()
   })
 
+  it("says in words which version an impact review asks about, with the whole of it on hover", async () => {
+    const pair = "2026-12-13T10:15:30.12472Z+acme/pipeline#12@068c7fc03eb53958c936a9f2bb446b888524a515"
+    Object.assign(approvals.rows[4], { entity_kind: "task", entity_id: "WL-1", entity_ref: "WL-1", title: "Draw the legend", url: "/tasks/WL-1", subject_revision: pair })
+    await renderApp("/reviews")
+    const task = (await rows("Assigned to nobody"))[1]
+    expect(task).toHaveTextContent("As it was on 2026-12-13 10:15 with acme/pipeline#12 at 068c7fc")
+    expect(task).not.toHaveTextContent("068c7fc0")
+    expect(within(task).getByTitle(pair)).toBeInTheDocument()
+    expect(within(task).getByRole("link", { name: "History of Draw the legend, as it was on 2026-12-13 10:15" })).toBeInTheDocument()
+  })
+
   it("keeps a decision the viewer may not make on the page, disabled, with the reason", async () => {
     await renderApp("/reviews")
     const [report, dataset] = await rows("Assigned to someone else")
