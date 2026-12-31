@@ -27,7 +27,8 @@ func TestIntakeListReadsFactsByIndex(t *testing.T) {
 		}
 		lines, err := collectRows(rows, "explain", func(r rowScanner) (string, error) {
 			var l string
-			return l, r.Scan(&l)
+			err := r.Scan(&l)
+			return l, err
 		})
 		if err != nil {
 			t.Fatal(err)
