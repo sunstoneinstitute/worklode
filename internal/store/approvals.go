@@ -104,10 +104,10 @@ func RequestDocApproval(tx *sql.Tx, now time.Time, docID int64, version int) err
 }
 
 // DefaultSubjectRevision returns the revision an ad-hoc requirement binds to
-// when the caller names none: a document's current version, a pull request's
-// head commit, a task's updated_at (tasks carry no version column, and an
-// approval without a revision can never be decided, WL-REQ-1608), and "" for a
-// deliverable.
+// when the caller names none: a document's or deliverable's current version, a
+// pull request's head commit, a task's updated_at (tasks carry no version
+// column, and an approval without a revision can never be decided,
+// WL-REQ-1608), and "" for a deliverable nothing was submitted for.
 //
 // It doubles as the existence check the ad-hoc route needs: ErrNotFound when
 // no row under kind has entityID, ErrInvalidInput for a kind outside
@@ -140,7 +140,8 @@ func DefaultSubjectRevision(tx *sql.Tx, kind, entityID string) (string, error) {
 	var query string
 	switch kind {
 	case "deliverable":
-		query = `SELECT '' FROM deliverables WHERE id = $1`
+		query = `SELECT coalesce((SELECT 'v' || max(dv.n) FROM deliverable_versions dv
+		                           WHERE dv.deliverable_id = d.id), '') FROM deliverables d WHERE d.id = $1`
 	case "pr":
 		// A push locks the row before it moves the approvals to the new head,
 		// so a sign-off asked for meanwhile is not left at the old one.
@@ -589,7 +590,7 @@ type DecideInput struct {
 	Note string
 	// Revision, TextSHA256 and NoteSHA256 are the subject_revision, the
 	// document's text and the impact note the decider was shown, "" for a caller
-	// who does not say (checkApprovalSeen). A sign-off of an idea's dossier must
+	// who does not say (checkApprovalSeen). A sign-off on the editorial path must
 	// carry its revision.
 	Revision   string
 	TextSHA256 string
@@ -636,7 +637,9 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 		return nil, fmt.Errorf("%w: a decision needs a deciding actor", ErrInvalidInput)
 	}
 
-	if err := lockApprovalSubject(tx, in.ApprovalID); err != nil && !errors.Is(err, ErrNotFound) {
+	// A closed project is CheckDecision's to refuse, so that the refusal is the
+	// one the pages show.
+	if err := lockApprovalSubject(tx, in.ApprovalID); err != nil && !errors.Is(err, ErrProjectClosed) && !errors.Is(err, ErrNotFound) {
 		return nil, err
 	}
 	// Read after the lock and not with it: a read that waited for the lock sees
@@ -824,7 +827,7 @@ func decisionFacts(ctx context.Context, db rowsQueryer, actorID string, ids []in
 	rows, err := db.QueryContext(ctx,
 		`SELECT a.id,
 		        CASE WHEN a.entity_kind = 'pr' THEN coalesce(pr.author, '')
-		             ELSE coalesce(d.created_by, del.created_by, tk.created_by, '') END,
+		             ELSE coalesce(d.created_by, `+deliverableAuthor("del")+`, tk.created_by, '') END,
 		        CASE WHEN a.entity_kind = 'pr' THEN coalesce(me.github_username, '')
 		             ELSE $1::text END,
 		        coalesce(d.kind = 'plan', false),
@@ -840,6 +843,7 @@ func decisionFacts(ctx context.Context, db rowsQueryer, actorID string, ids []in
 		 `+approvalEntityJoins+`
 		 LEFT JOIN projects p ON p.id = `+approvalProjectID+`
 		 LEFT JOIN actors me ON me.id = $1
+		 `+governedJoin+`
 		 WHERE a.id = ANY($2)`,
 		actorID, ids)
 	if err != nil {
@@ -859,6 +863,11 @@ func decisionFacts(ctx context.Context, db rowsQueryer, actorID string, ids []in
 		}
 		if g.dossierOf != "" {
 			dossiers[g.dossierOf], human = append(dossiers[g.dossierOf], id), g.human
+		}
+		if v, err := g.version(); err != nil {
+			return nil, fmt.Errorf("decision facts for %s: %w", actorID, err)
+		} else if v != nil {
+			f.governed = v
 		}
 		if f.note, err = noteRulesFor(actorID, owners); err != nil {
 			return nil, fmt.Errorf("decision facts for %s: %w", actorID, err)
@@ -883,6 +892,16 @@ func decisionFacts(ctx context.Context, db rowsQueryer, actorID string, ids []in
 		}
 	}
 	return out, nil
+}
+
+// deliverableAuthor is the SQL for who wrote what is up for sign-off on
+// deliverable d: the submitter of its current version, else whoever declared
+// it. Promotion declares deliverables, which is no authorship of a version.
+func deliverableAuthor(d string) string {
+	return `(CASE WHEN EXISTS (SELECT 1 FROM deliverable_versions dv WHERE dv.deliverable_id = ` + d + `.id)
+	              THEN (SELECT dv.created_by FROM deliverable_versions dv
+	                     WHERE dv.deliverable_id = ` + d + `.id ORDER BY dv.n DESC LIMIT 1)
+	              ELSE ` + d + `.created_by END)`
 }
 
 // ReopenApproval flips changes_requested back to awaiting (WL-REQ-124's
@@ -972,8 +991,9 @@ const approvalProjectID = `coalesce(t.project_id, d.project_id, del.project_id, 
 
 // approvalEntityTitle and approvalEntityURL are what a queue row renders of
 // whichever entity join matched: the title a reader scans for, and the one
-// address that opens it. A PR jumps out to GitHub and a deliverable to its
-// declared address if it has one; the rest are cockpit pages. An intake task opens the idea it carries,
+// address that opens it. A PR jumps out to GitHub and a deliverable to the
+// address of the version under review, or its declared address if it has one;
+// the rest are cockpit pages. An intake task opens the idea it carries,
 // because its approvers sign off the whole dossier and the task shows only the
 // pitch. A numbered
 // document opens at its canonical URL, the same spelling as
@@ -989,6 +1009,8 @@ const (
 	approvalEntityURL   = `coalesce(pr.url,
 		'/projects/' || d.project_id || '/' || d.kind || '/' || nullif(d.number, 0),
 		'/docs/' || d.id,
+		(SELECT nullif(dv.url, '') FROM deliverable_versions dv
+		  WHERE dv.deliverable_id = del.id AND 'v' || dv.n = a.subject_revision),
 		nullif(del.url, ''),
 		'/projects/' || del.project_id || '/deliverables#' || del.id,
 		(SELECT '/ideas/' || i.id || '/intake' FROM ideas i
@@ -1387,7 +1409,8 @@ func (s *Store) governedReferences(ctx context.Context, kind, id, revision strin
 		`SELECT a.entity_kind, a.entity_id, `+approvalEntityRef+`, a.revision,
 		        coalesce(`+approvalEntityTitle+`, ''), coalesce(`+approvalEntityURL+`, '')
 		   FROM (SELECT to_kind AS entity_kind, split_part(to_id, '@', 1) AS entity_id,
-		                split_part(to_id, '@', 2) AS revision
+		                split_part(to_id, '@', 2) AS revision,
+		                split_part(to_id, '@', 2) AS subject_revision
 		           FROM entity_edges
 		          WHERE from_kind = $1 AND from_id = $2 AND rel = 'references_revision') a
 		   `+approvalEntityJoins+`

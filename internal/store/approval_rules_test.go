@@ -389,6 +389,14 @@ func TestValidateFlowRefusals(t *testing.T) {
 			f.Requirements[0].Role = ""
 			return f
 		}, true},
+		{"full commit hashes", func(f model.ApprovalFlow) model.ApprovalFlow {
+			f.Requirements[0].Revision = "commit"
+			return f
+		}, false},
+		{"unknown revision kind", func(f model.ApprovalFlow) model.ApprovalFlow {
+			f.Requirements[0].Revision = "tag"
+			return f
+		}, true},
 		{"self-review of a flow kind", func(f model.ApprovalFlow) model.ApprovalFlow {
 			f.SelfReview = []string{"doc"}
 			return f

@@ -226,9 +226,9 @@ type ApprovalListResponse struct {
 //
 // Role and Actor are optional and mutually exclusive: a lane demands a group
 // or a person, never both. Lane defaults to ApprovalLaneByHand on a pull
-// request and to "", the no-lane row, on anything else. Revision defaults to a
-// document's current version, a pull request's head commit, a task's
-// updated_at, and "" otherwise.
+// request and to "", the no-lane row, on anything else. Revision defaults to
+// the current version of a document or deliverable, a pull request's head
+// commit, and a task's updated_at.
 type RequireApprovalInput struct {
 	EntityKind string `json:"entity_kind"`
 	EntityID   string `json:"entity_id"`
@@ -264,7 +264,8 @@ type DecideApprovalInput struct {
 	Verdict string `json:"verdict"`
 	Note    string `json:"note,omitempty"`
 	// Revision is the exact version the approver saw: the row's
-	// subject_revision as they read it. An editorial sign-off requires it.
+	// subject_revision as they read it. An editorial or deliverable sign-off
+	// requires it.
 	Revision   string `json:"revision,omitempty"`
 	TextSHA256 string `json:"text_sha256,omitempty"`
 	// NoteSHA256 is read on an impact review only.
