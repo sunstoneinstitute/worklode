@@ -1,6 +1,7 @@
 import { HttpResponse, http } from "msw"
 import type { components } from "@/api/schema"
 import { refuseChanged, shaOf } from "../as-read"
+import { db } from "../db"
 import type { Ok } from "../typed"
 
 type Detail = Ok<"/api/v1/approvals/{id}", "get">
@@ -125,6 +126,7 @@ export const handlers = [
     found.state = verdict === "approve" ? "approved" : verdict === "reject" ? "rejected" : "changes_requested"
     found.waiting_on = undefined
     found.decision_note = note
+    found.resolving_actor = db.me.id
     found.resolving_actor_name = "Mona Reviewer"
     found.resolved_at = "2026-10-20T10:00:00Z"
     found.decision_source = "web"

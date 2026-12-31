@@ -2,6 +2,7 @@ import "@testing-library/jest-dom/vitest"
 import { configure } from "@testing-library/react"
 import { toast } from "sonner"
 import { afterAll, afterEach, beforeAll } from "vitest"
+import { pageSession } from "@/api/session"
 import { resetMocks } from "@/mocks/all"
 import { server } from "@/mocks/node"
 
@@ -14,6 +15,7 @@ beforeAll(() => server.listen({ onUnhandledRequest: "error" }))
 afterEach(() => {
   server.resetHandlers()
   resetMocks()
+  pageSession.reset()
 })
 afterAll(async () => {
   server.close()

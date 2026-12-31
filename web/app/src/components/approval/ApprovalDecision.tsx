@@ -2,7 +2,7 @@ import { useId, useState } from "react"
 import { cn } from "cn"
 import { toast } from "sonner"
 import { type Approval, type Verdict, useDecideApproval } from "@/api/approvals"
-import { HttpError } from "@/api/queries"
+import { HttpError, LostAnswer } from "@/api/queries"
 import { Button } from "@/components/ui/button"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { useAsRead } from "@/hooks/use-as-read"
@@ -73,6 +73,12 @@ export function ApprovalDecision({ approval, atEnd, follow = false, onDecided }:
       if (error instanceof HttpError && error.changed) {
         takeNewest()
         setStood(undefined)
+      }
+      if (error instanceof LostAnswer) {
+        void error.recorded.then(() => {
+          toast.success(`${act.done} ${what}`)
+          setAsking((now) => (now === act ? null : now))
+        })
       }
       throw error
     }

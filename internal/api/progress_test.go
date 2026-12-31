@@ -455,8 +455,8 @@ func TestProgressWritesNeedABrowserSession(t *testing.T) {
 		if rr := doReq(t, h, "POST", path, token, map[string]any{}); rr.Code != http.StatusForbidden {
 			t.Errorf("%s with a token = %d; want 403", act, rr.Code)
 		}
-		if rr := jsonPost(t, h, path, "", `{}`); rr.Code != http.StatusForbidden {
-			t.Errorf("%s with no session = %d; want 403", act, rr.Code)
+		if rr := jsonPost(t, h, path, "", `{}`); rr.Code != http.StatusUnauthorized {
+			t.Errorf("%s with no session = %d; want 401", act, rr.Code)
 		}
 		if rr := withSession(t, h, "POST", path, dana, `{}`); rr.Code != http.StatusForbidden {
 			t.Errorf("%s without the page's headers = %d; want 403", act, rr.Code)

@@ -1,7 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "./client"
-import { failure, readAgain } from "./queries"
+import { LostAnswer, failure, isUnanswered, readAgain } from "./queries"
 import type { components, paths } from "./schema"
+import { pageSession } from "./session"
 
 export type Approval = components["schemas"]["AwaitingApproval"]
 export type ApprovalDetail = components["schemas"]["ApprovalDetail"]
@@ -33,6 +34,74 @@ export function useApproval(id: string) {
   })
 }
 
+const LEAVES: Record<Verdict, string> = { approve: "approved", request_changes: "changes_requested", reject: "rejected" }
+
+/** Whether `now` carries the decision that the reader sent when the approval stood as in `before` */
+function isDecidedAs(now: Approval, before: Approval, verdict: Verdict, note = "") {
+  return (
+    now.state === LEAVES[verdict] && now.resolving_actor === pageSession.reader() && (now.decision_note ?? "") === note.trim() && now.resolved_at !== before.resolved_at
+  )
+}
+
+/** The approval, as far as one can be read */
+async function look(id: string) {
+  const { data } = await api.GET("/api/v1/approvals/{id}", { params: { path: { id } } }).catch(() => ({ data: undefined }))
+  return data
+}
+
+/** By write, "decide 7": stops waiting to see whether the last one was recorded */
+const waiting = new Map<string, () => void>()
+
+/**
+ * Sends a write about one approval. When its answer is lost, the approval itself
+ * tells whether it was recorded. If it was, the write is done like any other. If
+ * that cannot be told now, it throws a `LostAnswer`, and looks again whenever the
+ * page has read approvals, until the reader sends it again. The server can refuse
+ * it then because the first one was recorded, so the approval has the last word.
+ */
+async function sendSurely<T>(queryClient: QueryClient, act: "decide" | "note", id: string, send: () => Promise<T>, isRecorded: (now: Approval) => boolean) {
+  const key = `${act} ${id}`
+  const again = waiting.get(key)
+  again?.()
+  try {
+    return await send()
+  } catch (error) {
+    const unanswered = isUnanswered(error)
+    if (!unanswered && !again) throw error
+    const now = await look(id)
+    if (now && isRecorded(now)) return now
+    throw unanswered ? new LostAnswer(error as Error, seenLater(queryClient, key, id, isRecorded)) : error
+  }
+}
+
+function seenLater(queryClient: QueryClient, key: string, id: string, isRecorded: (now: Approval) => boolean) {
+  return new Promise<void>((resolve) => {
+    let looking = false
+    const check = (now?: Approval) => {
+      if (!now || !isRecorded(now)) return
+      stop()
+      resolve()
+    }
+    const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+      if (event.type !== "updated" || event.action.type !== "success" || event.query.queryKey[0] !== "approvals") return
+      const read = event.query.state.data as Approval | Approval[]
+      const now = [read].flat().find((approval) => String(approval.id) === id)
+      if (now || looking) return check(now)
+      // A list of what is open does not show what was decided
+      looking = true
+      void look(id).then((found) => {
+        looking = false
+        if (waiting.get(key) === stop) check(found)
+      })
+    })
+    const stop = () => {
+      unsubscribe()
+      if (waiting.get(key) === stop) waiting.delete(key)
+    }
+    waiting.set(key, stop)
+  })
+}
+
 /** What a decision sends: the verdict, why, the version and the text it is about, and the decision it replaces */
 function decideBody(approval: Approval, verdict: Verdict, note: string): components["schemas"]["DecideApprovalInput"] {
   return { verdict, note: note.trim() || undefined, revision: approval.subject_revision, text_sha256: approval.text_sha256, decision_sha256: approval.decision_sha256 }
@@ -46,13 +115,19 @@ function decideBody(approval: Approval, verdict: Verdict, note: string): compone
 export function useDecideApproval() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async ({ approval, verdict, note = "" }: { approval: Approval; verdict: Verdict; note?: string }) => {
-      const { data, error, response } = await api.POST("/api/v1/approvals/{id}/decide", {
-        params: { path: { id: String(approval.id) } },
-        body: decideBody(approval, verdict, note),
-      })
-      if (error) throw failure(error, response)
-      return data
+    mutationFn: ({ approval, verdict, note = "" }: { approval: Approval; verdict: Verdict; note?: string }) => {
+      const id = String(approval.id)
+      return sendSurely(
+        queryClient,
+        "decide",
+        id,
+        async () => {
+          const { data, error, response } = await api.POST("/api/v1/approvals/{id}/decide", { params: { path: { id } }, body: decideBody(approval, verdict, note) })
+          if (error) throw failure(error, response)
+          return data
+        },
+        (now) => isDecidedAs(now, approval, verdict, note),
+      )
     },
     onSettled: (_, error) => readAgain(queryClient, error),
   })
@@ -62,11 +137,18 @@ export function useDecideApproval() {
 export function useNoteApproval(id: string) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async (note: string) => {
-      const { data, error, response } = await api.POST("/api/v1/approvals/{id}/note", { params: { path: { id } }, body: { note } })
-      if (error) throw failure(error, response)
-      return data
-    },
+    mutationFn: (note: string) =>
+      sendSurely(
+        queryClient,
+        "note",
+        id,
+        async () => {
+          const { data, error, response } = await api.POST("/api/v1/approvals/{id}/note", { params: { path: { id } }, body: { note } })
+          if (error) throw failure(error, response)
+          return data
+        },
+        (now) => now.note?.trim() === note.trim(),
+      ),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["approvals"] }),
   })
 }

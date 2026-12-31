@@ -1,7 +1,8 @@
 // sessionwrite.go holds the checks that a browser's write came from this
-// server's own pages. The session cookie is already SameSite=Lax; these are the
-// second lock, and the one that still holds in a deployment with no login
-// provider, where there is no cookie to withhold (WL-REQ-1338, WL-REQ-1770).
+// server's own pages, and from a page of the person who is signed in. The
+// session cookie is already SameSite=Lax; these are the second lock, and the
+// one that still holds in a deployment with no login provider, where there is
+// no cookie to withhold (WL-REQ-1338, WL-REQ-1770).
 package api
 
 import (
@@ -18,6 +19,12 @@ const (
 	pageHeaderName  = "X-Requested-With"
 	pageHeaderValue = "lode-web"
 )
+
+// pageActorHeader is the header in which the web app names, percent-encoded,
+// the actor its page was loaded for. It never says who acts (WL-REQ-1338): it
+// only stops a request of one person's page from being made as another, who has
+// since signed in in the same browser.
+const pageActorHeader = "X-Lode-Actor"
 
 // sameOriginForm reports whether a state-changing form submission came from
 // this server's own pages (the MCP consent page's). Sec-Fetch-Site is authoritative where the
@@ -94,4 +101,23 @@ func (s *server) sessionWriteAllowed(w http.ResponseWriter, r *http.Request) boo
 		}
 	}
 	return true
+}
+
+// pageActorSignedIn refuses a request whose page was loaded for somebody else
+// than the session is for now, reads included: a page shows and sends only what
+// is its own reader's. The header is optional, so a client that does not send it
+// is not checked. The answer is a 401, because the session that the page knew
+// has ended. It writes the refusal itself and returns false; the caller then
+// returns.
+func (s *server) pageActorSignedIn(w http.ResponseWriter, r *http.Request, sub Subject) bool {
+	named := r.Header.Get(pageActorHeader)
+	if named == "" || sub.Via != authSession {
+		return true
+	}
+	if actor, err := url.PathUnescape(named); err == nil && actor == sub.ActorID {
+		return true
+	}
+	s.observeAPISessionRequest("refused_actor")
+	writeErr(w, http.StatusUnauthorized, "somebody else is signed in now")
+	return false
 }
