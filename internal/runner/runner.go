@@ -89,6 +89,10 @@ func (o Own) Is(number int64, head string, opened time.Time) bool {
 	return slices.Contains(o.Heads, head) || !o.Since.IsZero() && !opened.Before(o.Since)
 }
 
+// MaxBundle is how large a bundle from a sandbox may be, in bytes. A Repo takes
+// no larger one over, and a Launcher writes none.
+const MaxBundle = 512 << 20
+
 // Repo is the runner's own bare copy of a repository. An agent never touches
 // it, and nothing in an agent's workspace is trusted: work comes out of a
 // sandbox as a git bundle, and goes in as a fresh clone.

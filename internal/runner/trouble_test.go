@@ -119,6 +119,30 @@ func halves(runner.Spec) runnertest.Script {
 	}
 }
 
+// TestRefusedBundlesHaveAnEnd has so many refused bundles on the runner's disk
+// already that another one stays in its sandbox.
+func TestRefusedBundlesHaveAnEnd(t *testing.T) {
+	n := one(t, nil, halves)
+	kept := filepath.Join(n.dir, "runs", "99", "bundles", "1.refused.bundle")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(kept), 0o700), os.WriteFile(kept, nil, 0o600), os.Truncate(kept, 8*runner.MaxBundle)); err != nil {
+		t.Fatal(err)
+	}
+	n.cfg.Repo = &oddRepo{Repo: n.repo, save: func(context.Context, string) error {
+		return &runner.RefusedError{What: "take the work over", Err: errors.New("second.txt has 60 MiB")}
+	}}
+	n.play()
+	a := n.attempt("WL-1")
+	if a.State != model.AttemptParked || !strings.Contains(a.SavedAt, "the workspace of agent") || strings.Contains(a.SavedAt, ".refused.bundle") {
+		t.Errorf("the attempt is %s, and its work at %q", a.State, a.SavedAt)
+	}
+	if left, _ := filepath.Glob(filepath.Join(n.dir, "runs", "*", "bundles", "*")); len(left) != 1 {
+		t.Errorf("the runner's disk has %q", left)
+	}
+	if boxes, err := n.boxes.List(t.Context(), 1); err != nil || len(boxes) != 1 {
+		t.Errorf("the sandbox did not stay: %v, %v", boxes, err)
+	}
+}
+
 // TestHalfTheWorkIsNoChange has the last work of an agent refused. What was
 // saved while it worked is half of the task, whatever the agent said.
 func TestHalfTheWorkIsNoChange(t *testing.T) {
