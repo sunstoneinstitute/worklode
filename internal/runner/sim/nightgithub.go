@@ -67,7 +67,7 @@ func (g githubPort) PullRequest(_ context.Context, branch string, number int64) 
 func (h *Hub) show(pr *PullRequest) *run.PullRequest {
 	queued := slices.Contains(h.queue, pr)
 	out := &run.PullRequest{
-		Number: pr.number, HeadSHA: pr.head, Open: pr.state == "open", Merged: pr.state == "merged", MergeSHA: pr.mergeSHA, Queue: true,
+		Number: pr.number, HeadSHA: pr.head, Open: pr.state == "open", Merged: pr.state == "merged", MergeSHA: pr.mergeSHA, Queue: true, OtherBase: pr.base,
 		Queued: queued, Dequeued: !queued && pr.dequeued != "", Dequeues: pr.dequeues, UpdatedAt: pr.updated,
 		ReviewOpen: pr.held() && !h.mute,
 	}
@@ -190,12 +190,10 @@ func (g githubPort) Merge(_ context.Context, number int64, head string, until ti
 	switch {
 	case pr == nil:
 		return no("merge", "no pull request %d", number)
+	case pr.base != "":
+		return no(fmt.Sprintf("merge pull request #%d", number), "it goes to %s, which is not the default branch", pr.base)
 	case pr.state == "merged":
 		return nil
-	case pr.base != "":
-		g.h.mergeAside(pr)
-		g.h.w.breach(Overruled, pr.task.ID, "the run merges it into %s, where a person has pointed it", pr.base)
-		return g.told(nil)
 	case pr.head != head:
 		return runner.ErrHeadMoved
 	case !until.IsZero() && !g.h.w.now.Before(until):

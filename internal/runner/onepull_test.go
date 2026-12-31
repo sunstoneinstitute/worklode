@@ -119,6 +119,26 @@ func TestEndedWhileTheRunnerIsAway(t *testing.T) {
 	}
 }
 
+// TestEndedBeforeTheRunOpensIt has a person open the pull request from the
+// branch that the run has pushed, and end it, before the run opens one.
+func TestEndedBeforeTheRunOpensIt(t *testing.T) {
+	for how, end := range ends {
+		n, over := one(t, nil, good), false
+		n.calls.Fault = func(_ int, name string) runnertest.Fault {
+			if name == "github.OpenPullRequest" && !over {
+				over = true
+				if _, err := n.hub.OpenPullRequest(t.Context(), runnertest.Branch("WL-1"), "Do it", "", runner.Own{}); err != nil {
+					t.Error(err)
+				}
+				end(n.hub)
+			}
+			return runnertest.None
+		}
+		n.play()
+		n.once(t, how, "")
+	}
+}
+
 // TestNewStartAfterAClosedPullRequest: a person who puts a task back wants
 // another pull request.
 func TestNewStartAfterAClosedPullRequest(t *testing.T) {
@@ -159,6 +179,27 @@ func TestMergedAtAnOlderCommit(t *testing.T) {
 		n.play()
 		if n.once(t, "merged", "more.txt"); n.attempt("WL-1").HeadSHA != first {
 			t.Errorf("the server has it at %s, and it merged at %s", n.attempt("WL-1").HeadSHA, first)
+		}
+	}
+}
+
+// TestPointedElsewhere has a person point the pull request at another branch,
+// also right before the merge that the rules have allowed.
+func TestPointedElsewhere(t *testing.T) {
+	for _, call := range []string{"github.OpenPullRequest", "github.Merge"} {
+		for _, queue := range []bool{false, true} {
+			n := one(t, nil, good)
+			n.hub.Queue = queue
+			n.calls.Fault = func(_ int, name string) runnertest.Fault {
+				if n.hub.PRs() > 0 && (name == call || call == "github.OpenPullRequest") {
+					n.hub.Edit(1, func(p *run.PullRequest) { p.OtherBase = "release-1" })
+				}
+				return runnertest.None
+			}
+			n.play()
+			if a := n.attempt("WL-1"); a.ParkReason != model.ParkTaken || !strings.Contains(a.Note, "release-1") || len(n.hub.Merges()) > 0 {
+				t.Errorf("before %s, queue %t: %s (%s), %q, merged %q\n%s", call, queue, a.State, a.ParkReason, a.Note, n.hub.Merges(), n.story())
+			}
 		}
 	}
 }

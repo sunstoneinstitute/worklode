@@ -340,8 +340,9 @@ func runPullRequests(ctx context.Context, q rowsQueryer, run *model.Run) ([]mode
 // had left to them, as the merge of the attempt that left it. That frees what
 // waits for its task, and takes it off the reports. The runner has looked at
 // GitHub, which this server may not be able to do. What the server can tell is
-// that a run left the pull request, in a project of the run that says so. With
-// anything else nothing happens.
+// that a run left the pull request, in a project of the run that says so, and
+// what GitHub itself has told it of the pull request, if anything. When one of
+// these says otherwise, nothing happens.
 func (s *Store) recordMergedByHand(ctx context.Context, runID, epoch int64, m model.MergedPullRequest) (err error) {
 	outcome := "refused"
 	defer func() { s.metrics.runStart("merged_by_hand", outcome, err) }()
@@ -354,7 +355,9 @@ func (s *Store) recordMergedByHand(ctx context.Context, runID, epoch int64, m mo
 			return err
 		}
 		var left, id int64
-		err = tx.QueryRowContext(ctx, `SELECT l.run_id, l.id`+leftUnmerged+`AND l.repo = $2 AND l.pr_number = $3`,
+		err = tx.QueryRowContext(ctx, `SELECT l.run_id, l.id`+leftUnmerged+`AND l.repo = $2 AND l.pr_number = $3
+			AND NOT EXISTS (SELECT 1 FROM github_pull_requests p
+			                 WHERE p.repo = l.repo AND p.number = l.pr_number AND p.state <> 'merged')`,
 			run.Limits.Projects, m.Repo, m.Number).Scan(&left, &id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errRunUnchanged

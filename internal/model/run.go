@@ -14,7 +14,6 @@ type RunState string
 
 const (
 	RunActive RunState = "active" // may start agents and merge, within its limits
-	RunPaused RunState = "paused" // starts nothing new and merges nothing; running agents go on
 	RunEnded  RunState = "ended"  // final; EndReason says why
 )
 
@@ -366,7 +365,9 @@ type RunLeftOut struct {
 
 // EndRunInput is the body of POST /api/v1/runs/{id}/stop. A person sends it
 // with no epoch and no reason; the runner sends both. A person's stop counts
-// as long as work of the run is open, also when the run has ended by itself.
+// as long as work of the run is open, also when the run has ended by itself. On
+// a run that has ended, the runner's adds its Note to the one there, once and
+// within an hour, and changes nothing else.
 type EndRunInput struct {
 	Epoch  int64        `json:"epoch,omitempty"`
 	Reason RunEndReason `json:"reason,omitempty"`

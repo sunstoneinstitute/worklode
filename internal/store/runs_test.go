@@ -772,6 +772,79 @@ func TestEndRunByAPerson(t *testing.T) {
 	wantErr(t, "stop of no run", err, ErrNotFound)
 }
 
+// TestRunnerAddsItsNote: what the runner has to say of the whole run still gets
+// onto a run that its time or a person ended first, once, from that runner only
+// and for an hour, and changes nothing else about the end.
+func TestRunnerAddsItsNote(t *testing.T) {
+	t.Parallel()
+	const full = "The disk was too full to start an agent."
+	send := func(f *runFixture, r *model.Run, epoch int64, note string) (*model.Run, error) {
+		return f.s.EndRun(f.Context(), r.ID, "bot", model.EndRunInput{Epoch: epoch, Reason: model.RunEndIdle, Note: note})
+	}
+	for name, c := range map[string]struct {
+		end    func(*runFixture, *model.Run)
+		reason model.RunEndReason
+		before string
+		want   string
+	}{
+		"its time is up": {func(f *runFixture, r *model.Run) { *f.now = r.Limits.ExpiresAt; f.next(r) }, model.RunEndExpired, "", full},
+		"a person stops it": {func(f *runFixture, r *model.Run) {
+			if _, err := f.s.EndRun(f.Context(), r.ID, "stig", model.EndRunInput{Note: "enough"}); err != nil {
+				f.Fatal(err)
+			}
+		}, model.RunEndStopped, "enough", "enough. " + full},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRunFixture(t)
+			r := f.start(nil)
+			c.end(f, r)
+			ended := *f.now
+			*f.now = f.now.Add(59 * time.Minute)
+			_, err := send(f, r, 2, full)
+			wantErr(t, "a note of another runner", err, ErrNotRunner)
+			_, err = send(f, r, 1, strings.Repeat("x", maxEndNote+1))
+			wantErr(t, "a note without an end", err, ErrRunConflict)
+			if got, err := send(f, r, 1, " "); err != nil || got.EndNote != c.before {
+				t.Fatalf("no note = %+v, %v, want %q", got, err, c.before)
+			}
+			for range 2 { // the answer may be lost
+				got, err := send(f, r, 1, full)
+				if err != nil || got.EndNote != c.want || got.EndReason != c.reason || got.State != model.RunEnded || !got.EndedAt.Equal(ended) {
+					t.Fatalf("the note = %+v, %v, want %q and the end unchanged", got, err, c.want)
+				}
+			}
+			if n := f.count(`SELECT count(*) FROM events WHERE type = 'run.end_note_added' AND payload->>'note' = $1 AND payload->>'by' = 'bot'`, full); n != 1 {
+				t.Errorf("%d events for one note", n)
+			}
+			*f.now = f.now.Add(2 * time.Minute)
+			_, err = send(f, r, 1, "Late.")
+			wantErr(t, "a note after an hour", err, ErrRunConflict)
+			if got, err := send(f, r, 1, full); err != nil || got.EndNote != c.want {
+				t.Errorf("the old note again = %+v, %v", got, err)
+			}
+			if n := f.count(`SELECT count(*) FROM events WHERE type = 'run.ended'`); n != 1 {
+				t.Errorf("%d run.ended events, want 1", n)
+			}
+		})
+	}
+
+	// A person can still stop what the ended run holds, and their note comes first.
+	f := newRunFixture(t)
+	f.task()
+	r := f.start(nil)
+	f.mustNext(r)
+	*f.now = r.Limits.ExpiresAt
+	f.next(r)
+	if _, err := send(f, r, 1, full); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.s.EndRun(t.Context(), r.ID, "stig", model.EndRunInput{Note: "take it out"})
+	if err != nil || got.EndReason != model.RunEndStopped || got.EndNote != "take it out. "+full {
+		t.Errorf("stop = %+v, %v", got, err)
+	}
+}
+
 // TestPersonStopsAnEndedRun: a run that ended by itself still has work open,
 // and a person's stop must reach it. The log keeps why it ended first.
 func TestPersonStopsAnEndedRun(t *testing.T) {

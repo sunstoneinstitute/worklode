@@ -86,6 +86,7 @@ func (h *Hub) mergeAside(pr *PullRequest) {
 	h.must(h.bare, "github", "update-ref", "refs/heads/"+otherBase, pr.head)
 	h.heads[otherBase] = pr.head
 	pr.state, pr.mergeSHA, pr.updated, pr.armed = "merged", pr.head, h.w.now, false
+	pr.base = otherBase
 }
 
 // putBack takes the newest commit off main again, if it is this change.

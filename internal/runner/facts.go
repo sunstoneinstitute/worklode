@@ -220,9 +220,6 @@ func (r *Runner) sandboxFacts(w *view, s *seen) Usage {
 		s.starting, s.Sandbox.Preparing = true, true
 		s.Sandbox.Alive = true // not dead, at least: nothing was lost
 		s.Sandbox.ProgressAt = agent.StartedAt
-		if w.run.State == model.RunPaused {
-			s.Sandbox.ProgressAt = now // it may not start, which is nobody's fault
-		}
 	case !known && r.st.asking(&s.RunAttempt):
 		s.starting, s.Sandbox.Preparing = true, true // the next pass asks for the answer again
 		s.Sandbox.Alive = true

@@ -44,7 +44,7 @@ import (
 //	rerun    1. write down which attempt of the check failed
 //	         2. ask GitHub, which does nothing while a repeat runs
 //	         3. tell the server the new count, which is a number and no increment
-//	merge    1. read the run once more: a stopped or paused run merges nothing,
+//	merge    1. read the run once more: a stopped run merges nothing,
 //	            nor does one that waits for the deploy of another task
 //	         2. write down the commit, and ask GitHub for that commit only; the
 //	            run's end is looked at right before the request that merges

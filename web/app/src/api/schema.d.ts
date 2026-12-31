@@ -7447,7 +7447,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** End a run, as a person at any time or as its runner with the epoch; no agent starts and nothing merges after it. A person's stop also counts on a run that ended by itself and still holds a task */
+        /** End a run, as a person at any time or as its runner with the epoch; no agent starts and nothing merges after it. A person's stop also counts on a run that ended by itself and still holds a task, and the runner's adds its note to a run that ended within the last hour */
         post: {
             parameters: {
                 query?: never;
