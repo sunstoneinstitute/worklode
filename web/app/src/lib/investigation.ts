@@ -23,7 +23,7 @@ export function stageLabel(stage: string) {
 }
 
 /** Sign-off roles are Keycloak groups; `one` completes "waiting for …" */
-const SIGN_OFF_ROLES: Record<string, { label: string; one: string }> = {
+export const SIGN_OFF_ROLES: Record<string, { label: string; one: string }> = {
   editors: { label: "Editor", one: "an Editor" },
   "science-leads": { label: "Science Lead", one: "the Science Lead" },
   "analysis-reviewers": { label: "Analysis reviewer", one: "an Analysis reviewer" },

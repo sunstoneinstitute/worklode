@@ -1,5 +1,6 @@
 import type { Approval } from "@/api/approvals"
 import { ApprovalDecision } from "@/components/approval/ApprovalDecision"
+import { Lane } from "@/components/approval/Lane"
 import { subjectName, waitsFor } from "@/components/approval/words"
 import { AppLink } from "@/components/view/app-link"
 import { Fact } from "@/components/view/page"
@@ -23,7 +24,7 @@ export function DocApprovals({ approvals }: { approvals: Approval[] }) {
                 <AppLink href={`/tasks/${approval.task}`}>{approval.task}</AppLink>
               </Fact>
             ) : null}
-            <Fact label="Lane">{approval.lane}</Fact>
+            <Lane approval={approval} />
             <Fact label="Waiting for">{waitsFor(approval)}</Fact>
             <Fact label="Asked">
               <Time value={approval.created_at} age />

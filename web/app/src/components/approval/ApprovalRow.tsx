@@ -6,8 +6,9 @@ import { Fact } from "@/components/view/page"
 import { Row } from "@/components/view/row-list"
 import { Time } from "@/components/view/time"
 import { ApprovalDecision } from "./ApprovalDecision"
+import { Lane } from "./Lane"
 import { SubjectVersion, Version } from "./Version"
-import { hasLane, isMoment, kindName, subjectName, waitsFor } from "./words"
+import { isMoment, kindName, subjectName, waitsFor } from "./words"
 
 /** One approval that waits for a decision: what it is about, who it waits for, and the decision itself (WL-REQ-1765). `loading` is whether its list is still being read. */
 export function ApprovalRow({ approval, inProject = false, loading, onDecided }: { approval: Approval; inProject?: boolean; loading: boolean; onDecided?: () => void }) {
@@ -18,7 +19,7 @@ export function ApprovalRow({ approval, inProject = false, loading, onDecided }:
         <EntityLink approval={approval} />
         {approval.review_kind === "impact" ? <Chip tone="info">impact review</Chip> : null}
       </p>
-      <p className="flex flex-wrap gap-x-4 gap-y-1 text-13 wrap-anywhere text-text-primary/75">
+      <p className="flex flex-wrap gap-x-4 gap-y-1.5 text-13 wrap-anywhere text-text-primary/75">
         <span>
           {kindName(approval.entity_kind)} <span className="font-mono">{approval.entity_ref}</span>
         </span>
@@ -30,11 +31,7 @@ export function ApprovalRow({ approval, inProject = false, loading, onDecided }:
             {approval.entity_kind === "pr" ? <Version value={version.slice(0, 7)} /> : <SubjectVersion approval={approval} />}
           </Fact>
         ) : null}
-        {hasLane(approval) ? (
-          <Fact label="Lane">
-            <span className="font-mono">{approval.lane}</span>
-          </Fact>
-        ) : null}
+        <Lane approval={approval} />
         <Fact label="Waiting for">{waitsFor(approval)}</Fact>
         <Fact label="Asked">
           <Time value={approval.created_at} age />
@@ -43,6 +40,12 @@ export function ApprovalRow({ approval, inProject = false, loading, onDecided }:
           History
         </AppLink>
       </p>
+      {/* The answer to an impact review judges this */}
+      {approval.review_kind === "impact" && approval.note ? (
+        <p className="max-w-prose wrap-anywhere whitespace-pre-wrap">
+          <span className="font-medium">What the change means here:</span> {approval.note}
+        </p>
+      ) : null}
     </Row>
   )
 }
