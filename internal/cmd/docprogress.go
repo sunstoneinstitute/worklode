@@ -20,7 +20,10 @@ reason (WL-REQ-1962), e.g. "2 your turn · 1 failing · 3 idle".
 This is the same reading the cockpit's Progress page draws, so an agent
 sees what a person sees. Nothing here is stored — every state is
 recomputed from the covers edges, the plans and their minted tasks on
-each call, so it cannot disagree with the run board or ` + "`lode doc todo`" + `.
+each call.
+
+Only requirements count. A spec's other rules and its explanatory text are
+nothing a plan builds. ` + "`lode doc todo`" + ` also lists a catalogue no plan covers.
 
 ` + "`lode doc todo <ref>`" + ` answers the same question for one spec, in more
 detail; this is the whole project at a glance. There is no completion

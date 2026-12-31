@@ -34,7 +34,7 @@ func (c *Client) SpecProgress(ctx context.Context, id int64) (model.SpecProgress
 // Tasks the reader may not see are counted under their plan, never named.
 func SpecProgressRender(w io.Writer, sp model.SpecProgress) {
 	fmt.Fprintf(w, "%s  %s  %s\n", sp.Ref, sp.Title, sp.Status)
-	fmt.Fprintf(w, "sections: %s\n", progressStates(sp.Sections))
+	fmt.Fprintf(w, "requirements: %s\n", progressStates(sp.Sections))
 	fmt.Fprintf(w, "next: %s\n", sp.Next.Text)
 	if len(sp.Counts) > 0 {
 		fmt.Fprintln(w, stallCounts(sp.Counts))
@@ -87,6 +87,7 @@ func reasonWords(s string) string { return strings.ReplaceAll(s, "_", " ") }
 var progressGroupLabels = map[string]string{
 	"active": "Active", "planning": "Needs planning",
 	"no_record": "No execution record", "built": "Built",
+	progress.NoRequirements: "No requirements",
 }
 
 var progressGroupHelp = map[string]string{
@@ -94,10 +95,12 @@ var progressGroupHelp = map[string]string{
 	"planning":  "a human has to plan or accept",
 	"no_record": "the record is missing, not the work",
 	"built":     "nothing to do",
+
+	progress.NoRequirements: "nothing in it to build",
 }
 
 // ProgressTable prints one spec per line under its WL-REQ-1335 group header: the
-// spec's reference and title, the count of its sections in each state, and
+// spec's reference and title, the count of its requirements in each state, and
 // the act that moves it next, followed by its open tasks per stall reason
 // (WL-REQ-1962). An empty group is omitted rather than printed
 // as a heading with nothing under it.
@@ -132,10 +135,8 @@ func ProgressTable(w io.Writer, p model.ProjectProgress) {
 	}
 }
 
-// progressStates renders a spec's section counts by state, in the WL-REQ-1336 bar
-// order, omitting a state the spec has none of. Sections in "bound" are not
-// owed (WL-REQ-1335) and so are not counted — the same rule the page's strip draws
-// by.
+// progressStates renders a spec's requirement counts by state, in the
+// WL-REQ-1336 bar order, omitting a state the spec has none of.
 func progressStates(sections []model.ProgressSection) string {
 	counts := make(map[string]int, len(progress.BarOrder))
 	for _, sec := range sections {
