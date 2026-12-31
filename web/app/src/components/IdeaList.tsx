@@ -172,6 +172,7 @@ export function IdeaList() {
         onUpdateRow={onUpdateRow}
         onRemoveRow={onRemoveRow}
         title="Ideas"
+        empty={(filtered) => (filtered ? "No ideas match." : "You have no ideas yet.")}
         {...urlState}
         toolbarActions={
           <Button asChild variant="outline" size="sm" className="rounded-full border border-text-primary bg-transparent px-4 text-text-primary hover:bg-text-primary hover:text-background dark:hover:border-highlight dark:hover:bg-highlight dark:hover:text-text-dark">

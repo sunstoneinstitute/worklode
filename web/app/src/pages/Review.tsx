@@ -4,6 +4,7 @@ import type { Review as ReviewData, ReviewGuide } from "@/api/queries"
 import { ThreadItem } from "@/editor/CommentPanel"
 import { AppLink } from "@/components/view/app-link"
 import { Main } from "@/components/view/main"
+import { People } from "@/components/view/names"
 import { QueryPage } from "@/components/view/page"
 import { usePageTitle } from "@/hooks/use-page-title"
 
@@ -52,7 +53,7 @@ function ReviewBody({ review, id }: { review: ReviewData; id: string }) {
         <ul className="flex flex-col gap-1">
           {rounds.map((r) => (
             <li key={r.round}>
-              Round {r.round}: {(r.verdict ?? "").replaceAll("_", " ")} by {r.actor}{r.focused ? " (focused)" : ""}
+              Round {r.round}: {(r.verdict ?? "").replaceAll("_", " ")} by <People ids={[r.actor]} />{r.focused ? " (focused)" : ""}
               {r.overall_note ? `. ${r.overall_note}` : ""}
             </li>
           ))}
@@ -85,7 +86,7 @@ function Guide({ guide }: { guide: ReviewGuide }) {
             {f.orientation ? <span>{f.orientation}</span> : null}
             {(f.skims ?? []).map((s) => (
               <span key={`${s.from}-${s.to}`} className="text-text-primary/50">
-                Lines {s.from}-{s.to}: skimmed by {s.decided_by}
+                Lines {s.from}-{s.to}: skimmed by <People ids={[s.decided_by]} />
               </span>
             ))}
           </li>
