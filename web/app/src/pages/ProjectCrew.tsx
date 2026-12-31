@@ -11,6 +11,7 @@ import { LazyDetails } from "@/components/investigation/LazyDetails"
 import { Moment } from "@/components/investigation/Moment"
 import { ActForm, PersonField, SelectField } from "@/components/investigation/fields"
 import { Chip } from "@/components/view/chip"
+import { KeepRefusals } from "@/components/view/kept-refusal"
 import { Empty, Page, QueryPart, Section } from "@/components/view/page"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { CREW_ROLES, crewRoleLabel, list } from "@/lib/investigation"
@@ -57,23 +58,25 @@ function Roster({ projectId, crew, closed, staged }: { projectId: string; crew: 
   const members = [...crew].sort((a, b) => Number(b.lead) - Number(a.lead) || nameOf(a).localeCompare(nameOf(b)))
   return (
     <>
-      {handoff && !closed ? <PendingHandoff projectId={projectId} handoff={handoff} crew={crew} /> : null}
+      <KeepRefusals>{handoff && !closed ? <PendingHandoff projectId={projectId} handoff={handoff} /> : null}</KeepRefusals>
       <Section title="Who is on it" count={crew.length}>
         {readOnly && !closed ? (
           <p className="text-text-primary/75">Only the people on this Crew change it. Ask {crew.length ? list(lead ? [nameOf(lead)] : ["one of them"]) : "an administrator"} to add you.</p>
         ) : null}
         {crew.length && !lead && !closed ? <p className="font-medium">Nobody leads this project yet. Add the lead below: only they move it from stage to stage.</p> : null}
         {crew.length ? (
-          <ul aria-label="Crew members" className="flex flex-col rounded-card bg-surface px-5">
-            {members.map((m) => (
-              <MemberRow
-                key={m.actor}
-                projectId={projectId}
-                member={m}
-                removable={!readOnly && !m.lead && (!m.deputy || picksDeputy || m.actor === me.id)}
-              />
-            ))}
-          </ul>
+          <KeepRefusals>
+            <ul aria-label="Crew members" className="flex flex-col rounded-card bg-surface px-5">
+              {members.map((m) => (
+                <MemberRow
+                  key={m.actor}
+                  projectId={projectId}
+                  member={m}
+                  removable={!readOnly && !m.lead && (!m.deputy || picksDeputy || m.actor === me.id)}
+                />
+              ))}
+            </ul>
+          </KeepRefusals>
         ) : (
           <Empty>No Crew yet. Add the lead first.</Empty>
         )}

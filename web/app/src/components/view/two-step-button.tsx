@@ -3,6 +3,7 @@ import { cn } from "cn"
 import { Button } from "@/components/ui/button"
 import { asSentence } from "@/lib/sentence"
 import { ActProblem } from "./act-problem"
+import { useKeptRefusal } from "./kept-refusal"
 
 /**
  * A write that asks before it acts (WL-REQ-1337). The first click turns the
@@ -17,6 +18,10 @@ import { ActProblem } from "./act-problem"
  * the keyboard on focus. `reasonId` names the element that already says the
  * reason on the page; the button then points at that and prints nothing.
  *
+ * `subject` names the version the question is about. When it changes under an
+ * open question the button is a button again, so a question about one version
+ * never turns into one about the next.
+ *
  * `overlay` is for a button in a dense row: from `sm` up the question is laid
  * over the button, ending at its right edge, so nothing around it moves.
  */
@@ -26,6 +31,7 @@ export function TwoStepButton({
   onConfirm,
   disabledReason,
   reasonId,
+  subject,
   variant = "default",
   size = "default",
   overlay = false,
@@ -36,6 +42,7 @@ export function TwoStepButton({
   onConfirm: () => Promise<unknown>
   disabledReason?: string
   reasonId?: string
+  subject?: string
   variant?: "default" | "outline" | "destructive"
   size?: "default" | "sm" | "xs"
   overlay?: boolean
@@ -46,7 +53,19 @@ export function TwoStepButton({
   const trigger = useRef<HTMLButtonElement>(null)
   const refocus = useRef(false)
   const ownReasonId = useId()
+  const { acting, refused } = useKeptRefusal(error)
 
+  // Why it cannot be used now says more than why it was refused before
+  if (disabledReason && error) setError(undefined)
+
+  const asked = useRef(subject)
+  useLayoutEffect(() => {
+    if (asked.current === subject) return
+    asked.current = subject
+    if (step !== "armed") return
+    refocus.current = !!box.current?.contains(document.activeElement)
+    setStep("idle")
+  }, [subject, step])
   // In the same moment as the question goes, so the focus is never nowhere
   useLayoutEffect(() => {
     if (step === "idle" && refocus.current) {
@@ -78,6 +97,7 @@ export function TwoStepButton({
       await onConfirm()
     } catch (e) {
       setError(e instanceof Error ? e : new Error())
+      refused(e)
     }
     refocus.current = true
     setStep("idle")
@@ -88,6 +108,7 @@ export function TwoStepButton({
       // The hover text is on the span: the button takes no pointer events
       <span title={disabledReason} className="relative inline-flex max-w-full flex-col items-start gap-1">
         <Button
+          ref={trigger}
           type="button"
           variant={variant}
           size={size}
@@ -127,6 +148,7 @@ export function TwoStepButton({
           className={cn(overlay && "transition-colors", step !== "idle" && "invisible max-sm:hidden")}
           onClick={() => {
             setError(undefined)
+            acting()
             setStep("armed")
           }}
         >

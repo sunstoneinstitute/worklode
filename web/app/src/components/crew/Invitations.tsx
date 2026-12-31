@@ -5,6 +5,7 @@ import { Moment } from "@/components/investigation/Moment"
 import { More } from "@/components/investigation/More"
 import { ActForm, PersonField, SelectField, TextField } from "@/components/investigation/fields"
 import { useNames } from "@/components/investigation/people"
+import { KeepRefusals } from "@/components/view/kept-refusal"
 import { Section } from "@/components/view/page"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { CREW_ROLES, crewRoleLabel } from "@/lib/investigation"
@@ -62,7 +63,7 @@ function People({ title, people, readOnly, children: [row, form] }: { title: str
   if (readOnly && !waiting.length) return null
   return (
     <Section title={title} count={waiting.length}>
-      {waiting.length ? <ul className="flex flex-col gap-3">{waiting.map(row)}</ul> : null}
+      <KeepRefusals>{waiting.length ? <ul className="flex flex-col gap-3">{waiting.map(row)}</ul> : null}</KeepRefusals>
       {readOnly ? null : form}
     </Section>
   )

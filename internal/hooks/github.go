@@ -591,12 +591,13 @@ const prLane = ""
 // openApproval materializes WL-REQ-118's "a missing approval is a visible
 // awaiting row" for a task-correlated PR, bound to the head sha it governs.
 // required_actor is best effort: the first requested reviewer that maps to an
-// actor, NULL when none does. A redelivery conflicts on (kind, id, revision)
-// and writes nothing.
+// actor, NULL when none does; another reviewer's review resolves the row too
+// (store.ResolveByReview). A redelivery conflicts on (kind, id, revision) and
+// writes nothing.
 //
 // A PR that already has an open row gets no second one: the requirement
-// stands regardless of revision, and one review resolves it however far the
-// head has moved since. A second row would be left unclearable.
+// stands regardless of revision, and a push moves the open row to the new head
+// (store.DesignateRevision). A second row would be left unclearable.
 func (a *applier) openApproval(tx *sql.Tx, now time.Time, repo string, number int64, headSHA string, reviewerLogins []string) error {
 	entityID := store.PREntityID(repo, number)
 	switch _, err := store.OpenApprovalForLane(tx, "pr", entityID, prLane); {

@@ -112,8 +112,15 @@ func (s *server) listCrewMembers(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
+	handoff := toLeadHandoff(pending)
+	if pending != nil {
+		if handoff.Accept, handoff.Authorize, err = s.leadHandoffActs(r.Context(), *pending, subjectFrom(r)); err != nil {
+			s.mapStoreErr(w, err)
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, model.ParticipantListResponse{
-		Participants: members, LeadHandoff: toLeadHandoff(pending), Invitations: invited})
+		Participants: members, LeadHandoff: handoff, Invitations: invited})
 }
 
 // listCrew handles GET /api/v1/crew: the instance roster of human actors
@@ -250,6 +257,26 @@ func toLeadHandoff(h *store.LeadHandoff) *model.LeadHandoff {
 	}
 }
 
+// leadHandoffActs is what the two steps' routes would answer sub about the
+// pending handoff h.
+func (s *server) leadHandoffActs(ctx context.Context, h store.LeadHandoff, sub Subject) (accept, authorize *model.LeadHandoffAct, err error) {
+	if sub.Via != authSession {
+		signIn := model.LeadHandoffAct{Reason: "sign in to the web app to answer this handoff"}
+		return &signIn, &signIn, nil
+	}
+	noAccept, noAuthorize, err := s.st.LeadHandoffRefusals(ctx, h, sub.ActorID)
+	if err != nil {
+		return nil, nil, err
+	}
+	act := func(refusal error) *model.LeadHandoffAct {
+		if refusal != nil {
+			return &model.LeadHandoffAct{Reason: refusal.Error()}
+		}
+		return &model.LeadHandoffAct{Allowed: true}
+	}
+	return act(noAccept), act(noAuthorize), nil
+}
+
 // requestLeadHandoff handles POST /api/v1/projects/{id}/lead-handoff: open a
 // ceremony moving the project's lead to req.To, recorded under
 // "crew.lead_handoff_requested" (WL-REQ-1605). The payload names the
@@ -355,8 +382,16 @@ func (s *server) authorizeLeadHandoff(w http.ResponseWriter, r *http.Request) {
 // completed it.
 type handoffStep func(tx *sql.Tx, now time.Time, handoffID int64, actingActor string, eventID int64) (bool, error)
 
+// takeHandoffStep answers with the handoff as the step left it: "completed"
+// once the lead has moved, "pending" while somebody else still has to answer.
 func (s *server) takeHandoffStep(w http.ResponseWriter, r *http.Request, action, eventType string, step handoffStep) {
-	ho, err := s.recordHandoffStep(r.Context(), r.PathValue("id"), eventType, actorIDFrom(r), step)
+	var req model.LeadHandoffStepInput
+	if err := readJSON(w, r, &req); err != nil {
+		s.observeCrewChange("api", action, "rejected")
+		writeBodyErr(w, err)
+		return
+	}
+	ho, err := s.recordHandoffStep(r.Context(), r.PathValue("id"), req.Handoff, eventType, actorIDFrom(r), step)
 	if err != nil {
 		s.observeCrewChange("api", action, crewOutcome(err))
 		s.mapStoreErr(w, err)
@@ -373,8 +408,14 @@ var errHandoffStepMisnamed = errors.New("handoff step recorded under the wrong e
 // "crew.lead_changed" when the step completes the handoff. Only the
 // transaction knows which of the two it is, so a step that turns out to be the
 // other one is rolled back and recorded again under its right name.
-func (s *server) recordHandoffStep(ctx context.Context, projectID, eventType, by string, step handoffStep) (*store.LeadHandoff, error) {
-	ho, err := s.pendingHandoff(ctx, projectID)
+func (s *server) recordHandoffStep(ctx context.Context, projectID string, handoffID int64, eventType, by string, step handoffStep) (*store.LeadHandoff, error) {
+	if err := s.openForHandoff(ctx, projectID); err != nil {
+		return nil, err
+	}
+	if handoffID == 0 {
+		return nil, &store.FieldError{Field: "handoff", Msg: "required, the id of the handoff you read"}
+	}
+	ho, err := s.st.LeadHandoffAsRead(ctx, projectID, handoffID)
 	if err != nil {
 		return nil, err
 	}
@@ -405,16 +446,24 @@ func (s *server) recordHandoffStep(ctx context.Context, projectID, eventType, by
 	return s.st.GetLeadHandoff(ctx, ho.ID)
 }
 
-// pendingHandoff is the project's open handoff, or ErrNotFound for the project
-// or for the handoff. Closing a project cancels its handoff, so a closed one
-// says that it is closed.
-func (s *server) pendingHandoff(ctx context.Context, projectID string) (*store.LeadHandoff, error) {
+// openForHandoff is ErrNotFound for an unknown project. Closing a project
+// cancels its handoff, so a closed one says that it is closed.
+func (s *server) openForHandoff(ctx context.Context, projectID string) error {
 	life, err := s.st.ProjectLifecycleFacts(ctx, projectID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if !life.ClosedAt.IsZero() {
-		return nil, store.ErrProjectClosed
+		return store.ErrProjectClosed
+	}
+	return nil
+}
+
+// pendingHandoff is the project's open handoff, or ErrNotFound for the project
+// or for the handoff.
+func (s *server) pendingHandoff(ctx context.Context, projectID string) (*store.LeadHandoff, error) {
+	if err := s.openForHandoff(ctx, projectID); err != nil {
+		return nil, err
 	}
 	ho, err := s.st.PendingLeadHandoff(ctx, projectID)
 	if err != nil {
@@ -624,11 +673,13 @@ var crewRouteDocs = map[string]routeDoc{
 	},
 	"POST /api/v1/projects/{id}/lead-handoff/accept": {
 		summary:   "Accept the pending lead handoff as its outgoing or incoming lead",
-		responses: map[int]any{http.StatusOK: model.LeadHandoff{}},
+		request:   model.LeadHandoffStepInput{},
+		responses: map[int]any{http.StatusOK: model.LeadHandoff{}, http.StatusConflict: model.ErrorResponse{}},
 	},
 	"POST /api/v1/projects/{id}/lead-handoff/authorize": {
 		summary:   "Stand in for an outgoing lead who cannot accept, as editor or science lead",
-		responses: map[int]any{http.StatusOK: model.LeadHandoff{}},
+		request:   model.LeadHandoffStepInput{},
+		responses: map[int]any{http.StatusOK: model.LeadHandoff{}, http.StatusConflict: model.ErrorResponse{}},
 	},
 	"POST /api/v1/projects/{id}/invitations": {
 		summary:   "Invite a person to a project's Crew before they can sign in",

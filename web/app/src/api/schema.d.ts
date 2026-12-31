@@ -6131,7 +6131,11 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["LeadHandoffStepInput"];
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -6140,6 +6144,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["LeadHandoff"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -6178,7 +6191,11 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["LeadHandoffStepInput"];
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -6187,6 +6204,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["LeadHandoff"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -14416,6 +14442,8 @@ export interface components {
             review_due?: string;
         };
         LeadHandoff: {
+            accept?: components["schemas"]["LeadHandoffAct"];
+            authorize?: components["schemas"]["LeadHandoffAct"];
             editor_authorized_by?: string;
             from?: string;
             /** Format: int64 */
@@ -14431,6 +14459,14 @@ export interface components {
             science_lead_authorized_by?: string;
             state?: string;
             to?: string;
+        };
+        LeadHandoffAct: {
+            allowed?: boolean;
+            reason?: string;
+        };
+        LeadHandoffStepInput: {
+            /** Format: int64 */
+            handoff?: number;
         };
         Lease: {
             /** Format: date-time */

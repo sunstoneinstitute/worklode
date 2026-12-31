@@ -107,8 +107,7 @@ function ReportControl({ id, name, version, states }: { id: string; name: string
           ))}
         </SelectContent>
       </Select>
-      {/* A question about one version never turns into one about the next */}
-      <TwoStepButton key={version} variant="outline" confirm={`Report ${version ? `${versionLabel(version)} of ${id}` : id} as ${state}`} onConfirm={send}>
+      <TwoStepButton subject={version} variant="outline" confirm={`Report ${version ? `${versionLabel(version)} of ${id}` : id} as ${state}`} onConfirm={send}>
         Report
       </TwoStepButton>
     </div>

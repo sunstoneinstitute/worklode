@@ -1,15 +1,14 @@
 import { type ReactNode, useState } from "react"
 import { useAcceptHandoff, useAuthorizeHandoff } from "@/api/crew"
 import { useCancelLeadHandoff, useRequestLeadHandoff } from "@/api/mutations"
-import { useMe, useProject } from "@/api/queries"
+import { useMe } from "@/api/queries"
 import type { components } from "@/api/schema"
 import { Moment } from "@/components/investigation/Moment"
 import { More } from "@/components/investigation/More"
-import { ActForm, Refused, SelectField } from "@/components/investigation/fields"
+import { ActForm, SelectField } from "@/components/investigation/fields"
 import { useNames } from "@/components/investigation/people"
 import { Chip } from "@/components/view/chip"
 import { TwoStepButton } from "@/components/view/two-step-button"
-import { isInvestigation } from "@/lib/signoffs"
 
 type Handoff = components["schemas"]["LeadHandoff"]
 type Member = components["schemas"]["CrewMember"]
@@ -56,9 +55,8 @@ export function AskForHandoff({ projectId, crew, lead }: { projectId: string; cr
  * lead has agreed, and either the current one has or, when they cannot
  * answer, an Editor and a Science Lead of the Crew stand in for them.
  */
-export function PendingHandoff({ projectId, handoff, crew }: { projectId: string; handoff: Handoff; crew: Member[] }) {
-  const { id: me = "", groups } = useMe()
-  const staged = isInvestigation(useProject(projectId).data)
+export function PendingHandoff({ projectId, handoff }: { projectId: string; handoff: Handoff }) {
+  const { id: me = "" } = useMe()
   const name = useNames()
   const accept = useAcceptHandoff(projectId)
   const authorize = useAuthorizeHandoff(projectId)
@@ -67,18 +65,11 @@ export function PendingHandoff({ projectId, handoff, crew }: { projectId: string
   const to = handoff.to ?? ""
   const editor = handoff.editor_authorized_by
   const science = handoff.science_lead_authorized_by
-  const roles = crew.find((m) => m.actor === me)?.roles ?? []
-  // On an investigation a Crew role is not enough: the login has to carry it too
-  const speaksAs = (role: string, group: string) => roles.includes(role) && (!staged || !groups || groups.includes(group))
-  // Two different people, never the next lead; the current one simply agrees
-  const standsIn =
-    !handoff.outgoing_accepted_at &&
-    ![from, to, editor, science].includes(me) &&
-    ((speaksAs("editor", "editors") && !editor) || (speaksAs("science-lead", "science-leads") && !science))
-  const takes = me === to && !handoff.incoming_accepted_at
-  const handsOver = me === from && !handoff.outgoing_accepted_at
-  // A refused act says so itself, unless the refresh after it took its button away
-  const refused = takes || handsOver || standsIn ? null : (accept.error ?? authorize.error)
+  const id = handoff.id ?? 0
+  const accepts = !!handoff.accept?.allowed
+  const takes = accepts && me === to
+  const handsOver = accepts && me === from
+  const standsIn = !!handoff.authorize?.allowed
   return (
     <section aria-label="Handoff of the lead" className="flex min-w-0 flex-col gap-4 rounded-card border-l-4 border-highlight bg-surface p-5">
       <h2 className="text-lg font-medium">
@@ -104,18 +95,17 @@ export function PendingHandoff({ projectId, handoff, crew }: { projectId: string
           </>
         ) : null}
       </ul>
-      <Refused error={refused} />
       {takes ? (
         <div className="flex flex-col items-start gap-2">
           <p>The lead answers for the project: they move it from stage to stage and close it.</p>
-          <TwoStepButton confirm="Take the lead of this project" onConfirm={() => accept.mutateAsync(undefined)}>
+          <TwoStepButton key={id} confirm="Take the lead of this project" onConfirm={() => accept.mutateAsync(id)}>
             Take the lead
           </TwoStepButton>
         </div>
       ) : null}
       {handsOver ? (
         <div>
-          <TwoStepButton confirm={`Hand the lead to ${name(to)}`} onConfirm={() => accept.mutateAsync(undefined)}>
+          <TwoStepButton key={id} confirm={`Hand the lead to ${name(to)}`} onConfirm={() => accept.mutateAsync(id)}>
             Hand over the lead
           </TwoStepButton>
         </div>
@@ -123,7 +113,7 @@ export function PendingHandoff({ projectId, handoff, crew }: { projectId: string
       {handoff.outgoing_accepted_at ? null : standsIn ? (
         <div className="flex flex-col items-start gap-2">
           <p>If {name(from)} cannot answer, an Editor and a Science Lead of this Crew can agree in their place. You are one of them.</p>
-          <TwoStepButton variant="outline" confirm={`Stand in for ${name(from)} and agree`} onConfirm={() => authorize.mutateAsync(undefined)}>
+          <TwoStepButton key={id} variant="outline" confirm={`Stand in for ${name(from)} and agree`} onConfirm={() => authorize.mutateAsync(id)}>
             Agree in their place
           </TwoStepButton>
         </div>

@@ -20,10 +20,10 @@ const STAGES = [
   },
   {
     name: "Editorial Evaluation",
-    does: "An Editor and the Science Lead approve the same version. The second approval creates the project with its Crew, two milestones, five deliverables and ten sign-offs.",
+    does: "An Editor and the Science Lead approve the same version. The second approval creates the project with its Crew, two milestones, five deliverables and ten sign-offs. If one of them refuses, that role says what happens next: revise, park or close.",
     tries: [
       { as: "emil", idea: "Do evening clinics shorten hospital waiting times?", say: "Approve the clinics idea as Editor" },
-      { as: "sofia", idea: "Do evening clinics shorten hospital waiting times?", say: "Then approve it as Science Lead" },
+      { as: "sofia", idea: "Do evening clinics shorten hospital waiting times?", say: "Then approve it as Science Lead, or send it back" },
     ],
   },
   {

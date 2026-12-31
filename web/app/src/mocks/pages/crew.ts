@@ -10,6 +10,7 @@ import { act } from "./stage"
 // lead handoff, and its history, with the server's rules and words.
 
 type Schemas = components["schemas"]
+type Handoff = Schemas["LeadHandoff"]
 
 const invitations: Record<string, CrewInvitation[]> = {}
 const history: Record<string, CrewHistoryEntry[]> = {}
@@ -56,12 +57,50 @@ function join(project: string, actor: string, role: string, lead: boolean, deput
   return member
 }
 
-/** The pending handoff, completed once the next lead and either the current one or two stand-ins agreed */
-function handoffStep(project: string, step: (h: Schemas["LeadHandoff"], roles: string[]) => void) {
+/** Records the viewer's acceptance on h, or refuses it */
+function accept(h: Handoff) {
+  const at = me() === h.from ? "outgoing_accepted_at" : me() === h.to ? "incoming_accepted_at" : undefined
+  if (!at) throw new Refusal(422, `only ${nameOf(h.from ?? "")}, who leads now, and ${nameOf(h.to ?? "")}, who would lead next, can accept this handoff`)
+  if (h[at]) throw new Refusal(422, "you already accepted this handoff")
+  h[at] = new Date().toISOString()
+}
+
+/** Records that the viewer stands in for the current lead of h, or refuses it */
+function authorize(h: Handoff) {
+  const roles = db.participants[h.project ?? ""]?.find((m) => m.actor === me())?.roles ?? []
+  const editor = roles.includes("editor")
+  const science = roles.includes("science-lead")
+  if (h.outgoing_accepted_at) throw new Refusal(422, `${nameOf(h.from ?? "")} has accepted, so nobody has to stand in`)
+  if (me() === h.from) throw new Refusal(422, "you lead this project, so accept the handoff instead")
+  if (me() === h.to) throw new Refusal(422, "you would lead next, so somebody else has to stand in for the current lead")
+  if ([h.editor_authorized_by, h.science_lead_authorized_by].includes(me())) {
+    throw new Refusal(422, "you already stood in for the current lead; the second person has to be somebody else")
+  }
+  if (!editor && !science) throw new Refusal(422, "only an editor and a science lead on this project's Crew can stand in for the current lead")
+  if (editor && !h.editor_authorized_by) h.editor_authorized_by = me()
+  else if (science && !h.science_lead_authorized_by) h.science_lead_authorized_by = me()
+  else throw new Refusal(422, "somebody with your role on this project already stood in for the current lead")
+}
+
+/** Whether the viewer could take a step now, tried on a copy */
+function may(step: (h: Handoff) => void, h: Handoff): Schemas["LeadHandoffAct"] {
+  try {
+    step({ ...h })
+    return { allowed: true }
+  } catch (refusal) {
+    return { allowed: false, reason: (refusal as Refusal).message }
+  }
+}
+
+/** One step of the handoff the viewer read. The lead moves once the next lead and either the current one or two stand-ins agreed. */
+async function handoffStep(project: string, request: Request, step: (h: Handoff) => void) {
   const members = open(project)
+  const { handoff: id } = (await request.json()) as Schemas["LeadHandoffStepInput"]
   const handoff = db.leadHandoffs[project]
-  if (!handoff) throw new Refusal(404, `project ${project} has no pending lead handoff: not found`)
-  step(handoff, members.find((m) => m.actor === me())?.roles ?? [])
+  if (handoff?.id !== id) {
+    throw new Refusal(409, handoff ? "this handoff is over and another one is under way; read that one before you answer it" : "this handoff was cancelled, so the lead stays as it was")
+  }
+  step(handoff)
   if (handoff.incoming_accepted_at && (handoff.outgoing_accepted_at || (handoff.editor_authorized_by && handoff.science_lead_authorized_by))) {
     handoff.state = "completed"
     for (const m of members) m.lead = m.actor === handoff.to
@@ -82,7 +121,11 @@ function invitation(project: string, id: unknown) {
 export const handlers = [
   http.get("/api/v1/projects/:id/participants", ({ params }) => {
     const project = String(params.id)
-    return act(() => HttpResponse.json({ participants: roster(project), lead_handoff: db.leadHandoffs[project], invitations: invitations[project] }))
+    return act(() => {
+      const handoff = db.leadHandoffs[project]
+      const lead_handoff = handoff && { ...handoff, accept: may(accept, handoff), authorize: may(authorize, handoff) }
+      return HttpResponse.json({ participants: roster(project), lead_handoff, invitations: invitations[project] })
+    })
   }),
 
   http.post("/api/v1/projects/:id/participants", ({ params, request }) => {
@@ -146,32 +189,9 @@ export const handlers = [
     })
   }),
 
-  http.post("/api/v1/projects/:id/lead-handoff/accept", ({ params }) =>
-    act(() =>
-      handoffStep(String(params.id), (h) => {
-        const at = me() === h.from ? "outgoing_accepted_at" : me() === h.to ? "incoming_accepted_at" : undefined
-        if (!at) throw new Refusal(422, `only ${nameOf(h.from ?? "")}, who leads now, and ${nameOf(h.to ?? "")}, who would lead next, can accept this handoff`)
-        if (h[at]) throw new Refusal(422, "you already accepted this handoff")
-        h[at] = new Date().toISOString()
-      }),
-    ),
-  ),
+  http.post("/api/v1/projects/:id/lead-handoff/accept", ({ params, request }) => act(() => handoffStep(String(params.id), request, accept))),
 
-  http.post("/api/v1/projects/:id/lead-handoff/authorize", ({ params }) =>
-    act(() =>
-      handoffStep(String(params.id), (h, roles) => {
-        if (me() === h.to) throw new Refusal(422, "you would lead next, so somebody else has to stand in for the current lead")
-        if ([h.editor_authorized_by, h.science_lead_authorized_by].includes(me())) {
-          throw new Refusal(422, "you already stood in for the current lead; the second person has to be somebody else")
-        }
-        if (roles.includes("editor") && !h.editor_authorized_by) h.editor_authorized_by = me()
-        else if (roles.includes("science-lead") && !h.science_lead_authorized_by) h.science_lead_authorized_by = me()
-        else if (!roles.includes("editor") && !roles.includes("science-lead")) {
-          throw new Refusal(422, "only an editor and a science lead on this project's Crew can stand in for the current lead")
-        } else throw new Refusal(422, "somebody with your role on this project already stood in for the current lead")
-      }),
-    ),
-  ),
+  http.post("/api/v1/projects/:id/lead-handoff/authorize", ({ params, request }) => act(() => handoffStep(String(params.id), request, authorize))),
 
   http.post("/api/v1/projects/:id/invitations", ({ params, request }) => {
     const project = String(params.id)

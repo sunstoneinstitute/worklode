@@ -361,6 +361,10 @@ WL-REQ-1602, WL-REQ-1608, WL-REQ-1605). Their shared parts are in
 
 Rules they share:
 
+- An idea that an Editor or the Science Lead sends back stays where it is (step
+  `refused`) until somebody who holds that role has it revised, parks it or
+  closes it (`SentBackStep` in `IntakeNext`). Everybody else reads whose turn it
+  is. `/intake` keeps these ideas in a group of their own.
 - A sign-off sends the revision that was on screen. `useSeenVersion` holds the
   decision when a newer version arrives, until the reader says they read it.
   The parts of a dossier are read per version (`version` in their query keys),
@@ -393,6 +397,11 @@ Rules they share:
 - A form that somebody else's act can take away or fill in stays mounted in one
   place, so what was typed is kept. Its box follows the stored text only until
   something is typed.
+- An act that somebody else's act can take off the page stands inside
+  `KeepRefusals` (`NextStep` and a deliverable's card have one). Its refusal then
+  stays until the reader acts again, and the focus moves to the card. `ActForm`, `ReasonForm` and `TwoStepButton`
+  hand theirs over by themselves. Do not key them by a version or a stage: give
+  `TwoStepButton` the version as `subject`.
 
 MSW answers `/api/v1/*` with dummy data in `pnpm dev`
 (`src/mocks/browser.ts`) and in tests (`src/mocks/node.ts`). `pnpm dev` shows

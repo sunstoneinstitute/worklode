@@ -85,8 +85,14 @@ func (s *server) createArtifactReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Keys can be guessed, and only the first report under one counts, so
+	// everybody else's keys are kept apart from the prober's.
+	key := req.DedupeKey
+	if sub.Kind != "service" {
+		key = "actor:" + sub.ActorID + ":" + key
+	}
 	var targets []store.DeclaredEntity
-	_, inserted, err := s.st.RecordEvent(r.Context(), "prober", req.DedupeKey,
+	_, inserted, err := s.st.RecordEvent(r.Context(), "prober", key,
 		"prober."+req.State, payload,
 		func(tx *sql.Tx, eventID int64) error {
 			targets, err = store.OpenDeclarationsForArtifact(tx, "address", req.Artifact)
@@ -94,7 +100,7 @@ func (s *server) createArtifactReport(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			for _, target := range targets {
-				if sub.Kind != "human" || target.Kind != "deliverable" {
+				if sub.Kind == "service" || target.Kind != "deliverable" {
 					continue
 				}
 				if err := requirePlanAuthority(tx, target.Kind, target.ID, sub); err != nil {

@@ -12,7 +12,7 @@ old webhook is always safe.
 |---|---|---|
 | `pull_request` `opened` / `ready_for_review` | the PR row, correlated to a task by branch name | If the correlated task is `in_progress`, moves it to `in_review`. Any other task state (`ready`, `merged`, …) is left alone — a correlation must never fail delivery. |
 | `pull_request` `review_requested` | — | Reopens an approval row for the newly requested reviewer. |
-| `pull_request_review` `approved` / `changes_requested` / `commented` | the review | Resolves (closes) the open approval this review decides. |
+| `pull_request_review` `approved` / `changes_requested` / `commented` | the review | `approved` and `changes_requested` resolve (close) the open approval. The one opened with the pull request is resolved by any review. One that somebody asked of a role or a person in Worklode is resolved only by a review of its own commit, by an account that maps to an actor who holds the role or is that person and did not write the pull request. Any other review leaves it open. |
 | `pull_request` `closed`, `merged: true` | the head SHA and merge-commit SHA as `task_commits` | **No state change yet.** The task advances only once one of these SHAs actually appears on the default branch via a `push` event — see below. The lease is deliberately left untouched (a merge doesn't free the worktree). |
 | `push` to a repo's default branch | new `main_commits`, then finds every task whose recorded commit sits at or below the new frontier | Calls `ResolveDelivery` for each — see below. |
 | `workflow_run` | a `ci_runs` row (status/conclusion/url) | None directly; visible on `lode task timeline`. |

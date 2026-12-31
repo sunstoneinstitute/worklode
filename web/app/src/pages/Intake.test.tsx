@@ -1,8 +1,8 @@
-import { screen, waitFor, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { http, HttpResponse } from "msw"
 import { describe, expect, it } from "vitest"
-import { candidates } from "@/mocks/candidates"
+import { candidates, decideEditorial, parkCandidate } from "@/mocks/candidates"
 import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
 import { actAs } from "@/mocks/people"
@@ -26,6 +26,8 @@ describe("/intake", () => {
     const editorial = await group("In Editorial Evaluation")
     expect(editorial.getByText("Waiting for an Editor and the Science Lead to approve it")).toBeInTheDocument()
     expect(screen.queryByText("Bob's secret")).not.toBeInTheDocument()
+    // Nothing was sent back, so there is no group for it
+    expect(screen.queryByRole("region", { name: /^Sent back/ })).not.toBeInTheDocument()
   })
 
   it("reads the ideas that ended only when somebody opens them", async () => {
@@ -54,6 +56,28 @@ describe("/intake", () => {
     expect(selection.queryByText("Your turn")).not.toBeInTheDocument()
     // Marit is an Editor, so the open sign-off is hers
     expect((await group("In Editorial Evaluation")).getByText("Your turn")).toBeInTheDocument()
+  })
+
+  it("keeps the ideas that were sent back together, with whose turn it is and why one is parked", async () => {
+    const rent = candidates.get("WL-6")!
+    actAs("marit")
+    decideEditorial(rent, rent.approvals.find((a) => a.lane === "editorial/editor" && a.state === "awaiting")!, { verdict: "reject", note: "Too wide.", revision: rent.facts.at(-1)!.revision })
+    actAs("ingerid")
+    const { queryClient } = await renderApp("/intake")
+    const back = await group("Sent back by an Editor or the Science Lead")
+    expect(await back.findByText("The Editor sent it back: Too wide.")).toBeInTheDocument()
+    expect(back.getByText("An Editor says what happens next.")).toBeInTheDocument()
+    expect(back.queryByText("Your turn")).not.toBeInTheDocument()
+    expect((await group("In Editorial Evaluation")).getByText("No idea is waiting for an Editor and the Science Lead.")).toBeInTheDocument()
+
+    actAs("marit")
+    await act(() => queryClient.invalidateQueries())
+    expect(await back.findByText("Your turn")).toBeInTheDocument()
+    expect(back.getByText("You say what happens next.")).toBeInTheDocument()
+
+    parkCandidate(rent, "The register opens in March.")
+    await act(() => queryClient.invalidateQueries())
+    expect(await back.findByText("Parked: The register opens in March.")).toBeInTheDocument()
   })
 
   it("marks no sign-off as the reader's own when they wrote the idea", async () => {

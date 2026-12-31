@@ -107,10 +107,11 @@ func text(s string) *string {
 	return &s
 }
 
-// TestReviewAnswersTheRequestOfGitHub: the review GitHub itself opened with the
-// pull request is given by any reviewer there, as before, also by one it did
-// not name, and beside a sign-off that this reviewer cannot give.
-func TestReviewAnswersTheRequestOfGitHub(t *testing.T) {
+// TestReviewOfTheRequestOfGitHub: the review GitHub itself opened with the pull
+// request is given by any reviewer there, also by one it did not name, who does
+// not give the sign-off of a role beside it. A request on GitHub does not
+// change whom somebody asked in Worklode.
+func TestReviewOfTheRequestOfGitHub(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	taskID := e.seedTask(t)
@@ -118,19 +119,23 @@ func TestReviewAnswersTheRequestOfGitHub(t *testing.T) {
 	e.seedReviewer(t, "bob-actor", "bob")
 	e.seedReviewer(t, "carol-actor", "carol")
 	deliverOK(t, e, "pull_request", "opened", "pull_request_opened.json")
+	deliverOK(t, e, "pull_request", "pushed", "pull_request_synchronize.json")
 	role := "analysis-reviewers"
 	if err := e.st.Tx(t.Context(), func(tx *sql.Tx) error {
-		_, err := store.InsertAwaitingApproval(tx, time.Now(), "pr", store.PREntityID(demoRepo, 42), syncHeadSHA, "", &role, nil, text("bob-actor"))
+		_, err := store.InsertAwaitingApproval(tx, time.Now(), "pr", store.PREntityID(demoRepo, 42), prHeadSHA, "", &role, nil, text("carol-actor"))
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	reviewed(t, e, "review", "carol", "approved", prHeadSHA)
-	for revision, want := range map[string]string{prHeadSHA: "approved carol-actor", syncHeadSHA: "awaiting "} {
-		if got := e.rawQueryString(t, `SELECT state || ' ' || coalesce(resolving_actor, '') FROM approvals WHERE subject_revision = $1`, revision); got != want {
-			t.Errorf("approval of %s = %q, want %q", revision, got, want)
+	deliverOK(t, e, "pull_request", "asked", "pull_request_review_requested.json")
+	states := func(want string) {
+		t.Helper()
+		if got := e.rawQueryString(t, `SELECT string_agg(coalesce(required_role, '') || coalesce(required_actor, '') || ' ' || state || ' ' || coalesce(resolving_actor, ''), ', ' ORDER BY id) FROM approvals`); got != want {
+			t.Errorf("approvals = %q, want %q", got, want)
 		}
 	}
+	reviewed(t, e, "carol", "carol", "approved", syncHeadSHA)
+	states("bob-actor approved carol-actor, analysis-reviewers awaiting ")
 }
 
 // TestReviewNeverAnswersAnImpactQuestion (WL-REQ-124): whether an earlier

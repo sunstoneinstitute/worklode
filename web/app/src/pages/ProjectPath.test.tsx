@@ -198,6 +198,32 @@ describe("the stage", () => {
     expect(step.queryByRole("alert")).not.toBeInTheDocument()
   })
 
+  it("keeps a reason being written when somebody else moves the project meanwhile", async () => {
+    const user = userEvent.setup()
+    inStage("research", "report")
+    actAs("ingerid")
+    const { queryClient } = await open()
+    const step = await next("Finish Report")
+    await user.click(step.getByText("Move on to Story anyway"))
+    await user.type(step.getByLabelText(/Why does the project move on/), "The county answers late.")
+    await user.click(step.getByText("Go back to an earlier stage"))
+    await user.type(step.getByLabelText("Why does the project go back?"), "The dataset misses a county.")
+    enterStage(project, "story", "Go.")
+    await act(() => queryClient.invalidateQueries())
+    await next("Finish Story")
+    const back = step.getByLabelText("Why does the project go back?")
+    expect(back).toBeVisible()
+    expect(back).toHaveValue("The dataset misses a county.")
+    expect(back).toHaveFocus()
+    expect(within(back.closest("form")!).getByRole("alert")).toHaveTextContent("The project moved to Story while you were writing. Check that this still holds.")
+    // Writing on answers that, and the stage picked before is still picked
+    await user.type(back, " Again.")
+    expect(within(back.closest("form")!).queryByRole("alert")).not.toBeInTheDocument()
+    await user.click(step.getByRole("button", { name: "Go back to Research" }))
+    await next("Finish Research")
+    expect(step.getByLabelText(/Why does the project move on/)).toHaveValue("The county answers late.")
+  })
+
   it("says that the move was recorded when only its answer got lost", async () => {
     const user = userEvent.setup()
     actAs("ingerid")
@@ -828,6 +854,21 @@ describe("publishing and history", () => {
     expect(await report.findByText("Published")).toBeInTheDocument()
     expect(report.getByText(/^Live since/)).toBeInTheDocument()
     expect(await sent()).toEqual([expect.objectContaining({ state: "published", version: "v1" })])
+  })
+
+  it("keeps saying why a report was refused when the newer version it met cannot go out yet", async () => {
+    const user = userEvent.setup()
+    signEverythingOff()
+    actAs("marit")
+    await open()
+    const report = await card("Scientific report")
+    submitAs("tomas", REPORT, "Draft 2")
+    await twoSteps(user, report, "Report as published")
+    expect(await report.findByText("Version 2")).toBeInTheDocument()
+    expect(report.queryByRole("button", { name: "Report as published" })).not.toBeInTheDocument()
+    const refusal = () => report.getAllByRole("alert").find((a) => /v1 is not the current version.*Nothing was recorded\./.test(a.textContent ?? ""))
+    expect(refusal()).toBeDefined()
+    await waitFor(() => expect(report.getByRole("heading", { level: 3 })).toHaveFocus())
   })
 
   it("offers no publishing while a sign-off is missing", async () => {

@@ -8,6 +8,7 @@ import { waitsFor } from "@/components/approval/words"
 import { Button } from "@/components/ui/button"
 import { AppLink } from "@/components/view/app-link"
 import { StateChip } from "@/components/view/chip"
+import { KeepRefusals } from "@/components/view/kept-refusal"
 import { Section } from "@/components/view/page"
 import { Row, RowList } from "@/components/view/row-list"
 import { type PublishGate, isInvestigation } from "@/lib/signoffs"
@@ -46,15 +47,17 @@ function AddedByHand({ projectId, gates }: { projectId: string; gates: PublishGa
           Beside the sign-offs the review flow asks for, one more can be added by hand. The deliverable cannot be published before that one is given too.
         </p>
         {approvals.isError ? <p>The sign-offs added by hand could not be read. Reload the page to see them.</p> : null}
-        {rows.length ? (
-          <RowList label="Sign-offs added by hand">
-            {rows.map((a) => (
-              <Row key={a.id} side={<WithdrawSignOff approval={a} onWithdrawn={settle} />}>
-                <Added approval={a} />
-              </Row>
-            ))}
-          </RowList>
-        ) : null}
+        <KeepRefusals>
+          {rows.length ? (
+            <RowList label="Sign-offs added by hand">
+              {rows.map((a) => (
+                <Row key={a.id} side={<WithdrawSignOff approval={a} onWithdrawn={settle} />}>
+                  <Added approval={a} />
+                </Row>
+              ))}
+            </RowList>
+          ) : null}
+        </KeepRefusals>
         {open.length ? (
           <More ref={adding} title="Add a sign-off">
             <AddSignOff

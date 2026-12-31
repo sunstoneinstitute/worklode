@@ -79,6 +79,26 @@ type LeadHandoff struct {
 	ScienceAuthorizedBy string     `json:"science_lead_authorized_by,omitempty"`
 	RequestedBy         string     `json:"requested_by,omitempty"`
 	RequestedAt         time.Time  `json:"requested_at"`
+	// Accept and Authorize say whether the caller may take that step now, by
+	// the rules its route applies. Only a project's roster carries them.
+	Accept    *LeadHandoffAct `json:"accept,omitempty"`
+	Authorize *LeadHandoffAct `json:"authorize,omitempty"`
+}
+
+// LeadHandoffAct says whether the caller may take one step of a pending lead
+// handoff. Reason is the refusal the step would get, set only when Allowed is
+// false.
+type LeadHandoffAct struct {
+	Allowed bool   `json:"allowed"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// LeadHandoffStepInput is the request body of POST
+// /api/v1/projects/{id}/lead-handoff/accept and .../authorize. Handoff is the
+// id of the handoff the person read; an answer to one that is over is
+// refused.
+type LeadHandoffStepInput struct {
+	Handoff int64 `json:"handoff"`
 }
 
 // RequestLeadHandoffInput is the request body of POST

@@ -63,17 +63,11 @@ export function useAct<V, R>(write: (vars: V) => Promise<R>, refresh: readonly (
 /**
  * Takes an act, then runs `done`, which moves the focus to the new state, once
  * the page shows that state. The act often takes its own form off the page, and
- * mutate's onSuccess does not run after that. When a refusal does so (somebody
- * else was faster) and leaves the focus nowhere, `done` runs too.
+ * mutate's onSuccess does not run after that. A refusal that does so (somebody
+ * else was faster) is for the KeepRefusals around the act.
  */
 export async function perform<R, V>(act: UseMutationResult<R, Error, V>, vars: V, done: () => void) {
-  const from = document.activeElement
-  try {
-    await act.mutateAsync(vars)
-  } catch (error) {
-    requestAnimationFrame(() => from && !from.isConnected && document.activeElement === document.body && done())
-    throw error
-  }
+  await act.mutateAsync(vars)
   requestAnimationFrame(done)
 }
 
@@ -149,10 +143,14 @@ export function useChangeProposal(task: string) {
   }, REFRESH)
 }
 
-/** Ends an idea that Editorial Evaluation sent back */
-export function useCloseIdea(task: string) {
-  return useAct(async (reason: string) => {
-    const { data, error, response } = await api.POST("/api/v1/intake/{id}/close", { params: { path: { id: task } }, body: { reason } })
+/** What happens to an idea that Editorial Evaluation sent back: another round of Selection, a pause or the end. The last two take a reason. */
+export function useMoveIdea(task: string) {
+  const params = { path: { id: task } }
+  return useAct(async ({ move, reason }: { move: "selection" | "park" | "close"; reason: string }) => {
+    const { data, error, response } =
+      move === "selection"
+        ? await api.POST("/api/v1/intake/{id}/selection", { params })
+        : await api.POST(move === "park" ? "/api/v1/intake/{id}/park" : "/api/v1/intake/{id}/close", { params, body: { reason } })
     if (error) throw failure(error, response)
     return data
   }, REFRESH)
