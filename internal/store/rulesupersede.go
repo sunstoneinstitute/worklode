@@ -85,10 +85,10 @@ func (s *Store) SupersedeRules(ctx context.Context, project, actor string, in mo
 // resolveSupersede resolves every ref, locks the rules involved and their
 // documents (lockDocsThenRules), validates the map, and works out what
 // applying it changes. It writes only what ensureRules mints for a document
-// that predates the rule tables. The lock on a rule is NO KEY UPDATE: a Govern insert holds KEY SHARE on the rule through the
-// task_governed_by FK while its caller holds a plan row that
-// SetRuleStatus's MarkPlansStale waits on, so FOR UPDATE would close a
-// deadlock cycle.
+// that predates the rule tables. The lock on a rule is NO KEY UPDATE: a Govern
+// insert holds KEY SHARE on the rule through the task_governed_by FK while its
+// caller holds a plan row that SetRuleStatus's MarkPlansStale waits on, so FOR
+// UPDATE would close a deadlock cycle.
 func resolveSupersede(tx *sql.Tx, project string, entries []model.SupersedeEntry) ([]supersedeLine, model.SupersedeResult, error) {
 	var res model.SupersedeResult
 	if len(entries) == 0 {

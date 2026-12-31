@@ -1,1 +1,5 @@
-DROP INDEX CONCURRENTLY events_type_id;
+BEGIN;
+
+DROP INDEX events_type_id;
+
+COMMIT;
