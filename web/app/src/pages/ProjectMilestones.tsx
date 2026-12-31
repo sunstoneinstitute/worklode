@@ -15,6 +15,7 @@ import { People } from "@/components/view/names"
 import { Empty, Page, QueryPart, Section } from "@/components/view/page"
 import { RowList } from "@/components/view/row-list"
 import { useHashTarget } from "@/hooks/use-hash-target"
+import { useSend } from "@/hooks/use-send"
 
 /**
  * A project's milestones in order, each with the tasks and deliverables its
@@ -146,30 +147,25 @@ function AddReference({ milestone: m }: { milestone: Milestone }) {
   const id = useId()
   const [deliverable, setDeliverable] = useState("")
   const add = useAddReference()
+  const { sending, send } = useSend()
   const refusal = add.error instanceof HttpError ? (add.error.fields?.to ?? add.error.message) : add.error?.message
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault()
-    if (add.isPending) return
     const typed = deliverable.trim()
-    add.mutate(
-      { milestone: m.id ?? "", deliverable: typed },
-      {
-        onSuccess: () => {
-          setDeliverable("")
-          toast.success(`${m.title || m.id} now depends on ${typed}`)
-        },
-      },
-    )
+    if (!(await send(() => add.mutateAsync({ milestone: m.id ?? "", deliverable: typed })))) return
+    setDeliverable("")
+    toast.success(`${m.title || m.id} now depends on ${typed}`)
   }
 
   return (
-    <form onSubmit={submit} noValidate className="flex max-w-md flex-col items-start gap-3">
+    <form onSubmit={(event) => void submit(event)} noValidate aria-busy={sending} className="flex max-w-md flex-col items-start gap-3">
       <Field data-invalid={refusal ? true : undefined}>
         <FieldLabel htmlFor={id}>Add a deliverable it depends on</FieldLabel>
         <Input
           id={id}
           value={deliverable}
+          readOnly={sending}
           onChange={(event) => {
             setDeliverable(event.target.value)
             if (add.isError) add.reset()
@@ -183,8 +179,8 @@ function AddReference({ milestone: m }: { milestone: Milestone }) {
         <FieldDescription id={`${id}-hint`}>Its id, from this project or another, such as COW-DEL-3. The Deliverables page shows it under the name.</FieldDescription>
         {refusal ? <FieldError id={`${id}-error`}>{refusal}</FieldError> : null}
       </Field>
-      <Button type="submit" variant="outline" disabled={add.isPending}>
-        {add.isPending ? "Adding…" : "Add"}
+      <Button type="submit" variant="outline" disabled={sending}>
+        {sending ? "Adding…" : "Add"}
       </Button>
     </form>
   )

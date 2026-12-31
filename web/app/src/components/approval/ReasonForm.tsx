@@ -1,4 +1,4 @@
-import { type FormEvent, useId, useState } from "react"
+import { type FormEvent, useId, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { useRefusal } from "@/hooks/use-refusal"
@@ -6,7 +6,9 @@ import { useRefusal } from "@/hooks/use-refusal"
 /**
  * A few words that go with an act: why changes are needed, what a change
  * means here. The server says when they are missing or refused; its words
- * show under the box, and what was typed stays.
+ * show under the box, and what was typed stays. `initial` is the text already
+ * stored, which the page shows above the form. The box follows it until someone
+ * types in it.
  */
 export function ReasonForm({
   label,
@@ -28,9 +30,24 @@ export function ReasonForm({
   onCancel?: () => void
 }) {
   const id = useId()
+  const box = useRef<HTMLTextAreaElement>(null)
   const [text, setText] = useState(initial)
+  /** The stored text that the one in the box started from */
+  const [from, setFrom] = useState(initial)
+  const [stored, setStored] = useState(initial)
   const [sending, setSending] = useState(false)
   const { reason: error, attempt, clear } = useRefusal()
+
+  function start(over: string) {
+    setText(over)
+    setFrom(over)
+  }
+
+  if (initial !== stored) {
+    setStored(initial)
+    if (text === from) start(initial)
+  }
+  const overtaken = !sending && stored !== from && text !== from && text !== stored
 
   function cancel() {
     if (!onCancel) return
@@ -42,7 +59,10 @@ export function ReasonForm({
     event.preventDefault()
     if (sending) return
     setSending(true)
-    await attempt(act, () => onSubmit(text))
+    await attempt(act, async () => {
+      await onSubmit(text)
+      setFrom(text)
+    })
     setSending(false)
   }
 
@@ -52,9 +72,11 @@ export function ReasonForm({
         {label}
       </label>
       <Textarea
+        ref={box}
         id={id}
         value={text}
         rows={3}
+        readOnly={sending}
         autoFocus={autoFocus}
         aria-invalid={error !== "" || undefined}
         aria-describedby={error ? `${id}-error` : undefined}
@@ -68,6 +90,23 @@ export function ReasonForm({
           {error}
         </p>
       ) : null}
+      <div role="status" className="flex flex-col items-start gap-2 empty:hidden">
+        {overtaken ? (
+          <>
+            <p>This was changed while you were writing. The new text is above. Saving yours replaces it.</p>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                start(stored)
+                box.current?.focus()
+              }}
+            >
+              Use the new text instead
+            </Button>
+          </>
+        ) : null}
+      </div>
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={sending}>
           {sending ? "Working…" : submit}

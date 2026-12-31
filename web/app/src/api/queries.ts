@@ -394,7 +394,8 @@ export function useBodySubject(target: BodyTarget) {
 /** A document's or rule's threads, bare notes and review threads together, `obsolete` included (WL-REQ-1323) */
 export function useThreads(subject: ThreadSubject | undefined) {
   return useQuery({
-    queryKey: ["threads", subject?.kind, subject?.ref],
+    // Not the ref: a document without a number has none
+    queryKey: ["threads", subject?.kind, subject?.id],
     enabled: subject !== undefined,
     queryFn: async (): Promise<ReviewThread[]> => {
       const s = subject!

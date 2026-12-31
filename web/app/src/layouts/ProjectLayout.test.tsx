@@ -13,6 +13,7 @@ import {
   createRouter,
 } from "@tanstack/react-router"
 import { createQueryClient } from "@/api/query-client"
+import { renderApp } from "@/test/render"
 import { ProjectLayout } from "./ProjectLayout"
 
 // The layout under a throwaway router: a root, the project route, and one
@@ -60,5 +61,16 @@ describe("ProjectLayout", () => {
     await userEvent.click(screen.getByRole("button", { name: "Retry" }))
     expect(await screen.findByText((_, el) => el?.tagName === "P" && el.textContent === "Projects / Worklode")).toBeInTheDocument()
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+  })
+
+  it("starts each project's page anew, so nothing typed in one stands in the next", async () => {
+    const { router } = await renderApp("/projects/p2/tasks")
+    await screen.findByRole("row", { name: /Load the glacier data/ })
+    await act(() => router.navigate({ to: "/projects/$projectId/tasks", params: { projectId: "p1" } }))
+    await screen.findByRole("row", { name: /Draft launch copy/ })
+    await userEvent.type(screen.getByRole("textbox", { name: "New task title" }), "A task for the first")
+    await act(() => router.navigate({ to: "/projects/$projectId/tasks", params: { projectId: "p2" } }))
+    await screen.findByRole("row", { name: /Load the glacier data/ })
+    expect(screen.getByRole("textbox", { name: "New task title" })).toHaveValue("")
   })
 })

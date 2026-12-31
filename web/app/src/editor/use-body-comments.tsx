@@ -38,7 +38,7 @@ export function useBodyComments(
       version={version}
       threads={threads.data ?? []}
       pending={pending}
-      onOpened={() => setPending(null)}
+      onDone={() => setPending(null)}
       readOnly={readOnly}
       comparing={comparing}
       sections={sections}
