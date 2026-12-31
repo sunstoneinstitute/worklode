@@ -56,6 +56,13 @@ func TestReadyNamesTheMissingPermission(t *testing.T) {
 	if err := h.client("").Ready(t.Context()); err != nil {
 		t.Errorf("a repository that does not deploy: %v", err)
 	}
+	if err := h.deploysWith("dev", "deploy.yml").Ready(t.Context()); !isRefused(err) || !strings.Contains(err.Error(), "no workflow deploy.yml") {
+		t.Errorf("a workflow that is not there: %v", err)
+	}
+	h.reply["GET "+repoPath+"/actions/workflows/deploy.yml/runs"] = `{"workflow_runs":[]}`
+	if err := h.deploysWith("dev", "deploy.yml").Ready(t.Context()); err != nil {
+		t.Errorf("a named workflow, without the right to read deployments: %v", err)
+	}
 	h.srv.Close()
 	if err := h.client("").Ready(t.Context()); err == nil || isRefused(err) {
 		t.Errorf("without GitHub: %v", err)

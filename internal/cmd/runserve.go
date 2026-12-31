@@ -62,6 +62,7 @@ type serveOptions struct {
 	appID        string
 	userToken    bool
 	environment  string
+	deployFlow   string
 	sandbox      string
 	image        string
 	limits       sandbox.Limits
@@ -135,6 +136,12 @@ The GitHub App needs these permissions on the repository:
   Commit statuses (read)            the same, for older kinds of checks
   Deployments (read)                see whether a merge arrived (--environment)
 
+Without Deployments, --deploy-workflow names the workflow that deploys a push to
+the default branch. When it succeeds on the merge, or on a later commit, that
+counts as the deploy. The runner takes the workflow's word for it: nobody has
+seen the service run, and a task that waits for this one on dev does not hear of
+it. A workflow that may skip its jobs and still succeed does not fit.
+
 The runner asks for one of each before the first task. When GitHub refuses, it
 says which permission is missing and starts nothing. It never needs Workflows:
 a change to .github/workflows is left to a person.
@@ -204,6 +211,7 @@ need the model.`,
 	f.StringVar(&o.appID, "github-app", "", "the id of the GitHub App it acts as")
 	f.BoolVar(&o.userToken, "allow-user-token", false, "accept a GitHub token that belongs to a person; CI may then treat the agents' changes as that person's, and give them what it gives that person")
 	f.StringVar(&o.environment, "environment", "dev", "the GitHub environment a merge deploys to; empty when the repository does not deploy")
+	f.StringVar(&o.deployFlow, "deploy-workflow", "", "instead of --environment: the file name of the workflow that deploys, like deploy.yml, whose success counts as the deploy")
 	f.StringVar(&o.sandbox, "sandbox", "docker", "what an agent runs in: docker, or process, which isolates nothing, takes claude and lode from PATH, and is for tests")
 	f.StringVar(&o.image, "image", "", "the worker image for --sandbox docker, as scripts/worker-image.sh prints it")
 	f.StringVar(&o.model, "model", "", "the model the agents use (required)")
@@ -226,6 +234,7 @@ need the model.`,
 	for _, name := range []string{"github-repo", "model", "author"} {
 		_ = cmd.MarkFlagRequired(name) // only fails for a flag that does not exist
 	}
+	cmd.MarkFlagsMutuallyExclusive("environment", "deploy-workflow")
 	for _, name := range []string{"github-url", "git-url"} {
 		_ = f.MarkHidden(name)
 	}
@@ -373,7 +382,7 @@ type githubAccess struct {
 
 func (o serveOptions) github(a githubAccess) (*runner.GitHubREST, error) {
 	return runner.NewGitHub(runner.GitHubConfig{
-		Repository: o.githubRepo, Token: a.token, Granted: a.granted, BaseURL: o.githubURL, Environment: o.environment,
+		Repository: o.githubRepo, Token: a.token, Granted: a.granted, BaseURL: o.githubURL, Environment: o.environment, DeployWorkflow: o.deployFlow,
 	})
 }
 
@@ -417,6 +426,9 @@ func (o serveOptions) check(creds map[string]string) (author *mail.Address, gith
 	author, err = mail.ParseAddress(o.author)
 	if err != nil || author.Name == "" {
 		return nil, github, fmt.Errorf("--author must be like %q", "Acme agents <agents@acme.example>")
+	}
+	if strings.Contains(o.deployFlow, "/") {
+		return nil, github, errors.New("--deploy-workflow is only the file's name, like deploy.yml")
 	}
 	if creds[credProviderKey] == "" {
 		return nil, github, fmt.Errorf("the runner needs the model provider's key (%s)", credProviderKey)
