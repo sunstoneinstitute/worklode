@@ -199,7 +199,7 @@ describe("handing off the lead", () => {
     db.leadHandoffs.pfas = { id: 8, project: "pfas", from: "ingerid", to: "jonas", state: "pending", requested_at: "2026-11-11T09:00:00Z" }
     await user.click(card.getByRole("button", { name: "Confirm" }))
     // The button is gone with the handoff it was about; the reason stays
-    expect(await screen.findByText(/Only Ingerid Solheim, who leads now, and Jonas Berg, who would lead next, can accept this handoff/)).toBeInTheDocument()
+    expect(await screen.findByText(/This handoff is over and another one is under way/)).toBeInTheDocument()
   })
 
   it("leaves a closed project's Crew to read only", async () => {

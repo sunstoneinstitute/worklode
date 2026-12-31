@@ -1129,13 +1129,15 @@ func TestLeadHandsOver(t *testing.T) {
 
 	s.refused(http.StatusUnprocessableEntity, "hand", "lena", "DELETE", path+"/participants/lena", nil)
 	s.refused(http.StatusUnprocessableEntity, "not on the Crew", "lena", "POST", path+"/lead-handoff", model.RequestLeadHandoffInput{To: "otto"})
-	s.ok("lena", "POST", path+"/lead-handoff", model.RequestLeadHandoffInput{To: "david"}, nil)
-	s.ok("david", "POST", path+"/lead-handoff/accept", nil, nil)
+	var asked model.LeadHandoff
+	s.ok("lena", "POST", path+"/lead-handoff", model.RequestLeadHandoffInput{To: "david"}, &asked)
+	read := model.LeadHandoffStepInput{Handoff: asked.ID}
+	s.ok("david", "POST", path+"/lead-handoff/accept", read, nil)
 	if st := s.stage(p); st.Lead != "lena" {
 		t.Fatalf("%s leads after one of two agreed", st.Lead)
 	}
 	s.refused(http.StatusForbidden, "the lead is lena", "david", "POST", path+"/stage", model.EnterStageInput{Stage: "story", Notes: "x"})
-	s.ok("lena", "POST", path+"/lead-handoff/accept", nil, nil)
+	s.ok("lena", "POST", path+"/lead-handoff/accept", read, nil)
 	if st := s.stage(p); st.Lead != "david" {
 		t.Fatalf("%s leads after both agreed, want david", st.Lead)
 	}
@@ -1149,7 +1151,7 @@ func TestLeadHandsOver(t *testing.T) {
 	s.publish(p, dataset, analysis, methodology, report, storyPiece)
 	s.enter("david", p, "distribution", "")
 	s.closes("david", p)
-	s.refused(http.StatusConflict, "this project is closed", "david", "POST", path+"/lead-handoff/accept", nil)
+	s.refused(http.StatusConflict, "this project is closed", "david", "POST", path+"/lead-handoff/accept", read)
 }
 
 // TestDecideFromCLIAndMCP decides an idea and a version with `lode approval

@@ -241,9 +241,10 @@ func newProjectCrewTransferCmd() *cobra.Command {
 		Short:             "Request, or cancel, a handoff of a project's lead",
 		Long: "Request a handoff of the project's lead to another human Crew member,\n" +
 			"or cancel the pending one with --cancel.\n\n" +
-			"The lead does not move yet. The outgoing and incoming leads accept in the\n" +
-			"cockpit's Crew page (an editor and a science lead may jointly stand in for an\n" +
-			"unavailable outgoing lead); the lead moves once the ceremony is complete.",
+			"The lead does not move yet. The outgoing and incoming leads accept on the\n" +
+			"project's Crew page in the web app (an editor and a science lead may jointly\n" +
+			"stand in for an unavailable outgoing lead); the lead moves once the ceremony\n" +
+			"is complete.",
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cancel == (len(args) == 2) {

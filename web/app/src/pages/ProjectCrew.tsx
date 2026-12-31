@@ -57,7 +57,7 @@ function Roster({ projectId, crew, closed, staged }: { projectId: string; crew: 
   const members = [...crew].sort((a, b) => Number(b.lead) - Number(a.lead) || nameOf(a).localeCompare(nameOf(b)))
   return (
     <>
-      {handoff && !closed ? <PendingHandoff projectId={projectId} handoff={handoff} crew={crew} /> : null}
+      {handoff && !closed ? <PendingHandoff projectId={projectId} handoff={handoff} /> : null}
       <Section title="Who is on it" count={crew.length}>
         {readOnly && !closed ? (
           <p className="text-text-primary/75">Only the people on this Crew change it. Ask {crew.length ? list(lead ? [nameOf(lead)] : ["one of them"]) : "an administrator"} to add you.</p>
