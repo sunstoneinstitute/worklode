@@ -51,6 +51,13 @@ const nameEveryFailure: Middleware = {
   },
 }
 
+/** A request that got no answer. A browser's own words for it are "Failed to fetch". A request the page itself called off stays as it is. */
+const nameNoAnswer: Middleware = {
+  onError({ error }) {
+    if (error instanceof TypeError) return new Error("The server did not answer. Check your connection and try again.", { cause: error })
+  },
+}
+
 export const api = createClient<paths>({
   baseUrl: window.location.origin,
   credentials: "same-origin",
@@ -59,4 +66,4 @@ export const api = createClient<paths>({
   // This indirection reads globalThis.fetch at call time instead.
   fetch: (...args: Parameters<typeof fetch>) => globalThis.fetch(...args),
 })
-api.use(writeHeaders, dropDraftsOn401, nameEveryFailure)
+api.use(writeHeaders, dropDraftsOn401, nameEveryFailure, nameNoAnswer)

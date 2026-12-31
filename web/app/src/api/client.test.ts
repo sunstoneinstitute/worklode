@@ -47,6 +47,17 @@ describe("api", () => {
     expect(error).toEqual({ error: "The server cannot answer now (error 502). Try again in a moment." })
   })
 
+  it("a write that got no answer has failed, in words", async () => {
+    server.use(http.post("/api/v1/projects", () => HttpResponse.error()))
+    await expect(api.POST("/api/v1/projects", { body: { name: "Test" } })).rejects.toThrow("The server did not answer. Check your connection and try again.")
+  })
+
+  it("a request the page called off stays as it is", async () => {
+    const off = new AbortController()
+    off.abort()
+    await expect(api.GET("/api/v1/projects", { signal: off.signal })).rejects.toHaveProperty("name", "AbortError")
+  })
+
   it("keeps what the server said about a refusal", async () => {
     const said = { error: "a name is taken", fields: { name: "taken" } }
     server.use(http.post("/api/v1/projects", () => HttpResponse.json(said, { status: 409 })))
