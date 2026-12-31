@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -344,18 +345,46 @@ func TestDecideKnowsTheEarlierDecision(t *testing.T) {
 		return ""
 	}
 
+	// stood is the decision an answer says is recorded
+	stood := func(rr *httptest.ResponseRecorder) string {
+		var a model.Approval
+		if err := json.Unmarshal(rr.Body.Bytes(), &a); err != nil || a.ResolvedAt == nil || a.ResolvingActor == nil {
+			return "none"
+		}
+		said := ""
+		if a.DecisionNote != nil {
+			said = *a.DecisionNote
+		}
+		return fmt.Sprint(a.ID, a.State, *a.ResolvingActor, said, a.ResolvedAt.Truncate(time.Millisecond))
+	}
+
+	recorded := 0
 	for _, kind := range []string{"doc", "task", "pr"} {
-		for _, first := range []struct{ verdict, note, says string }{
-			{"request_changes", "Cite the\nsource.", "Bob Bobson asked for changes to %s after you read it: “Cite the source.”"},
-			{"reject", "Out of scope.", "Bob Bobson rejected %s after you read it: “Out of scope.”"},
-			{"approve", "", "Bob Bobson approved %s after you read it"},
+		for _, first := range []struct{ verdict, note, says, own string }{
+			{"request_changes", "Cite the\nsource.", "Bob Bobson asked for changes to %s after you read it: “Cite the source.”", "you already asked for changes to %s: “Cite the source.”"},
+			{"reject", "Out of scope.", "Bob Bobson rejected %s after you read it: “Out of scope.”", "you already rejected %s: “Out of scope.”"},
+			{"approve", "", "Bob Bobson approved %s after you read it", "you already approved %s"},
 		} {
 			id, ref := open(kind)
 			old := read(id).DecisionSHA256
 			if old == "" {
 				t.Errorf("an open review of a %s says nothing of its decision", kind)
 			}
-			wantOK(t, "the first decision", decide("bob", id, model.DecideApprovalInput{Verdict: first.verdict, Note: first.note, DecisionSHA256: old}))
+			was := decide("bob", id, model.DecideApprovalInput{Verdict: first.verdict, Note: first.note, DecisionSHA256: old})
+			wantOK(t, "the first decision", was)
+			recorded++
+
+			// Bob sends it again, because the answer got lost: it is done, once.
+			// What he sends besides it is another decision than his own.
+			again := decide("bob", id, model.DecideApprovalInput{Verdict: first.verdict, Note: first.note + "\n", DecisionSHA256: old, Revision: "older"})
+			if again.Code != http.StatusOK || stood(again) != stood(was) {
+				t.Errorf("%s of a %s sent again = %d %s, want 200 %s", first.verdict, kind, again.Code, again.Body, was.Body)
+			}
+			for _, verdict := range []string{"approve", "request_changes", "reject"} {
+				wantStale(t, fmt.Sprintf("the decider's own %s after %s of a %s", verdict, first.verdict, kind),
+					decide("bob", id, model.DecideApprovalInput{Verdict: verdict, Note: "Another one.", DecisionSHA256: old}),
+					ref, "nothing was recorded, because "+fmt.Sprintf(first.own, ref))
+			}
 			for _, verdict := range []string{"approve", "request_changes", "reject"} {
 				wantStale(t, fmt.Sprintf("%s after %s of a %s", verdict, first.verdict, kind),
 					decide("ada", id, model.DecideApprovalInput{Verdict: verdict, Note: "Mine.", DecisionSHA256: old}),
@@ -369,10 +398,15 @@ func TestDecideKnowsTheEarlierDecision(t *testing.T) {
 			}
 			wantOK(t, "a decision over one that was read", decide("ada", id, model.DecideApprovalInput{Verdict: "request_changes", Note: "Mine.", DecisionSHA256: read(id).DecisionSHA256}))
 			wantOK(t, "a decision that names nothing", decide("bob", id, model.DecideApprovalInput{Verdict: "request_changes", Note: "No, mine."}))
+			recorded += 2
 			if got := note(id); got != "No, mine." {
 				t.Errorf("the %s says %q", kind, got)
 			}
 		}
+	}
+
+	if got := storeEventsOfType(t, st, "approval.decided", recorded); len(got) != recorded {
+		t.Errorf("%d decisions left %d events", recorded, len(got))
 	}
 
 	// Two at once: one is recorded, and the other hears of it

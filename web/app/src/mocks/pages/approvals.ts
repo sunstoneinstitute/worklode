@@ -115,15 +115,19 @@ export const handlers = [
     const { verdict, note, revision, text_sha256, decision_sha256 } = (await request.clone().json()) as components["schemas"]["DecideApprovalInput"]
     const found = find(params.id)
     if (!found) return undefined // a document page's mock may hold it
+    const state = verdict === "approve" ? "approved" : verdict === "reject" ? "rejected" : "changes_requested"
     if (decision_sha256 !== stands(found)) {
+      const own = found.resolving_actor === db.me.id
+      // Sent again after the answer got lost: it is done
+      if (own && found.state === state && (found.decision_note ?? "") === (note ?? "").trim()) return HttpResponse.json<Ok<"/api/v1/approvals/{id}/decide", "post">>(found)
       const said = found.decision_note ? `: “${found.decision_note}”` : ""
-      return refuseChanged("recorded", found.entity_ref!, `${found.resolving_actor_name} ${DID[found.state!]} ${found.entity_ref} after you read it${said}`)
+      return refuseChanged("recorded", found.entity_ref!, `${own ? "you already" : found.resolving_actor_name} ${DID[found.state!]} ${found.entity_ref}${own ? "" : " after you read it"}${said}`)
     }
     if (!isOpen(found)) return refuse("this approval has already been decided", 409)
     if (revision !== found.subject_revision) return refuseChanged("decided", found.entity_ref!, `${found.entity_ref} got new commits after you read it`)
     if (text_sha256 !== found.text_sha256) return refuseChanged("decided", found.entity_ref!)
     if (verdict !== "approve" && !note?.trim()) return refuse("say why in a note: the author needs it to know what to do next", 422)
-    found.state = verdict === "approve" ? "approved" : verdict === "reject" ? "rejected" : "changes_requested"
+    found.state = state
     found.waiting_on = undefined
     found.decision_note = note
     found.resolving_actor = db.me.id
