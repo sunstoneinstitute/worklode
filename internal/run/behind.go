@@ -51,9 +51,23 @@ func untested(a Attempt, pr *PullRequest) string {
 }
 
 // onlyRead is whether a file is a document that only people read. One beside
-// code may be built in or compared by a test, and agents act on some of them.
+// code may be built in or compared by a test, and agents act on some of them. A
+// text file counts by its name only: builds read many, such as CMakeLists.txt.
 func onlyRead(name string) bool {
-	return document(name) && (path.Dir(name) == "." || strings.HasPrefix(name, "docs/")) && concerns(name) == ""
+	if path.Dir(name) != "." && !strings.HasPrefix(name, "docs/") {
+		return false
+	}
+	ext := strings.ToLower(path.Ext(name))
+	switch ext {
+	case "", ".txt", ".md", ".rst", ".adoc":
+	default:
+		return false
+	}
+	switch strings.TrimSuffix(strings.ToLower(path.Base(name)), ext) {
+	case "readme", "license", "licence", "copying", "notice", "authors", "contributors", "changelog", "changes":
+		return true
+	}
+	return ext != "" && ext != ".txt" && concerns(name) == ""
 }
 
 // update moves a change whose checks passed onto the newest default branch, so

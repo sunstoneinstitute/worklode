@@ -14,7 +14,6 @@ type RunState string
 
 const (
 	RunActive RunState = "active" // may start agents and merge, within its limits
-	RunPaused RunState = "paused" // starts nothing new and merges nothing; running agents go on
 	RunEnded  RunState = "ended"  // final; EndReason says why
 )
 

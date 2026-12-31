@@ -11,7 +11,7 @@ ALTER TABLE leases ADD COLUMN released_by_holder boolean;
 CREATE TABLE runs (
     id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     state            text NOT NULL DEFAULT 'active'
-                     CONSTRAINT runs_state_check CHECK (state IN ('active', 'paused', 'ended')),
+                     CONSTRAINT runs_state_check CHECK (state IN ('active', 'ended')),
     -- live is state in the form run_projects can point a foreign key at.
     live             boolean NOT NULL GENERATED ALWAYS AS (state <> 'ended') STORED,
     kinds            text[] NOT NULL

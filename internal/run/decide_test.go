@@ -174,9 +174,11 @@ func stopped(f *Facts, _ *Attempt) {
 func closed(f *Facts, _ *Attempt) {
 	f.Run.State, f.Run.EndReason = model.RunEnded, model.RunEndExpired
 }
-func paused(f *Facts, _ *Attempt) { f.Run.State = model.RunPaused }
 func queued(_ *Facts, a *Attempt) { a.State, a.PR.Queued = model.AttemptMerging, true }
 func behind(_ *Facts, a *Attempt) { a.PR.Behind = true }
+
+func reviewed(_ *Facts, a *Attempt)  { a.PR.ReviewOpen = true }
+func elsewhere(_ *Facts, a *Attempt) { a.PR.OtherBase = "release/2" }
 
 func kept(_ *Facts, a *Attempt) { a.Change.Kept = "branch worklode/saved/WL-1-x" }
 
@@ -273,7 +275,6 @@ func TestDecide(t *testing.T) {
 		{"a sandbox nobody pays for", []edit{ran("build", "crashed", 1), set(func(a *Attempt) { a.Sandbox.Alive = true })}, "kill killed"},
 		{"a launch the runner does not know", []edit{running("build", 1), set(func(a *Attempt) { a.Sandbox = Sandbox{} })}, "settle killed"},
 		{"the run was stopped", []edit{running("build", 1), stopped}, "kill killed"},
-		{"the run is paused", []edit{running("build", 1), paused}, ""},
 		{"the time is up", []edit{running("build", 1), expired(29)}, ""},
 		{"the time is up and the server closed the run", []edit{running("build", 1), expired(29), forRun(func(f *Facts) { f.Run.State, f.Run.EndReason = model.RunEnded, model.RunEndExpired })}, ""},
 		{"the time is up for 30 minutes", []edit{running("build", 1), expired(30)}, "kill killed"},
@@ -319,7 +320,6 @@ func TestDecide(t *testing.T) {
 		{"the run has no money", []edit{ran("build", "crashed", 1), forRun(func(f *Facts) { f.Run.SpentMicros = 49_800_000 })}, "park budget"},
 		{"the run has no money until another agent ends", []edit{ran("build", "crashed", 1), forRun(func(f *Facts) { f.Run.SpentMicros, f.Run.ReservedMicros = 46*usd, 4*usd })}, ""},
 		{"it is blocked, and the runner restarted", []edit{ran("build", "blocked", 1)}, "park blocked"},
-		{"paused after a crash", []edit{ran("build", "crashed", 1), paused}, ""},
 		{"no model after a crash", []edit{ran("build", "crashed", 1), down(ServiceModel)}, ""},
 		{"no GitHub after a crash", []edit{ran("build", "crashed", 1), down(ServiceGitHub)}, ""},
 		{"no GitHub and no agent yet", []edit{down(ServiceGitHub)}, ""},
@@ -363,6 +363,11 @@ func TestDecide(t *testing.T) {
 		{"it merged after a stop", []edit{pushed, stopped, set(func(a *Attempt) { a.PR.Merged, a.PR.Open = true, false })}, "state merged"},
 		{"a person closed it", []edit{pushed, set(func(a *Attempt) { a.PR.Open = false })}, "park closed"},
 		{"a person pushed to it", []edit{pushed, set(func(a *Attempt) { a.PR.HeadSHA = "fff" })}, "park taken"},
+		{"a person sent it to another branch", []edit{pushed, elsewhere}, "park taken"},
+		{"the same, before its checks are done", []edit{pushed, elsewhere, set(func(a *Attempt) { a.PR.ChecksDone = false })}, "park taken"},
+		{"the same, and it is queued", []edit{pushed, queued, elsewhere}, "unqueue"},
+		{"the same, and an agent repairs it", []edit{pushed, running("repair", 1), elsewhere, set(func(a *Attempt) { a.State = "working" })}, "kill killed"},
+		{"it merged into another branch", []edit{pushed, elsewhere, set(func(a *Attempt) { a.PR.Merged, a.PR.Open = true, false })}, "park taken"},
 		{"GitHub shows the old head after a push", []edit{pushed, set(func(a *Attempt) { a.HeadSHA, a.Change.SHA, a.UpdatedAt = "bbb", "bbb", ago(1) })}, ""},
 		{"the runner died between a push and its record", []edit{pushed, set(func(a *Attempt) { a.HeadSHA = "old" })}, "state merging, merge"},
 		{"the lease is gone and it is queued", []edit{pushed, queued, set(func(a *Attempt) { a.Taken = true })}, "unqueue"},
@@ -380,13 +385,18 @@ func TestDecide(t *testing.T) {
 		{"a person took it out of the queue before the time was up", []edit{pushed, takenOut, expired(5)}, "park taken"},
 		{"a person took it out of the queue and put it back", []edit{pushed, takenOut, queued}, ""},
 		{"it is queued", []edit{pushed, queued}, ""},
+		{"it is queued, and a review is open", []edit{pushed, queued, reviewed}, "unqueue, state waiting"},
+		{"it is out of the queue, and a review is open", []edit{pushed, reviewed}, "park review"},
+		{"it was asked to merge a moment ago, and a review is open", []edit{pushed, reviewed, set(func(a *Attempt) { a.State, a.UpdatedAt = "merging", ago(0.5) })}, "unqueue, state waiting"},
+		{"it was thrown out of the queue, and a review is open", []edit{thrownOut(0.5, queueCheck(oddLog, 5)), reviewed}, "park review"},
+		{"it is queued by somebody, and a review is open", []edit{pushed, queued, reviewed, set(func(a *Attempt) { a.State = "waiting" })}, "unqueue"},
+		{"it is queued by somebody while an agent repairs it, and a review is open", []edit{pushed, running("repair", 1), queued, reviewed, set(func(a *Attempt) { a.State = "working" })}, "unqueue"},
 		{"it is queued by somebody", []edit{pushed, queued, set(func(a *Attempt) { a.State = "waiting" })}, "state merging"},
 		{"it is queued for 90 minutes", []edit{pushed, queued, set(func(a *Attempt) { a.UpdatedAt = ago(90) })}, "unqueue, park outage"},
 		{"it is queued when the run stops", []edit{pushed, queued, stopped}, "unqueue, state waiting"},
 		{"it left the queue when the run stopped", []edit{pushed, stopped}, "park stopped"},
 		{"it may still get into the queue when the run stops", []edit{pushed, stopped, set(func(a *Attempt) { a.State = "merging" })}, "unqueue, state waiting"},
 		{"it is queued when the run stops and Worklode is down", []edit{pushed, queued, stopped, down(ServiceWorklode)}, "unqueue"},
-		{"it is queued when the run is paused", []edit{pushed, queued, paused}, "unqueue, state waiting"},
 		{"it is queued when the time is up", []edit{pushed, queued, expired(59)}, ""},
 		{"it is queued an hour after the time was up", []edit{pushed, queued, expired(60)}, "unqueue, state waiting"},
 		{"the queue does not let it go for ten minutes", []edit{pushed, queued, expired(70)}, "park stopped"},
@@ -394,7 +404,6 @@ func TestDecide(t *testing.T) {
 		{"it is queued by somebody when the time is up", []edit{pushed, queued, expired(1), set(func(a *Attempt) { a.State = "waiting" })}, ""},
 		{"it is queued, the time is up, and a person stops the run", []edit{pushed, queued, expired(20), stopped}, "unqueue, state waiting"},
 		{"it is queued, the time is up, and the server closed the run", []edit{pushed, queued, expired(20), closed}, ""},
-		{"it is queued, the time is up, and the run is paused", []edit{pushed, queued, expired(20), paused}, "unqueue, state waiting"},
 		{"it landed after the time was up", []edit{pushed, queued, expired(20), merged, set(func(a *Attempt) { a.State = "merging" })}, "state merged"},
 		{"it is queued when a deploy fails", []edit{pushed, queued, failedDeploy}, "unqueue, state waiting"},
 		{"GitHub sees a conflict", []edit{pushed, set(func(a *Attempt) { a.PR.Conflicting = true })}, "rebase"},
@@ -432,7 +441,6 @@ func TestDecide(t *testing.T) {
 		{"green, a second before the time is up", []edit{pushed, expired(-1.0 / 60)}, "state merging, merge"},
 		{"green, the time is up", []edit{pushed, expired(0)}, "park stopped"},
 		{"green, the server closed the run", []edit{pushed, expired(1), closed}, "park stopped"},
-		{"green, the time is up, paused", []edit{pushed, expired(0), paused}, "park stopped"},
 		{"green, the time is up, a deploy failed", []edit{pushed, expired(0), failedDeploy}, "park stopped"},
 		{"green, the time is up, needs a review", []edit{pushed, expired(0), set(func(a *Attempt) { a.Change.Review = "x" })}, "park review"},
 		{"green, the time is up, the run may not merge", []edit{pushed, expired(0), forRun(func(f *Facts) { f.Run.Limits.MayMerge = false })}, "park merge-off"},
@@ -450,7 +458,6 @@ func TestDecide(t *testing.T) {
 		{"not green yet, needs a review", []edit{pushed, set(func(a *Attempt) { a.Change.Review, a.PR.ChecksDone = "x", false })}, ""},
 		{"green, a review is open", []edit{pushed, set(func(a *Attempt) { a.PR.ReviewOpen = true })}, "park review"},
 		{"green, the run may not merge", []edit{pushed, forRun(func(f *Facts) { f.Run.Limits.MayMerge = false })}, "park merge-off"},
-		{"green, paused", []edit{pushed, paused}, ""},
 		{"asked to merge a moment ago", []edit{pushed, set(func(a *Attempt) { a.State, a.UpdatedAt = "merging", ago(0.5) })}, ""},
 		{"asked to merge and nothing happened", []edit{pushed, set(func(a *Attempt) { a.State, a.UpdatedAt = "merging", ago(1) })}, "state waiting, state merging, merge"},
 		{"the same, and it is behind", []edit{pushed, behind, set(func(a *Attempt) { a.State, a.UpdatedAt = "merging", ago(1) })}, "rebase, state waiting"},
@@ -467,9 +474,7 @@ func TestDecide(t *testing.T) {
 		{"red elsewhere, no time left", []edit{red(oddLog, 1, 1), expired(1)}, "park stopped"},
 		{"red elsewhere again, behind main, no time left", []edit{red(oddLog, 2, 1), behind, expired(1)}, "park stopped"},
 		{"no network, no time left", []edit{red(netLog, 1, 0.5), expired(1)}, "park stopped"},
-		{"red there, paused", []edit{red(ownLog, 1, 1), paused}, ""},
 		{"red elsewhere", []edit{red(oddLog, 1, 1)}, "rerun"},
-		{"red elsewhere, paused", []edit{red(oddLog, 1, 1), paused}, "rerun"},
 		{"red elsewhere, and its run goes on", []edit{red(oddLog, 1, 45), busyRun}, ""},
 		{"red elsewhere, and its run has gone on for hours", []edit{red(oddLog, 1, 200), busyRun, set(func(a *Attempt) { a.UpdatedAt = ago(210) })}, ""},
 		{"red elsewhere, and its run went on for hours", []edit{red(oddLog, 1, 200), set(func(a *Attempt) { a.UpdatedAt = ago(210) })}, "rerun"},
@@ -528,9 +533,6 @@ func TestDecide(t *testing.T) {
 		{"thrown out without a word, the time is up", []edit{thrownOut(2), behind, expired(5)}, "park stopped"},
 		{"thrown out when the run stops", []edit{thrownOut(2, queueCheck(oddLog, 1.5)), stopped}, "park stopped"},
 		{"queued again a moment ago when the run stops", []edit{thrownOut(0.5, queueCheck(oddLog, 5)), stopped}, "unqueue, state waiting"},
-		{"thrown out while the run is paused", []edit{thrownOut(2, queueCheck(oddLog, 1.5)), paused}, ""},
-		{"thrown out, paused, and the time is up", []edit{thrownOut(2, queueCheck(oddLog, 1.5)), paused, expired(1)}, "park stopped"},
-		{"asked to merge, paused, and the time is up", []edit{pushed, paused, expired(1), set(func(a *Attempt) { a.State, a.UpdatedAt = "merging", ago(2) })}, "unqueue, state waiting"},
 		{"thrown out five times", []edit{thrownOut(2, queueCheck(oddLog, 1.5)), set(func(a *Attempt) { a.PR.Dequeues = 5 })}, "park checks"},
 		{"thrown out five times for the network", []edit{thrownOut(2, queueCheck(netLog, 1.5)), set(func(a *Attempt) { a.PR.Dequeues = 5 })}, ""},
 		{"thrown out five times for the network, 15 minutes ago", []edit{thrownOut(16, queueCheck(netLog, 15)), greenAt(30, 30), set(func(a *Attempt) { a.PR.Dequeues = 5 })}, "state waiting, state merging, merge"},
@@ -590,6 +592,97 @@ func TestDecide(t *testing.T) {
 }
 
 // What several attempts do to each other.
+// TestDecideObjections puts everything that speaks against a merge beside
+// every state of an attempt. Nothing may go on to a merge, and what is in the
+// merge queue has to leave it at once, whatever else goes on: the queue does
+// not wait for the runner.
+func TestDecideObjections(t *testing.T) {
+	working := func(edits ...edit) []edit {
+		return append(append([]edit{pushed, running("repair", 1)}, edits...), set(func(a *Attempt) { a.State = model.AttemptWorking }))
+	}
+	state := func(s model.AttemptState, minutes float64) edit {
+		return set(func(a *Attempt) { a.State, a.UpdatedAt = s, ago(minutes) })
+	}
+	noChecks := set(func(a *Attempt) { a.PR.Checks, a.PR.ChecksDone = nil, false })
+	states := []struct {
+		name  string
+		facts []edit
+	}{
+		{"an agent works", working()},
+		{"an agent works, and the model is down", working(down(ServiceModel))},
+		{"an agent works, and the time is up", working(expired(5))},
+		{"its workspace is being made ready", working(set(func(a *Attempt) { a.Sandbox.Preparing, a.Sandbox.Alive = true, false }))},
+		{"its agent is starting", working(dead, set(func(a *Attempt) { a.Sandbox.ProgressAt, a.Sandbox.Agent.StartedAt = time.Time{}, ago(1) }))},
+		{"its agent hangs", working(set(func(a *Attempt) { a.Sandbox.ProgressAt = ago(30) }))},
+		{"its agent died", working(dead)},
+		{"its agent is done", working(says("done", ""))},
+		{"its agent is blocked", working(says("blocked", "no access"))},
+		{"a sandbox nobody pays for", []edit{pushed, set(func(a *Attempt) { a.Sandbox.Alive = true })}},
+		{"its work is not saved", []edit{pushed, set(func(a *Attempt) { a.Change.Unsaved = true })}},
+		{"its repair crashed", []edit{pushed, ran("repair", "crashed", 1)}},
+		{"its repair was lost a moment ago", []edit{pushed, ran("repair", "killed", 0.5)}},
+		{"its repair is not pushed", []edit{pushed, unpushed}},
+		{"GitHub shows the old head", []edit{pushed, set(func(a *Attempt) { a.HeadSHA, a.Change.SHA, a.UpdatedAt = "bbb", "bbb", ago(1) })}},
+		{"no check began", []edit{pushed, noChecks}},
+		{"its checks run", []edit{pushed, set(func(a *Attempt) { a.PR.Checks[1].Conclusion, a.PR.ChecksDone = "", false })}},
+		{"a check failed", []edit{pushed, red(ownLog, 1, 5)}},
+		{"a check failed for the network", []edit{pushed, red(netLog, 1, 5)}},
+		{"it conflicts with main", []edit{pushed, conflicting}},
+		{"a rebase was asked for", []edit{pushed, conflicting, rebased(1, 1)}},
+		{"it is green", []edit{pushed}},
+		{"it is green and behind", []edit{pushed, behind}},
+		{"it is green, and a deploy failed", []edit{pushed, failedDeploy}},
+		{"it is green, and the time is up", []edit{pushed, expired(5)}},
+		{"it is green, and the run was stopped", []edit{pushed, stopped}},
+		{"it was asked to merge a moment ago", []edit{pushed, state("merging", 0.5)}},
+		{"it was asked to merge, and nothing happened", []edit{pushed, state("merging", 5)}},
+		{"the queue threw it out", []edit{thrownOut(5, queueCheck(oddLog, 5))}},
+		{"Worklode is down", []edit{pushed, down(ServiceWorklode)}},
+		{"Worklode is down for an hour", []edit{pushed, down(ServiceWorklode), forRun(func(f *Facts) { f.RunAt = ago(60) })}},
+		{"Worklode is down while an agent works", working(down(ServiceWorklode))},
+	}
+	pr := func(fn func(pr *PullRequest)) edit { return set(func(a *Attempt) { fn(a.PR) }) }
+	objections := []struct {
+		name string
+		edit edit
+	}{
+		{"somebody asks for changes", pr(func(pr *PullRequest) { pr.ReviewOpen = true })},
+		{"somebody took the task", set(func(a *Attempt) { a.Taken = true })},
+		{"somebody pushed", pr(func(pr *PullRequest) { pr.HeadSHA, pr.UpdatedAt = "fff", ago(0) })},
+		{"another task is deployed first", set(waits("WL-9"))},
+		{"the status says so", set(status("pending"))},
+		{"it goes to another branch", pr(func(pr *PullRequest) { pr.OtherBase = "release" })},
+		{"part of its work is lost", lost},
+	}
+	for _, s := range states {
+		for _, o := range objections {
+			for _, inQueue := range []bool{false, true} {
+				edits := append(slices.Clone(s.facts), o.edit)
+				if inQueue {
+					edits = append(edits, pr(func(pr *PullRequest) { pr.Queued, pr.Dequeued = true, false }))
+				}
+				t.Run(fmt.Sprintf("%s, %s, queued %v", s.name, o.name, inQueue), func(t *testing.T) {
+					acts := Decide(facts(edits...))
+					if slices.ContainsFunc(acts, func(a Action) bool { return a.Kind == ActMerge || a.State == model.AttemptMerging }) {
+						t.Errorf("it goes on to the merge: %s", shorts(acts))
+					}
+					// The runner takes what it parks out of the queue first.
+					if inQueue && !slices.ContainsFunc(acts, func(a Action) bool { return a.Kind == ActPark }) &&
+						(len(acts) == 0 || acts[0].Kind != ActUnqueue) {
+						t.Errorf("it stays in the merge queue: %q", shorts(acts))
+					}
+				})
+			}
+		}
+		// A person closes it, and GitHub takes it out of the queue by itself.
+		if acts := Decide(facts(append(slices.Clone(s.facts), pr(func(pr *PullRequest) { pr.Open = false }))...)); slices.ContainsFunc(acts, func(a Action) bool {
+			return a.Kind == ActMerge || a.Kind == ActLaunch || a.Kind == ActPublish || a.Kind == ActRebase
+		}) {
+			t.Errorf("%s, and somebody closed it: it goes on with %s", s.name, shorts(acts))
+		}
+	}
+}
+
 func TestDecideTogether(t *testing.T) {
 	agents := func(n int) edit { return forRun(func(f *Facts) { f.Run.Limits.MaxAgents = n }) }
 	ask := forRun(func(f *Facts) { f.LastNext = "" })
@@ -718,9 +811,7 @@ func TestDecideNext(t *testing.T) {
 		{"the server says there is no money", []edit{last("budget", 0.5)}, "end budget"},
 		{"the time is up", []edit{last("", 0), expired(0)}, "end expired"},
 		{"the time is up while an agent works", []edit{busy, last("", 0), expired(0)}, ""},
-		{"the time is up and the run is paused", []edit{paused, expired(0)}, "end expired"},
 		{"the server says the time is up", []edit{last("expired", 0)}, "end expired"},
-		{"paused", []edit{paused, last("none-ready", 5)}, ""},
 		{"stopped", []edit{stopped}, ""},
 		{"closed by the server", []edit{expired(0), forRun(func(f *Facts) { f.Run.State, f.Run.EndReason = "ended", "expired" })}, ""},
 		{"no model", []edit{last("", 0), down(ServiceModel)}, ""},
