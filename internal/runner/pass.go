@@ -90,7 +90,8 @@ type Config struct {
 	// another, except to wind down one that has ended. Empty asks for none.
 	PolicyVersion string
 	// Admit says why this machine does not drive a run that has not ended, by
-	// limits of its own. Optional.
+	// limits of its own, or ErrNotYet. It is asked on every pass, and before a
+	// request for a task is sent again. Optional.
 	Admit func(model.Run) error
 	// Prompt is what an agent is told to do. want is what people wrote on the
 	// pull request it goes on with, or nil.
@@ -175,6 +176,7 @@ type Runner struct {
 	ready      bool            // whether GitHub has said that it lets the runner work
 	readyAt    time.Time       // when it was asked last
 	hidden     map[int64]error // the attempts whose pull request GitHub refuses to show
+	notYet     bool            // while Admit lets the runner take no task
 	noRoom     bool            // whether the last sandbox to start found no room on the disk
 	fullAt     time.Time       // and when that was
 }
@@ -434,13 +436,15 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		r.sayErr("beat", err)
 		return false, nil
 	}
-	if err := CheckPolicy(cur, r.cfg.PolicyVersion); err != nil {
+	err = r.admitted(cur)
+	r.set(func() { r.notYet = err != nil })
+	switch {
+	case errors.Is(err, ErrNotYet):
+		r.sayErr("admit", err)
+	case err != nil:
 		return false, err
-	}
-	if r.cfg.Admit != nil && cur.State != model.RunEnded {
-		if err := r.cfg.Admit(cur); err != nil {
-			return false, err
-		}
+	default:
+		r.quiet("admit")
 	}
 
 	w := newView(cur, asked, boxes)
@@ -594,6 +598,25 @@ func (r *Runner) fence(cur model.Run, at time.Time) error {
 	return err
 }
 
+// serverNow is the server's time, if the server tells it.
+func (r *Runner) serverNow() time.Time {
+	if s, ok := r.cfg.Server.(interface{ ServerNow() time.Time }); ok {
+		return s.ServerNow()
+	}
+	return r.cfg.Now()
+}
+
+// admitted says why this machine does not drive a run, or nothing.
+func (r *Runner) admitted(cur model.Run) error {
+	if err := CheckPolicy(cur, r.cfg.PolicyVersion); err != nil {
+		return err
+	}
+	if r.cfg.Admit != nil && cur.State != model.RunEnded {
+		return r.cfg.Admit(cur)
+	}
+	return nil
+}
+
 // serverError says what a failed call to the server means, by reading the
 // run: no answer to that either is a server that is away, another epoch is
 // another runner, and anything else is a refusal of this one call. A reply
@@ -611,7 +634,7 @@ func (r *Runner) serverError(ctx context.Context, what string, err error) error 
 		return ferr
 	}
 	if r.epochNow() == 0 && cur.Runner != "" && cur.Runner != r.st.name &&
-		cur.RunnerSeenAt != nil && r.cfg.Now().Sub(*cur.RunnerSeenAt) < takeoverAfter {
+		!Free(cur, r.st.name, r.serverNow()) {
 		r.set(func() { r.fencedBy = cur.Runner })
 		return ErrFenced
 	}
@@ -1016,6 +1039,7 @@ func (r *Runner) set(fn func()) {
 	fn()
 }
 
+func (r *Runner) isNotYet() (v bool)   { r.set(func() { v = r.notYet }); return v }
 func (r *Runner) isFenced() (v bool)   { r.set(func() { v = r.fencedBy != "" }); return v }
 func (r *Runner) isDraining() (v bool) { r.set(func() { v = r.draining }); return v }
 func (r *Runner) isHalting() (v bool)  { r.set(func() { v = r.halting }); return v }

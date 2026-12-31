@@ -281,6 +281,10 @@ var ErrWorkflowChange = errorString("the change touches .github/workflows")
 // to do but exit.
 var ErrFenced = errorString("another runner drives this run")
 
+// ErrNotYet is for Config.Admit: it cannot say yes now, and may later. The
+// runner keeps the run, and takes no task until then.
+var ErrNotYet = errorString("no task is taken yet")
+
 // ErrOpenServer means the server takes requests without a token. An agent could
 // drop the token of its task there and be allowed more, so no run is driven.
 var ErrOpenServer = errorString("the server answers without a token (LODE_WEB_OPEN), and an agent could then do more than its task allows")

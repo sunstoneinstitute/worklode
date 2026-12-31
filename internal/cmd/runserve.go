@@ -23,6 +23,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -116,14 +117,16 @@ Whoever may start runs on the server decides what such a runner spends. So it
 needs --max-budget, the most that the runs of one night may cost together, and
 takes the runs of everybody unless --allow-starter names who may start them
 here. A run by somebody else is skipped. So is one whose budget, on top of what
-the runs of the last 20 hours have spent, is more than --max-budget. The runner
-says once when it can be taken.
+the last runs have spent, is more than --max-budget. The runner says once when
+it can be taken.
 
-The 20 hours of a run begin with its first task, not when a person started it. A
-run that is not over counts with its whole budget, however long ago it began.
-Every run in the projects that work in --github-repo counts, whichever machine
-drove it, by the server's records. Without them no run begins. One that has
-begun goes on.
+A run that is over counts until 20 hours after its first task, and at least
+until 8 hours after its end. It does not matter when a person started it. A run
+that is not over counts with its whole budget, however long ago it began. Of two
+that have no task yet, the one with the larger number waits. Every run in the
+projects that work in --github-repo counts, whichever machine drove it, by the
+server's records and clock. Without them no run gets its first task. One that
+has a task goes on.
 
 With a number both flags are optional. --max-budget is then the most that this
 one run may cost, whatever others have spent.
@@ -249,7 +252,7 @@ need the model.`,
 	f.StringVar(&o.effort, "effort", "", "the agents' reasoning effort (default: the model's own)")
 	f.IntVar(&o.outputTokens, "max-output-tokens", 32_000, "the longest answer an agent may ask the model for; each call holds back the money for it")
 	f.StringVar(&o.author, "author", "", `who the agents' commits are by, as "Name <address>" (required)`)
-	f.StringVar(&maxBudget, "max-budget", "", "the most that the runs of one night, 20 hours, may cost together, in USD, e.g. 40 (required without a number; with one, the most that run may cost)")
+	f.StringVar(&maxBudget, "max-budget", "", "the most that the runs of one night may cost together, in USD, e.g. 40 (required without a number; with one, the most that run may cost)")
 	f.StringArrayVar(&o.starters, "allow-starter", nil, "drive only runs that this person started, by the name lode run show prints; may be repeated")
 	f.StringVar(&o.providerURL, "provider-url", "https://api.anthropic.com", "the model provider's address")
 	f.StringVar(&o.credentials, "credentials-dir", "", "directory with the credential files (default $CREDENTIALS_DIRECTORY)")
@@ -331,6 +334,15 @@ func credentialVariables() func(string) string {
 	return func(name string) string { return now[name] }
 }
 
+// plain keeps what others write, such as an agent's note, from leaving its line
+// or telling the terminal something.
+func plain(c rune) rune {
+	if unicode.IsControl(c) {
+		return ' '
+	}
+	return c
+}
+
 // lines returns a function that prints one line for a thing that happened.
 // The runner's jobs call it at the same time.
 func lines(out io.Writer) func(string) {
@@ -338,7 +350,7 @@ func lines(out io.Writer) func(string) {
 	return func(line string) {
 		mu.Lock()
 		defer mu.Unlock()
-		fmt.Fprintln(out, cli.LocalTime(time.Now()), strings.ReplaceAll(line, "\n", " "))
+		fmt.Fprintln(out, cli.LocalTime(time.Now()), strings.Map(plain, line))
 	}
 }
 
@@ -525,14 +537,11 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	if err != nil {
 		return nil, err
 	}
-	fits := o.night == nil
 	admit := func(r model.Run) error {
-		err := o.admit(r)
-		if err == nil && !fits && len(r.Attempts) == 0 {
-			err = o.night(ctx, c, r)
-			fits = err == nil
+		if err := o.admit(r); err != nil || o.night == nil || len(r.Attempts) > 0 {
+			return err
 		}
-		return err
+		return o.night(ctx, c, r)
 	}
 	launcher, err := newLauncher(o, runDir, s.meter.SocketDir)
 	if err != nil {
@@ -541,7 +550,7 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	}
 	s.runner, err = runner.New(runner.Config{
 		RunID: o.runID, StateDir: o.stateDir, Repository: o.githubRepo,
-		Server: &closedServer{Server: c, url: cfg.ServerURL}, GitHub: gh, Repo: repo, Launcher: launcher, Meter: s.meter,
+		Server: &closedServer{Client: c, url: cfg.ServerURL}, GitHub: gh, Repo: repo, Launcher: launcher, Meter: s.meter,
 		Decide: rules.Decide, Remember: rules.Remember, Review: rules.ReviewReason, PRText: prText, Secrets: secrets,
 		PolicyVersion: rules.PolicyVersion, Admit: admit,
 		Prompt: func(p model.AgentPurpose, a model.RunAttempt, check *rules.Check, want *rules.Requests) (string, error) {
@@ -635,7 +644,7 @@ func agentEnv(o serveOptions, server string, author *mail.Address) func(taskToke
 // token. It asks before the first beat, because until then nothing starts, and
 // a runner must be able to look after its agents while the server is away.
 type closedServer struct {
-	runner.Server
+	*cli.Client
 	url    string
 	closed bool // it was asked, and wants a token
 }
@@ -647,7 +656,7 @@ func (c *closedServer) RunnerBeat(ctx context.Context, runID int64, in model.Run
 		}
 		c.closed = true
 	}
-	return c.Server.RunnerBeat(ctx, runID, in)
+	return c.Client.RunnerBeat(ctx, runID, in)
 }
 
 // wantsToken returns runner.ErrOpenServer when the server lets anybody read.

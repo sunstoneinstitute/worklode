@@ -402,7 +402,7 @@ func Name(root string) string {
 }
 
 // Free reports whether the server would give the run to the runner of this name:
-// nobody else drives it.
+// nobody else drives it. now is the server's time.
 func Free(r model.Run, name string, now time.Time) bool {
 	return r.Runner == "" || r.Runner == name || r.RunnerSeenAt == nil || now.Sub(*r.RunnerSeenAt) > takeoverAfter
 }

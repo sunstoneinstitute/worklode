@@ -129,7 +129,7 @@ func (r *Runner) carryOut(ctx context.Context, w *view, actions []run.Action) {
 		}
 	}
 	for range next {
-		if r.isFenced() || r.isFull() || !r.next(ctx) {
+		if r.isFenced() || r.isFull() || r.isNotYet() || !r.next(ctx) {
 			break
 		}
 	}
