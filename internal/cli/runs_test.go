@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sunstoneinstitute/worklode/internal/gitexec"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
@@ -238,7 +239,12 @@ func longNight() model.RunReport {
 		"Sort skills by last use", "Keep the search text when the page reloads", "Say which rule a lint error comes from",
 		"Do not count archived docs in the overview", "Round costs up in the session list", "Stop the board from jumping after a drop",
 		"Accept a short commit id in lode show", "Fix the empty state of the ideas page", "Trim spaces around a task's assignee"} {
-		rep.Landed = append(rep.Landed, item(301+i, title, int64(90+37*i), int64(701+i)))
+		it := item(301+i, title, int64(90+37*i), int64(701+i))
+		it.Note = "the workflow deploy.yml succeeded, and that counts as its deploy to dev"
+		if i == 2 {
+			it.Note = "its deploy to dev failed at first, and passed when it was repeated. The" + it.Note[3:] + "."
+		}
+		rep.Landed = append(rep.Landed, it)
 	}
 	for _, n := range []struct {
 		title  string
@@ -283,6 +289,9 @@ func TestLongNightReadsInAMinute(t *testing.T) {
 	if n := strings.Count(list, "\n") + 1; n > 11 {
 		t.Errorf("%d lines of what landed:\n%s", n, got)
 	}
+	if s := "\n  Deploys: seen as success of deploy.yml; WL-303: its deploy to dev failed at first, and passed when it was repeated.\n"; !strings.Contains(got, s) {
+		t.Errorf("it does not say in one line how things landed:\n%s", got)
+	}
 	wantAll(t, got, "11 landed, 6 need you, 2 finished and held by another task, $41.20",
 		"Merge #713, or send it back.\n      After that merge #717 (WL-319), #718 (WL-320), or let the next run do it.\n",
 		"\nNamed, but not taken\n  other work must be finished first: WL-322, WL-323\n  it is assigned to a person: WL-321\n",
@@ -298,6 +307,79 @@ func TestLongNightReadsInAMinute(t *testing.T) {
 	if strings.Contains(got, "did not get to") {
 		t.Errorf("it says twice what a run of named tasks did not take:\n%s", got)
 	}
+}
+
+// TestReportGivesTheCommands: a finished change that no machine may push comes
+// with the lines to copy, whole, and they do what they say.
+func TestReportGivesTheCommands(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	git := func(in string, args ...string) string {
+		t.Helper()
+		out, err := gitexec.Text(dir+"/"+in, append([]string{"-c", "user.name=a", "-c", "user.email=a@example.com"}, args...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(out)
+	}
+	const branch = "NS-3-cache-the-go-build-in-the-checks"
+	base := dir + "/" + branch
+	item := model.RunReportItem{Task: "NS-3", Title: "Cache the Go build", Reason: model.ParkReview, Repo: "a/b", Branch: branch,
+		SavedAt: base + ".bundle and .patch on vm",
+		Note: "It changes files under .github/workflows, so no machine may push it. If the .patch file is good, git fetch " + branch +
+			" from the .bundle file, push it and open its pull request. The agent says: I guessed the key."}
+	report := func(i model.RunReportItem) string {
+		return renderRun(func(w io.Writer) {
+			RunReportRender(w, model.RunReport{Run: testRun(), NeedsYou: []model.RunReportItem{i}})
+		})
+	}
+	want := "      It needs your review: It changes files under .github/workflows, so no machine may push it. The agent says: I guessed the key.\n" +
+		"      Read the patch on vm:\n        " + base + ".patch\n" +
+		"      If it is good, run there, in a clone of a/b:\n        git fetch origin\n" +
+		"        git fetch " + base + ".bundle " + branch + ":" + branch + "\n        git push origin " + branch + "\n"
+	got := report(item)
+	wantAll(t, got, want+"        gh pr create --head "+branch+" --fill\n")
+	if strings.Contains(got, moreToRead) {
+		t.Errorf("something is cut:\n%s", got)
+	}
+	// The person's clone is older than what the change is built on.
+	git("", "init", "-q", "--bare", "-b", "main", "hub")
+	git("", "clone", "-q", "hub", "vm")
+	git("vm", "commit", "-q", "--allow-empty", "-m", "one")
+	git("vm", "push", "-q", "origin", "HEAD:main")
+	git("", "clone", "-q", "hub", "mine")
+	git("vm", "commit", "-q", "--allow-empty", "-m", "two")
+	git("vm", "push", "-q", "origin", "HEAD:main")
+	git("vm", "checkout", "-q", "-b", branch)
+	git("vm", "commit", "-q", "--allow-empty", "-m", "the change")
+	git("vm", "bundle", "create", "--quiet", base+".bundle", "refs/heads/"+branch, "--not", "origin/main")
+	for l := range strings.Lines(got) {
+		if words := strings.Fields(l); len(words) > 1 && words[0] == "git" {
+			git("mine", words[1:]...)
+		}
+	}
+	if is, want := git("hub", "rev-parse", branch), git("vm", "rev-parse", "HEAD"); is != want {
+		t.Errorf("the commands pushed %s, want %s", is, want)
+	}
+
+	older := item
+	older.PRNumber = 5
+	if got := report(older); !strings.Contains(got, want+"      That brings #5 up to date.\n") || strings.Contains(got, "gh pr create") {
+		t.Errorf("with a pull request:\n%s", got)
+	}
+
+	// Copying the lines must not put a credential on GitHub.
+	secret := item
+	secret.Note = "main.go holds a GitHub token, so no machine may push it. Revoke that if it is real, git fetch " + branch +
+		" from the .bundle file, take it out of every commit, and push it and open its pull request."
+	got = report(secret)
+	wantAll(t, got, "It needs your review: main.go holds a GitHub token, so no machine may push it. "+
+		"Revoke that if it is real, and take it out of every commit before you push.\n", "To mend it there, in a clone of a/b:\n        git fetch origin\n        git fetch "+base)
+	if strings.Contains(got, "git push") || strings.Contains(got, moreToRead) {
+		t.Errorf("a change with a credential in it:\n%s", got)
+	}
+	secret.SavedAt = "/a b'c.bundle and .patch on vm and branch saved/x"
+	wantAll(t, report(secret), `git fetch '/a b'\''c.bundle' `, "\n      Older work of it is in branch saved/x.\n")
 }
 
 // TestReportGroupsByWhatHolds: finished work is under the one task a person has

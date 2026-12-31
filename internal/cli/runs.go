@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -421,6 +422,10 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 			back = back || strings.Contains(advice, sendBack)
 			fmt.Fprintf(w, "  %s  %s\n", i.Task, fitTitle(w, i))
 			fmt.Fprintf(w, "      %s\n", wrapAt(w, advice, 6))
+			for _, l := range byHand(i) {
+				used++
+				fmt.Fprintf(w, "      %s\n", l)
+			}
 			if at := slices.IndexFunc(groups, func(g waitGroup) bool { return g.on.Task == i.Task }); at >= 0 {
 				used += 2
 				fmt.Fprintf(w, "      %s\n", wrapAt(w, groups[at].then(i.Repo), 6))
@@ -470,15 +475,8 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 		if more := len(rep.Landed) - len(shown); more > 0 {
 			fmt.Fprintf(w, "  and %d more\n", more)
 		}
-		// How somebody knows that they arrived, where that is not plain.
-		of := map[string][]string{}
-		for _, i := range rep.Landed {
-			if i.Note != "" {
-				of[i.Note] = append(of[i.Note], i.Task)
-			}
-		}
-		for _, note := range slices.Sorted(maps.Keys(of)) {
-			fmt.Fprintf(w, "  %s\n", wrapAt(w, strings.Join(of[note], ", ")+": "+note, 2))
+		if how := deployNotes(rep.Landed); how != "" {
+			fmt.Fprintf(w, "  %s\n", wrapAt(w, "Deploys: "+how+".", 2))
 		}
 	}
 
@@ -671,6 +669,77 @@ func fitTail(w io.Writer, task, text, tail string) string {
 	return string(title) + tail
 }
 
+// workflowDeploy is how the rules of a run note that GitHub showed them no
+// deployment, and a workflow's success stood in for it (internal/run/deploy.go).
+var workflowDeploy = regexp.MustCompile(`(?i)the workflow (\S+) succeeded, and that counts as its deploy to dev\.?`)
+
+// deployNotes says in one line how somebody knows that the landed tasks arrived,
+// where that is not plain.
+func deployNotes(landed []model.RunReportItem) string {
+	of := map[string][]string{}
+	var how []string
+	for _, i := range landed {
+		if m := workflowDeploy.FindStringSubmatch(i.Note); m != nil && !slices.Contains(how, "seen as success of "+m[1]) {
+			how = append(how, "seen as success of "+m[1])
+		}
+		if rest := strings.Trim(printable(workflowDeploy.ReplaceAllString(i.Note, "")), " ."); rest != "" {
+			of[rest] = append(of[rest], i.Task)
+		}
+	}
+	for _, note := range slices.Sorted(maps.Keys(of)) {
+		how = append(how, strings.Join(of[note], ", ")+": "+note)
+	}
+	return strings.Join(how, "; ")
+}
+
+// These are the runner's words for a change that no machine may push
+// (internal/runner/carry.go). Where they change and these do not, the report
+// shows the note as it is and leaves the push out.
+var (
+	// keptFiles names the files that hold the work: base.bundle, for git fetch,
+	// and base.patch, for reading. Older work can be somewhere else.
+	keptFiles = regexp.MustCompile(`^(.+?)\.bundle and \.patch on (\S+)(?: and (.+))?$`)
+	// patchAdvice is what the note says to do. The lines of byHand say it better.
+	patchAdvice = regexp.MustCompile(`(If the \.patch file is good|Revoke that if it is real), git fetch \S+ from the \.bundle file, ` +
+		`(?:take it out of every commit, and )?push it (?:and open its pull request|to #\d+, which is older)\.?`)
+)
+
+// workflowChange begins the note of a change that is good to push as it is, if
+// a person finds nothing in it.
+const workflowChange = "It changes files under .github/workflows,"
+
+// byHand is what a person does with a finished change that is only in files on
+// the runner's machine, in lines to copy as they are: read the patch, take the
+// commits from the bundle and, unless something in them has to go first, push
+// them. It is nothing for any other task.
+func byHand(i model.RunReportItem) []string {
+	at := keptFiles.FindStringSubmatch(printable(i.SavedAt))
+	if at == nil || i.Reason != model.ParkReview || i.Branch == "" {
+		return nil
+	}
+	word := func(s string) string {
+		if strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./%:@+=-") == "" {
+			return s
+		}
+		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	}
+	branch := word(printable(i.Branch))
+	lines := []string{"Read the patch on " + at[2] + ":", "  " + at[1] + ".patch"}
+	if at[3] != "" {
+		lines = append(lines, "Older work of it is in "+at[3]+".")
+	}
+	fetch := []string{"  git fetch origin", "  git fetch " + word(at[1]+".bundle") + " " + branch + ":" + branch}
+	if !strings.HasPrefix(i.Note, workflowChange) {
+		return append(append(lines, "To mend it there, in a clone of "+i.Repo+":"), fetch...)
+	}
+	lines = append(append(lines, "If it is good, run there, in a clone of "+i.Repo+":"), fetch...)
+	lines = append(lines, "  git push origin "+branch)
+	if i.PRNumber > 0 {
+		return append(lines, fmt.Sprintf("That brings #%d up to date.", i.PRNumber))
+	}
+	return append(lines, "  gh pr create --head "+branch+" --fill")
+}
+
 // moreToRead stands in a task's lines where its note was cut, and sendBack
 // where a run can go on with its pull request: how is said once, below the list.
 const (
@@ -788,6 +857,20 @@ func parkedAdvice(i model.RunReportItem) string {
 		lead, note, do = "The run left it to you ("+string(i.Reason)+")", goesOn, either("Look at "+pr+".", goOn)
 	}
 
+	room := 1 // for a second sentence of the note
+	if where != "" {
+		room = 0
+	}
+	if byHand(i) != nil {
+		// Its lines follow, and say where the work is and what to do with it.
+		do, where, room = "", "", 3
+		i.Note = patchAdvice.ReplaceAllStringFunc(i.Note, func(s string) string {
+			if strings.HasPrefix(s, "Revoke") {
+				return "Revoke that if it is real, and take it out of every commit before you push."
+			}
+			return ""
+		})
+	}
 	said, more := noteSentences(i.Note)
 	first := lead + "."
 	switch {
@@ -803,10 +886,6 @@ func parkedAdvice(i model.RunReportItem) string {
 		if c := first[0]; c >= 'a' && c <= 'z' {
 			first = strings.ToUpper(first[:1]) + first[1:]
 		}
-	}
-	room := 1 // for a second sentence of the note
-	if where != "" {
-		room = 0
 	}
 	if len(said) > room {
 		said, more = said[:room], true
