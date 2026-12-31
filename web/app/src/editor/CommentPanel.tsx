@@ -2,6 +2,7 @@ import { type Ref, useState } from "react"
 import { useOpenThread, useReplyThread, useResolveThread } from "@/api/mutations"
 import type { ReviewThread, ThreadSubject } from "@/api/queries"
 import { AppLink } from "@/components/view/app-link"
+import { People } from "@/components/view/names"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
@@ -137,7 +138,7 @@ export function ThreadItem({ thread, readOnly = false, sections }: { thread: Rev
       </div>
       {(thread.messages ?? []).map((m) => (
         <p key={m.id}>
-          <span className="font-medium">{m.author}</span> {m.body}
+          <span className="font-medium"><People ids={[m.author]} /></span> {m.body}
         </p>
       ))}
       {thread.status === "open" && !readOnly ? (

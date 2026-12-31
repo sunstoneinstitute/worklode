@@ -1,13 +1,14 @@
-import { useCrew, useProjects } from "@/api/queries"
+import { useProjects } from "@/api/queries"
 import { AppLink } from "@/components/view/app-link"
+import { usePersonName } from "@/hooks/use-person-name"
 
-/** The people `ids` names, as the crew list calls them. An id that is on no crew, such as an agent's, shows as it is. */
+/** The people `ids` names, as the crew list calls them */
 export function People({ ids }: { ids: (string | undefined)[] }) {
-  const crew = useCrew().data
-  return ids.filter(Boolean).map((id, i) => (
+  const name = usePersonName()
+  return ids.filter(Boolean).map((id, i, all) => (
     <span key={id}>
-      {i ? ", " : null}
-      <span title={id}>{crew?.find((member) => member.actor === id)?.display_name || id}</span>
+      {i === 0 ? null : i === all.length - 1 ? " and " : ", "}
+      <span title={id}>{name(id!)}</span>
     </span>
   ))
 }

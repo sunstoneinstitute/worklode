@@ -28,6 +28,8 @@ beforeEach(() => {
 const text = (value: string) => [{ type: "paragraph", content: [{ type: "text", text: value, offset: 0 }], range: { start: 0, end: value.length } }] as unknown as Blocks
 const where = () => [document.activeElement?.getAttribute("aria-label"), getSelection()?.focusOffset]
 const press = (keys: string) => userEvent.keyboard(keys)
+// 20 ms after it gets the focus, ProseMirror puts the selection back where it last read it: faster than a person types, not than a test
+const settle = () => act(() => new Promise((done) => setTimeout(done, 30)))
 
 async function show(...labels: string[]) {
   const onSelect = vi.fn()
@@ -86,6 +88,7 @@ test("beyond the first and the last text the arrow keys are the page's", async (
 test("Shift selects within the body, and Enter goes on to the comment", async () => {
   const { onSelect, onEnter } = await show("One", "Two")
   await userEvent.tab()
+  await settle()
   await press("{Enter}")
   expect(onEnter).not.toHaveBeenCalled()
   await press("{ArrowRight}{Shift>}{ArrowRight}{ArrowRight}{ArrowRight}{/Shift}")

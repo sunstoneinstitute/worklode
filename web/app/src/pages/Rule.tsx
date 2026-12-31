@@ -5,6 +5,7 @@ import { type RuleDetail, type RuleVersion, type RuleVersionDetail, useAcceptRul
 import { AppLink, RefLink, linkClass } from "@/components/view/app-link"
 import { BodyChanges, ChangesSwitch, TextChange } from "@/components/view/BodyChanges"
 import { Chip, StateChip } from "@/components/view/chip"
+import { People } from "@/components/view/names"
 import { Disclosure, Empty, Page, QueryPage, QueryPart, Section } from "@/components/view/page"
 import { Time } from "@/components/view/time"
 import { TwoStepButton } from "@/components/view/two-step-button"
@@ -82,7 +83,7 @@ function RulePage({ rule, current, path }: { rule: RuleVersionDetail; current: R
           <StateChip state={rule.status ?? ""} />
           <Chip>{rule.kind}</Chip>
           <Chip>version {rule.version}</Chip>
-          {rule.owner ? <Chip>owner {rule.owner}</Chip> : null}
+          {rule.owner ? <Chip>owner <People ids={[rule.owner]} /></Chip> : null}
           {(rule.tags ?? []).map((tag) => (
             <Chip key={tag}>{tag}</Chip>
           ))}
