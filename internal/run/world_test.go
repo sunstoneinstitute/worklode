@@ -76,6 +76,8 @@ type job struct {
 	at        time.Time // of the agent's last sign
 	base      int       // the commit of main it is on
 	clash     bool      // the next move onto main conflicts
+	tried     int       // rebases since the conflict came
+	pushes    int       // tries to push since its commit last changed
 	commits   int
 	checksAt  time.Time // when the running checks finish
 	queuedAt  time.Time
@@ -311,7 +313,7 @@ func (w *world) github(j *job) {
 		case w.chance(4000):
 			w.land(j, "a person")
 		case w.chance(1500) && pr.Behind:
-			j.clash, pr.Conflicting, pr.Queued = true, true, false
+			j.clash, pr.Conflicting, pr.Queued, j.tried = w.chance(2), true, false, 0
 			w.say("%s: it conflicts now", j.Task)
 		case pr.Queued && w.chance(120):
 			pr.Queued, pr.Dequeued, pr.TakenOut, pr.UpdatedAt = false, true, true, w.now
@@ -591,9 +593,14 @@ func (w *world) do(f Facts, act Action) bool {
 			j.PR = &PullRequest{Number: 100 + j.ID, Open: true}
 			j.base = w.main
 		}
+		if j.pushes++; !w.quiet && w.chance(10) {
+			w.say("     GitHub does not take it")
+			return false
+		}
 		j.PRNumber, j.Change.Pushed = j.PR.Number, true
 		w.push(j)
 	case ActRebase:
+		j.tried++
 		if j.clash {
 			j.Change.Conflict = true
 			j.UpdatedAt = w.now
@@ -602,6 +609,11 @@ func (w *world) do(f Facts, act Action) bool {
 		j.base = w.main
 		j.commits++
 		j.Change.SHA = fmt.Sprintf("%s-%d", j.Task, j.commits)
+		if !w.quiet && w.chance(4) {
+			w.say("     GitHub does not take it")
+			j.Change.Pushed, j.pushes = false, 0
+			return false
+		}
 		w.push(j)
 	case ActRerun:
 		if act.Check == nil || act.Check.Conclusion == "" {
@@ -660,6 +672,10 @@ func (w *world) do(f Facts, act Action) bool {
 			w.failf("%s: given up while GitHub's runners stand still for everybody", j.Task)
 		case act.Park == model.ParkCrashed && j.crashes == 0 && j.Change.Lost == "":
 			w.failf("%s: parked as crashed, and no agent of it died", j.Task)
+		case act.Park == model.ParkConflict && j.tried == 0 && !slices.ContainsFunc(j.Agents, func(g model.RunAgent) bool { return g.Purpose == model.AgentRebase }):
+			w.failf("%s: given up for a conflict nobody tried to solve", j.Task)
+		case act.Park == model.ParkOutage && !j.Change.Pushed && j.Change.SHA != "" && j.pushes == 0:
+			w.failf("%s: given up for a commit nobody tried to push", j.Task)
 		case act.Note == "":
 			w.failf("%s: parked without a word", j.Task)
 		case act.Park == model.ParkStopped && !w.down[ServiceGitHub] && j.ready() != strings.Contains(act.Note, "ready to merge"):
