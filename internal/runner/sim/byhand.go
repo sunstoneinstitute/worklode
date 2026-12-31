@@ -115,8 +115,10 @@ func (h *Hub) onMain(sha string) bool {
 	return err == nil
 }
 
-// waiting are the finished changes that only their turn holds back.
-func (n *night) waiting() (out []finished) {
+// waiting are the finished changes that only their turn holds back. The report
+// of the first night promises that the next run merges them. A change that the
+// first run had no time left for is a person's to merge, and is only logged.
+func (n *night) waiting(first Report) (out []finished) {
 	for _, t := range n.w.order {
 		open := slices.ContainsFunc(n.w.hub.prs, func(pr *PullRequest) bool {
 			return pr.task == t && pr.state == "open" && !pr.held() && !n.w.hub.needsLook(pr)
@@ -124,6 +126,10 @@ func (n *night) waiting() (out []finished) {
 		if len(t.merges) == 0 && open && n.w.hub.readyFor(t) && len(n.w.sc.mergesAfter(t.Task)) > 0 {
 			// Without webhooks nobody tells the server what merged in another
 			// repository, and the runner does not look there.
+			if why := first.Reasons[t.ID]; why != string(model.ParkWaits) {
+				n.w.logf("%s is finished and was left to a person for another reason: %s", t.ID, why)
+				continue
+			}
 			unheard := n.b.deaf && slices.ContainsFunc(n.w.sc.mergesAfter(t.Task), func(id string) bool { return n.w.tasks[id].Elsewhere != nil })
 			out = append(out, finished{t, len(t.waitsFor()) == 0 && !unheard})
 		}

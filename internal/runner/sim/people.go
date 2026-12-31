@@ -172,8 +172,12 @@ func (pr *PullRequest) askedAgainst() (at time.Time, asked bool) {
 }
 
 // couldSee is whether a runner has had two minutes to see on GitHub what
-// happened at that moment, and to act on it.
+// happened at that moment, and to act on it. One that has left by itself since
+// then had them too: it was not obliged to leave.
 func (w *World) couldSee(at time.Time) bool {
+	if w.leftAt.After(at) {
+		return true
+	}
 	if w.awake == nil || w.awake().IsZero() || w.down("github") || w.down("worklode") {
 		return false
 	}

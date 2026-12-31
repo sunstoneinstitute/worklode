@@ -728,8 +728,8 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 				if pr.raced {
 					who = "a person approved it while the run pushed that part"
 				}
-				if pr.raced && pr.disarms && h.w.couldSee(pr.ordered) {
-					who = "a person approved it during a push, and the run could have taken that order back"
+				if pr.raced && h.w.couldSee(pr.ordered) {
+					who = "a person approved it during a push, and the run has had the time to take that back"
 				}
 			}
 			h.w.unseen[t.ID] = true
