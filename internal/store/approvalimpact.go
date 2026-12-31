@@ -158,17 +158,51 @@ func CheckImpactNote(a *Approval, f DecisionFacts) error {
 	return f.note.mayWrite()
 }
 
-// CheckNoteSeen refuses a note on an impact question that is about another
-// revision than the one its writer read. The caller holds the row's lock.
-func CheckNoteSeen(tx *sql.Tx, id int64, revision string) error {
-	var current, entity string
-	if err := tx.QueryRow(`SELECT subject_revision, entity_id FROM approvals WHERE id = $1`, id).Scan(&current, &entity); err != nil {
-		return fmt.Errorf("revision of approval %d: %w", id, err)
+// NoteSHA256 is the hash of the note on a, of the empty text while there is
+// none, as the note's next writer sends it back.
+func NoteSHA256(a *Approval) string { return TextSHA256(string(deref(a.Note))) }
+
+// CheckNoteSeen refuses a note whose writer has not read what is there now: the
+// question is about a newer change than in.Revision, or the note is another one
+// than in.NoteSHA256 is the hash of. The same words again replace nothing, so
+// they pass. The locks are SetImpactNote's, which the caller calls next, in the
+// same transaction. An in that names neither is not checked.
+func CheckNoteSeen(tx *sql.Tx, id int64, in model.ApprovalNoteInput) error {
+	if in.Revision == "" && in.NoteSHA256 == "" {
+		return nil
 	}
-	if current != revision {
-		return &ChangedError{Act: "recorded", What: entity, Why: "there was another change after you read about this one"}
+	a, err := lockImpactReview(tx, id)
+	if err != nil {
+		return err
+	}
+	note := deref(a.Note)
+	switch {
+	case in.Revision != "" && in.Revision != a.SubjectRevision:
+		return &ChangedError{Act: "recorded", What: a.EntityID, Why: "there was another change after you read about this one"}
+	case note != in.Note && !sameSHA(in.NoteSHA256, string(note)):
+		return &ChangedError{Act: "recorded", What: a.EntityID, Why: "somebody wrote or changed this note after you read it"}
 	}
 	return nil
+}
+
+// lockImpactReview locks what impact review id is about and then the review,
+// and returns it. ErrNotFound; ErrInvalidInput on an ordinary review row.
+func lockImpactReview(tx *sql.Tx, id int64) (*Approval, error) {
+	// A closed project is CheckImpactNote's to refuse, as in DecideApproval.
+	if err := lockApprovalSubject(tx, id); err != nil && !errors.Is(err, ErrProjectClosed) {
+		return nil, err
+	}
+	a, err := scanApproval(tx.QueryRow(`SELECT `+approvalColumns+` FROM approvals WHERE id = $1 FOR UPDATE`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load approval %d: %w", id, err)
+	}
+	if a.ReviewKind != "impact" {
+		return nil, fmt.Errorf("%w: approval %d is not an impact review", ErrInvalidInput, id)
+	}
+	return a, nil
 }
 
 // openQuestions words every impact question on the publish gates of one
@@ -230,22 +264,13 @@ func openQuestions(ctx context.Context, q queryer, gates []model.PublishGate) ([
 
 // SetImpactNote records actorID's note on an open impact review: what the
 // upstream change means for this entity. It replaces an earlier note, until a
-// prior approver decides. CheckImpactNote says who may; ErrInvalidInput on an
+// prior approver decides; CheckNoteSeen keeps one its writer has not read.
+// CheckImpactNote says who may; ErrInvalidInput on an
 // ordinary review row or an empty note.
 func SetImpactNote(tx *sql.Tx, id int64, actorID, note string) error {
-	// A closed project is CheckImpactNote's to refuse, as in DecideApproval.
-	if err := lockApprovalSubject(tx, id); err != nil && !errors.Is(err, ErrProjectClosed) {
-		return err
-	}
-	a, err := scanApproval(tx.QueryRow(`SELECT `+approvalColumns+` FROM approvals WHERE id = $1 FOR UPDATE`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
+	a, err := lockImpactReview(tx, id)
 	if err != nil {
-		return fmt.Errorf("load approval %d: %w", id, err)
-	}
-	if a.ReviewKind != "impact" {
-		return fmt.Errorf("%w: approval %d is not an impact review", ErrInvalidInput, id)
+		return err
 	}
 	facts, err := decisionFacts(context.Background(), tx, actorID, []int64{id})
 	if err != nil {

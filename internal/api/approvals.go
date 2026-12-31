@@ -227,7 +227,7 @@ func (s *server) getApproval(w http.ResponseWriter, r *http.Request) {
 }
 
 // addCallerFacts fills WaitingOn, Decide, WriteNote and Withdraw on each row
-// for r's subject, and what a decision by them sends back.
+// for r's subject, and what a decision or a note by them sends back.
 func (s *server) addCallerFacts(r *http.Request, rows []*model.AwaitingApproval) error {
 	sub := subjectFrom(r)
 	ids := make([]int64, len(rows))
@@ -259,7 +259,7 @@ func (s *server) addCallerFacts(r *http.Request, rows []*model.AwaitingApproval)
 		a.Decide = &act
 		if a.ReviewKind == "impact" {
 			note := noteAct(sub, &a.Approval, f)
-			a.WriteNote = &note
+			a.WriteNote, a.NoteSHA256 = &note, store.NoteSHA256(&a.Approval)
 		}
 		if w := withdrawals[a.ID]; store.Withdrawable(&a.Approval, w) {
 			act := withdrawAct(sub, &a.Approval, w)
@@ -427,13 +427,11 @@ func (s *server) noteApprovalAPI(w http.ResponseWriter, r *http.Request) {
 	err = s.recordEvent(r.Context(), "web", "approval.impact_noted", map[string]any{
 		"approval_id": id, "actor": actorIDFrom(r), "note": req.Note, "revision": req.Revision,
 	}, func(tx *sql.Tx, eventID int64) error {
-		if err := store.SetImpactNote(tx, id, actorIDFrom(r), string(req.Note)); err != nil {
+		if err := store.CheckNoteSeen(tx, id, req); err != nil {
 			return err
 		}
-		if req.Revision != "" {
-			if err := store.CheckNoteSeen(tx, id, req.Revision); err != nil {
-				return err
-			}
+		if err := store.SetImpactNote(tx, id, actorIDFrom(r), string(req.Note)); err != nil {
+			return err
 		}
 		return store.AttributeEventToApproval(tx, eventID, id)
 	})
@@ -673,7 +671,7 @@ var approvalRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.ApprovalDetail{}, http.StatusNotFound: model.ErrorResponse{}},
 	},
 	"POST /api/v1/approvals/{id}/note": {
-		summary: "Write the note on an open impact review, as the owner of what it is about",
+		summary: "Write the note on an open impact review, as the owner of what it is about; refused when the change or the note is no longer what the caller names",
 		request: model.ApprovalNoteInput{},
 		responses: map[int]any{
 			http.StatusOK:                  model.Approval{},

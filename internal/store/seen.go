@@ -13,12 +13,12 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-// seen.go keeps an accept, a decision, an answer or a publish (PublishTasks) on
-// the text its caller was shown (WL-REQ-1925, WL-REQ-124). The caller names the version and the hash of
-// that text. The write's own transaction compares them with what it is about to
-// act on, after it has locked the rows it writes. A hash is needed beside the
-// version because a draft is rewritten in place. A caller who names neither is
-// not checked.
+// seen.go keeps an accept, a decision, an answer, a publish (PublishTasks) or an
+// impact note (CheckNoteSeen) on the text its caller was shown (WL-REQ-1925,
+// WL-REQ-124). The caller names the version and the hash of that text. The
+// write's own transaction compares them with what it is about to act on, after
+// it has locked the rows it writes. A hash is needed beside the version because
+// a draft is rewritten in place. A caller who names neither is not checked.
 
 // ChangedError refuses an act because someone changed what its caller was shown.
 // Nothing was written.

@@ -90,6 +90,8 @@ type ImpactQuestion struct {
 	Approval
 	Decide    *ApprovalAct `json:"decide,omitempty"`
 	WriteNote *ApprovalAct `json:"write_note,omitempty"`
+	// NoteSHA256 is AwaitingApproval's.
+	NoteSHA256 string `json:"note_sha256,omitempty"`
 }
 
 // UpstreamChange is a new version of something a deliverable is built on, and

@@ -110,7 +110,7 @@ func (s *server) addGateActs(r *http.Request, gates ...*model.PublishGate) error
 	}
 	for _, g := range gates {
 		for i := range g.Impact {
-			g.Impact[i].Decide, g.Impact[i].WriteNote = rows[0].Decide, rows[0].WriteNote
+			g.Impact[i].Decide, g.Impact[i].WriteNote, g.Impact[i].NoteSHA256 = rows[0].Decide, rows[0].WriteNote, rows[0].NoteSHA256
 			rows = rows[1:]
 		}
 	}

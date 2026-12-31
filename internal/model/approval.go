@@ -120,6 +120,10 @@ type AwaitingApproval struct {
 	// WriteNote says whether the caller may write the note on an impact
 	// review, by the rules the note route applies; nil on an ordinary review.
 	WriteNote *ApprovalAct `json:"write_note,omitempty"`
+	// NoteSHA256 is the hash of the note as it stands on an impact review, of
+	// the empty text while there is none. Writing the note sends it back
+	// (ApprovalNoteInput).
+	NoteSHA256 string `json:"note_sha256,omitempty"`
 	// Withdraw says whether the caller may withdraw the row, by the rules the
 	// withdraw route applies; nil on a row nobody can: one the review flow
 	// asks for, an impact review, and one that has been given.
@@ -286,6 +290,10 @@ type ApprovalNoteInput struct {
 	// given, the note is refused with 409 once the question is about a newer
 	// change.
 	Revision string `json:"revision,omitempty"`
+	// NoteSHA256 is the note_sha256 the writer was shown with the approval.
+	// When it is given, the note is refused with 409 once somebody else has
+	// written or changed the note.
+	NoteSHA256 string `json:"note_sha256,omitempty"`
 }
 
 // WithdrawApprovalInput is the body of POST /api/v1/approvals/{id}/withdraw.

@@ -7,9 +7,12 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
 // mustApproved seeds an entity's approved review row at revision, with an
@@ -279,6 +282,60 @@ func TestSetImpactNote(t *testing.T) {
 	}
 	if err := SetImpactNote(tx, id, "ada", "too late"); !errors.Is(err, ErrApprovalResolved) {
 		t.Errorf("decided row: err = %v, want ErrApprovalResolved", err)
+	}
+}
+
+// TestImpactNoteRace: of two people who write the note at once, both having
+// read the same one or none, the first is recorded and the other is told, and
+// may write theirs once they have read it (WL-REQ-1925).
+func TestImpactNoteRace(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	var id int64
+	if err := s.Tx(t.Context(), func(tx *sql.Tx) error { id = impactFixture(t, tx, "acme/up#14", "acme/dep#14", "stig"); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	write := func(in model.ApprovalNoteInput) error {
+		return s.Tx(t.Context(), func(tx *sql.Tx) error {
+			if err := CheckNoteSeen(tx, id, in); err != nil {
+				return err
+			}
+			return SetImpactNote(tx, id, "ada", string(in.Note))
+		})
+	}
+	for round := range 20 {
+		read, err := s.GetApproval(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := func(who string) model.ApprovalNoteInput {
+			return model.ApprovalNoteInput{Note: model.Markdown(fmt.Sprint(who, round)), Revision: read.SubjectRevision, NoteSHA256: NoteSHA256(read)}
+		}
+		errs, wrote := make(chan error, 2), make(chan string, 2)
+		for _, who := range []string{"one", "two"} {
+			go func() {
+				err := write(in(who))
+				if err == nil {
+					wrote <- string(in(who).Note)
+				}
+				errs <- err
+			}()
+		}
+		first, second := <-errs, <-errs
+		if first != nil {
+			first, second = second, first
+		}
+		var changed *ChangedError
+		if first != nil || !errors.As(second, &changed) || changed.What != "acme/dep#14" {
+			t.Fatalf("round %d: %v and %v, want one recorded and a ChangedError", round, first, second)
+		}
+		now, err := s.GetApproval(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if won := <-wrote; string(*now.Note) != won {
+			t.Fatalf("round %d: note = %q, want %q", round, *now.Note, won)
+		}
 	}
 }
 

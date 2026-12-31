@@ -348,7 +348,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Write the note on an open impact review, as the owner of what it is about */
+        /** Write the note on an open impact review, as the owner of what it is about; refused when the change or the note is no longer what the caller names */
         post: {
             parameters: {
                 query?: never;
@@ -12847,6 +12847,7 @@ export interface components {
             id?: number;
             lane?: string;
             note?: null | string;
+            note_sha256?: string;
             project?: string;
             project_name?: string;
             required_actor?: null | string;
@@ -12896,6 +12897,7 @@ export interface components {
         };
         ApprovalNoteInput: {
             note?: string;
+            note_sha256?: string;
             revision?: string;
         };
         ArrangeRuleInput: {
@@ -12936,6 +12938,7 @@ export interface components {
             id?: number;
             lane?: string;
             note?: null | string;
+            note_sha256?: string;
             project?: string;
             project_name?: string;
             required_actor?: null | string;
@@ -14370,6 +14373,7 @@ export interface components {
             id?: number;
             lane?: string;
             note?: null | string;
+            note_sha256?: string;
             required_actor?: null | string;
             required_role?: null | string;
             /** Format: date-time */

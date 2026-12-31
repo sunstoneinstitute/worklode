@@ -170,6 +170,11 @@ func TestImpactNoteComesFirst(t *testing.T) {
 				t.Errorf("%s tells %s %+v, want %q", read, who, act, reason)
 			}
 		}
+		for read, sha := range map[string]string{"the approval": page.NoteSHA256, "the gate": g.Impact[0].NoteSHA256, "the stage": stage.Impact[0].NoteSHA256} {
+			if sha != store.NoteSHA256(&page.Approval) {
+				t.Errorf("%s gives the note's hash as %q", read, sha)
+			}
+		}
 		if *g.Impact[0].Decide != *page.Decide || *stage.Impact[0].Decide != *page.Decide {
 			t.Errorf("deciding, for %s: the gate says %+v, the stage %+v, the approval %+v",
 				who, g.Impact[0].Decide, stage.Impact[0].Decide, page.Decide)
