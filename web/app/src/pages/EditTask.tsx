@@ -3,11 +3,13 @@ import { LoadError, LoadingBlock } from "@/components/ui/load-state"
 import { Main } from "@/components/view/main"
 import { taskForm } from "@/forms/configs"
 import { SchemaForm } from "@/forms/SchemaForm"
+import { usePageTitle } from "@/hooks/use-page-title"
 import { NotFound } from "@/pages/NotFound"
 
 /** Edits a task, its body under the lock (WL-REQ-1892). `viewHref` is its cockpit page, where leaving goes. */
 export function EditTask({ taskRef, viewHref }: { taskRef: string; viewHref: string }) {
   const task = useTaskRecord(taskRef)
+  usePageTitle(task.data ? `Edit ${task.data.id}: ${task.data.title}` : undefined)
   const leave = () => browser.assign(viewHref)
   if (task.error instanceof HttpError && task.error.status === 404) return <NotFound />
   return (

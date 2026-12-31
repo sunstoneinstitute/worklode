@@ -11,6 +11,7 @@ import { hashElement } from "@/components/document/use-landing"
 import { useThreads } from "@/api/queries"
 import { AppLink } from "@/components/view/app-link"
 import { Chip, StateChip } from "@/components/view/chip"
+import { People, ProjectLink } from "@/components/view/names"
 import { Disclosure, Empty, Fact, Page, QueryPage, Section } from "@/components/view/page"
 import { choiceClass, switchClass } from "@/components/view/switch"
 import { Time } from "@/components/view/time"
@@ -76,15 +77,15 @@ function DocumentPage({ page }: { page: DocPage }) {
       meta={
         <>
           <Fact label="Project">
-            <AppLink href={`/projects/${page.project}`}>{page.project}</AppLink>
+            <ProjectLink id={page.project ?? ""} />
           </Fact>
           <Fact label="Created">
-            <Time value={page.created_at} /> by {page.created_by}
+            <Time value={page.created_at} /> by <People ids={[page.created_by]} />
           </Fact>
           <Fact label="Updated">
             <Time value={page.updated_at} />
           </Fact>
-          {page.owner && page.owner !== page.created_by ? <Fact label="Owner">{page.owner}</Fact> : null}
+          {page.owner && page.owner !== page.created_by ? <Fact label="Owner"><People ids={[page.owner]} /></Fact> : null}
           <Fact label="Issued">{page.issued}</Fact>
           {page.generated_by_task ? (
             <Fact label="Written by">
@@ -97,7 +98,7 @@ function DocumentPage({ page }: { page: DocPage }) {
       <RuleNotice page={page} />
       {tombstone ? (
         <p role="status">
-          {tombstone.deleted_by} deleted this document on <Time value={tombstone.deleted_at} />.{tombstone.justification ? ` Reason: ${tombstone.justification}` : null}
+          <People ids={[tombstone.deleted_by]} /> deleted this document on <Time value={tombstone.deleted_at} />.{tombstone.justification ? ` Reason: ${tombstone.justification}` : null}
         </p>
       ) : null}
       {page.candidate ? <Candidate page={page} /> : null}
@@ -134,7 +135,7 @@ function Candidate({ page }: { page: DocPage }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-card border border-divider-line/40 p-4">
       <p className="max-w-[75ch] min-w-0 flex-1 basis-80">
-        <strong className="font-medium">A candidate revision is open</strong>, by {candidate.created_by} (<Time value={candidate.created_at} />
+        <strong className="font-medium">A candidate revision is open</strong>, by <People ids={[candidate.created_by]} /> (<Time value={candidate.created_at} />
         ). The accepted version stays authoritative until it lands.
       </p>
       <TwoStepButton confirm={`Accept the candidate revision of ${page.ref}`} disabledReason={candidate.accept?.reason} onConfirm={() => accept.mutateAsync()}>
@@ -179,7 +180,7 @@ function Review({ page }: { page: DocPage }) {
           </li>
           {reviewers.map((reviewer) => (
             <li key={reviewer} className="flex items-center gap-2">
-              {reviewer} {page.reviewers_awaiting?.includes(reviewer) ? <Chip tone="warn">awaiting</Chip> : <Chip tone="good">reviewed</Chip>}
+              <People ids={[reviewer]} /> {page.reviewers_awaiting?.includes(reviewer) ? <Chip tone="warn">awaiting</Chip> : <Chip tone="good">reviewed</Chip>}
             </li>
           ))}
         </ul>
@@ -366,7 +367,7 @@ function Notes({ page }: { page: DocPage }) {
             <li key={note.id} className="flex min-w-0 flex-col gap-1.5">
               <p className="flex flex-wrap gap-x-3 gap-y-1 text-13 text-text-primary/75">
                 <AppLink href={`#${note.anchor}`}>#{note.anchor}</AppLink>
-                <span>{note.created_by}</span>
+                <span><People ids={[note.created_by]} /></span>
                 <Time value={note.created_at} />
                 {note.task ? <AppLink href={`/tasks/${note.task}`}>{note.task}</AppLink> : null}
               </p>
