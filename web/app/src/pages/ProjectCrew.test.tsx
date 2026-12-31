@@ -52,7 +52,7 @@ describe("/projects/$projectId/crew", () => {
     await user.click(within(ada).getByRole("button", { name: "Remove" }))
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Yes" }))
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(message)
+    expect(await screen.findByRole("alert")).toHaveTextContent("Actor ada still owns open work on project p1: task WL-7 (Fix it).")
     expect(screen.getByRole("row", { name: /Ada Lovelace/ })).toBeInTheDocument()
   })
 

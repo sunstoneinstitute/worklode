@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { onlineManager } from "@tanstack/react-query"
 import { HttpResponse, http } from "msw"
@@ -278,6 +278,57 @@ describe("typed text when somebody else was first", () => {
     await user.click(next.getByRole("button", { name: "Cancel" }))
     expect(next.queryByRole("textbox")).not.toBeInTheDocument()
     expect(corner().queryByText(/was not sent$/)).not.toBeInTheDocument()
+  })
+})
+
+describe("a person who could not be added to the Crew", () => {
+  async function fill() {
+    const page = await renderApp("/projects/p1/crew")
+    await screen.findByRole("row", { name: /Ada Lovelace/ })
+    await user.click(screen.getByRole("combobox", { name: "Person" }))
+    await user.click(screen.getByRole("option", { name: "Bob" }))
+    await user.type(screen.getByRole("textbox", { name: "Role" }), "editor")
+    await user.click(screen.getByRole("checkbox", { name: "Lead" }))
+    return page
+  }
+
+  it.each([
+    { what: "a refusal", answer: () => HttpResponse.json({ error: "this project already has a lead" }, { status: 422 }), says: "This project already has a lead." },
+    { what: "a proxy's 502", answer: lost[1].answer, says: "The server could not finish this (error 502), so it is not known whether it was recorded." },
+    { what: "no connection", answer: lost[0].answer, says: "The server did not answer, so it is not known whether this was recorded." },
+  ])("stays chosen after $what, with the reason, and is sent once", async ({ answer, says }) => {
+    const { queryClient } = await fill()
+    let sent = 0
+    server.use(
+      http.post("/api/v1/projects/:id/participants", () => {
+        sent++
+        return answer()
+      }),
+    )
+    const add = screen.getByRole("button", { name: "Add" })
+    fireEvent.click(add)
+    fireEvent.click(add)
+    expect(await screen.findByRole("alert")).toHaveTextContent(says)
+    await waitFor(() => expect(queryClient.isMutating() + queryClient.isFetching()).toBe(0))
+    expect(sent).toBe(1)
+    expect(screen.getByRole("alert")).toHaveTextContent(says)
+    expect(screen.getByRole("combobox", { name: "Person" })).toHaveTextContent("Bob")
+    expect(screen.getByRole("textbox", { name: "Role" })).toHaveValue("editor")
+    expect(screen.getByRole("checkbox", { name: "Lead" })).toBeChecked()
+  })
+
+  it("is shown in the Crew when only the answer was lost", async () => {
+    await fill()
+    server.use(
+      http.post("/api/v1/projects/:id/participants", () => {
+        db.participants.p1.push({ actor: "bob", display_name: "Bob", roles: ["editor"], lead: false })
+        return HttpResponse.error()
+      }),
+    )
+    await user.click(screen.getByRole("button", { name: "Add" }))
+    expect(await screen.findByRole("row", { name: /Bob/ })).toBeInTheDocument()
+    expect(screen.getByRole("combobox", { name: "Person" })).toHaveTextContent("Person")
+    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled()
   })
 })
 
