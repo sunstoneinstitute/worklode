@@ -116,6 +116,9 @@ export interface paths {
             parameters: {
                 query?: {
                     state?: string;
+                    project?: string;
+                    entity_kind?: string;
+                    entity_id?: string;
                 };
                 header?: never;
                 path?: never;
@@ -193,6 +196,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/approvals/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get an approval with its entity, decision history, governed references and the acts the caller may take */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApprovalDetail"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/approvals/{id}/decide": {
         parameters: {
             query?: never;
@@ -225,6 +284,93 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Approval"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approvals/{id}/note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Write the note on an open impact review */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["ApprovalNoteInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Approval"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -9993,6 +10139,7 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
             created_by?: null | string;
+            decision_note?: null | string;
             entity_id?: string;
             entity_kind?: string;
             exception_authorized_by?: null | string;
@@ -10009,8 +10156,78 @@ export interface components {
             state?: string;
             subject_revision?: string;
         };
+        ApprovalAct: {
+            allowed?: boolean;
+            reason?: string;
+            self_review?: boolean;
+        };
+        ApprovalDetail: {
+            author?: string;
+            compare_url?: string;
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: null | string;
+            created_by_name?: string;
+            decide?: components["schemas"]["ApprovalAct"];
+            decision_note?: null | string;
+            decision_source?: string;
+            entity_id?: string;
+            entity_kind?: string;
+            exception_authorized_by?: null | string;
+            exception_authorized_by_name?: string;
+            flow_name?: string;
+            flow_rev?: string;
+            governed?: components["schemas"]["GovernedReference"][] | null;
+            history?: components["schemas"]["ApprovalHistoryEntry"][] | null;
+            /** Format: int64 */
+            id?: number;
+            lane?: string;
+            note?: null | string;
+            project?: string;
+            project_name?: string;
+            required_actor?: null | string;
+            required_actor_name?: null | string;
+            required_role?: null | string;
+            /** Format: date-time */
+            resolved_at?: null | string;
+            resolving_actor?: null | string;
+            resolving_actor_name?: string;
+            review_kind?: string;
+            state?: string;
+            subject_revision?: string;
+            task?: string;
+            title?: string;
+            url?: string;
+            waiting_on?: string;
+            write_note?: components["schemas"]["ApprovalAct"];
+        };
+        ApprovalHistoryEntry: {
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: null | string;
+            decision_note?: null | string;
+            entity_id?: string;
+            entity_kind?: string;
+            exception_authorized_by?: null | string;
+            /** Format: int64 */
+            id?: number;
+            lane?: string;
+            note?: null | string;
+            required_actor?: null | string;
+            required_role?: null | string;
+            /** Format: date-time */
+            resolved_at?: null | string;
+            resolving_actor?: null | string;
+            resolving_actor_name?: string;
+            review_kind?: string;
+            state?: string;
+            subject_revision?: string;
+        };
         ApprovalListResponse: {
             approvals?: components["schemas"]["AwaitingApproval"][] | null;
+        };
+        ApprovalNoteInput: {
+            note?: string;
         };
         ArrangeRuleInput: {
             after?: string;
@@ -10040,6 +10257,8 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
             created_by?: null | string;
+            decide?: components["schemas"]["ApprovalAct"];
+            decision_note?: null | string;
             entity_id?: string;
             entity_kind?: string;
             exception_authorized_by?: null | string;
@@ -10061,6 +10280,7 @@ export interface components {
             task?: string;
             title?: string;
             url?: string;
+            waiting_on?: string;
         };
         BareRule: {
             anchor?: string;
@@ -10986,6 +11206,11 @@ export interface components {
         GovernInput: {
             pin?: boolean;
             rule?: string;
+        };
+        GovernedReference: {
+            id?: string;
+            kind?: string;
+            revision?: string;
         };
         GraphCover: {
             /** Format: int64 */
