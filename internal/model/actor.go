@@ -38,9 +38,8 @@ type CreateTokenInput struct {
 // TaskTokenInput is the request body for POST /api/v1/tasks/{id}/tokens
 // (WL-REQ-48, WL-306). Actor names the agent the token acts for, defaulting to
 // "sandbox" (auto-provisioned, kind agent); the only person it may name is the
-// caller. TTLSeconds
-// defaults to the lease TTL; the token also extends with lease renewals and
-// is revoked when the lease ends, whatever value is set here.
+// caller. TTLSeconds defaults to the lease TTL; the token also extends with
+// lease renewals and is revoked when the lease ends, whatever value is set here.
 type TaskTokenInput struct {
 	Actor      string `json:"actor,omitempty"`
 	TTLSeconds int    `json:"ttl_seconds,omitempty"`

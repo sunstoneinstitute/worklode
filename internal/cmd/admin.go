@@ -111,7 +111,7 @@ func newTokenAddCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&actor, "actor", "", "actor id to mint the token for (required, unless --task: agent actor to act as, default sandbox)")
+	cmd.Flags().StringVar(&actor, "actor", "", "actor id to mint the token for (required, unless --task: the agent it acts for, or yourself; default sandbox)")
 	cmd.Flags().StringVar(&description, "description", "", "human-readable note about this token's purpose")
 	cmd.Flags().StringVar(&expiresAt, "expires-at", "", "RFC3339 expiry (default: never expires)")
 	cmd.Flags().StringVar(&task, "task", "", "mint a task-scoped token bound to this task instead (WL-REQ-48)")
