@@ -19,13 +19,13 @@ import (
 // PolicyVersion names this set of rules. It is recorded on every run
 // (WL-REQ-1343); change it whenever Decide, Classify or ReviewReason changes
 // behaviour.
-const PolicyVersion = "8"
+const PolicyVersion = "9"
 
 // policyDigest stands for what may merge without a person: the lists of
 // DefaultPolicy and the patterns beside them. It starts with the PolicyVersion
 // it was made for. TestPolicyDigest fails when they change and the version does
 // not, and says what to write here.
-const policyDigest = "8 daf02173aa5c"
+const policyDigest = "9 daf02173aa5c"
 
 // Facts is everything Decide may consult. A field the runner cannot fill stays
 // at its zero value, which is always the careful reading.
@@ -40,6 +40,10 @@ type Facts struct {
 	RunAt time.Time
 	// Down lists the services the runner cannot reach now.
 	Down map[Service]bool
+	// ModelGone says why no agent can work any more in the time the run has
+	// left, as a sentence for its report. Empty means nobody knows of that: a
+	// model that is only down may come back.
+	ModelGone string
 	// BackAt is when a service last came back after it was down, and never
 	// earlier than the start of the runner process. Time before it does not
 	// count against an attempt.

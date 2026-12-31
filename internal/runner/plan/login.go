@@ -97,6 +97,20 @@ func (l Login) status(ctx context.Context, program string, env []string, cwd str
 	return nil
 }
 
+// SignedIn says why Claude Code would not work with this login on this machine,
+// or nil. It asks the program alone, and not the model. dir is a directory for
+// what the program writes meanwhile.
+func SignedIn(ctx context.Context, program string, l Login, dir string) error {
+	if err := l.check(); err != nil {
+		return err
+	}
+	if err := furnish(dir); err != nil {
+		return err
+	}
+	h := Host{cfg: Config{Program: program, Login: l}}
+	return l.status(ctx, program, h.environment(dir), filepath.Join(dir, "cwd"))
+}
+
 // again is how the owner signs in again.
 func (l Login) again() string {
 	if l.Dir != "" {

@@ -183,14 +183,18 @@ const switchOff = "Switch it off on claude.ai, under Settings, Usage, and then s
 // wait closes the plan until a limit resets. The caller holds the mutex.
 func (h *Host) wait(back time.Time, why string) {
 	a, now := &h.account, h.cfg.Now()
+	news := a.open || a.why != why || !a.back.Equal(back)
 	a.open, a.back, a.why, a.tries = false, back, why, 0
 	said := fmt.Sprintf("At %s, %s.", clock(now), why)
 	if back.IsZero() {
 		a.next = now.Add(limitRetry)
-		h.word(said + " Claude did not say when it resets.")
+		said += " Claude did not say when it resets."
 	} else {
 		a.next = back.Add(h.after)
-		h.word(said + " It resets at " + clock(back) + ".")
+		said += " It resets at " + clock(back) + "."
+	}
+	if news {
+		h.word(said)
 	}
 	h.cfg.Metrics.waiting(true)
 	h.changed()

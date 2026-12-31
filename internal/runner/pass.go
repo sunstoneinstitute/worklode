@@ -177,6 +177,7 @@ type Runner struct {
 	readyAt    time.Time       // when it was asked last
 	hidden     map[int64]error // the attempts whose pull request GitHub refuses to show
 	notYet     bool            // while Admit lets the runner take no task
+	modelGone  string          // see run.Facts.ModelGone
 	noRoom     bool            // whether the last sandbox to start found no room on the disk
 	fullAt     time.Time       // and when that was
 }
@@ -213,12 +214,13 @@ type health struct {
 	since time.Time // of the first failure in a row
 	last  time.Time
 	back  time.Time // when it last came back after being down
+	held  bool      // it is known to be away, whatever single calls say
 }
 
 func (h *health) note(now time.Time, ok bool) {
 	h.last = now
 	if ok {
-		if h.down(now) {
+		if !h.held && h.down(now) {
 			h.back = now
 		}
 		h.fails = 0
@@ -231,7 +233,15 @@ func (h *health) note(now time.Time, ok bool) {
 }
 
 func (h *health) down(now time.Time) bool {
-	return h.fails >= 3 && now.Sub(h.since) >= time.Minute
+	return h.held || h.fails >= 3 && now.Sub(h.since) >= time.Minute
+}
+
+// hold says that the service is away, or that it is back.
+func (h *health) hold(now time.Time, away bool) {
+	if h.held && !away {
+		h.back, h.fails = now, 0
+	}
+	h.held = away
 }
 
 // New takes the state directory and returns a runner for the run. It fails
@@ -445,6 +455,9 @@ func (r *Runner) Pass(ctx context.Context) (done bool, err error) {
 		return false, err
 	default:
 		r.quiet("admit")
+	}
+	if cur, err = r.askPlan(ctx, cur); err != nil {
+		return false, r.leave(ctx)
 	}
 
 	w := newView(cur, asked, boxes)

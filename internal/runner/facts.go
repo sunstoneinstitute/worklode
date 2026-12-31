@@ -659,6 +659,7 @@ func (r *Runner) facts(ctx context.Context, w *view) run.Facts {
 			f.BackAt[svc] = latest(h.back, r.started)
 		}
 		f.LastNext, f.LastNextAt = r.lastNext, r.nextAt
+		f.ModelGone = r.modelGone
 	})
 	r.st.read(func(st *state) { maps.Copy(f.Outages, st.Outages) })
 	if left := r.remember(f, nil); len(left) != len(f.Outages) {
