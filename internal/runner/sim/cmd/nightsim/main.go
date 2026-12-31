@@ -35,6 +35,7 @@ type options struct {
 	hard       bool
 	calm       bool
 	held       bool
+	armed      bool
 	inOrder    bool
 	changes    string
 	deaf       bool
@@ -56,6 +57,7 @@ func main() {
 	flag.BoolVar(&o.hard, "hard", false, "make the random scenarios hard ones: many tasks, slow checks, faults together")
 	flag.BoolVar(&o.calm, "calm", false, "leave the faults out, to see what the order of the tasks and the limits alone cost")
 	flag.BoolVar(&o.held, "held", false, "make the random scenarios small ones around changes that need a person's review")
+	flag.BoolVar(&o.armed, "armed", false, "the same nights as -held, and a person tells GitHub to merge every change before the last push")
 	flag.BoolVar(&o.inOrder, "in-order", false, "have some tasks of the random scenarios deploy after others")
 	flag.StringVar(&o.changes, "changes", "", "have the random scenarios change the files of real changes, from this file: one change a line, its paths with tabs between them")
 	flag.BoolVar(&o.deaf, "no-webhooks", false, "have GitHub tell the server nothing, as before the app is installed")
@@ -164,6 +166,9 @@ func run(out io.Writer, o options, paths []string) error {
 		}
 		if o.held {
 			random = sim.Held
+		}
+		if o.armed {
+			random = sim.Armed
 		}
 		sc := random(seed)
 		if o.inOrder {

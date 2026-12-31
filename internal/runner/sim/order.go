@@ -121,6 +121,16 @@ func (w *World) addOrder(t *taskTruth, after string) bool {
 	return true
 }
 
+// mergesInPush is the same person, who does it just after the runner has asked
+// GitHub what people said, and before it pushes the next commit.
+func (h *Hub) mergesInPush(t *taskTruth) bool {
+	i := slices.IndexFunc(h.prs, func(pr *PullRequest) bool { return pr.task == t && pr.state == "open" })
+	if i >= 0 {
+		h.prs[i].inPush = true
+	}
+	return i >= 0
+}
+
 // personMerges is a person merging the change of a task after a look at it.
 func (h *Hub) personMerges(t *taskTruth) bool {
 	i := slices.IndexFunc(h.prs, func(pr *PullRequest) bool { return pr.task == t && pr.state == "open" })

@@ -152,6 +152,9 @@ func (w *World) strike(f *firing) bool {
 	case BadDeploy:
 		return w.hub.breakDeploy(t, p)
 	case PersonMerges:
+		if value(p.During, "") == "push" {
+			return w.hub.mergesInPush(t)
+		}
 		return w.hub.personMerges(t)
 	case EdgeAdded:
 		return w.addOrder(t, *p.After)

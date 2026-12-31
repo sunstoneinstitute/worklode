@@ -55,11 +55,12 @@ const (
 	ApprovesNow  Answer = "changes requested, then approved"
 	NamesIt      Answer = "named for the next run, with a comment"
 	NamesBare    Answer = "named for the next run, without a word"
+	ArmsIt       Answer = "to merge once its checks pass, and named for the next run"
 )
 
 var (
 	dayAnswers   = []Answer{AsksChanges, OnlyComments, PushesCommit, ClosesIt, MergesIt, TakesItBack, ApprovesNow}
-	namedAnswers = []Answer{NamesIt, NamesBare, AsksChanges}
+	namedAnswers = []Answer{NamesIt, NamesBare, AsksChanges, ArmsIt}
 )
 
 // answered is one such pull request, as it was when the second night began.
@@ -72,7 +73,9 @@ type answered struct {
 }
 
 // goesOn is whether the next run may work on it.
-func (a Answer) goesOn() bool { return a == AsksChanges || a == NamesIt || a == NamesBare }
+func (a Answer) goesOn() bool {
+	return a == AsksChanges || a == NamesIt || a == NamesBare || a == ArmsIt
+}
 
 // told is a prompt that a runner wrote for an agent.
 type told struct {
@@ -170,6 +173,9 @@ func (n *night) answerAll(day Day) (all []answered, named []string) {
 		if a.answer == MergesIt && (!pr.green() || w.hub.conflicts(pr.head)) {
 			a.answer = AsksChanges
 		}
+		if a.answer == ArmsIt && pr.green() {
+			a.answer = NamesIt // it would merge at once
+		}
 		mark := func(who string) string { return fmt.Sprintf("WANT-%s-%d", strings.Trim(who, "[]"), pr.number) }
 		noise := func(who, state string) {
 			m := mark(strings.TrimSuffix(who, "[bot]"))
@@ -194,6 +200,9 @@ func (n *night) answerAll(day Day) (all []answered, named []string) {
 			w.hub.personPushes(pr.task, pr.branch)
 		case ClosesIt:
 			w.hub.closePR(pr)
+		case ArmsIt:
+			w.hub.approve(pr)
+			w.hub.arm(pr)
 		case MergesIt:
 			w.hub.approve(pr)
 			if err := w.hub.enqueue(pr); err != nil {

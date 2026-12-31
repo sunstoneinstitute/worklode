@@ -267,6 +267,39 @@ func Held(seed int64) *Scenario {
 	return s
 }
 
+// Armed is a night of Held in which a person tells GitHub to merge every change
+// once its checks pass, and the run then pushes more: after a repair, a rebase
+// or a restart, and now and then while that person does it.
+func Armed(seed int64) *Scenario {
+	g, s := &generator{rand.New(rand.NewPCG(uint64(seed), 0xa43ed))}, Held(seed)
+	s.ID, s.Source = fmt.Sprintf("armed-%d", seed), "random, around orders to merge"
+	s.Faults = slices.DeleteFunc(s.Faults, func(f Fault) bool { return f.Kind == PersonMerges })
+	for i := range s.Tasks {
+		t := &s.Tasks[i]
+		if g.chance(0.7) {
+			t.Work.Defects = max(t.Work.Defects, 1)
+			t.Work.Repair.Touches = []string{pick(g, heldFiles)}
+		}
+		when := When{Task: t.ID, Event: pick(g, []string{"pr_opened", "pushed", "checks_started", "checks_red"}), Nth: g.between(1, 2), DelayMin: float64(g.between(0, 8))}
+		order := Fault{Kind: PersonMerges, Task: t.ID, When: when}
+		if g.chance(0.2) {
+			order.Params.During = new("push")
+		}
+		s.Faults = append(s.Faults, order)
+		if g.chance(0.4) {
+			s.Others = append(s.Others, Other{AtMin: t.Work.Minutes + float64(g.between(1, 20)), Touches: t.Touches[:1]})
+		}
+		if g.chance(0.35) {
+			when.DelayMin += float64(g.between(0, 8))
+			s.Faults = append(s.Faults, Fault{Kind: KillController, When: when, Params: Params{DownMin: new(float64(pick(g, []int{0, 1, 5, 15}))), AgentsToo: new(g.chance(0.5))}})
+		}
+	}
+	if err := s.check(); err != nil {
+		panic(fmt.Sprintf("simulator: the generator made a bad scenario: %v", err))
+	}
+	return s
+}
+
 // Touching has each task of a random night change the files of a real change,
 // drawn apart from the night itself. A change is a list of paths.
 func Touching(sc *Scenario, changes [][]string, seed int64) *Scenario {

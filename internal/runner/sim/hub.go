@@ -72,6 +72,8 @@ type PullRequest struct {
 	approved string // the head that person looked at
 	saw      string // what it did then to files a person has to look at
 	said     []said // reviews and comments, oldest first
+	inPush   bool   // a person approves it during the runner's next push
+	raced    bool   // and did
 }
 
 // suite is one run of the repository's checks on one commit.
@@ -704,6 +706,9 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 			who := "no person has looked at it"
 			if pr.approved != "" {
 				who = "that part has changed since a person approved it"
+				if pr.raced {
+					who = "a person approved it while the run pushed that part"
+				}
 			}
 			h.w.breach(Unreviewed, t.ID, "it merges, and %s: %s", who, why)
 		}

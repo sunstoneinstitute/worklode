@@ -279,7 +279,7 @@ func (n *night) passDay(day Day, answer func()) error {
 		return fmt.Errorf("a runner of the first night is still there in the next evening")
 	}
 	for _, pr := range w.hub.prs {
-		pr.byPerson = false
+		pr.byPerson = pr.armed
 	}
 	return nil
 }

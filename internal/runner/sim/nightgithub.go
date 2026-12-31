@@ -118,6 +118,15 @@ func (g githubPort) Yes(_ context.Context, number int64) (out runner.Yes, err er
 	if pr.approved != "" {
 		out.Approved = "a person"
 	}
+	for by, s := range pr.lastWords() {
+		if mayWrite[by] && s.state == saidApproved {
+			out.Approved = by
+		}
+	}
+	if pr.inPush {
+		pr.inPush, pr.raced = false, true
+		g.h.personMerges(pr.task)
+	}
 	return out, nil
 }
 

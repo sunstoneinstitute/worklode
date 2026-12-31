@@ -150,6 +150,7 @@ type Params struct {
 	To            *string  `json:"to,omitempty"`
 	Calls         *int     `json:"calls,omitempty"`
 	After         *string  `json:"after,omitempty"`
+	During        *string  `json:"during,omitempty"`
 }
 
 // The kinds of fault.
@@ -200,7 +201,7 @@ var faultKinds = map[string]faultKind{
 	SecondController: {},
 	BadDeploy:        {needsTask: true, optional: []string{"cause", "calls", "minutes"}}, // see deployFault
 	StopNight:        {},
-	PersonMerges:     {needsTask: true},
+	PersonMerges:     {needsTask: true, optional: []string{"during"}},
 	EdgeAdded:        {needsTask: true, required: []string{"after"}},
 }
 

@@ -263,6 +263,8 @@ func (w *World) scoreReport(report Report, tasks []*taskTruth) {
 // untrue says what is wrong with what the report says of a task, or "". A
 // merged change has landed, whatever its deploy does; one that broke dev also
 // needs a person. Changes that merged onto a broken dev may be told either way.
+// The deploy of what a person merged by hand is theirs to watch: the run may be
+// over by then.
 func (w *World) untrue(t *taskTruth, landed, needs, underway bool) string {
 	merged := len(t.merges) > 0
 	deploy, merge := w.hub.deployOfTask(t)
@@ -271,7 +273,7 @@ func (w *World) untrue(t *taskTruth, landed, needs, underway bool) string {
 		return "the report says it landed, and it did not"
 	case landed && !w.hub.work(t.merges[0].mergeSHA, t).finished(t.lines):
 		return "the report says it landed, and part of the work is missing"
-	case merged && deploy == run.DeployFailed && merge.own && !needs:
+	case merged && deploy == run.DeployFailed && merge.own && !t.merges[0].byPerson && !needs:
 		return "its deploy failed, and the report does not ask for anybody"
 	case merged && merge.late && (landed || needs):
 		return "" // it failed as long as anybody watched, and works now
