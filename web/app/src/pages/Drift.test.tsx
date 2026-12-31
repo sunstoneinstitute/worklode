@@ -20,22 +20,21 @@ describe("/drift (WL-REQ-1362)", () => {
   it("shows the backbone's half and the graph's", async () => {
     await renderApp("/drift")
     expect(await screen.findByRole("heading", { level: 1, name: "Drift" })).toBeInTheDocument()
-    await screen.findByRole("table", { name: "Ready frontier" })
-    expect(cells("Ready frontier")).toEqual([
-      ["WL-1Draft launch copy", "high", "usability", "2", "1", "critical"],
-      ["WL-3Map every weather station", "low", "", "0", "0", ""],
+    await screen.findByRole("table", { name: "Ready to start" })
+    expect(cells("Ready to start")).toEqual([
+      ["WL-1Draft launch copy", "high", "usability", "2", "1", "yes"],
+      ["WL-3Map every weather station", "low", "", "0", "0", "no"],
     ])
-    expect(screen.getByText("chain length 2")).toBeInTheDocument()
-    expect(cells("Critical path")).toEqual([["1", "WL-1", "2"], ["2", "WL-2", "0"]])
-    expect(screen.getByText("cycle").parentElement).toHaveTextContent("cycleWL-7→ WL-8")
-    expect(cells("Violations")).toEqual([["worklode/internal/ui", "worklode/internal/api"]])
-    expect(cells("Stale intent")).toEqual([["pipeline/ingest", "pipeline/warehouse"]])
-    expect(cells("Gaps")).toEqual([["worklode/internal/skillstore", ""], ["sunstoneinstitute/pipeline", "jobs/daily.py"]])
+    expect(cells("Longest chain")).toEqual([["WL-1Draft launch copy", "1", "2"], ["WL-2", "2", "0"]])
+    expect(screen.getByText("cycle").parentElement).toHaveTextContent("none of them can start:WL-7,WL-8")
+    expect(cells("In the code, not in the design")).toEqual([["worklode/internal/ui", "worklode/internal/api"]])
+    expect(cells("In the design, not in the code")).toEqual([["pipeline/ingest", "pipeline/warehouse"]])
+    expect(cells("Without a document")).toEqual([["site/charts", ""], ["sunstoneinstitute/pipeline", "jobs/daily.py"]])
   })
 
   it("is under Knowledge, and offers no act", async () => {
     await renderApp("/drift")
-    await screen.findByRole("table", { name: "Gaps" })
+    await screen.findByRole("table", { name: "Without a document" })
     // The mobile menu's list is the other nav; only one of the two ever shows
     const nav = within(screen.getByRole("navigation", { name: "Primary" }))
     expect(nav.getAllByRole("link", { current: "page" }).map((link) => link.textContent)).toEqual(["Knowledge"])
@@ -47,7 +46,7 @@ describe("/drift (WL-REQ-1362)", () => {
     answer({ frontier: [], critical_path: { max_depth: 0, tasks: [] }, violations: [], stale_intent: [], gaps: [] })
     await renderApp("/drift")
     expect(await screen.findByText("Nothing is ready.")).toBeInTheDocument()
-    expect(screen.getByText("No dependency chain: nothing blocks anything else.")).toBeInTheDocument()
+    expect(screen.getByText("No open task waits for another.")).toBeInTheDocument()
     expect(screen.getAllByText("None.")).toHaveLength(3)
   })
 
@@ -57,8 +56,8 @@ describe("/drift (WL-REQ-1362)", () => {
   ])("keeps the backbone's half when the graph is %s, and never says None", async (graph, reason) => {
     answer({ graph, violations: [], stale_intent: [], gaps: [] })
     await renderApp("/drift")
-    expect(await screen.findByRole("table", { name: "Ready frontier" })).toBeInTheDocument()
-    expect(screen.getByRole("region", { name: "Violations, stale intent and gaps" })).toHaveTextContent(reason)
+    expect(await screen.findByRole("table", { name: "Ready to start" })).toBeInTheDocument()
+    expect(screen.getByRole("region", { name: "Where code and design disagree" })).toHaveTextContent(reason)
     expect(screen.queryByText("None.")).not.toBeInTheDocument()
   })
 })

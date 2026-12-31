@@ -8,6 +8,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -55,11 +56,12 @@ func (s *server) readProgress(ctx context.Context, projectID string, sub Subject
 	// answer names none.
 	if sub.Via != authToken {
 		var docs []int64
+		var owners []string
 		for _, g := range p.Groups {
 			for _, spec := range g.Specs {
-				docs = append(docs, spec.Doc)
+				docs, owners = append(docs, spec.Doc), append(owners, spec.Owner)
 				for _, plan := range spec.Plans {
-					docs = append(docs, plan.Doc)
+					docs, owners = append(docs, plan.Doc), append(owners, plan.Owner)
 				}
 			}
 		}
@@ -67,7 +69,11 @@ func (s *server) readProgress(ctx context.Context, projectID string, sub Subject
 		if err != nil {
 			return model.ProjectProgress{}, err
 		}
-		s.offerProgressActs(&p, sub, standings)
+		names, err := s.st.ActorDisplayNames(ctx, owners)
+		if err != nil {
+			return model.ProjectProgress{}, err
+		}
+		s.offerProgressActs(&p, sub, standings, names)
 	}
 	return p, nil
 }
@@ -168,8 +174,9 @@ func (s *server) getProgressSummary(w http.ResponseWriter, r *http.Request) {
 
 // offerProgressActs puts on p every act the page offers sub, each with the
 // reason sub may not take it. The write routes hold the same gates; this only
-// lets the page say no before a click does. standings are by document id.
-func (s *server) offerProgressActs(p *model.ProjectProgress, sub Subject, standings map[int64]store.ReviewStanding) {
+// lets the page say no before a click does. standings are by document id,
+// names the owners' display names by actor id.
+func (s *server) offerProgressActs(p *model.ProjectProgress, sub Subject, standings map[int64]store.ReviewStanding, names map[string]string) {
 	viewer := ""
 	if sub.Via == authSession {
 		viewer = sub.ActorID
@@ -202,12 +209,12 @@ func (s *server) offerProgressActs(p *model.ProjectProgress, sub Subject, standi
 			// A draft spec is accepted from its row the way a draft plan is
 			// from its line; an accepted one has nothing to accept.
 			if spec.Status == "draft" {
-				spec.Acts = append(spec.Acts, offerAccept(spec.Ref, spec.Owner, viewer))
+				spec.Acts = append(spec.Acts, offerAccept(spec.Ref, spec.Owner, names[spec.Owner], viewer))
 			}
 			// An open planning task is drawn as a link instead: minting a
 			// second is not an act the page offers.
 			if spec.PlanningTask == "" && progressHasUnplanned(*spec) {
-				spec.Acts = append(spec.Acts, signedIn("plan", "mint a planning task"))
+				spec.Acts = append(spec.Acts, signedIn("plan", "create a planning task"))
 			}
 			// A spec with nothing outstanding is a no-op the route answers
 			// with added 0, not an act to leave out.
@@ -216,7 +223,7 @@ func (s *server) offerProgressActs(p *model.ProjectProgress, sub Subject, standi
 				plan := &spec.Plans[j]
 				plan.Acts = nil
 				if plan.State == "draft" {
-					plan.Acts = append(plan.Acts, offerAccept(plan.Ref, plan.Owner, viewer))
+					plan.Acts = append(plan.Acts, offerAccept(plan.Ref, plan.Owner, names[plan.Owner], viewer))
 				}
 				plan.Acts = append(plan.Acts, review(plan.Doc, plan.Ref, plan.URL))
 				for k := range plan.Tasks {
@@ -240,8 +247,9 @@ func (s *server) offerProgressActs(p *model.ProjectProgress, sub Subject, standi
 }
 
 // offerAccept is Accept on one draft document. Only its owner may take it,
-// because that is the only actor store.AcceptDoc admits (WL-REQ-170).
-func offerAccept(ref, owner, viewer string) model.ProgressOffer {
+// because that is the only actor store.AcceptDoc admits (WL-REQ-170). name is
+// what the reason calls the owner, their id when it is empty.
+func offerAccept(ref, owner, name, viewer string) model.ProgressOffer {
 	o := model.ProgressOffer{Act: "accept"}
 	switch {
 	case viewer == "":
@@ -249,7 +257,7 @@ func offerAccept(ref, owner, viewer string) model.ProgressOffer {
 	case owner == "":
 		o.Reason = ref + " has no owner to accept it"
 	case owner != viewer:
-		o.Reason = ref + " is owned by " + owner
+		o.Reason = ref + " is owned by " + cmp.Or(name, owner)
 	}
 	return o
 }

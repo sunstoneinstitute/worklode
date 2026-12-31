@@ -304,6 +304,9 @@ func listDecisions(tx *sql.Tx, taskID string) ([]model.Decision, error) {
 type ProjectDecisionRow struct {
 	model.ProjectDecision
 	Bar AnswerBar
+	// Accepting is the draft document the question asks to accept, nil for every
+	// question but MintAcceptDecision's
+	Accepting *model.Doc
 }
 
 // ListProjectDecisions returns every question posed on a project's live
@@ -326,6 +329,8 @@ func (s *Store) ListProjectDecisions(ctx context.Context, projectID, actorID str
 		              OR (`+planBlockedCondition+`) AS blocked,
 		          EXISTS (SELECT 1 FROM project_participants pp
 		                   WHERE pp.project_id = t.project_id AND pp.actor_id = $2) AS crew,
+		          CASE WHEN ad.id IS NOT NULL THEN jsonb_build_object('id', ad.id, 'project', ad.project_id,
+		               'project_key', adp.key, 'kind', ad.kind, 'number', ad.number) END AS accepting,
 		          (SELECT count(*) FROM decisions o WHERE o.task_id = t.id AND o.answer IS NULL) AS unanswered,
 		          COALESCE((SELECT jsonb_agg(w.id ORDER BY w.created_at, w.id)
 		                      FROM task_edges e
@@ -339,15 +344,18 @@ func (s *Store) ListProjectDecisions(ctx context.Context, projectID, actorID str
 		     JOIN tasks t ON t.id = d.task_id AND t.deleted_at IS NULL
 		     LEFT JOIN actors asg ON asg.id = t.assignee
 		     LEFT JOIN actors decider ON decider.id = d.decided_by
+		     LEFT JOIN docs ad ON ad.id = t.about_doc AND ad.status = 'draft' AND ad.deleted_at IS NULL
+		                      AND t.kind = 'decision' AND d.key = $3 AND d.response_type = 'yes_no'
+		     LEFT JOIN projects adp ON adp.id = ad.project_id
 		    WHERE t.project_id = $1)
 		 SELECT `+decisionColumns+`, title, state, kind, assignee, assignee_name, decider_name,
-		        blocked, crew, unanswered, holds_up, status
+		        blocked, crew, unanswered, holds_up, status, accepting
 		   FROM posed
 		  ORDER BY status <> 'open',
 		           CASE WHEN status = 'open' THEN task_created END,
 		           CASE WHEN status <> 'open' THEN COALESCE(decided_at, task_updated) END DESC,
 		           task_id, position, id`,
-		projectID, actorID)
+		projectID, actorID, acceptDecisionKey)
 	if err != nil {
 		return nil, fmt.Errorf("list decisions of project %s: %w", projectID, err)
 	}
@@ -356,13 +364,18 @@ func (s *Store) ListProjectDecisions(ctx context.Context, projectID, actorID str
 		var kind string
 		var blocked, crew bool
 		var unanswered int
-		var holdsUp []byte
+		var holdsUp, accepting []byte
 		d, err := scanDecision(extraColumns{row, []any{&r.TaskTitle, &r.TaskState, &kind, &r.Decider, &r.DeciderName,
-			&r.DecidedByName, &blocked, &crew, &unanswered, &holdsUp, &r.Status}})
+			&r.DecidedByName, &blocked, &crew, &unanswered, &holdsUp, &r.Status, &accepting}})
 		if err != nil {
 			return r, err
 		}
 		r.Decision = d
+		if accepting != nil {
+			if err := json.Unmarshal(accepting, &r.Accepting); err != nil {
+				return r, fmt.Errorf("decode what %s asks to accept: %w", d.Task, err)
+			}
+		}
 		if r.Status != "open" {
 			return r, nil
 		}

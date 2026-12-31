@@ -144,6 +144,17 @@ func (s *Service) CriticalPath(ctx context.Context) (*model.CriticalPath, error)
 			cp.MaxDepth = full.Depth[id]
 		}
 	}
+	ids := make([]string, len(cp.Tasks))
+	for i, t := range cp.Tasks {
+		ids[i] = t.ID
+	}
+	named, err := s.Store.TaskLinks(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range cp.Tasks {
+		cp.Tasks[i].Title = named[cp.Tasks[i].ID].Title
+	}
 	sort.Slice(cp.Tasks, func(i, j int) bool {
 		if cp.Tasks[i].Depth != cp.Tasks[j].Depth {
 			return cp.Tasks[i].Depth < cp.Tasks[j].Depth

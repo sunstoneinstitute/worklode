@@ -71,10 +71,9 @@ export function ProjectDeliverables() {
         }
       </QueryPart>
       <p className="max-w-prose text-text-primary/75">
-        A deliverable's state is reported, never declared, and a row says which of three things it is showing. Automatic reports are observed facts: a data
-        catalogue files a state against the declared address, and a scheduled check visits that address. People report the rest with Report, and those rows are
-        marked User-reported, because a person saying a thing shipped is a claim, not a check. A row with neither says declared, which is all a declaration
-        carries on its own.
+        A deliverable's state is what was last reported about it. Some reports come by themselves: a data catalogue sends one, or a scheduled check visits the
+        deliverable's address. For the rest, people press Report, and the row says User-reported, because nobody has checked it. A deliverable with no report
+        yet says declared.
       </p>
     </Page>
   )
