@@ -1,11 +1,12 @@
 import { XIcon } from "lucide-react"
+import { Why } from "./why"
 
-/** What the server said when it refused an act, until the reader dismisses it. `useRefusal` keeps the words. */
-export function Refusal({ reason, onDismiss }: { reason: string; onDismiss: () => void }) {
+/** Why an act did not go through, until the reader dismisses it. `useRefusal` keeps the error. */
+export function Refusal({ error, onDismiss }: { error: Error; onDismiss: () => void }) {
   return (
     <span className="inline-flex max-w-full items-start gap-1 text-left">
       <span role="alert" className="min-w-0 wrap-anywhere text-[color-mix(in_srgb,var(--color-accent-warn)_70%,var(--color-text-primary))]">
-        {reason}
+        <Why error={error} />
       </span>
       <button
         type="button"

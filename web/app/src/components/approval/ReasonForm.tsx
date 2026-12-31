@@ -1,12 +1,14 @@
 import { type FormEvent, useId, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
+import { Why } from "@/components/view/why"
 import { useRefusal } from "@/hooks/use-refusal"
 
 /**
  * A few words that go with an act: why changes are needed, what a change
  * means here. The server says when they are missing or refused; its words
- * show under the box, and what was typed stays. `initial` is the text already
+ * show under the box, and what was typed stays, in the corner of the window when
+ * the form leaves the page. `initial` is the text already
  * stored, which the page shows above the form. The box follows it until someone
  * types in it.
  */
@@ -36,7 +38,7 @@ export function ReasonForm({
   const [from, setFrom] = useState(initial)
   const [stored, setStored] = useState(initial)
   const [sending, setSending] = useState(false)
-  const { reason: error, attempt, clear } = useRefusal()
+  const { failed, attempt, drop } = useRefusal({ act, words: text === from ? "" : text })
 
   function start(over: string) {
     setText(over)
@@ -51,7 +53,7 @@ export function ReasonForm({
 
   function cancel() {
     if (!onCancel) return
-    clear()
+    drop()
     onCancel()
   }
 
@@ -78,16 +80,16 @@ export function ReasonForm({
         rows={3}
         readOnly={sending}
         autoFocus={autoFocus}
-        aria-invalid={error !== "" || undefined}
-        aria-describedby={error ? `${id}-error` : undefined}
+        aria-invalid={failed !== null || undefined}
+        aria-describedby={failed ? `${id}-error` : undefined}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Escape") cancel()
         }}
       />
-      {error ? (
+      {failed ? (
         <p id={`${id}-error`} role="alert" className="text-[color-mix(in_srgb,var(--color-accent-warn)_70%,var(--color-text-primary))]">
-          {error}
+          <Why error={failed} />
         </p>
       ) : null}
       <div role="status" className="flex flex-col items-start gap-2 empty:hidden">

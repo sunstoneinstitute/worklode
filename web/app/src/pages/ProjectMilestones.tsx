@@ -14,6 +14,7 @@ import { StateChip } from "@/components/view/chip"
 import { People } from "@/components/view/names"
 import { Empty, Page, QueryPart, Section } from "@/components/view/page"
 import { RowList } from "@/components/view/row-list"
+import { Why } from "@/components/view/why"
 import { useHashTarget } from "@/hooks/use-hash-target"
 import { useSend } from "@/hooks/use-send"
 
@@ -148,7 +149,7 @@ function AddReference({ milestone: m }: { milestone: Milestone }) {
   const [deliverable, setDeliverable] = useState("")
   const add = useAddReference()
   const { sending, send } = useSend()
-  const refusal = add.error instanceof HttpError ? (add.error.fields?.to ?? add.error.message) : add.error?.message
+  const refusal = add.error ? (add.error instanceof HttpError && add.error.fields?.to) || <Why error={add.error} /> : null
 
   async function submit(event: FormEvent) {
     event.preventDefault()
