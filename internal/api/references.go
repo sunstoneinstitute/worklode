@@ -19,8 +19,9 @@ import (
 // event log carries the fact and the source names the surface it came from,
 // matching deliverables.go's recordDeliverable. The rel vocabulary and shape
 // check live in store.CreateEntityEdge; this only wires the transaction.
-func (s *server) recordReference(ctx context.Context, source string, in store.CreateEntityEdgeInput) (*model.EntityEdge, error) {
+func (s *server) recordReference(ctx context.Context, source string, in store.CreateEntityEdgeInput, sub Subject) (*model.EntityEdge, error) {
 	now := s.st.Now()
+	in.CreatedBy = sub.ActorID
 
 	var created *model.EntityEdge
 	err := s.recordEvent(ctx, source, "reference.created", map[string]string{
@@ -31,6 +32,12 @@ func (s *server) recordReference(ctx context.Context, source string, in store.Cr
 		"rel":        in.Rel,
 		"created_by": in.CreatedBy,
 	}, func(tx *sql.Tx, _ int64) error {
+		if err := requirePlanAuthority(tx, in.FromKind, in.From, sub); err != nil {
+			return err
+		}
+		if err := store.CheckDeclaredSeed(tx, in); err != nil {
+			return err
+		}
 		e, err := store.CreateEntityEdge(tx, now, in)
 		if err != nil {
 			return err
@@ -56,14 +63,13 @@ func (s *server) createReference(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in := store.CreateEntityEdgeInput{
-		FromKind:  req.FromKind,
-		From:      strings.TrimSpace(req.From),
-		ToKind:    req.ToKind,
-		To:        strings.TrimSpace(req.To),
-		Rel:       req.Rel,
-		CreatedBy: actorIDFrom(r),
+		FromKind: req.FromKind,
+		From:     strings.TrimSpace(req.From),
+		ToKind:   req.ToKind,
+		To:       strings.TrimSpace(req.To),
+		Rel:      req.Rel,
 	}
-	created, err := s.recordReference(r.Context(), writeSource(r), in)
+	created, err := s.recordReference(r.Context(), writeSource(r), in, subjectFrom(r))
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return

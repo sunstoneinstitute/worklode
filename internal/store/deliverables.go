@@ -334,12 +334,13 @@ func ReportDeliverableState(tx *sql.Tx, eventID int64, now time.Time,
 
 // SetDeliverableMilestone reparents one deliverable ("" detaches) inside
 // the given transaction. Same-project containment per WL-REQ-122; bumps
-// updated_at. Callers reach it through RecordEvent with event type
+// updated_at. A deliverable the project's review flow created stays where the
+// flow put it (ErrProcess). Callers reach it through RecordEvent with event type
 // "deliverable.updated".
 func SetDeliverableMilestone(tx *sql.Tx, now time.Time, id, milestoneID string) error {
-	var deliverableProject string
-	if err := tx.QueryRow(`SELECT project_id FROM deliverables WHERE id = $1`, id).
-		Scan(&deliverableProject); err != nil {
+	var deliverableProject, current string
+	if err := tx.QueryRow(`SELECT project_id, coalesce(milestone_id, '') FROM deliverables WHERE id = $1`, id).
+		Scan(&deliverableProject, &current); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("deliverable %s: %w", id, ErrNotFound)
 		}
@@ -347,6 +348,11 @@ func SetDeliverableMilestone(tx *sql.Tx, now time.Time, id, milestoneID string) 
 	}
 	if err := requireOpenProject(tx, deliverableProject); err != nil {
 		return err
+	}
+	if milestoneID != current {
+		if err := keepFlowPiece(tx, "deliverables", id); err != nil {
+			return err
+		}
 	}
 
 	var milestoneVal sql.NullString

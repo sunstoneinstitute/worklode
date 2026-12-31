@@ -3,9 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
 // LeadHandoff is one lead-handoff ceremony (WL-REQ-1605), a
@@ -160,6 +163,15 @@ func (h *LeadHandoff) authorize(tx *sql.Tx, actor string) (slot string, err erro
 	if !editor && !science {
 		return "", plainly(ErrInvalidInput, "only an editor and a science lead on this project's Crew can stand in for the current lead")
 	}
+	// A Crew role is a label anyone on the Crew can give. On an investigation
+	// the people who speak for the institute are the ones who sign ideas off.
+	mayEdit, mayLead, err := editorialStanding(tx, h.ProjectID, actor)
+	if err != nil {
+		return "", err
+	}
+	if editor, science = editor && mayEdit, science && mayLead; !editor && !science {
+		return "", plainly(ErrForbidden, "your login does not carry the Editor or Science Lead role, so you cannot stand in for the current lead")
+	}
 	switch {
 	case editor && h.EditorAuthorizedBy == "":
 		slot, h.EditorAuthorizedBy = "editor", actor
@@ -194,7 +206,7 @@ func (s *Store) LeadHandoffRefusals(ctx context.Context, h LeadHandoff, actor st
 			switch refusal = act(&after); {
 			case refusal == nil && after.ready() && !member:
 				return h.incomingLeft(tx), nil
-			case refusal != nil && !errors.Is(refusal, ErrInvalidInput):
+			case refusal != nil && !errors.Is(refusal, ErrInvalidInput) && !errors.Is(refusal, ErrForbidden):
 				return nil, refusal
 			}
 			return refusal, nil
@@ -338,6 +350,38 @@ func AuthorizeLeadHandoff(tx *sql.Tx, now time.Time, handoffID int64, actingActo
 		return false, fmt.Errorf("authorize lead handoff %d: %w", handoffID, err)
 	}
 	return completeIfReady(tx, now, h, eventID, "authorize", actingActor, "slot", slot)
+}
+
+// editorialStanding reports whether an actor's login groups hold the roles of
+// the project's two editorial sign-offs. A project whose flow names none asks
+// for none.
+func editorialStanding(tx *sql.Tx, projectID, actorID string) (editor, science bool, err error) {
+	var raw, groups []byte
+	if err := tx.QueryRow(`SELECT p.approval_flow, a.groups FROM projects p, actors a WHERE p.id = $1 AND a.id = $2`,
+		projectID, actorID).Scan(&raw, &groups); err != nil {
+		return false, false, fmt.Errorf("read the login groups of %s: %w", actorID, err)
+	}
+	editor, science = true, true
+	if raw == nil {
+		return editor, science, nil
+	}
+	var snap model.ApprovalFlowSnapshot
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		return false, false, fmt.Errorf("approval flow of project %s: %w", projectID, err)
+	}
+	var held []string
+	if err := json.Unmarshal(groups, &held); err != nil && groups != nil {
+		return false, false, fmt.Errorf("login groups of %s: %w", actorID, err)
+	}
+	for _, r := range snap.Flow.Requirements {
+		switch r.Lane {
+		case editorialLane + "editor":
+			editor = QualifiedForRole(&r.Role, held)
+		case editorialLane + "science-lead":
+			science = QualifiedForRole(&r.Role, held)
+		}
+	}
+	return editor, science, nil
 }
 
 // completeIfReady logs the act and, when the ceremony is satisfied

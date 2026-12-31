@@ -869,7 +869,7 @@ func (s *server) observeMilestoneChange(action string, err error) {
 	switch {
 	case err == nil:
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrInvalidInput),
-		errors.Is(err, store.ErrProjectClosed):
+		errors.Is(err, store.ErrProcess), errors.Is(err, store.ErrForbidden), errors.Is(err, store.ErrProjectClosed):
 		outcome = "rejected"
 	default:
 		outcome = "error"
@@ -1301,8 +1301,9 @@ func (s *server) observeMergeStatus(outcome string) {
 
 // probeReportResults bounds worklode_probe_reports_total's result label:
 // "invalid" is a payload that failed validation (bad state, blank
-// dedupe_key) before RecordEvent ever ran.
-var probeReportResults = []string{"ok", "duplicate", "unrouted", "invalid", "error"}
+// dedupe_key) before RecordEvent ever ran, "refused" a person's report about
+// an investigation whose plan they may not change.
+var probeReportResults = []string{"ok", "duplicate", "unrouted", "refused", "invalid", "error"}
 
 // observeProbeReport records one POST /api/v1/artifact-reports attempt, by
 // state (one of hooks.CatalogStates, or "invalid") and result.
@@ -1319,18 +1320,21 @@ func (s *server) observeProbeReport(state, result string) {
 // reports from, and what came of the attempt.
 var (
 	deliverableReportSources  = []string{"cli", "web"}
-	deliverableReportOutcomes = []string{"reported", "invalid", "not_found", "error"}
+	deliverableReportOutcomes = []string{"reported", "refused", "invalid", "not_found", "error"}
 )
 
 // deliverableReportOutcome classifies a ReportDeliverableState error for the
 // outcome label. A state outside the CHECK set and an unknown deliverable are
-// the caller's input, not a fault.
+// the caller's input, not a fault; "refused" is somebody outside an investigation's
+// Crew.
 func deliverableReportOutcome(err error) string {
 	switch {
 	case err == nil:
 		return "reported"
 	case errors.Is(err, store.ErrNotFound):
 		return "not_found"
+	case errors.Is(err, store.ErrForbidden), errors.Is(err, store.ErrProjectClosed):
+		return "refused"
 	case errors.Is(err, store.ErrInvalidInput):
 		return "invalid"
 	default:
