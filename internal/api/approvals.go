@@ -141,6 +141,9 @@ func (s *server) requireApproval(w http.ResponseWriter, r *http.Request) {
 		if err := store.RefuseAdHocSignOff(tx, req.EntityKind, req.EntityID); err != nil {
 			return err
 		}
+		if err := requirePlanAuthority(tx, req.EntityKind, req.EntityID, subjectFrom(r)); err != nil {
+			return err
+		}
 		// The same call answers "does it exist" (ErrNotFound -> 404) and
 		// "what revision does the requirement bind to".
 		revision, err := store.AdhocApprovalRevision(tx, req.EntityKind, req.EntityID, req.Lane, req.Actor, req.Revision)

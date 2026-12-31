@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"database/sql"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -97,6 +98,14 @@ func (e *signoffEnv) refused(code int, method, path, token string, body any, wor
 			e.t.Errorf("%s %s: message %s does not say %q", method, path, msg, w)
 		}
 	}
+}
+
+func (e *signoffEnv) close() {
+	e.t.Helper()
+	seedEvent(e.t, e.st, "close-heat", func(tx *sql.Tx, _ int64) error {
+		_, err := tx.Exec(`UPDATE projects SET closed_at = now(), closed_by = 'alice' WHERE id = 'heat'`)
+		return err
+	})
 }
 
 // rows lists every approval of a deliverable, any state.

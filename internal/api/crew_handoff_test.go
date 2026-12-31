@@ -12,77 +12,22 @@ import (
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/oidc/oidctest"
-	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
 // These tests drive a lead handoff the way the Crew page does, from signed-in
 // browser sessions (WL-REQ-1605).
 
-// team is one project with a Crew of three, lena its lead.
-type team struct {
-	t      *testing.T
-	st     *store.Store
-	h      http.Handler
-	alice  string // an administrator who is not on the Crew
-	tokens map[string]string
-}
-
-func buildTeam(t *testing.T, st *store.Store, h http.Handler, alice string) *team {
-	t.Helper()
-	v := &team{t: t, st: st, h: h, alice: alice, tokens: map[string]string{}}
-	createProject(t, st, "proj")
-	for id, lead := range map[string]bool{"lena": true, "dag": false, "mia": false} {
-		v.tokens[id] = humanToken(t, st, id, id, nil)
-		v.want(http.StatusCreated, "POST", "/participants", alice, map[string]any{"actor": id, "lead": lead})
-	}
-	return v
-}
-
-func (v *team) exec(ext string, fn func(tx *sql.Tx, eventID int64) error) {
-	v.t.Helper()
-	seedEvent(v.t, v.st, ext, fn)
-}
-
-// want performs a request and fails unless it answers with status; it returns
-// the body.
-func (v *team) want(status int, method, path, token string, body any) string {
-	v.t.Helper()
-	rr := doReq(v.t, v.h, method, "/api/v1/projects/proj"+path, token, body)
-	if rr.Code != status {
-		v.t.Fatalf("%s %s = %d, want %d: %s", method, path, rr.Code, status, rr.Body.String())
-	}
-	return rr.Body.String()
-}
-
-// refused is want for a refusal, which must also say what is given.
-func (v *team) refused(status int, method, path, token string, body any, says string) {
-	v.t.Helper()
-	if got := v.want(status, method, path, token, body); !strings.Contains(got, says) {
-		v.t.Errorf("%s %s refusal %s does not say %q", method, path, got, says)
-	}
-}
-
-// one reads a single value the tests check against the record itself.
-func (v *team) one(query string) string {
-	v.t.Helper()
-	var got string
-	if err := v.st.DBForTests().QueryRow(query).Scan(&got); err != nil {
-		v.t.Fatal(err)
-	}
-	return got
-}
-
-// people is a team whose Crew can also sign in to the web app.
+// people is an investigation whose Crew can also sign in to the web app.
 type people struct {
-	*team
+	*investigation
 	iss     *oidctest.Issuer
 	cookies map[string]*http.Cookie
 }
 
 func newPeople(t *testing.T) *people {
 	t.Helper()
-	st, h, _, iss := newOIDCServerWithAdmin(t)
-	p := &people{team: buildTeam(t, st, h, seedActor(t, st, "alice", "human", "Alice", true)),
+	st, h, admin, iss := newOIDCServerWithAdmin(t)
+	p := &people{investigation: buildInvestigation(t, st, h, admin, seedActor(t, st, "alice", "human", "Alice", true)),
 		iss: iss, cookies: map[string]*http.Cookie{}}
 	for id := range p.tokens {
 		p.cookies[id] = loginSession(t, h, iss, id)
@@ -152,6 +97,20 @@ func (p *people) crewRole(actor, role string) {
 	p.want(http.StatusCreated, "POST", "/participants", p.alice, map[string]any{"actor": actor, "role": role})
 }
 
+// TestOnlyTheCrewAsksForAHandoff: somebody outside the Crew cannot open the
+// hand-over of the lead; the Crew and an administrator can.
+func TestOnlyTheCrewAsksForAHandoff(t *testing.T) {
+	t.Parallel()
+	p := newInvestigation(t)
+	otto := humanToken(t, p.st, "otto", "otto", nil)
+	ask := model.RequestLeadHandoffInput{To: "dag"}
+	p.refused(http.StatusForbidden, "POST", "/lead-handoff", otto, ask, "only somebody on this project's Crew can change it")
+	p.want(http.StatusNotFound, "DELETE", "/lead-handoff", p.tokens["lena"], nil)
+	p.want(http.StatusCreated, "POST", "/lead-handoff", p.tokens["mia"], ask)
+	p.want(http.StatusNoContent, "DELETE", "/lead-handoff", p.tokens["mia"], nil)
+	p.want(http.StatusCreated, "POST", "/lead-handoff", p.alice, ask)
+}
+
 // leads reads who leads the project.
 const leads = `SELECT actor_id FROM project_participants WHERE project_id = 'proj' AND is_lead`
 
@@ -210,6 +169,12 @@ func TestHandoffWithoutTheOldLead(t *testing.T) {
 	p.crewRole("mia", "science-lead")
 	p.crewRole("lena", "science-lead")
 	p.joins("sara", "science-lead")
+	// A Crew role alone is a label: the login has to carry the role too.
+	p.clicked(http.StatusForbidden, "mia", "POST", "/lead-handoff/authorize", read, "your login")
+	p.exec("groups", func(tx *sql.Tx, _ int64) error {
+		_, err := tx.Exec(`UPDATE actors SET groups = '["editors", "science-leads"]' WHERE id IN ('mia', 'lena', 'sara')`)
+		return err
+	})
 	p.clicked(http.StatusUnprocessableEntity, "lena", "POST", "/lead-handoff/authorize", read, "accept the handoff instead")
 	p.clicked(http.StatusOK, "mia", "POST", "/lead-handoff/authorize", read, `"editor_authorized_by":"mia"`)
 	p.clicked(http.StatusUnprocessableEntity, "mia", "POST", "/lead-handoff/authorize", read, "somebody else")
@@ -275,8 +240,12 @@ func TestHandoffAnsweredAsRead(t *testing.T) {
 func TestHandoffOffersWhatItTakes(t *testing.T) {
 	t.Parallel()
 	p := newPeople(t)
-	p.joins("sara", "engineer")
+	p.joins("sara", "science-lead")
 	p.crewRole("mia", "editor")
+	p.exec("groups", func(tx *sql.Tx, _ int64) error {
+		_, err := tx.Exec(`UPDATE actors SET groups = '["editors", "science-leads"]' WHERE id = 'mia'`)
+		return err
+	})
 	p.clicked(http.StatusCreated, "lena", "POST", "/lead-handoff", model.RequestLeadHandoffInput{To: "dag"})
 	read := p.read()
 	agree := func(who string) {
@@ -317,7 +286,7 @@ func TestHandoffOffersWhatItTakes(t *testing.T) {
 	allowed("lena", true, false)
 	allowed("dag", true, false)
 	allowed("mia", false, true)
-	allowed("sara", false, false)
+	allowed("sara", false, false) // a Crew role without the login group
 	everyone()
 	p.clicked(http.StatusOK, "mia", "POST", "/lead-handoff/authorize", read)
 	allowed("mia", false, false)

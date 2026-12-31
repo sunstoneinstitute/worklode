@@ -721,7 +721,8 @@ type server struct {
 	// they were filtered and outcome; see deliveries.go.
 	deliveryLists *prometheus.CounterVec
 	// deliverableReports counts user-reported deliverable state (WL-RULE-121),
-	// by source (cli, web) and outcome (reported, invalid, not_found, error);
+	// by source (cli, web) and outcome (reported, refused, invalid, not_found,
+	// error);
 	// see deliverables.go and observeDeliverableReport.
 	deliverableReports *prometheus.CounterVec
 	// projectDocumentWrites counts documents register writes (WL-REQ-1798)
