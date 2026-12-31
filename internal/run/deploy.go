@@ -152,7 +152,7 @@ func (p *pass) held(a Attempt) string {
 	for _, f := range d.failed {
 		names = append(names, f.Task)
 	}
-	those := notOnDev + strings.Join(names, " and of ") + " failed"
+	those := "the " + notOnDev + strings.Join(names, " and of ") + " failed"
 	switch {
 	case d.trying:
 		return those + ", and nothing merges while it is tried again"
@@ -172,7 +172,7 @@ func (p *pass) held(a Attempt) string {
 	return ""
 }
 
-const notOnDev = "the deploy to dev of "
+const notOnDev = "deploy to dev of "
 
 // manyFiles is how many files a change may have before it counts as one that
 // concerns everything. GitHub does not even list all files of a very big one.
@@ -332,11 +332,10 @@ func (p *pass) giveUpDeploy(a Attempt) []Action {
 	case a.Deploy != DeployFailed:
 		note = fmt.Sprintf("it merged, and the deploy to dev is not confirmed after %d minutes", int(deployLimit.Minutes()))
 	case c != nil && c.Attempt > 1:
-		note += fmt.Sprintf(" %d times: %s", c.Attempt, p.read(*c).what)
+		note = because(fmt.Sprintf("%s %d times", note, c.Attempt), p.read(*c).what)
 	case c != nil:
-		note += ": " + p.read(*c).what
+		note = because(note, p.read(*c).what)
 	}
-	note += "; a person has to repair the deploy or take the change back"
 	var held []string
 	for _, b := range p.open {
 		if b.Repo == a.Repo && !isMerged(b) && b.Change.SHA != "" && p.held(b) != "" {
@@ -348,10 +347,11 @@ func (p *pass) giveUpDeploy(a Attempt) []Action {
 			held = append(held, b.Task)
 		}
 	}
+	holds := ""
 	if len(held) > 0 {
-		note += "; it holds " + strings.Join(held, ", ")
+		holds = "it holds " + strings.Join(held, ", ")
 	}
-	return park(a, model.ParkDeploy, note)
+	return park(a, model.ParkDeploy, sentences(note, "a person has to repair the deploy or take the change back", holds))
 }
 
 // waitsFor is whether a note that held wrote names the deploy of a task.
