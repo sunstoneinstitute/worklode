@@ -128,7 +128,9 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 			"session paths; session_required is a sessionOnly route refusing a " +
 			"bearer token or the open subject (WL-REQ-1771); the refused_* " +
 			"outcomes are a non-bearer state-changing request failing the " +
-			"origin, page-header or content-type check (WL-REQ-1770).",
+			"origin, page-header or content-type check (WL-REQ-1770), or, for " +
+			"refused_actor, any session request from a page that was loaded for " +
+			"another actor.",
 	}, []string{"outcome"})
 	s.approvalDecisions = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_approval_decisions_total",
@@ -1006,7 +1008,7 @@ func (s *server) observeHomeRender(mode string) {
 // worklode_api_session_requests_total.
 var apiSessionRequestOutcomes = []string{
 	"allowed", "unauthenticated", "forbidden", "session_required",
-	"refused_origin", "refused_header", "refused_content_type",
+	"refused_origin", "refused_header", "refused_content_type", "refused_actor",
 }
 
 // The SPA handler's outcomes (spa.go): "page" for the shell, "asset"/

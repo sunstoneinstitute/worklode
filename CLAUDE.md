@@ -212,7 +212,10 @@ that table, never by adding a check inside a handler. A write on the session
 cookie goes through one more gate on top of that table's permission check:
 `internal/api/sessionwrite.go`'s `sessionWriteAllowed` (WL-REQ-1770), which
 enforces same-origin, the web app's `X-Requested-With` header and a JSON body.
-The actor is the session's, never one the request names (WL-REQ-1338).
+The actor is the session's, never one the request names (WL-REQ-1338). A web
+page may name in `X-Lode-Actor` whom it was loaded for (`pageActorSignedIn`, same
+file). A read or write that names somebody else than the session's actor is then
+refused with a 401. The header is optional, and never says who acts.
 Every `/api/v1` row also has a `routeDoc` (request body, success and
 distinct-error responses, query parameters) in the `internal/api` file
 that serves the route, one `<stem>RouteDocs` map per file, merged into
@@ -242,8 +245,9 @@ fails when `spaRoutes` disagrees with it, and
 request without a bearer token acts as the session's actor, or the open
 subject on a `LODE_WEB_OPEN` instance; its writes must also send
 `Sec-Fetch-Site: same-origin`, `X-Requested-With: lode-web` and a JSON
-content type (WL-REQ-1307, WL-REQ-1770). The SPA's types come from the
-OpenAPI document: `make web-gen` regenerates
+content type (WL-REQ-1307, WL-REQ-1770). The SPA also sends `X-Lode-Actor`
+with every request but `whoami`. The SPA's types come from the OpenAPI
+document: `make web-gen` regenerates
 `web/app/src/api/schema.d.ts`, which is never edited by hand, and CI fails
 when it drifts (`scripts/check-openapi-client.sh`, WL-REQ-1309). The MSW
 mocks are typed from it, so a mock shaped unlike the Go type fails

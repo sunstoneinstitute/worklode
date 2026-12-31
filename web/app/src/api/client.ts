@@ -1,7 +1,7 @@
 import createClient, { type Middleware } from "openapi-fetch"
-import { clearDrafts } from "@/hooks/use-draft"
 import { asSentence } from "@/lib/sentence"
-import type { paths } from "./schema"
+import { pageSession } from "./session"
+import type { components, paths } from "./schema"
 
 const isWrite = (request: Request) => request.method !== "GET" && request.method !== "HEAD"
 
@@ -16,27 +16,35 @@ const writeHeaders: Middleware = {
   },
 }
 
-let refused = 0
-const watchers = new Set<() => void>()
+const WHOAMI = "/api/v1/whoami"
+const numbers = new WeakMap<Request, number>()
 
-/** How many answers since the last good one said that nobody is signed in. 0 while the session lasts. */
-export const sessionRefusals = {
-  count: () => refused,
-  subscribe(watcher: () => void) {
-    watchers.add(watcher)
-    return () => void watchers.delete(watcher)
-  },
-}
-
-/** Notices the end of the session. WL-REQ-1813: drafts can hold unpublished work, so they end with it. */
+/**
+ * Ties every request to the person this page was loaded for, and notices the
+ * end of their session. `X-Lode-Actor` names them, so the server refuses what
+ * one person's page asks once somebody else is signed in in this browser, with
+ * a 401: nothing they typed is recorded under the other's name.
+ */
 const watchSession: Middleware = {
-  onResponse({ response }) {
+  onRequest({ request, schemaPath }) {
+    numbers.set(request, pageSession.sends())
+    const reader = pageSession.reader()
+    if (reader && schemaPath !== WHOAMI) request.headers.set("X-Lode-Actor", encodeURIComponent(reader))
+    return request
+  },
+  async onResponse({ request, response, schemaPath }) {
+    const number = numbers.get(request) ?? 0
     if (response.status === 401) {
-      clearDrafts()
-      refused++
-    } else if (response.ok && refused > 0) refused = 0
-    else return
-    for (const watcher of watchers) watcher()
+      // Who is signed in is asked again and again until somebody is: that nobody is yet is no news
+      if (schemaPath !== WHOAMI || pageSession.refusals() === 0) pageSession.refused(number)
+    }
+    if (!response.ok) return
+    if (schemaPath === WHOAMI) {
+      const { id = "" } = (await response.clone().json()) as components["schemas"]["WhoAmI"]
+      // The page is being loaded again for somebody else: this answer never arrives on it
+      if (!pageSession.isFor(id)) await new Promise(() => {})
+    }
+    pageSession.works(number)
   },
 }
 

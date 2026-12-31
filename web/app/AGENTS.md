@@ -176,7 +176,16 @@ page renders. A 401 then sends the browser to `/auth/login?next=<this page>`;
 any other failure shows `RootError` with Retry. Once a page is open, a 401 never
 leads away from it, because that would lose what was typed there.
 `SessionNotice` says in the corner that the session has ended, with a link that
-signs in in a new tab, until an answer shows that there is a session again.
+signs in in a new tab, until an answer shows that there is a session again. It
+asks `whoami` when the reader comes back to the page, and every ten seconds while
+nobody is signed in. Then every query that failed with a 401 is read again. A
+feature that stops on a 401 outside a query, as the live feed of the Progress page
+does, goes on when `pageSession.refusals()` (`src/api/session.ts`) is 0 again.
+
+A page belongs to the person it was loaded for. When `whoami` names somebody else,
+`pageSession` deletes the first person's drafts and loads the page again, and
+`SessionNotice` tells the new reader why. Until the page has noticed,
+`X-Lode-Actor` keeps the server from answering one person's page as another.
 
 `RootLayout` also imports the jump box (Cmd+K, WL-REQ-1246): `src/jump.js` and
 `src/jump.css`, which `src/jump.test.ts` tests. The box ignores a prevented
@@ -262,7 +271,12 @@ another. `src/api/client.ts` words them, `isUnanswered` and `isSignedOut` in
   says that. Everything on screen is read again (`lookAgain`), so the reader sees
   how things stand. `useMutation` does this by itself.
 - A 401. Nothing was recorded. The control stays, and works again once the reader
-  has signed in in another tab.
+  has signed in in another tab. Every route answers so when nobody is signed in,
+  the session-only ones too.
+
+A form that stays on the page after its write, such as the one on an approval, has
+to close when the write was recorded and only its answer was lost. The hooks in
+`src/api/approvals.ts` read the approval to find out (`sendSurely`).
 
 Show the error where the write was made, with `Why` (`components/view/why.tsx`),
 which adds the way to sign in. A write from a list, or one whose own place may
@@ -372,7 +386,10 @@ Every read goes through `src/api/`:
 - `client.ts`: `api`, the `openapi-fetch` client over that schema. Its
   middleware adds `X-Requested-With: lode-web` and a JSON content type to
   every write, which the server requires of a cookie-authorized write
-  (WL-REQ-1770); the browser adds `Sec-Fetch-Site`.
+  (WL-REQ-1770); the browser adds `Sec-Fetch-Site`. It names whom the page was
+  loaded for in `X-Lode-Actor`, on reads as well, so make every request with
+  `api`. An `EventSource` sends no headers: let its events name what to read
+  again, and read that with `api`.
 - `queries.ts`: read hooks (`useMe`, `useProjects`, `useProjectCrew`, `useTasks`, `useProjectSummary`, ...).
 - `mutations.ts`: write hooks (crew add/remove, lead handoff request/cancel, task create/update/delete), each invalidating the queries it changes. An error body is
   `ErrorResponse` (`{ "error": string }`); a hook throws it as an
@@ -427,7 +444,8 @@ A form keeps its values and field errors in React state (WL-REQ-1810);
 `UnsavedChangesDialog` ask before leaving with unsaved changes
 (WL-REQ-1812). `useDraft` (`src/hooks/use-draft.ts`) keeps the unsent
 values in `localStorage` under `worklode:v1:draft:<actor>:<form>[:<id>]`;
-`src/api/client.ts` deletes every draft on any 401 (WL-REQ-1813).
+a 401 deletes the drafts of whoever the page was loaded for, and a page that
+loads deletes everybody else's (WL-REQ-1813).
 
 A form with more than a few fields, a `showWhen`, a `rows` field or a
 `richtext` field is config-built (WL-REQ-1886): `src/forms/SchemaForm.tsx`

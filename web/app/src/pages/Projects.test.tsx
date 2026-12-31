@@ -1,7 +1,7 @@
 import { screen, within } from "@testing-library/react"
 import { http, HttpResponse } from "msw"
 import { describe, expect, it, vi } from "vitest"
-import { browser } from "@/api/queries"
+import { browser } from "@/api/session"
 import { server } from "@/mocks/node"
 import { renderApp } from "@/test/render"
 

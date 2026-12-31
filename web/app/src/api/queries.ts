@@ -1,13 +1,9 @@
 import { type QueryClient, type QueryKey, keepPreviousData, queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query"
 import { asSentence } from "@/lib/sentence"
 import { api, wordless } from "./client"
+import { browser } from "./session"
 import type { components } from "./schema"
 import type { ErrorResponse } from "./types"
-
-/** Full-page navigation, behind an object so tests can spy on it. */
-export const browser = {
-  assign: (url: string) => window.location.assign(url),
-}
 
 /** A non-2xx answer, carrying its status so the query client can decide on a retry. */
 export class HttpError extends Error {

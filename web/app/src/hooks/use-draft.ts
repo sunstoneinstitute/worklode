@@ -3,11 +3,19 @@ import { useEffect, useRef, useState } from "react"
 const PREFIX = "worklode:v1:draft:"
 const WRITE_DELAY_MS = 500
 
-/** Deletes every form draft. Called on any 401, so drafts never outlive their session (WL-REQ-1813). */
-export function clearDrafts() {
+/**
+ * Deletes form drafts, which must not outlive their session (WL-REQ-1813): the
+ * ones `of` one actor, or everybody's but the one in `except`, or all. Another
+ * tab of this browser can be the next person's already.
+ */
+export function clearDrafts({ of, except }: { of?: string; except?: string } = {}) {
+  const isBy = (key: string, actor: string) => key.startsWith(draftKey(actor, ""))
   try {
     for (const key of Object.keys(localStorage)) {
-      if (key.startsWith(PREFIX)) localStorage.removeItem(key)
+      if (!key.startsWith(PREFIX)) continue
+      if (of !== undefined && !isBy(key, of)) continue
+      if (except !== undefined && isBy(key, except)) continue
+      localStorage.removeItem(key)
     }
   } catch {
     // Blocked storage holds no drafts
