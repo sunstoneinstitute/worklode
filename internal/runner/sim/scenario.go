@@ -209,6 +209,8 @@ var faultKinds = map[string]faultKind{
 	BaseChanged:      {needsTask: true},
 	PersonDrafts:     {needsTask: true, optional: []string{"during"}},
 	PersonReadies:    {needsTask: true, optional: []string{"during"}},
+	EventsLate:       {required: []string{"minutes"}},
+	OneLogin:         {},
 	EdgeAdded:        {needsTask: true, required: []string{"after"}},
 }
 

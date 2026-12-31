@@ -27,6 +27,12 @@ const (
 	// says no more.
 	PersonDrafts  = "person_drafts"
 	PersonReadies = "person_readies"
+	// EventsLate has GitHub list events so many minutes late: who made a pull
+	// request a draft, and whether the merge queue has it.
+	EventsLate = "events_late"
+	// OneLogin gives the runner the token of a person, so that GitHub shows the
+	// same login for what either of them does.
+	OneLogin = "one_login"
 )
 
 // The moments of Params.During, and the calls of Params.Then.
@@ -285,7 +291,8 @@ func People(seed int64) *Scenario {
 }
 
 // Drafts is a night of Held in which most changes may merge by themselves, and
-// people make pull requests drafts that the run has made ready.
+// people make pull requests drafts that the run has made ready. In some of them
+// GitHub lists events late, or shows one login for the run and a person.
 func Drafts(seed int64) *Scenario {
 	g, s := &generator{rand.New(rand.NewPCG(uint64(seed), 0xd4af))}, Held(seed)
 	s.ID, s.Source = fmt.Sprintf("drafts-%d", seed), "random, around drafts"
@@ -325,6 +332,16 @@ func Drafts(seed int64) *Scenario {
 			add(PersonReadies, "pr_opened", 1, float64(g.between(0, 5)), Params{})
 			add(PersonReadies, "started", 2, 0, Params{During: new(pick(g, []string{duringAsk, duringPush, duringOpen}))})
 		}
+	}
+	share := &generator{rand.New(rand.NewPCG(uint64(seed), 0x1a7e))} // and the rest of the night stays what it was
+	at := func(kind string, p Params) {
+		s.Faults = append(s.Faults, Fault{Kind: kind, When: When{Minute: new(0.0)}, Params: p})
+	}
+	if share.chance(0.4) {
+		at(EventsLate, Params{Minutes: new(pick(share, []float64{0.5, 1, 3, 5}))})
+	}
+	if share.chance(0.4) {
+		at(OneLogin, Params{})
 	}
 	if err := s.check(); err != nil {
 		panic(fmt.Sprintf("simulator: the generator made a bad scenario: %v", err))

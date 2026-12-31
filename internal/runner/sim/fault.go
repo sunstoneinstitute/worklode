@@ -175,6 +175,10 @@ func (w *World) strike(f *firing) bool {
 			return false // it is one already, and nobody can tell what they want
 		}
 		return w.hub.acts(t, p, func(pr *PullRequest) { w.hub.setDraft(pr, draft, aPerson) })
+	case EventsLate:
+		w.hub.late = minutes(*p.Minutes)
+	case OneLogin:
+		w.hub.oneLogin = true
 	case EdgeAdded:
 		return w.addOrder(t, *p.After)
 	case StopNight:

@@ -63,10 +63,10 @@ func (g githubPort) PullRequest(_ context.Context, branch string, number int64) 
 
 // show is a pull request as the runner's GitHub client describes one.
 func (h *Hub) show(pr *PullRequest) *run.PullRequest {
-	queued := slices.Contains(h.queue, pr)
+	events := h.listed(pr)
 	out := &run.PullRequest{
 		Number: pr.number, HeadSHA: pr.head, Open: pr.state == "open", Draft: pr.draft, Merged: pr.state == "merged", MergeSHA: pr.mergeSHA, Queue: true, OtherBase: pr.base,
-		Queued: queued, Dequeued: !queued && pr.dequeued != "", Dequeues: pr.dequeues, UpdatedAt: pr.updated,
+		Queued: events.queued, Dequeued: events.dequeued, Dequeues: events.dequeues, UpdatedAt: pr.updated,
 		ReviewOpen: pr.held() && !h.mute,
 	}
 	if out.Open {
@@ -92,7 +92,7 @@ func (h *Hub) show(pr *PullRequest) *run.PullRequest {
 	if pr.checks != nil {
 		add(pr.checks, false)
 	}
-	if pr.inQueue != nil && !queued && out.Open {
+	if pr.inQueue != nil && events.dequeued && out.Open {
 		add(pr.inQueue, true)
 	}
 	return out
@@ -116,7 +116,7 @@ func (g githubPort) Yes(_ context.Context, branch string, number int64) (out run
 	if !out.Open {
 		return out, nil
 	}
-	if out.Queued = slices.Contains(g.h.queue, pr); pr.armed && pr.byPerson {
+	if out.Queued = g.h.listed(pr).queued; pr.armed && pr.byPerson {
 		out.Armed = "a person"
 	}
 	if pr.approved == pr.head {
@@ -154,7 +154,7 @@ func (g githubPort) Turned(_ context.Context, number int64) (out runner.Turned, 
 		return out, err
 	}
 	if pr := g.h.byNumber(number); pr != nil {
-		out = pr.turned
+		out = g.h.listed(pr).turned
 	}
 	return out, nil
 }

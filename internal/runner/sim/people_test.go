@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/runner"
 )
 
 // TestCouldSee asks nothing of a runner that is away, has only just started or
@@ -108,5 +110,39 @@ func TestDraft(t *testing.T) {
 	h.queue = []*PullRequest{pr}
 	if h.setDraft(pr, true, aPerson); len(h.queue) != 1 || pr.notYet.IsZero() || !h.mergeable(pr) {
 		t.Errorf("a draft of a person in the queue: %+v", pr)
+	}
+}
+
+// TestEvents keeps to GitHub's list of events: a pull request that was opened as
+// a draft is not in it, it may be behind what the pull request itself shows, and
+// it knows people by their login only.
+func TestEvents(t *testing.T) {
+	h := &Hub{w: &World{now: time.Now(), ctl: nobody{}}}
+	pr := &PullRequest{number: 1, state: "open", draft: true}
+	if got := h.listed(pr); got != (listed{}) {
+		t.Errorf("opened as a draft: %+v", got)
+	}
+	h.setDraft(pr, false, theRun)
+	if got := h.listed(pr).turned; got != (runner.Turned{At: h.w.now, By: theRun, Us: true}) {
+		t.Errorf("made ready by the run: %+v", got)
+	}
+	made := h.w.now
+	h.late, h.w.now = 3*time.Minute, made.Add(4*time.Minute)
+	h.queue = []*PullRequest{pr}
+	h.setDraft(pr, true, aPerson)
+	h.leaveQueue(pr, "a test")
+	if got := h.listed(pr); !pr.draft || got.turned.At != made || got.dequeued {
+		t.Errorf("before the list has it: %+v", got)
+	}
+	h.w.now = h.w.now.Add(h.late)
+	if got := h.listed(pr); !got.turned.Draft || got.turned.Us || !got.dequeued || got.dequeues != 1 {
+		t.Errorf("once the list has it: %+v", got)
+	}
+	h.late, h.oneLogin = 0, true
+	for _, who := range []string{theRun, aPerson} {
+		h.setDraft(pr, !pr.draft, who)
+		if got := h.listed(pr).turned; got.By != theOwner || !got.Us || !got.Shared {
+			t.Errorf("%s with one login for both: %+v", who, got)
+		}
 	}
 }

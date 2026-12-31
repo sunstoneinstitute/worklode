@@ -54,7 +54,9 @@ type Hub struct {
 	allDrafts  bool                 // it calls every pull request a draft that nothing merges, and makes none one
 	traps      []*trap
 	breaks     *breakage
-	index      string // GIT_INDEX_FILE for git, when a call needs one of its own
+	index      string        // GIT_INDEX_FILE for git, when a call needs one of its own
+	late       time.Duration // so far behind is what it lists of events
+	oneLogin   bool          // the runner has the token of theOwner
 }
 
 // PullRequest is one pull request and everything GitHub knows about it.
@@ -83,6 +85,7 @@ type PullRequest struct {
 	ordered  time.Time // when a person said yes to it last
 	notYet   time.Time // since when a person wants it to be a draft
 	turned   runner.Turned
+	events   []listed  // oldest first
 	pushedAt time.Time // when its head arrived
 	base     string    // where a person has pointed it; empty for main
 	before   string    // the head before the newest push
@@ -621,6 +624,7 @@ func (h *Hub) enqueue(pr *PullRequest) error {
 	}
 	h.queue = append(h.queue, pr)
 	pr.dequeued, pr.inQueue, pr.updated = "", nil, h.w.now
+	h.list(pr)
 	if pr.task != nil {
 		h.w.emit(pr.task, "queued")
 	}
@@ -688,6 +692,7 @@ func (h *Hub) leaveQueue(pr *PullRequest, why string) {
 	}
 	pr.dequeued, pr.armed, pr.updated = why, false, h.w.now
 	pr.dequeues++
+	h.list(pr)
 	h.w.logf("pull request %d leaves the queue: %s", pr.number, why)
 }
 
@@ -696,6 +701,7 @@ func (h *Hub) takeOut(pr *PullRequest) {
 	if slices.Contains(h.queue, pr) {
 		h.leaveQueue(pr, "somebody took it out")
 		pr.dequeues-- // the queue did not throw it out
+		h.list(pr)
 	}
 	pr.armed = false
 }
@@ -713,6 +719,7 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 		}
 	}
 	h.queue = slices.DeleteFunc(h.queue, func(q *PullRequest) bool { return q == pr })
+	h.list(pr)
 	h.w.judgeOrder(pr)
 	pr.state, pr.mergeSHA, pr.updated, pr.armed = "merged", sha, h.w.now, false
 	h.advanceMain(sha, pr.task)
@@ -745,7 +752,7 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 		if at, asked := pr.askedAgainst(); asked && !pr.byPerson && h.w.couldSee(at) {
 			h.w.breach(Overruled, t.ID, "it merges while somebody wants it changed")
 		}
-		if at := pr.notYet; !at.IsZero() && h.w.couldSee(at) {
+		if at := pr.notYet; !at.IsZero() && h.w.couldSee(at.Add(h.late)) {
 			h.w.breach(Overruled, t.ID, "it merges after a person made it a draft")
 		}
 		if at := h.w.stoppedAt; at != nil && h.w.now.Sub(*at) > stopGrace {
@@ -901,7 +908,10 @@ func (h *Hub) setDraft(pr *PullRequest, draft bool, who string) {
 	if pr.state != "open" || pr.draft == draft {
 		return
 	}
-	pr.turned = runner.Turned{Draft: draft, At: h.w.now, By: who, Us: who == theRun}
+	if pr.turned = (runner.Turned{Draft: draft, At: h.w.now, By: who, Us: who == theRun}); h.oneLogin {
+		pr.turned.By, pr.turned.Us, pr.turned.Shared = theOwner, true, true
+	}
+	h.list(pr)
 	action, now := "ready_for_review", "ready"
 	if pr.draft, pr.updated = draft, h.w.now; draft {
 		pr.armed, pr.raced, action, now = false, false, "converted_to_draft", "a draft"
@@ -916,6 +926,33 @@ func (h *Hub) setDraft(pr *PullRequest, draft bool, who string) {
 	if who == theRun && !draft && pr.task != nil {
 		h.w.emit(pr.task, madeReady)
 	}
+}
+
+// listed is what GitHub's list of events says of a pull request from a moment on:
+// whether the queue has it, and who made it a draft or ready last. That it was
+// opened as a draft is no event.
+type listed struct {
+	at               time.Time
+	queued, dequeued bool
+	dequeues         int
+	turned           runner.Turned
+}
+
+// list adds to the events of a pull request what it is now.
+func (h *Hub) list(pr *PullRequest) {
+	pr.events = append(pr.events, listed{h.w.now, slices.Contains(h.queue, pr), pr.dequeued != "", pr.dequeues, pr.turned})
+}
+
+// listed is what the events say now, which may be late. The draft itself, the
+// commit and the last change are no events, and never are.
+func (h *Hub) listed(pr *PullRequest) (out listed) {
+	for _, e := range pr.events {
+		if e.at.Add(h.late).After(h.w.now) {
+			break
+		}
+		out = e
+	}
+	return out
 }
 
 // mergeable is whether something could merge a pull request of the run without

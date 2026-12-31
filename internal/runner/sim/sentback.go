@@ -150,7 +150,7 @@ func (g githubPort) Comments(_ context.Context, number int64, since time.Time) (
 	for _, s := range pr.said {
 		switch {
 		case s.text == "" || !s.at.After(since) || s.state == saidDismissed || s.by == aBot:
-		case mayWrite[s.by]:
+		case mayWrite[s.by] && !(g.h.oneLogin && s.by == theOwner): // who could be the run
 			out.Comments = append(out.Comments, run.Comment{By: s.by, At: s.at, Text: s.text})
 		default:
 			out.Others++
@@ -197,6 +197,10 @@ func (n *night) answerAll(day Day) (all []answered, named []string) {
 		}
 		noise(aBot, saidChanges)
 		noise(aReader, saidComment)
+		commenter := theOwner
+		if w.hub.oneLogin {
+			commenter = aWriter
+		}
 		ask := func(who, state string) {
 			a.want = mark(who)
 			w.hub.say(pr, who, state, "Please change this: "+a.want)
@@ -205,12 +209,12 @@ func (n *night) answerAll(day Day) (all []answered, named []string) {
 		case AsksChanges:
 			ask(aWriter, saidChanges)
 		case NamesIt, OnlyComments:
-			ask(theOwner, saidComment)
+			ask(commenter, saidComment)
 		case DraftsIt:
 			ask(aWriter, saidChanges)
 			w.hub.setDraft(pr, true, aPerson)
 		case DraftsAtWork, DraftsAway:
-			ask(theOwner, saidComment)
+			ask(commenter, saidComment)
 			w.draftsLater(pr.task, a.answer == DraftsAway)
 		case PushesCommit:
 			w.hub.personPushes(pr.task, pr.branch)
@@ -236,6 +240,7 @@ func (n *night) answerAll(day Day) (all []answered, named []string) {
 		}
 		if day != DaySentBack {
 			named = append(named, pr.task.ref)
+			pr.notYet = time.Time{} // the next run shall go on with it
 		}
 		all = append(all, a)
 	}
