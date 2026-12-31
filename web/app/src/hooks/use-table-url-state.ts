@@ -7,13 +7,9 @@ import {
   viewStateFromSearch,
 } from "@/components/ui/data-table/url-state"
 
-/** The current search params minus `drop`, keeping only string values */
-function keptSearch(prev: Record<string, unknown>, drop: string[]): Record<string, string> {
-  const kept: Record<string, string> = {}
-  for (const [key, value] of Object.entries(prev)) {
-    if (!drop.includes(key) && typeof value === "string") kept[key] = value
-  }
-  return kept
+/** The current search params minus `drop`. One that stands twice in the address is a list, which the routes' types leave out. */
+function keptSearch(prev: Record<string, unknown>, drop: string[]) {
+  return Object.fromEntries(Object.entries(prev).filter(([key]) => !drop.includes(key))) as Record<string, string>
 }
 
 /**
