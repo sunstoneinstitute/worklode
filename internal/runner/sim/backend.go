@@ -44,6 +44,8 @@ type backend struct {
 	// unordered keeps from it what deploys after what, and deaf has GitHub tell
 	// it nothing.
 	unordered, deaf bool
+	// onMerged breaks the first heartbeat that names a merge by hand (byhand.go).
+	onMerged string
 
 	// sawCall is told about every answered call a link carries, before a lost
 	// reply is lost. night uses it to see claims.
@@ -329,6 +331,22 @@ func (l *link) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err := req.Context().Err(); err != nil {
 		return nil, err
 	}
+	broken := ""
+	if l.proc != nil && l.b.onMerged != "" && req.Body != nil {
+		sent, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, err
+		}
+		req.Body = io.NopCloser(bytes.NewReader(sent))
+		if namesMerged(req.URL.Path, sent) {
+			broken, l.b.onMerged = l.b.onMerged, ""
+			w.logf("the first beat that names a merge by hand: %s", broken)
+		}
+	}
+	if broken == "dies" {
+		w.ctl.kill(minutes(5), false)
+		l.proc.check()
+	}
 	in := req.Clone(req.Context())
 	in.RequestURI = req.URL.RequestURI()
 	in.RemoteAddr = "192.0.2.1:1234"
@@ -349,6 +367,9 @@ func (l *link) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	l.proc.acted = l.proc.acted || req.Method == http.MethodPost && !strings.HasSuffix(req.URL.Path, "/runner")
 	l.proc.check() // the call may have been the last thing it did
+	if broken == "lost" {
+		return nil, errNoReply
+	}
 	if req.Method == http.MethodPatch && strings.Contains(req.URL.Path, "/attempts/") && w.hub.breaksAt(thenServer) {
 		return nil, errNoReply
 	}

@@ -1,8 +1,14 @@
 package sim
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
 // Between two nights a person merges by hand what a run left for a review
@@ -42,7 +48,7 @@ func (n *night) reviewAll(deaf bool) (evening func()) {
 	}
 	var back []*PullRequest
 	for _, pr := range slices.Clone(w.hub.prs) {
-		if pr.state != "open" || pr.task == nil || needsReview(pr.task.Touches) == "" || !pr.green() || w.hub.conflicts(pr.head) {
+		if pr.state != "open" || pr.task == nil || !w.hub.needsLook(pr) || !pr.green() || w.hub.conflicts(pr.head) {
 			continue
 		}
 		how := choices[i%len(choices)]
@@ -69,6 +75,12 @@ func (n *night) reviewAll(deaf bool) (evening func()) {
 	}
 }
 
+// needsLook is whether a pull request changes anything that a person has to
+// look at. A repair may do that where the task itself does not.
+func (h *Hub) needsLook(pr *PullRequest) bool {
+	return h.heldPart(h.must(h.bare, "github", "merge-base", mainBranch, pr.head), pr.head) != ""
+}
+
 // mergeAside merges a pull request into a branch that is not the default one.
 func (h *Hub) mergeAside(pr *PullRequest) {
 	h.must(h.bare, "github", "update-ref", "refs/heads/"+otherBase, pr.head)
@@ -83,6 +95,9 @@ func (h *Hub) putBack(pr *PullRequest) {
 		return
 	}
 	was := h.must(h.bare, "github", "rev-parse", pr.mergeSHA+"^")
+	kept := fmt.Sprintf("put-back-%d", pr.number) // that person has a copy
+	h.must(h.bare, "github", "update-ref", "refs/heads/"+kept, pr.mergeSHA)
+	h.heads[kept] = pr.mergeSHA
 	h.must(h.bare, "github", "update-ref", "refs/heads/"+mainBranch, was)
 	h.heads[mainBranch] = was
 	h.main = h.main[:len(h.main)-1]
@@ -102,26 +117,76 @@ func (h *Hub) onMain(sha string) bool {
 // waiting are the finished changes that only their turn holds back.
 func (n *night) waiting() (out []finished) {
 	for _, t := range n.w.order {
-		open := slices.ContainsFunc(n.w.hub.prs, func(pr *PullRequest) bool { return pr.task == t && pr.state == "open" && !pr.held() })
-		if len(t.merges) == 0 && open && n.w.hub.readyFor(t) && needsReview(t.Touches) == "" && len(n.w.sc.mergesAfter(t.Task)) > 0 {
+		open := slices.ContainsFunc(n.w.hub.prs, func(pr *PullRequest) bool { return pr.task == t && pr.state == "open" && !pr.held() && !n.w.hub.needsLook(pr) })
+		if len(t.merges) == 0 && open && n.w.hub.readyFor(t) && len(n.w.sc.mergesAfter(t.Task)) > 0 {
 			out = append(out, finished{t, len(t.waitsFor()) == 0})
 		}
 	}
 	return out
 }
 
-// judgeWaiting looks at what the second night made of them.
-func (n *night) judgeWaiting(all []finished, agents int) {
+// judgeWaiting looks at what the second night made of them. A run that was
+// given other tasks leaves them alone. The server has to know of every merge by
+// then, and has to have written it down once.
+func (n *night) judgeWaiting(all []finished, named []string, agents int) error {
+	ctx := context.Background()
+	for _, t := range n.w.order {
+		if len(t.merges) != 1 || t.merges[0].approved == "" || !n.w.hub.onMain(t.merges[0].mergeSHA) {
+			continue
+		}
+		got, _, err := n.b.admin.GetTask(ctx, t.ref)
+		if err != nil {
+			return err
+		}
+		n.w.logf("%s, which a person merged, is %s on the server", t.ID, got.State)
+		if slices.Contains(model.OpenTaskStates, got.State) {
+			n.w.breach(Overruled, t.ID, "a person merged it, and the server still calls it %s after a night", got.State)
+		}
+	}
+	list, _, err := n.b.admin.ListEvents(ctx, model.EventListParams{Type: "run.merged_by_hand"})
+	if err != nil {
+		return err
+	}
+	times := map[string]int{}
+	for _, e := range list.Events {
+		var p struct {
+			Task string `json:"task"`
+		}
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return err
+		}
+		if times[p.Task]++; times[p.Task] == 2 {
+			n.w.breach(Overruled, n.w.byRef[p.Task].ID, "one merge by hand is written down twice")
+		}
+	}
+	n.w.logf("merges by hand that the server heard of from the runner: %d", len(times))
 	for _, f := range all {
+		given := slices.Contains(named, f.t.ref) // a person who names it wants work on it
+		if len(named) > 0 && !given {
+			f.free = false
+		}
 		worked := slices.ContainsFunc(n.w.agents[agents:], func(a *Agent) bool { return a.task == f.t })
 		n.w.logf("%s was finished; free: %v, merged: %v, an agent worked on it again: %v", f.t.ID, f.free, len(f.t.merges) > 0, worked)
 		switch {
 		case f.free && len(f.t.merges) == 0:
 			n.w.breach(Overruled, f.t.ID, "it was finished and nothing held it, and the next run did not merge it")
-		case !f.free && worked:
+		case !f.free && worked && !given:
 			n.w.breach(Overruled, f.t.ID, "it was finished and still had to wait, and an agent worked on it")
 		}
 	}
+	return nil
+}
+
+// breakMerged breaks the first heartbeats that name a merge by hand. By the
+// number of tasks, the runner dies between its look at GitHub and that beat,
+// the answer to the beat is lost, or nothing happens.
+func (b *backend) breakMerged(tasks int) {
+	b.onMerged = []string{"", "dies", "lost"}[tasks%3]
+}
+
+// namesMerged is whether a request is a heartbeat that names one.
+func namesMerged(path string, body []byte) bool {
+	return strings.HasSuffix(path, "/runner") && bytes.Contains(body, []byte(`"merged":[`))
 }
 
 // mergesAfter are the tasks a change must not merge before: those its own edges
