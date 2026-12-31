@@ -156,7 +156,23 @@ func (l *lost) say() string {
 	if l == nil {
 		return ""
 	}
-	return fmt.Sprintf("The last work of its agent could not be taken over (%s). It is kept in %s.", l.Why, l.Place)
+	return fmt.Sprintf("The last work of its agent could not be taken over (%s) and is in %s.", l.Why, l.Place)
+}
+
+// maxDoubt is how much a note repeats of what the agents say about the change.
+// All of it is in the text of the pull request.
+const maxDoubt = 300
+
+// doubt says what the agents were not sure of, for the note a person reads.
+func (st attemptState) doubt() string {
+	if st.Result == nil || len(st.Result.Doubts) == 0 {
+		return ""
+	}
+	say := []rune(strings.Join(st.Result.Doubts, " "))
+	if len(say) > maxDoubt {
+		say = append(say[:maxDoubt], '…')
+	}
+	return "The agent says: " + string(say)
 }
 
 // leftNote says what is not in the change, for the note a person reads. merged
@@ -169,10 +185,10 @@ func (st attemptState) leftNote(merged bool) string {
 	var out string
 	if l := st.Left; l != nil {
 		held = slices.DeleteFunc(held, func(place string) bool { return place == l.Place })
-		out = fmt.Sprintf("Not %s: %s. It is kept in %s.", where, l.Why, l.Place)
+		out = fmt.Sprintf("Not %s, but in %s: %s.", where, l.Place, l.Why)
 	}
 	if merged && len(held) > 0 {
-		out = sentence(out, "Work of an earlier agent is not in what landed. It is kept in "+strings.Join(held, " and ")+".")
+		out = sentence(out, "Work of an earlier agent did not land and is in "+strings.Join(held, " and ")+".")
 	}
 	return out
 }

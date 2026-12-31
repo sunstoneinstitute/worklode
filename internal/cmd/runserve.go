@@ -139,6 +139,10 @@ The runner asks for one of each before the first task. When GitHub refuses, it
 says which permission is missing and starts nothing. It never needs Workflows:
 a change to .github/workflows is left to a person.
 
+Not confirmed: whether these are enough for a merge queue. The runner puts pull
+requests in the queue and takes them out. When GitHub refuses that, the change
+is left to a person, and its note has GitHub's answer.
+
 An agent reaches the model and the Worklode server through the runner, and
 nothing else. Its packages come from the runner too: those that the lock files
 on the project's default branch name with their hashes (go.sum, go.work.sum,

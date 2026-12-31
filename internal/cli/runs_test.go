@@ -137,6 +137,26 @@ func TestParkedAdvice(t *testing.T) {
 		}
 		seen[got] = r
 	}
+	// It sends nobody to a pull request that does not exist, and has nobody merge
+	// one that is not all of the change.
+	for _, tc := range []struct {
+		pr         int64
+		saved, end string
+	}{
+		{3, "", "Read #3 and merge it."},
+		{3, "x.bundle", "Read #3, and what is in x.bundle, before you merge."},
+		{0, "x.bundle", "It is in x.bundle."},
+	} {
+		got := parkedAdvice(model.RunReportItem{Task: "WL-1", Reason: model.ParkReview, PRNumber: tc.pr, SavedAt: tc.saved, Note: "It says why."})
+		if want := "The change is done and needs your review. It says why. " + tc.end; got != want {
+			t.Errorf("got  %q\nwant %q", got, want)
+		}
+	}
+	for _, r := range []model.ParkReason{model.ParkMergeOff, model.ParkChecks, model.ParkConflict, model.ParkOutage, model.ParkStopped} {
+		if got := parkedAdvice(model.RunReportItem{Task: "WL-1", Reason: r, SavedAt: "x.bundle"}); strings.Contains(got, "pull request") || !strings.Contains(got, "x.bundle") {
+			t.Errorf("%s: %q", r, got)
+		}
+	}
 	if got := parkedAdvice(model.RunReportItem{Reason: "new-one"}); !strings.Contains(got, "new-one") {
 		t.Errorf("an unknown reason is hidden: %q", got)
 	}

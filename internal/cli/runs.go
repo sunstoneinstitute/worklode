@@ -458,13 +458,13 @@ func fitTitle(w io.Writer, i model.RunReportItem) string {
 // parkedAdvice says in plain sentences why the run left a task, in the run's
 // own words too when it has any, and what the person does about it.
 func parkedAdvice(i model.RunReportItem) string {
-	pr := "its pull request"
-	if i.PRNumber > 0 {
-		pr = fmt.Sprintf("#%d", i.PRNumber)
-	}
 	work := "its saved work"
 	if i.SavedAt != "" {
 		work = i.SavedAt
+	}
+	pr := work // there is no pull request
+	if i.PRNumber > 0 {
+		pr = fmt.Sprintf("#%d", i.PRNumber)
 	}
 	again := "name it in the next run (--task " + i.Task + ")"
 	var why, do string
@@ -473,6 +473,12 @@ func parkedAdvice(i model.RunReportItem) string {
 		why, do = "It merged, but the deploy to dev failed.", "Look at the deploy before anything else."
 	case model.ParkReview:
 		why, do = "The change is done and needs your review.", "Read "+pr+" and merge it."
+		switch {
+		case i.PRNumber == 0:
+			do = "It is in " + work + "."
+		case i.SavedAt != "":
+			do = "Read " + pr + ", and what is in " + work + ", before you merge."
+		}
 	case model.ParkMergeOff:
 		why, do = "The change is done, and this run was not allowed to merge.", "Merge "+pr+"."
 	case model.ParkBlocked:
@@ -503,6 +509,9 @@ func parkedAdvice(i model.RunReportItem) string {
 	note := strings.Join(strings.Fields(i.Note), " ")
 	if note != "" && !strings.ContainsAny(note[len(note)-1:], ".!?") {
 		note += "."
+	}
+	if note != "" && note[0] >= 'a' && note[0] <= 'z' {
+		note = strings.ToUpper(note[:1]) + note[1:]
 	}
 	return strings.Join(strings.Fields(why+" "+note+" "+do), " ")
 }

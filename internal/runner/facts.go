@@ -484,7 +484,7 @@ func (r *Runner) lookAt(ctx context.Context, s *seen, st attemptState) error {
 		// with it.
 		why = sentence(why, "No record is left of what the agent said about this change.")
 	case len(st.Result.Doubts) > 0:
-		why = sentence(why, "The agent says: "+strings.Join(st.Result.Doubts, " "))
+		why = sentence(why, st.doubt())
 	}
 	s.Change.Review = why
 	return r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Review, st.ReviewedSHA = why, sha })

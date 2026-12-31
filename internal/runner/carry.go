@@ -493,17 +493,15 @@ func (r *Runner) clear(ctx context.Context, a model.RunAttempt, open bool, box S
 // byHand leaves a change that no machine may push to a person, with the files
 // to do it from.
 func (r *Runner) byHand(ctx context.Context, s *seen, why error) error {
-	fetch := "fetch " + s.Branch + " from the .bundle file with git fetch"
-	note := "It changes files under .github/workflows. GitHub would run them from the branch before anybody has read them, so nothing of it was pushed. " +
-		"Read the .patch file on the runner's machine. If it is good, " + fetch + ", push it and open its pull request yourself."
-	if secret := (*SecretError)(nil); errors.As(why, &secret) {
-		note = sentence("Nothing of it was pushed, because "+secret.Error(), "If that is a real one, revoke it. Then "+fetch+
-			" on the runner's machine, take it out of every commit, push the branch and open its pull request yourself.")
-	}
+	fetch, push := "git fetch "+s.Branch+" from the .bundle file", "push it and open its pull request."
 	if s.PRNumber != 0 {
-		note += fmt.Sprintf(" Pull request #%d holds an older state of it.", s.PRNumber)
+		push = fmt.Sprintf("push it to #%d, which is older.", s.PRNumber)
 	}
-	return r.park(ctx, s, model.ParkReview, note)
+	note := "It changes files under .github/workflows, so no machine may push it. If the .patch file is good, " + fetch + ", " + push
+	if secret := (*SecretError)(nil); errors.As(why, &secret) {
+		note = secret.Error() + ", so no machine may push it. Revoke that if it is real, " + fetch + ", take it out of every commit, and " + push
+	}
+	return r.park(ctx, s, model.ParkReview, sentence(note, r.st.attempt(&s.RunAttempt).doubt()))
 }
 
 // publish pushes the saved change and makes its pull request say what it is.

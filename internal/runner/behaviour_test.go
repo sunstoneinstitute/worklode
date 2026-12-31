@@ -476,6 +476,9 @@ func TestWorkflowChangeGoesToAPerson(t *testing.T) {
 			if tc.reason == model.ParkReview && !strings.Contains(a.Note, "git fetch") {
 				t.Errorf("the note does not say what to do: %q", a.Note)
 			}
+			if strings.Count(a.Note+" ", ". ") > 3 || len(a.Note) > 300 {
+				t.Errorf("a person reads this note in the morning, and it is long: %q", a.Note)
+			}
 			if err := n.clean(); err != nil {
 				t.Error(err)
 			}
