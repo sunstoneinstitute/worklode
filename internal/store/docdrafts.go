@@ -128,6 +128,19 @@ func (s *Store) AcceptDocRules(ctx context.Context, id int64, in []model.AcceptD
 	}
 	now := s.Now()
 	err = s.Tx(ctx, func(tx *sql.Tx) error {
+		// Every project the events below are about, in one order and ahead of
+		// the documents and rules, as every recorded act locks (projectclose.go).
+		rules := make([]string, len(in))
+		for i, a := range in {
+			rules[i] = a.Rule
+		}
+		about, err := EventPayload(map[string]any{"doc": id, "rules": rules})
+		if err != nil {
+			return err
+		}
+		if err := s.refuseClosedAct(tx, "cli", "rule.accepted", about); err != nil {
+			return err
+		}
 		drafts, err := lockDocDrafts(tx, id, in)
 		if err != nil {
 			return err

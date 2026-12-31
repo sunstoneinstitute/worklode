@@ -330,3 +330,22 @@ func TestSpecReconcilerIgnoresUnmappedRepo(t *testing.T) {
 		t.Fatalf("nothing should be linked: %+v", gov)
 	}
 }
+
+// TestSpecReconcilerPassesOverAClosedProject: a pull request that names a rule
+// after its project closed links nothing and does not hold up the queue.
+func TestSpecReconcilerPassesOverAClosedProject(t *testing.T) {
+	t.Parallel()
+	f := newReconcilerFixture(t)
+	task := f.createTask(t)
+	closeInvestigation(t, f.st, "wl")
+	out, err := f.srv.handleSpecReconcile(t.Context(), prEvent(1001, task.Branch, "Spec: WL-REQ-1\n"))
+	if err != nil || out != eventbus.OutcomeSuppressed {
+		t.Fatalf("delivery = %v %v, want suppressed", out, err)
+	}
+	if got := testutil.ToFloat64(f.srv.reconcilerMetrics.outcomes.WithLabelValues("closed")); got != 1 {
+		t.Errorf("closed metric = %v, want 1", got)
+	}
+	if gov := f.governedBy(t, task.ID); len(gov) != 0 {
+		t.Errorf("governed_by = %+v, want nothing", gov)
+	}
+}

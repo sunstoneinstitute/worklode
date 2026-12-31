@@ -468,6 +468,8 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		s.projectDocumentWrites, s.ideaWrites, s.intakeFlow, s.jumpCompletions)
 	s.stageTransitions = newOutcomeCounter(reg, "worklode_stage_transitions_total",
 		"Attempts to enter a stage of an investigation (WL-REQ-1602).", stageActOutcomes)
+	s.projectCloses = newOutcomeCounter(reg, "worklode_project_closes_total",
+		"Attempts to close an investigation (WL-REQ-1602).", stageActOutcomes)
 
 	// Pre-initialise so alert expressions see 0, not no-data (as serve.go does
 	// for the sweeper). listExpansions is deliberately left out: an absent

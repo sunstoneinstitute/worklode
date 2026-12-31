@@ -368,6 +368,20 @@ func TestApprovalsAwaiting(t *testing.T) {
 		t.Fatalf("got total %d, want 1: %+v", total, got)
 	}
 
+	// What is still open in a closed project is counted no more than it is
+	// listed: nobody can decide it.
+	if _, err := s.db.Exec(`UPDATE projects SET closed_at = now(), closed_by = 'stig' WHERE id = 'acme'`); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.ApprovalsAwaiting(ctx, "stig", []string{"science-leads"})
+	if err != nil || len(got) != 1 || got[0].ProjectID != "horndb" {
+		t.Errorf("counts once acme is closed = %+v, %v, want horndb alone", got, err)
+	}
+	queue, err := s.ListAwaitingApprovals(ctx)
+	if err != nil || slices.ContainsFunc(queue, func(a AwaitingApproval) bool { return a.Project == "acme" }) {
+		t.Errorf("queue once acme is closed = %+v, %v", queue, err)
+	}
+
 	// The open-instance subject (no actor, no groups) matches nothing.
 	got, err = s.ApprovalsAwaiting(ctx, "", nil)
 	if err != nil {

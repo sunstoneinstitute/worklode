@@ -3,6 +3,7 @@ package api_test
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -146,6 +147,7 @@ func TestHandoffMovesTheLead(t *testing.T) {
 	p.deputize("mia")
 	back := model.EnterStageInput{Stage: "research", Notes: "the gap matters after all"}
 	p.refused(http.StatusForbidden, "POST", "/stage", p.tokens["lena"], back, "the lead is dag and the deputy is mia")
+	p.refused(http.StatusForbidden, "POST", "/close", p.tokens["lena"], model.CloseProjectInput{Notes: "done"}, "dag")
 	p.enter(p.tokens["dag"], "research", back.Notes)
 	if at := p.stage(); at.Lead != "dag" {
 		t.Fatalf("lead = %q, want dag", at.Lead)
@@ -363,6 +365,69 @@ func TestHandoffRacesStageAct(t *testing.T) {
 	}
 	if at := p.stage(); (at.Stage == "research") != (stage == http.StatusOK) || at.Lead != "dag" {
 		t.Fatalf("stage act = %d, project = %+v", stage, at)
+	}
+}
+
+// TestClosedProjectKeepsItsCrew: after the close nobody joins, leaves, is
+// invited, or takes the lead, and everything stays readable.
+func TestClosedProjectKeepsItsCrew(t *testing.T) {
+	t.Parallel()
+	p := newPeople(t)
+	var inv model.CrewInvitation
+	if err := json.Unmarshal([]byte(p.want(http.StatusCreated, "POST", "/invitations", p.alice,
+		model.InviteCrewInput{DisplayName: "Dr. Eva Ng", Role: "domain-expert"})), &inv); err != nil {
+		t.Fatal(err)
+	}
+	task := p.task("Check the wells")
+	if rr := doReq(t, p.h, "POST", "/api/v1/tasks/"+task+"/assign", p.alice, map[string]any{"assignee": "mia"}); rr.Code != http.StatusOK {
+		t.Fatalf("assign = %d: %s", rr.Code, rr.Body.String())
+	}
+	p.clicked(http.StatusCreated, "lena", "POST", "/lead-handoff", model.RequestLeadHandoffInput{To: "dag"})
+	read := p.read()
+	p.close()
+	link := fmt.Sprintf("/invitations/%d", inv.ID)
+
+	for _, act := range []struct {
+		method, path string
+		body         any
+	}{
+		{"POST", "/participants", map[string]any{"actor": "alice"}},
+		{"DELETE", "/participants/dag", nil},
+		{"POST", "/invitations", model.InviteCrewInput{DisplayName: "Late Guest"}},
+		{"POST", link + "/link", model.LinkInvitationInput{Actor: "alice"}},
+		{"DELETE", link, nil},
+		{"POST", "/lead-handoff", model.RequestLeadHandoffInput{To: "mia"}},
+		{"DELETE", "/lead-handoff", nil},
+		{"POST", "/lead-handoff/accept", read},
+		{"POST", "/lead-handoff/authorize", read},
+	} {
+		p.clicked(http.StatusConflict, "lena", act.method, act.path, act.body, "this project is closed")
+	}
+
+	var roster model.ParticipantListResponse
+	if err := json.Unmarshal([]byte(p.want(http.StatusOK, "GET", "/participants", p.alice, nil)), &roster); err != nil {
+		t.Fatal(err)
+	}
+	if len(roster.Participants) != 3 || !roster.Participants[0].Lead || roster.LeadHandoff != nil || len(roster.Invitations) != 1 {
+		t.Fatalf("roster after the close = %+v", roster)
+	}
+	var credits model.ContributorListResponse
+	if err := json.Unmarshal([]byte(p.want(http.StatusOK, "GET", "/contributors", p.alice, nil)), &credits); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, c := range credits.Contributors {
+		found = found || c.Actor == "mia" && c.Tasks == 1
+	}
+	if !found {
+		t.Fatalf("contributors after the close = %+v, want mia with one task", credits.Contributors)
+	}
+	history := p.want(http.StatusOK, "GET", "/crew-history", p.alice, nil)
+	for _, says := range []string{"lena closed the project", "lena cancelled the handoff of the lead from lena to dag",
+		"lena asked to hand the lead from lena to dag", "Alice invited Dr. Eva Ng (domain-expert)", "added lena (member) as the lead"} {
+		if !strings.Contains(history, says) {
+			t.Errorf("history %s does not say %q", history, says)
+		}
 	}
 }
 

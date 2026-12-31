@@ -476,13 +476,10 @@ func cancelLeadHandoff(tx *sql.Tx, now time.Time, h *LeadHandoff, by string, eve
 // cancels any pending lead-handoff ceremony and records the crew as closed
 // in the change log. It deletes nothing: the participant rows, linked
 // invitations, and events are the preserved roster, role history, and
-// derived contributions. The caller is the project-close transaction
-// (WL-PLAN-101), which also owns refusing new crew mutations on a closed
-// project; this function is written to be callable from that transaction
-// and idempotent when nothing is pending. The refusal needs WL-PLAN-101's
-// project-state fact and gates before the crew functions are called, so
-// they need no change for it. The close row is written once per project;
-// a repeat call finds it and writes nothing.
+// derived contributions. The caller is CloseProject, whose transaction holds
+// the project row; from then on every other function here refuses the project
+// through requireOpenProject. The close row is written once per project; a
+// repeat call finds it and writes nothing.
 func CloseCrew(tx *sql.Tx, now time.Time, projectID, by string, eventID int64) error {
 	h, err := scanLeadHandoff(tx.QueryRow(
 		`SELECT `+leadHandoffColumns+` FROM crew_lead_handoffs

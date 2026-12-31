@@ -253,3 +253,103 @@ func TestAcceptDocRulesClosedSpec(t *testing.T) {
 		t.Errorf("withdrawn spec: %v, want ErrBadTransition", err)
 	}
 }
+
+// TestAcceptDocRulesLocksProjectsFirst: every write takes the projects it
+// changes before their documents and rules, in one order. While another write
+// holds the project of a rule that the spec shares with it, accepting the
+// spec's drafts has locked nothing the other one still needs.
+func TestAcceptDocRulesLocksProjectsFirst(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	if err := s.CreateProject(t.Context(), "p0", "Shared", "P0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddRule(t.Context(), model.AddRuleInput{Project: "p0", Heading: "Shared", Body: "S."}, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	spec := specArranging(t, s, "c", "P0-REQ-1")
+	if _, err := s.db.Exec(`UPDATE projects SET approval_flow_name = 'story', approval_flow_rev = 'r1', approval_flow =
+		'{"flow": {"name": "story", "milestones": [{"title": "Report", "deliverables": [{"name": "Report", "stage": "report"}]}]}}'`); err != nil {
+		t.Fatal(err)
+	}
+	accept := func() error {
+		_, err := s.AcceptDocRules(t.Context(), spec, []model.AcceptDocRule{{Rule: "P1-REQ-1", Version: 1}, {Rule: "P0-REQ-1", Version: 1}}, "stig")
+		return err
+	}
+
+	other := mustBegin(t, s)
+	if _, err := other.Exec(`UPDATE projects SET closed_at = now(), closed_by = 'stig' WHERE id = 'p0'`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- accept() }()
+	waitForLock(t, s)
+	for table, want := range map[string]int{"projects": 1, "docs": 1, "rules": 2} {
+		rows, err := s.db.Query(`SELECT 1 FROM ` + table + ` WHERE id::text <> 'p0' FOR UPDATE SKIP LOCKED`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if free, err := scanColumn[int](rows, table); err != nil || len(free) != want {
+			t.Errorf("%s not locked while it waits for the first project = %d, %v, want all %d", table, len(free), err, want)
+		}
+	}
+	if err := other.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, ErrProjectClosed) {
+		t.Errorf("accept a rule of a project that was closed meanwhile = %v, want ErrProjectClosed", err)
+	}
+	if _, err := s.db.Exec(`UPDATE projects SET closed_at = NULL, closed_by = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if err := accept(); err != nil {
+		t.Errorf("accept once it is open = %v", err)
+	}
+}
+
+// TestAcceptSharedRuleLeavesAClosedProject: the accepted spec of a closed
+// project keeps the text it had when somebody accepts a new version of a rule
+// it shares with a live one, and its reviewers are not asked for an approval
+// that nobody can give any more. A review task would wait for it for good.
+func TestAcceptSharedRuleLeavesAClosedProject(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	if err := s.CreateProject(t.Context(), "p0", "Shared", "P0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddRule(t.Context(), model.AddRuleInput{Project: "p0", Heading: "Shared", Body: "It must hold."}, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	specs := []int64{specArranging(t, s, "closed", "P0-REQ-1"), specArranging(t, s, "live", "P0-REQ-1"), specArranging(t, s, "live-too", "P0-REQ-1")}
+	for _, id := range specs {
+		if _, _, err := acceptDoc(t, s, id, "stig"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assignDocReviewers(t, s, specs[0], []string{"ada"})
+	for _, q := range []string{`UPDATE docs SET project_id = 'p0' WHERE slug <> 'closed'`,
+		`UPDATE projects SET closed_at = now(), closed_by = 'stig' WHERE id = 'p1'`} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := docVersions(t, s, specs[0])[0]
+	if err := editRule(t, s, "P0", 1, model.EditRuleInput{Heading: "Shared", Body: "It must never hold."}, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AcceptRule(t.Context(), "P0", 1, model.AcceptRuleInput{Substantive: true}, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	if got := docVersions(t, s, specs[0])[0]; got != before || strings.Contains(docBody(t, s, specs[0]), "never") {
+		t.Errorf("the closed project's spec moved from version %d to %d: %s", before, got, docBody(t, s, specs[0]))
+	}
+	for _, id := range specs[1:] {
+		if !strings.Contains(docBody(t, s, id), "It must never hold.") {
+			t.Errorf("the live spec %d did not follow the rule: %s", id, docBody(t, s, id))
+		}
+	}
+	var asked int
+	if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM approvals WHERE state = 'awaiting') + (SELECT count(*) FROM tasks WHERE kind = 'review')`).Scan(&asked); err != nil || asked != 0 {
+		t.Errorf("approvals and review tasks waiting = %d, %v, want none", asked, err)
+	}
+}

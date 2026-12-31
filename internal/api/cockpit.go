@@ -134,12 +134,14 @@ var operationsModeBasis = model.EvidenceSummary{
 	Summary:  "Existing Worklode project; no intake lifecycle facts are present",
 }
 
-// modeBasis names the facts the mode was derived from: the approved idea or the
-// latest stage decision.
+// modeBasis names the facts the mode was derived from: the approved idea, the
+// latest stage decision, or the close.
 func modeBasis(f *store.LifecycleFacts) model.EvidenceSummary {
 	const day = "2 January 2006"
 	var said string
 	switch n := len(f.Decisions); {
+	case !f.ClosedAt.IsZero():
+		said = "Closed by " + f.ClosedBy + " on " + f.ClosedAt.Format(day)
 	case n > 0:
 		said = "In " + store.StageName(f.Decisions[n-1].Stage) + " by the project lead's decision of " + f.Decisions[n-1].DecidedAt.Format(day)
 	case f.SeededBy != "":

@@ -1045,6 +1045,11 @@ const approvalEntityRef = `coalesce(
 // skipped, only that nobody can act on it any more (WL-663).
 const approvalPROpen = `(a.entity_kind <> 'pr' OR pr.state IS NULL OR pr.state = 'open')`
 
+// approvalWaits is true for an open approval that somebody can still decide:
+// neither its PR nor its project p has closed. The queue and the counts that
+// lead to it share it.
+const approvalWaits = `(` + approvalPROpen + ` AND p.closed_at IS NULL)`
+
 // AwaitingApproval is one queue row: the approval plus what a person needs to
 // act on it. Declared in internal/model for the same reason Approval is; see
 // there for what each field means and when it is empty.
@@ -1113,18 +1118,23 @@ const approvalInProject = `a.id = ANY(ARRAY(
 // ListApprovals returns the approvals in one state, or in every state for
 // model.ApprovalStateAll, with the entity each governs, oldest first, narrowed
 // to one project or one entity. A list of open rows leaves out those whose PR
-// has closed (approvalPROpen, WL-663). The full list keeps them: a release check
-// reads it, and a review nobody finished is no approval.
+// has closed (approvalPROpen, WL-663), and the whole queue those left open in
+// a closed project as well (approvalWaits). The full list keeps
+// them: a release check reads it, and a review nobody finished is no approval.
 func (s *Store) ListApprovals(ctx context.Context, p model.ApprovalListParams) ([]AwaitingApproval, error) {
 	where := `(a.state = $1 OR $1 = '` + model.ApprovalStateAll + `')
 		   AND ($2 = '' OR a.entity_kind = $2)
-		   AND ($3 = '' OR a.entity_id = $3)
-		   AND ($1 NOT IN ('awaiting', 'changes_requested') OR ` + approvalPROpen + `)`
+		   AND ($3 = '' OR a.entity_id = $3)`
 	args := []any{p.State, p.EntityKind, p.EntityID}
-	if p.Project != "" {
+	open := approvalPROpen
+	switch {
+	case p.Project != "":
 		where += ` AND ` + approvalInProject
 		args = append(args, p.Project)
+	case p.EntityID == "":
+		open = approvalWaits
 	}
+	where += ` AND ($1 NOT IN ('awaiting', 'changes_requested') OR ` + open + `)`
 	rows, err := s.db.QueryContext(ctx, awaitingApprovalSelect+` WHERE `+where+` ORDER BY a.created_at, a.id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list %s approvals: %w", p.State, err)
@@ -1142,8 +1152,8 @@ type ApprovalCount struct {
 
 // ApprovalsAwaiting counts awaiting approvals whose required_actor is
 // actorID or whose required_role names a group actorID belongs to, grouped
-// by project, excluding a pr-kind row whose PR has closed (approvalPROpen —
-// WL-663). An empty actorID with no groups (the open-instance subject)
+// by project, excluding one nobody can decide any more, as the queue does
+// (approvalWaits). An empty actorID with no groups (the open-instance subject)
 // matches nothing, by design. Unlike the queue, a row no entity join
 // correlates is dropped rather than listed: this feeds a per-project badge,
 // and a row with no project has no badge to land on.
@@ -1156,14 +1166,14 @@ func (s *Store) ApprovalsAwaiting(ctx context.Context,
 		groups = []string{}
 	}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+approvalProjectID+`, count(*)
+		`SELECT p.id, count(*)
 		 FROM approvals a
 		 `+approvalEntityJoins+`
+		 JOIN projects p ON p.id = `+approvalProjectID+`
 		 WHERE a.state = 'awaiting'
-		   AND `+approvalPROpen+`
+		   AND `+approvalWaits+`
 		   AND (a.required_actor = $1 OR a.required_role = ANY($2))
-		   AND `+approvalProjectID+` IS NOT NULL
-		 GROUP BY 1`,
+		 GROUP BY p.id`,
 		actorID, groups)
 	if err != nil {
 		return nil, fmt.Errorf("approvals awaiting for %s: %w", actorID, err)

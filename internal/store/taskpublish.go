@@ -15,10 +15,19 @@ import (
 // the hash of what the caller was shown (model.TaskPublishInput), compared with
 // the tasks under their row locks, so no edit falls between the comparison and
 // the publish. A task that someone changed, published or deleted since is a
-// ChangedError. Each task records its own task.transition event.
+// ChangedError, and a closed project refuses with ErrProjectClosed. Each task
+// records its own task.transition event.
 func (s *Store) PublishTasks(ctx context.Context, project string, in model.TaskPublishInput) ([]string, error) {
 	var published []string
 	err := s.Tx(ctx, func(tx *sql.Tx) error {
+		// The project ahead of its tasks, as every recorded act locks (projectclose.go).
+		about, err := EventPayload(map[string]string{"project": project})
+		if err != nil {
+			return err
+		}
+		if err := s.refuseClosedAct(tx, "web", "task.transition", about); err != nil {
+			return err
+		}
 		drafts, err := lockSeenDrafts(tx, project, in)
 		if err != nil {
 			return err

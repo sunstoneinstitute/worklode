@@ -349,6 +349,13 @@ func RenameRef(tx *sql.Tx, now time.Time, in model.RefRenameInput, eventID int64
 	if err != nil {
 		return res, err
 	}
+	// The event names the refs as they were typed. An old ref of a node that
+	// has since moved names the project it left.
+	for _, id := range []string{n.project, project} {
+		if err := requireChangeable(tx, id); err != nil {
+			return res, err
+		}
+	}
 	moving := project != n.project
 	if err := checkMove(tx, n, moving, project, key); err != nil {
 		return res, err
