@@ -65,7 +65,12 @@ function ideaColumns(me: string, users: DataTableUser[], onEdit: (id: string) =>
       width: "w-50",
       render: (idea) => {
         const user = users.find((u) => u.id === idea.author)
-        return user ? userHandle(user) : idea.author
+        const author = user ? userHandle(user) : idea.author
+        return (
+          <span title={author} className="block max-w-50 truncate">
+            {author}
+          </span>
+        )
       },
     },
     { key: "type", label: "Type", type: "select", width: "w-40", options: IDEA_TYPE_OPTIONS, render: badge("type", IDEA_TYPE_OPTIONS) },

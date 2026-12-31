@@ -54,8 +54,10 @@ export function ProjectToolbar({
       <div className="relative flex h-[calc(100%-12px)] min-w-0 flex-1 items-center self-end">
         <div className="absolute inset-y-0 right-64 left-0 bg-background" />
         <FolderCurve className="absolute inset-y-0 right-0 h-full w-64" />
+        {/* A long name ends before the curve, where its text would stand on blue */}
         <p
-          className="relative z-10 truncate text-15 font-medium text-text-primary"
+          title={projectName}
+          className="relative z-10 truncate pr-24 text-15 font-medium text-text-primary"
           style={{ paddingLeft: TEXT_INSET }}
         >
           <Link to="/projects" className="underline decoration-from-font underline-offset-2">

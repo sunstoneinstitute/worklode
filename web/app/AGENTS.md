@@ -129,7 +129,13 @@ any future page:
   forcing the whole page to overflow horizontally at non-1728px widths — fix
   is `min-w-0` on the relevant flex/grid children, or use Tailwind's numeric
   `grid-cols-N` utilities which already wrap tracks in `minmax(0, 1fr)`.
-
+- No page scrolls sideways at 390 pixels, whatever its names are
+  (WL-REQ-335). A word too long for its line breaks (`src/index.css`), and
+  what stands in a `flex-wrap` row or in a column with `items-start` may shrink
+  to its line. A row that does not wrap needs `min-w-0` on the part that holds a
+  name. `Badge` cuts a long text and shows all of it on hover, so give it one
+  string. A wide table scrolls in its own box.
+  `e2e/browser_test.go` opens a few pages with such names.
 
 ## Routing
 

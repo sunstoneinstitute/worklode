@@ -172,14 +172,14 @@ function MultiSelectFilter<T>({
         <CommandEmpty>No options.</CommandEmpty>
         <CommandGroup>
           <CommandItem value="__all__" onSelect={() => column.setFilterValue(undefined)}>
-            <span className="flex w-4 items-center justify-center">
+            <span className="flex w-4 shrink-0 items-center justify-center">
               {selected.length === 0 ? <CheckIcon size={14} /> : null}
             </span>
             All
           </CommandItem>
           {items.map((item) => (
             <CommandItem key={item.value} value={item.value} onSelect={() => toggle(item.value)}>
-              <span className="flex w-4 items-center justify-center">
+              <span className="flex w-4 shrink-0 items-center justify-center">
                 {selected.includes(item.value) ? <CheckIcon size={14} /> : null}
               </span>
               {item.label}

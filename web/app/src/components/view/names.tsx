@@ -6,7 +6,7 @@ import { usePersonName } from "@/hooks/use-person-name"
 export function People({ ids }: { ids: (string | undefined)[] }) {
   const name = usePersonName()
   return ids.filter(Boolean).map((id, i, all) => (
-    <span key={id}>
+    <span key={id} className="min-w-0">
       {i === 0 ? null : i === all.length - 1 ? " and " : ", "}
       <span title={id}>{name(id!)}</span>
     </span>
