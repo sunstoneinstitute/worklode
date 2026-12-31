@@ -603,6 +603,18 @@ type DocListResponse struct {
 	BareRules    []BareRule       `json:"bare_rules,omitempty"`
 }
 
+// AcceptDocInput is the optional body of POST /api/v1/docs/{id}/accept and of
+// POST /api/v1/docs/{id}/revision/accept: what the caller read. The accept is
+// refused with a 409 when the document is no longer at Version, or SHA256 is no
+// longer the hash of the text that comes into force (DocAccept). A spec's text
+// holds the newest text of its rules, and a draft is rewritten in place, so
+// Version alone does not say that the text is the same. For a candidate revision
+// Version is the accepted version it replaces. A field left out is not checked.
+type AcceptDocInput struct {
+	Version int    `json:"version,omitempty"`
+	SHA256  string `json:"sha256,omitempty"`
+}
+
 // AcceptDocResponse is the response body of POST /api/v1/docs/{id}/accept.
 // It embeds Doc so every existing field stays at the top level — a spec or
 // ADR accept is byte-identical to before — and adds Tasks, the tasks a

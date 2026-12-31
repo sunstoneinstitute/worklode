@@ -177,6 +177,9 @@ func DiscardRevision(tx *sql.Tx, _ time.Time, id int64, actorID string, eventID 
 // (WL-REQ-170), so a never-published row that disappears is legal; renumbering
 // and excess depth are violations regardless.
 func AcceptRevision(tx *sql.Tx, now time.Time, id int64, actorID string, eventID int64) (*model.Doc, error) {
+	if err := lockDocsThenRules(tx, id); err != nil {
+		return nil, err
+	}
 	d, err := lockDoc(tx, id)
 	if err != nil {
 		return nil, err
@@ -524,48 +527,132 @@ func (s *Store) GetDocRevision(ctx context.Context, id int64) (*model.DocRevisio
 	return &r, nil
 }
 
-// RevisionText is a document's open candidate as the document would read once
-// it lands: each heading prints its rule's ref, and a rule the candidate left
-// alone shows its newest accepted text, which may have moved past the copy the
-// candidate opened with (WL-REQ-1298).
-func (s *Store) RevisionText(ctx context.Context, rev *model.DocRevision) (string, error) {
-	doc, err := designdoc.Parse([]byte(rev.Body))
-	if err != nil {
-		return rev.Body, nil // shown as written; accepting it is what refuses it
+// RevisionText is the open candidate of document id as the document would read
+// once it lands: each heading prints its rule's ref, and a rule the candidate
+// left alone shows its newest accepted text, which may have moved past the copy
+// the candidate opened with (WL-REQ-1298).
+func (s *Store) RevisionText(ctx context.Context, id int64) (string, error) {
+	l, err := s.landing(ctx, id, false)
+	return l.text, err
+}
+
+// RevisionDrafts is what landing document id's open candidate accepts beyond
+// RevisionText: the refs of the rules that have a newer draft, in document order,
+// and the text with those drafts in place (WL-REQ-1296).
+func (s *Store) RevisionDrafts(ctx context.Context, id int64) ([]string, string, error) {
+	l, err := s.landing(ctx, id, true)
+	return l.drafts, l.text, err
+}
+
+func (s *Store) landing(ctx context.Context, id int64, drafts bool) (l landing, err error) {
+	err = s.snapshot(ctx, func(tx *sql.Tx) error {
+		l, err = readLanding(ctx, tx, id, drafts)
+		return err
+	})
+	return l, err
+}
+
+// landing is what a candidate revision becomes: its text, the ids of the rules
+// it arranges, and the refs of those whose newer draft is in that text.
+type landing struct {
+	text   string
+	rules  []int64
+	drafts []string
+}
+
+// readLanding reads the open candidate of document id with its rules at their
+// newest accepted versions, or with drafts at their newest ones. A candidate
+// that could not land is shown as written; accepting it is what refuses it.
+func readLanding(ctx context.Context, tx *sql.Tx, id int64, drafts bool) (landing, error) {
+	var body string
+	err := tx.QueryRowContext(ctx, `SELECT body FROM doc_revisions WHERE doc_id = $1`, id).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return landing{}, fmt.Errorf("doc %d has no open revision: %w", id, ErrNotFound)
 	}
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT e.anchor, `+ruleRefSQL("p", "r")+`, coalesce(e.copied_heading, ''), coalesce(e.copied_body, ''), v.heading, v.body
-		   FROM doc_revision_rules e
-		   JOIN rules r ON r.id = e.rule_id
+	if err != nil {
+		return landing{}, fmt.Errorf("get revision of doc %d: %w", id, err)
+	}
+	asWritten := landing{text: designdoc.StripRuleRefs(body)}
+	doc, err := designdoc.Parse([]byte(body))
+	if err != nil {
+		return asWritten, nil
+	}
+	prior, err := arrangedRules(tx, "doc_revision_rules", id)
+	if err != nil {
+		return landing{}, err
+	}
+	match, err := matchRules(tx, prior, doc)
+	if errors.Is(err, ErrInvalidInput) || errors.Is(err, ErrNotFound) {
+		return asWritten, nil
+	}
+	if err != nil {
+		return landing{}, err
+	}
+	var l landing
+	for _, m := range match {
+		if m != nil {
+			l.rules = append(l.rules, m.id)
+		}
+	}
+	texts, err := newestRuleTexts(ctx, tx, l.rules)
+	if err != nil {
+		return landing{}, fmt.Errorf("revision of doc %d: %w", id, err)
+	}
+	for i, sec := range doc.Sections {
+		sec.Rule, sec.Ref = "", ""
+		m := match[i]
+		if m == nil {
+			continue
+		}
+		t := texts[m.id]
+		sec.Ref = t.ref
+		if sec.Title != m.heading || !sameRuleBody(sec.Body, m.body) {
+			continue // the candidate's own words
+		}
+		heading, body := t.heading, t.body
+		if drafts && t.hasDraft {
+			heading, body = t.draftHeading, t.draftBody
+			l.drafts = append(l.drafts, t.ref)
+		}
+		sec.Title = heading
+		if !sameRuleBody(sec.Body, body) {
+			sec.Body = sectionBody(body, i == len(doc.Sections)-1)
+		}
+	}
+	l.text = string(doc.Bytes())
+	return l, nil
+}
+
+// newestRuleText is a rule's ref, its newest accepted text (a first draft's,
+// when none is accepted), and its draft after that, if it has one.
+type newestRuleText struct {
+	id                      int64
+	ref                     string
+	heading, body           string
+	hasDraft                bool
+	draftHeading, draftBody string
+}
+
+func newestRuleTexts(ctx context.Context, tx *sql.Tx, ids []int64) (map[int64]newestRuleText, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT r.id, `+ruleRefSQL("p", "r")+`, v.heading, v.body, d.version IS NOT NULL, coalesce(d.heading, ''), coalesce(d.body, '')
+		   FROM rules r
 		   JOIN projects p ON p.id = r.project_id
 		   JOIN rule_versions v ON v.rule_id = r.id
 		    AND v.version = CASE WHEN r.status = 'draft' AND r.version > 1 THEN r.version - 1 ELSE r.version END
-		  WHERE e.doc_id = $1 AND e.anchor IS NOT NULL`, rev.Doc)
+		   LEFT JOIN rule_versions d ON d.rule_id = r.id AND d.version = r.version AND d.version > v.version
+		  WHERE r.id = ANY($1)`, ids)
 	if err != nil {
-		return "", fmt.Errorf("read the rules of doc %d's revision: %w", rev.Doc, err)
+		return nil, fmt.Errorf("read the newest texts of rules: %w", err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var anchor, ref, copiedHeading, copiedBody, heading, body string
-		if err := rows.Scan(&anchor, &ref, &copiedHeading, &copiedBody, &heading, &body); err != nil {
-			return "", fmt.Errorf("scan the rules of doc %d's revision: %w", rev.Doc, err)
-		}
-		sec := doc.SectionByAnchor(anchor)
-		if sec == nil {
-			continue
-		}
-		sec.Ref = ref
-		if sec.Title == copiedHeading && sameRuleBody(sec.Body, copiedBody) {
-			sec.Title = heading
-			if !sameRuleBody(sec.Body, body) {
-				sec.Body = sectionBody(body, sec.Index == len(doc.Sections)-1)
-			}
-		}
+	texts, err := collectRows(rows, "newest texts of rules", func(r rowScanner) (t newestRuleText, err error) {
+		return t, r.Scan(&t.id, &t.ref, &t.heading, &t.body, &t.hasDraft, &t.draftHeading, &t.draftBody)
+	})
+	byID := make(map[int64]newestRuleText, len(texts))
+	for _, t := range texts {
+		byID[t.id] = t
 	}
-	if err := rows.Err(); err != nil {
-		return "", fmt.Errorf("read the rules of doc %d's revision: %w", rev.Doc, err)
-	}
-	return string(doc.Bytes()), nil
+	return byID, err
 }
 
 // checkRevisionDiscarder gates withdrawing an open candidate on the document's

@@ -62,7 +62,7 @@ func TestTaskKindPolicy(t *testing.T) {
 				}
 			case "close":
 				poseOn(t, s, task.ID, "q", "yes_no")
-				if _, err := s.RecordDecision(t.Context(), task.ID, "q", "stig", answerFor("yes_no")); err != nil {
+				if _, err := s.RecordDecision(t.Context(), task.ID, "q", "stig", model.AnswerDecisionInput{DecisionAnswer: answerFor("yes_no")}); err != nil {
 					t.Fatal(err)
 				}
 				got, err := s.GetTask(t.Context(), task.ID)

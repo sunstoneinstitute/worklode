@@ -2,9 +2,7 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -23,31 +21,36 @@ import (
 // document does not show.
 const hasNewerDraftSQL = `r.status = 'draft' AND r.version > x.rule_version`
 
-// ruleTextSHA is the digest a reader of a draft sends back to accept that text.
-func ruleTextSHA(heading, body string) string {
-	sum := sha256.Sum256([]byte(heading + "\n" + body))
-	return hex.EncodeToString(sum[:])
-}
-
-// DocDrafts is the rule drafts spec id arranges but does not show, in document
-// order without Path and Mine, and the spec's text with them in place.
-func (s *Store) DocDrafts(ctx context.Context, id int64) ([]model.DocDraft, string, error) {
-	// One snapshot, so the drafts listed are the ones in the text.
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		return nil, "", fmt.Errorf("drafts of doc %d: %w", id, err)
-	}
-	defer tx.Rollback() //nolint:errcheck
+// textsWithDrafts is spec id's stored body and what each of its entries shows
+// with the newest draft of every rule in place: the text an accept of the spec
+// puts into force (WL-REQ-1296).
+func textsWithDrafts(ctx context.Context, tx *sql.Tx, id int64) (string, []arrangedText, error) {
 	var body string
 	if err := tx.QueryRowContext(ctx, `SELECT body FROM docs WHERE id = $1`, id).Scan(&body); errors.Is(err, sql.ErrNoRows) {
-		return nil, "", fmt.Errorf("doc %d: %w", id, ErrNotFound)
+		return "", nil, fmt.Errorf("doc %d: %w", id, ErrNotFound)
 	} else if err != nil {
-		return nil, "", fmt.Errorf("read doc %d body: %w", id, err)
+		return "", nil, fmt.Errorf("read doc %d body: %w", id, err)
 	}
 	texts, err := arrangedTexts(ctx, tx,
 		`(SELECT x.doc_id, x.position, x.heading, x.rule_id, x.depth, x.slug,
 		         CASE WHEN `+hasNewerDraftSQL+` THEN r.version ELSE x.rule_version END AS rule_version
 		    FROM doc_rules x LEFT JOIN rules r ON r.id = x.rule_id)`, "x.doc_id = $1", id)
+	return body, texts[id], err
+}
+
+// DocDrafts is the rule drafts spec id arranges but does not show, in document
+// order without Path and Mine, and the spec's text with them in place.
+func (s *Store) DocDrafts(ctx context.Context, id int64) (drafts []model.DocDraft, text string, err error) {
+	// One snapshot, so the drafts listed are the ones in the text.
+	err = s.snapshot(ctx, func(tx *sql.Tx) error {
+		drafts, text, err = readDocDrafts(ctx, tx, id)
+		return err
+	})
+	return drafts, text, err
+}
+
+func readDocDrafts(ctx context.Context, tx *sql.Tx, id int64) ([]model.DocDraft, string, error) {
+	body, texts, err := textsWithDrafts(ctx, tx, id)
 	if err != nil {
 		return nil, "", err
 	}
@@ -76,22 +79,22 @@ func (s *Store) DocDrafts(ctx context.Context, id int64) ([]model.DocDraft, stri
 		byRule[p.rule] = p
 	}
 	var drafts []model.DocDraft
-	derived := deriveTexts(texts[id])
-	for i, t := range texts[id] {
+	derived := deriveTexts(texts)
+	for i, t := range texts {
 		p, ok := byRule[t.ruleID]
 		if !ok {
 			continue
 		}
 		d := model.DocDraft{
 			Rule: t.ref, Anchor: derived[i].Anchor, Number: derived[i].Number,
-			Heading: t.heading, Version: t.ruleVersion, SHA256: ruleTextSHA(t.heading, t.body), Owner: p.owner,
+			Heading: t.heading, Version: t.ruleVersion, SHA256: RuleTextSHA256(t.heading, t.body), Owner: p.owner,
 		}
 		if d.Authors, err = scanTextArray(p.authors); err != nil {
 			return nil, "", err
 		}
 		drafts = append(drafts, d)
 	}
-	return drafts, renderBody(body, texts[id]), nil
+	return drafts, renderBody(body, texts), nil
 }
 
 // DraftsChangedError refuses an AcceptDocRules because the newest text of Rules
@@ -208,22 +211,20 @@ func lockDocDrafts(tx *sql.Tx, id int64, in []model.AcceptDocRule) ([]ruleDraft,
 	if err != nil {
 		return nil, err
 	}
-	// In id order, so that two accepts naming the same rules cannot deadlock.
-	byID := map[int64]ruleDraft{}
-	for _, rule := range slices.Sorted(slices.Values(ids)) {
-		if byID[rule], err = lockRuleDraft(tx, rule); err != nil {
-			return nil, err
-		}
+	if err := lockDocsThenRules(tx, 0, ids...); err != nil {
+		return nil, err
 	}
 	out := make([]ruleDraft, len(in))
 	var changed []string
 	for i, a := range in {
-		rd := byID[ids[i]]
+		rd, err := readRuleDraft(tx, ids[i])
+		if err != nil {
+			return nil, err
+		}
 		if !slices.Contains(arranged, rd.id) {
 			return nil, fmt.Errorf("%s does not arrange %s: %w", ref, rd.ref, ErrInvalidInput)
 		}
-		if rd.status != "draft" || rd.version != a.Version ||
-			(a.SHA256 != "" && !strings.EqualFold(a.SHA256, ruleTextSHA(rd.heading, rd.body))) {
+		if rd.status != "draft" || rd.version != a.Version || !sameSHA(a.SHA256, rd.text()) {
 			changed = append(changed, rd.ref)
 		}
 		out[i] = rd

@@ -36,6 +36,16 @@ type DecisionAnswer struct {
 	Value    string   `json:"value,omitempty"`
 }
 
+// AnswerDecisionInput is the body of POST
+// /api/v1/tasks/{id}/decisions/{key}/decide: the answer, and in SHA256 the
+// ProjectDecision.SHA256 of the question as the caller read it. An answer to a
+// question that was changed since is refused with a 409. Without SHA256 there is
+// no check.
+type AnswerDecisionInput struct {
+	DecisionAnswer
+	SHA256 string `json:"sha256,omitempty"`
+}
+
 // DecisionInput is the body of a pose (POST /api/v1/tasks/{id}/decisions)
 // and of an edit (PATCH .../decisions/{key}).
 //
@@ -90,6 +100,9 @@ type ProjectDecision struct {
 	// Decide says whether the caller may answer an open question now, by the
 	// same rules the decide route applies.
 	Decide *DecisionAct `json:"decide,omitempty"`
+	// SHA256 is the hash of what the question asks and the answers it takes,
+	// which an answer sends back (AnswerDecisionInput).
+	SHA256 string `json:"sha256"`
 }
 
 // DecisionAct says whether the caller may answer a question. Reason is why

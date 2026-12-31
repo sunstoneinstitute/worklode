@@ -612,7 +612,7 @@ func (s *server) getDoc(w http.ResponseWriter, r *http.Request) {
 			s.mapStoreErr(w, fmt.Errorf("doc %d has no open candidate revision: %w", id, store.ErrNotFound))
 			return
 		}
-		text, err := s.st.RevisionText(r.Context(), detail.Revision)
+		text, err := s.st.RevisionText(r.Context(), id)
 		if err != nil {
 			s.mapStoreErr(w, err)
 			return
@@ -1000,10 +1000,13 @@ func (s *server) writeDocDetail(w http.ResponseWriter, r *http.Request, id int64
 // and plan minting stay the store's for both callers and the page cannot
 // grant what `lode doc accept` would refuse.
 //
+// seen is what the caller read of the document: the accept is refused when that
+// is no longer what it would accept.
+//
 // A false inserted means the (source, external_id) conflict fired: this
 // document at this version was already accepted, so apply never ran and
 // accepted is nil. What that means is the caller's contract to state.
-func (s *server) emitDocAccepted(ctx context.Context, doc *model.Doc, actorID string) (
+func (s *server) emitDocAccepted(ctx context.Context, doc *model.Doc, actorID string, seen model.AcceptDocInput) (
 	accepted *model.Doc, minted []model.Task, inserted bool, err error) {
 
 	now := s.st.Now()
@@ -1017,6 +1020,9 @@ func (s *server) emitDocAccepted(ctx context.Context, doc *model.Doc, actorID st
 	}
 	_, inserted, err = eventbus.Emit(ctx, s.st, docSource, ev,
 		func(tx *sql.Tx, eventID int64) error {
+			if err := store.CheckDocSeen(ctx, tx, doc.ID, seen); err != nil {
+				return err
+			}
 			d, tasks, err := store.AcceptDoc(tx, now, doc.ID, actorID, eventID)
 			if err != nil {
 				return err
@@ -1045,6 +1051,11 @@ func (s *server) acceptDoc(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var seen model.AcceptDocInput
+	if err := readOptionalJSON(w, r, &seen); err != nil {
+		writeBodyErr(w, err)
+		return
+	}
 	// Read the document before the transaction because that external id needs
 	// its IRI and version before the insert. The pre-read decides nothing:
 	// store.AcceptDoc re-locks the row FOR UPDATE and re-checks the owner
@@ -1056,7 +1067,7 @@ func (s *server) acceptDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actorID := actorIDFrom(r)
-	accepted, minted, inserted, err := s.emitDocAccepted(r.Context(), doc, actorID)
+	accepted, minted, inserted, err := s.emitDocAccepted(r.Context(), doc, actorID, seen)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
@@ -1069,7 +1080,11 @@ func (s *server) acceptDoc(w http.ResponseWriter, r *http.Request) {
 		// not even admit, so the refusal AcceptDoc would have raised is raised
 		// here instead. Typing the event must not quietly change what the
 		// endpoint answers.
-		settled, err := s.st.CheckDocAcceptable(r.Context(), id, actorID)
+		var settled bool
+		err := s.st.Tx(r.Context(), func(tx *sql.Tx) error { return store.CheckDocSeen(r.Context(), tx, id, seen) })
+		if err == nil {
+			settled, err = s.st.CheckDocAcceptable(r.Context(), id, actorID)
+		}
 		if settled {
 			// An accepted plan re-accepted at a version already accepted:
 			// every declaration in this body has a row, so the accept has
@@ -1292,11 +1307,19 @@ func (s *server) acceptDocRevision(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var seen model.AcceptDocInput
+	if err := readOptionalJSON(w, r, &seen); err != nil {
+		writeBodyErr(w, err)
+		return
+	}
 	actorID := actorIDFrom(r)
 	now := s.st.Now()
 	var landed *model.Doc
 	err := s.recordDocEvent(w, r, "accept", "doc.revision_accepted", id, nil,
 		func(tx *sql.Tx, eventID int64) error {
+			if err := store.CheckRevisionSeen(r.Context(), tx, id, seen); err != nil {
+				return err
+			}
 			d, err := store.AcceptRevision(tx, now, id, actorID, eventID)
 			if err != nil {
 				return err
@@ -1444,8 +1467,9 @@ var docRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.Doc{}},
 	},
 	"POST /api/v1/docs/{id}/accept": {
-		summary:   "Accept a document, minting a plan's tasks",
-		responses: map[int]any{http.StatusOK: model.AcceptDocResponse{}},
+		summary:   "Accept a document, minting a plan's tasks; refused when its text is no longer the one the caller names",
+		request:   model.AcceptDocInput{},
+		responses: map[int]any{http.StatusOK: model.AcceptDocResponse{}, http.StatusConflict: model.ErrorResponse{}},
 	},
 	"POST /api/v1/docs/{id}/revise": {
 		summary:   "Open a candidate revision of an accepted document",
@@ -1480,7 +1504,8 @@ var docRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.Doc{}},
 	},
 	"POST /api/v1/docs/{id}/revision/accept": {
-		summary:   "Land the candidate revision as the next version",
-		responses: map[int]any{http.StatusOK: model.Doc{}},
+		summary:   "Land the candidate revision as the next version; refused when its text is no longer the one the caller names",
+		request:   model.AcceptDocInput{},
+		responses: map[int]any{http.StatusOK: model.Doc{}, http.StatusConflict: model.ErrorResponse{}},
 	},
 }

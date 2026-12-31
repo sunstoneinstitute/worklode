@@ -52,12 +52,22 @@ func (s *server) getDocPage(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
+	// The text an accept puts into force is read before the one the page shows.
+	// So when either changes in between, the accept is refused.
+	var drafts []model.DocDraft
+	var draftsText string
+	if d.Kind == "spec" && d.Tombstone == nil {
+		if drafts, draftsText, err = s.st.DocDrafts(r.Context(), d.ID); err != nil {
+			s.mapStoreErr(w, err)
+			return
+		}
+	}
 	detail, err := s.docDetail(r, d.ID)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
 	}
-	page, err := s.docPage(r, detail, p)
+	page, err := s.docPage(r, detail, p, drafts, draftsText)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
@@ -145,8 +155,8 @@ func (s *server) docInProject(ctx context.Context, p *store.Project, kind string
 
 // docPage is d as its page shows it to r's caller, in the view p asks for: the
 // stored text alone when p.Body is "source", else with the amendments in force
-// folded in.
-func (s *server) docPage(r *http.Request, d *model.DocDetail, p model.DocPageParams) (*model.DocPage, error) {
+// folded in. drafts and draftsText are a spec's DocDrafts.
+func (s *server) docPage(r *http.Request, d *model.DocDetail, p model.DocPageParams, drafts []model.DocDraft, draftsText string) (*model.DocPage, error) {
 	ctx := r.Context()
 	keys, projects := s.linkKeys(ctx, d.Project)
 	keys = keys.InPage(arrangedAnchors(d.Sections))
@@ -158,20 +168,17 @@ func (s *server) docPage(r *http.Request, d *model.DocDetail, p model.DocPagePar
 	if d.Number != 0 && d.Tombstone == nil && d.Kind != "spec" {
 		page.EditPath = page.Path + "/edit"
 	}
-	drafts, draftsText, err := s.docDrafts(r, d, projects)
-	if err != nil {
-		return nil, err
-	}
 	page.Compare = docCompare(d)
-	page.Drafts = drafts
+	page.Drafts = docDrafts(d, drafts, projects, actorIDFrom(r))
 	page.View = docView(p, page, actorIDFrom(r))
 	body := string(d.Doc.Body)
 	rules := docTextRules(d.Sections, projects)
-	addDrafts(rules, drafts, page.View == "drafts")
+	addDrafts(rules, page.Drafts, page.View == "drafts")
 	if page.View == "drafts" {
 		body = draftsText
-		page.Contents = draftHeadings(d.Sections, drafts)
+		page.Contents = draftHeadings(d.Sections, page.Drafts)
 	}
+	var err error
 	if page.Text, err = s.docPageText(ctx, d, body, rules, p.Body == "source", keys); err != nil {
 		return nil, err
 	}
@@ -187,7 +194,13 @@ func (s *server) docPage(r *http.Request, d *model.DocDetail, p model.DocPagePar
 		s.log.Warn("document page without its versions: unreadable", "doc", d.ID, "err", err)
 	}
 	page.Approvals = s.docApprovals(r, d.ID)
-	s.docActs(ctx, page, d, actorIDFrom(r))
+	for i := range page.Approvals {
+		page.Approvals[i].TextSHA256 = store.TextSHA256(string(d.Doc.Body)) // the text beside them
+	}
+	if d.Kind != "spec" {
+		draftsText = string(d.Doc.Body)
+	}
+	s.docActs(ctx, page, d, draftsText, actorIDFrom(r))
 	return page, nil
 }
 
@@ -264,18 +277,32 @@ func (s *server) docApprovals(r *http.Request, docID int64) []model.AwaitingAppr
 	return rows
 }
 
-// docActs sets what viewer may do to the document, "" being no one. The store
-// decides again when an act is made.
-func (s *server) docActs(ctx context.Context, page *model.DocPage, d *model.DocDetail, viewer string) {
+// docActs sets what viewer may do to the document, "" being no one. text is the
+// one that accepting it puts into force. The store decides again when an act is
+// made.
+func (s *server) docActs(ctx context.Context, page *model.DocPage, d *model.DocDetail, text, viewer string) {
 	if d.Tombstone != nil {
 		return
 	}
 	accept := docOwnerAct(d.Doc, viewer)
 	if d.Status == "draft" {
-		page.Accept = &accept
+		page.Accept = &model.DocAccept{DocAct: accept, SHA256: store.TextSHA256(text)}
+		if page.Drafts != nil {
+			for _, draft := range page.Drafts.Rules {
+				page.Accept.Drafts = append(page.Accept.Drafts, draft.Rule)
+			}
+		}
 	}
 	if d.Revision != nil {
-		page.Candidate = &model.DocCandidate{CreatedBy: d.Revision.CreatedBy, CreatedAt: d.Revision.CreatedAt, Accept: accept}
+		drafts, text, err := s.st.RevisionDrafts(ctx, d.ID)
+		if err != nil {
+			s.log.Warn("document page without Accept on its revision: unreadable", "doc", d.ID, "err", err)
+			accept = model.DocAct{Reason: "the change could not be read, so it cannot be accepted here"}
+		}
+		page.Candidate = &model.DocCandidate{
+			CreatedBy: d.Revision.CreatedBy, CreatedAt: d.Revision.CreatedAt,
+			Accept: model.DocAccept{DocAct: accept, SHA256: store.TextSHA256(text), Drafts: drafts},
+		}
 	}
 	if d.Kind != "plan" {
 		return
@@ -286,6 +313,9 @@ func (s *server) docActs(ctx context.Context, page *model.DocPage, d *model.DocD
 	}
 	if len(drafts) > 0 {
 		page.Publish = &model.DocPublish{DocAct: model.DocAct{Allowed: viewer != ""}, Tasks: len(drafts)}
+		for _, t := range drafts {
+			page.Publish.TaskIDs = append(page.Publish.TaskIDs, t.ID)
+		}
 		if viewer == "" {
 			page.Publish.Reason = "sign in to publish"
 		}
