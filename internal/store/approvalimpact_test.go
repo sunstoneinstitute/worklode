@@ -339,6 +339,94 @@ func TestImpactNoteRace(t *testing.T) {
 	}
 }
 
+// TestImpactAnswerJudgesTheNoteRead: the answer to an impact question is about
+// the note its reader saw. When somebody changed it first, also in the moment
+// between, nothing is decided; when the answer came first, the note stays as it
+// was read (WL-REQ-1925).
+func TestImpactAnswerJudgesTheNoteRead(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	inTx := func(f func(tx *sql.Tx) error) error { return s.Tx(t.Context(), f) }
+	var id int64
+	if err := inTx(func(tx *sql.Tx) error {
+		id = impactFixture(t, tx, "acme/up#15", "acme/dep#15", "stig")
+		mustNote(t, tx, id)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := func() *Approval {
+		t.Helper()
+		a, err := s.GetApproval(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	note := func(text string) error {
+		return inTx(func(tx *sql.Tx) error { return SetImpactNote(tx, id, "ada", text) })
+	}
+	answer := func(sha string) error {
+		return inTx(func(tx *sql.Tx) error {
+			_, err := DecideApproval(tx, DecideInput{ApprovalID: id, Decision: "approve", ActorID: "stig", NoteSHA256: sha, Now: taskTestNow})
+			return err
+		})
+	}
+	refused := func(err error) {
+		t.Helper()
+		var changed *ChangedError
+		if !errors.As(err, &changed) || changed.Act != "decided" || changed.What != "acme/dep#15" || !strings.Contains(changed.Why, "changed the note") {
+			t.Fatalf("answer to a note that was not read: %v, want a ChangedError", err)
+		}
+		if a := now(); a.State != "awaiting" || a.ResolvingActor != nil {
+			t.Fatalf("the refused answer left %+v", a)
+		}
+	}
+
+	// The note is being changed as the answer comes in: the answer waits for it.
+	read := NoteSHA256(now())
+	tx := mustBegin(t, s)
+	if err := SetImpactNote(tx, id, "ada", "two tables"); err != nil {
+		t.Fatal(err)
+	}
+	answered := make(chan error, 1)
+	go func() { answered <- answer(read) }()
+	waitForLock(t, s)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	refused(<-answered)
+	refused(answer(TextSHA256("")))
+
+	for round := range 20 {
+		read, text := now(), fmt.Sprint("round ", round)
+		noted, answered := make(chan error, 1), make(chan error, 1)
+		go func() { noted <- note(text) }()
+		go func() { answered <- answer(NoteSHA256(read)) }()
+		noteErr, answerErr := <-noted, <-answered
+		a := now()
+		switch {
+		case noteErr == nil:
+			refused(answerErr)
+			if string(*a.Note) != text {
+				t.Fatalf("round %d: note = %q, want %q", round, *a.Note, text)
+			}
+		case errors.Is(noteErr, ErrApprovalResolved):
+			if answerErr != nil || a.State != "approved" || *a.Note != *read.Note {
+				t.Fatalf("round %d: answer %v on %+v, want it recorded on the note that was read", round, answerErr, a)
+			}
+		default:
+			t.Fatalf("round %d: note: %v", round, noteErr)
+		}
+		if _, err := s.db.Exec(`UPDATE approvals SET state = 'awaiting', resolving_actor = NULL, resolved_at = NULL WHERE id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := answer(strings.ToUpper(NoteSHA256(now()))); err != nil {
+		t.Errorf("answer to the note that was read: %v", err)
+	}
+}
+
 // TestImpactNoteOwners: on work no flow governs, whoever wrote it, the
 // project's lead and the deputy write the note, and the refusal names them.
 // Work with none of the three leaves it to anyone.

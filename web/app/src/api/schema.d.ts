@@ -13389,6 +13389,7 @@ export interface components {
         };
         DecideApprovalInput: {
             note?: string;
+            note_sha256?: string;
             revision?: string;
             text_sha256?: string;
             verdict?: string;

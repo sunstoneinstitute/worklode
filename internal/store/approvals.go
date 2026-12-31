@@ -579,11 +579,13 @@ type DecideInput struct {
 	// Note says why. A decision that sends the work back or refuses it must
 	// carry one (WL-REQ-1847).
 	Note string
-	// Revision and TextSHA256 are the subject_revision and the document's text
-	// the decider was shown, "" for a caller who does not say (checkApprovalSeen).
-	// A sign-off on the editorial path must carry its revision.
+	// Revision, TextSHA256 and NoteSHA256 are the subject_revision, the
+	// document's text and the impact note the decider was shown, "" for a caller
+	// who does not say (checkApprovalSeen). A sign-off on the editorial path must
+	// carry its revision.
 	Revision   string
 	TextSHA256 string
+	NoteSHA256 string
 	Now        time.Time
 	// EventID is the event recording this decision. A promotion hangs its
 	// writes on it.

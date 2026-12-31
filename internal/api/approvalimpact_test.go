@@ -115,6 +115,61 @@ func TestImpactDecideByPriorApprover(t *testing.T) {
 	}
 }
 
+// TestImpactAnswerAfterTheNoteChanged (WL-REQ-1925): an answer that sends back
+// the hash of the note is refused once somebody changed the note, and nothing is
+// decided. One without the hash is not checked, and on an ordinary review the
+// hash means nothing.
+func TestImpactAnswerAfterTheNoteChanged(t *testing.T) {
+	t.Parallel()
+	st, h, admin, iss := newOIDCServerWithAdmin(t)
+	session := map[string]string{}
+	for _, who := range []string{"dana", "erin"} {
+		session[who] = sessionFor(t, h, iss, map[string]any{"preferred_username": who, "name": who, "groups": []string{"user"}})
+	}
+	note := func(id int64, text string) {
+		t.Helper()
+		if rr := sessionAPI(t, h, session["erin"], "POST", fmt.Sprintf("/api/v1/approvals/%d/note", id), model.ApprovalNoteInput{Note: model.Markdown(text)}); rr.Code != http.StatusOK {
+			t.Fatalf("note = %d %s", rr.Code, rr.Body)
+		}
+	}
+	answer := func(id int64, verdict, seen string) *httptest.ResponseRecorder {
+		t.Helper()
+		return sessionAPI(t, h, session["dana"], "POST", decidePath(id), model.DecideApprovalInput{Verdict: verdict, Note: "because", NoteSHA256: seen})
+	}
+	id, entity := seedImpactApproval(t, st, "dana")
+	note(id, "One column is renamed.")
+	read := approvalPage(t, h, session["dana"], id).NoteSHA256
+	note(id, "Two columns are renamed.")
+	for _, verdict := range []string{"approve", "request_changes", "reject"} {
+		var got model.ErrorResponse
+		rr := answer(id, verdict, read)
+		if rr.Code != http.StatusConflict {
+			t.Fatalf("%s on the note before = %d %s, want 409", verdict, rr.Code, rr.Body)
+		}
+		if decodeInto(t, rr, &got); got.Changed != entity || got.Error != "nothing was decided, because somebody wrote or changed the note on what this change means after you read it" {
+			t.Errorf("refusal = %+v", got)
+		}
+		assertUntouched(t, st, id)
+	}
+	if rr := answer(id, "approve", approvalPage(t, h, session["dana"], id).NoteSHA256); rr.Code != http.StatusOK {
+		t.Errorf("answer to the note that stands = %d %s, want 200", rr.Code, rr.Body)
+	}
+
+	id, _ = seedImpactApproval(t, st, "dana")
+	note(id, "One column is renamed.")
+	if rr := answer(id, "approve", ""); rr.Code != http.StatusOK {
+		t.Errorf("answer without the hash = %d %s, want 200", rr.Code, rr.Body)
+	}
+	review := seedPRApproval(t, st, prApprovalSeed{EntityID: "acme/dep#900", Title: "an ordinary review"})
+	if rr := answer(review.ID, "approve", read); rr.Code != http.StatusOK {
+		t.Errorf("an ordinary review with a note's hash = %d %s, want 200", rr.Code, rr.Body)
+	}
+	metrics := doReq(t, admin, "GET", "/metrics", "", nil).Body.String()
+	if want := `worklode_approval_decisions_total{decision="approve",outcome="conflict"} 1`; !strings.Contains(metrics, want+"\n") {
+		t.Errorf("metrics lack %s", want)
+	}
+}
+
 // TestImpactNoteComesFirst (WL-RULE-1447): on a deliverable the note is for
 // whoever submitted its current version, the lead and the deputy, while on the
 // Crew. The approval, the queue and the publish gate say so, the note route

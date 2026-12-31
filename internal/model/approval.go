@@ -122,7 +122,7 @@ type AwaitingApproval struct {
 	WriteNote *ApprovalAct `json:"write_note,omitempty"`
 	// NoteSHA256 is the hash of the note as it stands on an impact review, of
 	// the empty text while there is none. Writing the note sends it back
-	// (ApprovalNoteInput).
+	// (ApprovalNoteInput), and so does deciding (DecideApprovalInput).
 	NoteSHA256 string `json:"note_sha256,omitempty"`
 	// Withdraw says whether the caller may withdraw the row, by the rules the
 	// withdraw route applies; nil on a row nobody can: one the review flow
@@ -260,10 +260,11 @@ type SetDocReviewersInput struct {
 // (WL-REQ-1608). Verdict is approve, request_changes or reject. Note says why:
 // required to request changes or reject, optional to approve (WL-REQ-1847).
 //
-// Revision and TextSHA256 are what the caller was shown: the approval's
-// subject_revision, which moves with each new commit of a pull request, and on
-// a document its text_sha256. The decision is refused with a 409 when either has
-// changed since. A field left out is not checked.
+// Revision, TextSHA256 and NoteSHA256 are what the caller was shown: the
+// approval's subject_revision, which moves with each new commit of a pull
+// request, on a document its text_sha256, and on an impact review the
+// note_sha256 of the note the decision judges. The decision is refused with a
+// 409 when one of them has changed since. A field left out is not checked.
 type DecideApprovalInput struct {
 	Verdict string `json:"verdict"`
 	Note    string `json:"note,omitempty"`
@@ -272,6 +273,8 @@ type DecideApprovalInput struct {
 	// requires it.
 	Revision   string `json:"revision,omitempty"`
 	TextSHA256 string `json:"text_sha256,omitempty"`
+	// NoteSHA256 is read on an impact review only.
+	NoteSHA256 string `json:"note_sha256,omitempty"`
 }
 
 // DecideApprovalResponse is the decided row. PromotedTo is the project the

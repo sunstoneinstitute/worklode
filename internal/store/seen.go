@@ -155,10 +155,11 @@ func (rd ruleDraft) checkSeen(in model.AcceptRuleInput) error {
 }
 
 // checkApprovalSeen refuses a decision on a, locked, unless it still asks about
-// the revision in names, and the document it is about still has the text in
-// names. An open approval of a pull request moves to each new commit
+// the revision in names, the document it is about still has the text in names,
+// and an impact review still has the note in names, which is what its decision
+// judges. An open approval of a pull request moves to each new commit
 // (DesignateRevision); one of a document keeps its version while the document's
-// text moves on.
+// text moves on. Whoever writes a note takes the same locks (lockImpactReview).
 func checkApprovalSeen(tx *sql.Tx, a *Approval, in DecideInput) error {
 	if in.Revision != "" && in.Revision != a.SubjectRevision {
 		e := changed("decided", a.EntityID)
@@ -168,6 +169,9 @@ func checkApprovalSeen(tx *sql.Tx, a *Approval, in DecideInput) error {
 			e.Why = "the version under review changed after you read it"
 		}
 		return e
+	}
+	if a.ReviewKind == "impact" && !sameSHA(in.NoteSHA256, string(deref(a.Note))) {
+		return &ChangedError{Act: "decided", What: a.EntityID, Why: "somebody wrote or changed the note on what this change means after you read it"}
 	}
 	if in.TextSHA256 == "" || a.EntityKind != "doc" {
 		return nil

@@ -586,6 +586,9 @@ func TestUpstreamChangeAsksOnlyDependents(t *testing.T) {
 	e.refused(http.StatusForbidden, "POST", decidePath(q[0].ID), e.person["journalists"], hold, "still holds")
 	e.refused(http.StatusConflict, "POST", decidePath(q[0].ID), e.person["science-leads"],
 		model.DecideApprovalInput{Verdict: "approve", Revision: "v1+" + e.id[analysis] + "@v2"}, "changed after you read it")
+	hold.NoteSHA256 = store.TextSHA256("Same estimator.")
+	e.refused(http.StatusConflict, "POST", decidePath(q[0].ID), e.person["science-leads"], hold, "changed the note")
+	hold.NoteSHA256 = e.gate(methodology, "").Impact[0].NoteSHA256
 	e.want(http.StatusOK, "POST", decidePath(q[0].ID), e.person["science-leads"], hold, nil)
 	if g := e.gate(methodology, ""); !g.Allowed {
 		t.Errorf("gate of the methodology after confirming = %+v", g)
