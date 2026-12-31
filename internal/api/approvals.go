@@ -502,6 +502,9 @@ func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 		return store.AttributeEventToApproval(tx, eventID, id)
 	})
 	s.observeApprovalDecision(verdict, approvalDecisionOutcome(err))
+	if again := (*store.AlreadyDecidedError)(nil); errors.As(err, &again) {
+		decided, err = again.Approval, nil
+	}
 	if err != nil {
 		s.approvalActAPIErr(w, err)
 		return

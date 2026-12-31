@@ -1080,7 +1080,7 @@ func (s *server) observeAPISessionRequest(outcome string) {
 // before a decision could be read (a cross-origin POST, an unreadable body).
 var (
 	approvalDecisionKinds    = []string{"approve", "request_changes", "reject", decisionInvalid}
-	approvalDecisionOutcomes = []string{"resolved", "refused_self", "refused_role",
+	approvalDecisionOutcomes = []string{"resolved", "repeated", "refused_self", "refused_role",
 		"refused_prior", "refused_stale", "no_revision", "conflict", "not_found", "invalid", "error"}
 )
 
@@ -1142,6 +1142,8 @@ func approvalDecisionOutcome(err error) string {
 	switch {
 	case err == nil:
 		return "resolved"
+	case errors.As(err, new(*store.AlreadyDecidedError)):
+		return "repeated"
 	case errors.Is(err, store.ErrNotFound):
 		return "not_found"
 	case errors.Is(err, store.ErrApprovalResolved), errors.As(err, new(*store.ChangedError)):
