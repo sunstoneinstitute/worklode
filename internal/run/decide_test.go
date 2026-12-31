@@ -331,7 +331,7 @@ func TestDecide(t *testing.T) {
 		{"the run has no money until another agent ends", []edit{ran("build", "crashed", 1), forRun(func(f *Facts) { f.Run.SpentMicros, f.Run.ReservedMicros = 46*usd, 4*usd })}, ""},
 		{"it is blocked, and the runner restarted", []edit{ran("build", "blocked", 1)}, "park blocked"},
 		{"no model after a crash", []edit{ran("build", "crashed", 1), down(ServiceModel)}, ""},
-		{"no model before the end, and it needs an agent", []edit{ran("build", "killed", 1), down(ServiceModel), modelGone}, "park stopped"},
+		{"no model before the end, and it needs an agent", []edit{ran("build", "killed", 0.1), down(ServiceModel), modelGone}, "park stopped"},
 		{"no model before the end, and it needs a repair", []edit{red(ownLog, 1, 1), down(ServiceModel), modelGone}, "park stopped"},
 		{"no model before the end, and it needs none", []edit{pushed, down(ServiceModel), modelGone}, "state merging, merge"},
 		{"no GitHub after a crash", []edit{ran("build", "crashed", 1), down(ServiceGitHub)}, ""},

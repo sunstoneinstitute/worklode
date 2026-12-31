@@ -774,7 +774,7 @@ func (p *pass) agentEnded(a Attempt, last *model.RunAgent) []Action {
 	if lost > maxLost {
 		return park(a, model.ParkOutage, fmt.Sprintf("its agent was lost %d times", lost))
 	}
-	if last.EndedAt != nil && p.Now.Sub(*last.EndedAt) < relaunchLostWait && !p.late {
+	if last.EndedAt != nil && p.Now.Sub(*last.EndedAt) < relaunchLostWait && !p.late && p.ModelGone == "" {
 		return nil
 	}
 	return p.relaunch(a, model.AgentResume, "its agent was lost", interrupted)
@@ -1114,7 +1114,7 @@ func (p *pass) next(waiting int) []Action {
 	}
 	if p.ModelGone != "" {
 		if idle {
-			return end(model.RunEndBudget, p.ModelGone)
+			return end(model.RunEndBudget, "No agent can work again before the run's time is up")
 		}
 		return nil
 	}

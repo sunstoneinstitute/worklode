@@ -86,14 +86,14 @@ func TestPlanResetsTooLate(t *testing.T) {
 	n.start()
 	n.minutes(3)
 	back := n.server.Record().Limits.ExpiresAt.Add(time.Hour)
-	p.state = runner.PlanState{Away: true, Back: back, Why: "the plan's weekly limit is reached"}
+	p.state = runner.PlanState{Away: true, Back: back, Why: "the plan's weekly limit is reached", Words: []string{"The weekly limit is reached."}}
 	n.play2()
 	got := n.server.Record()
 	says := "the plan's weekly limit is reached, and it resets at " + back.UTC().Format("15:04 UTC on January 2")
 	if a := n.attempt("WL-1"); a.ParkReason != model.ParkStopped || !strings.Contains(a.Note, says) || a.SavedAt == "" {
 		t.Errorf("WL-1 is %s, saved at %q: %s", a.ParkReason, a.SavedAt, a.Note)
 	}
-	if got.EndReason != model.RunEndBudget || !strings.Contains(got.EndNote, says) {
+	if got.EndReason != model.RunEndBudget || got.EndNote != "The weekly limit is reached. No agent can work again before the run's time is up" {
 		t.Errorf("the run ended with %s: %s\n%s", got.EndReason, got.EndNote, n.story())
 	}
 	if n.clock.Now().After(back.Add(-2 * time.Hour)) {

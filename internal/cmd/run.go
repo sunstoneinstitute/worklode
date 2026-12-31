@@ -27,7 +27,7 @@ func newRunCmd() *cobra.Command {
 		Use:   "run",
 		Short: "Unattended runs: agents working ready tasks inside limits you set, usually overnight",
 	}
-	cmd.AddCommand(newRunStartCmd(), newRunStopCmd(), newRunShowCmd(), newRunListCmd(), newRunReportCmd(), newRunServeCmd())
+	cmd.AddCommand(newRunStartCmd(), newRunStopCmd(), newRunShowCmd(), newRunListCmd(), newRunReportCmd(), newRunServeCmd(), newRunExecCmd())
 	return cmd
 }
 

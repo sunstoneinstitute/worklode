@@ -236,6 +236,8 @@ type nightStory struct {
 	out           *syncBuffer // what the runners said
 
 	bin, server, creds, state, runnerToken string
+	// pays are the flags that say how the model is paid; none is a key.
+	pays []string
 }
 
 func newNightStory(t *testing.T) *nightStory {
@@ -327,7 +329,12 @@ func (n *nightStory) serve(run int64, more ...string) *exec.Cmd {
 	n.t.Helper()
 	args := []string{"run", "serve", "--github-repo", nightRepo, "--github-app", "5", "--github-url", n.hub.url, "--git-url", "file://" + n.hub.dir,
 		"--sandbox", "process", "--model", n.price.Model, "--author", "Night agents <agents@example.com>",
-		"--provider-url", modelProvider(n.t), "--max-output-tokens", "200", "--state-dir", n.state, "--interval", "1s"}
+		"--max-output-tokens", "200", "--state-dir", n.state, "--interval", "1s"}
+	if len(n.pays) > 0 {
+		args = append(args, n.pays...)
+	} else {
+		args = append(args, "--provider-url", modelProvider(n.t))
+	}
 	if run != 0 {
 		args = append(args, strconv.FormatInt(run, 10))
 	}

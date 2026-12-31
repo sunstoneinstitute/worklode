@@ -39,7 +39,8 @@ type serveRuns struct {
 	wanted int           // how often a runner wanted a task
 	behind time.Duration // how far its clock is behind this machine's
 
-	metrics runMetrics // what a service that is started next records into
+	metrics runMetrics  // what a service that is started next records into
+	plan    planOptions // and how it pays
 }
 
 func (n *serveRuns) add(id int64, change func(*model.Run)) {
@@ -245,7 +246,7 @@ func serviceBed(t *testing.T, starters ...string) (n *serveRuns, creds, state st
 		t.Setenv(credGitHubToken, "ghs_secret")
 		s := &serving{t: t, sigs: make(chan os.Signal, 4), done: make(chan error, 1)}
 		o := serveOptions{stateDir: state, githubRepo: "o/r", githubURL: hub.URL, gitURL: filepath.Join(state, "no-such-origin"), sandbox: "process", model: model, providerURL: "https://provider.example", askEvery: 20 * time.Millisecond, maxBudget: 50_000_000, starters: starters,
-			author: "Agents <agents@example.com>", credentials: creds, parallel: 1, interval: 10 * time.Millisecond, stop: stopOptions{within: time.Minute}, metrics: n.metrics}
+			author: "Agents <agents@example.com>", credentials: creds, parallel: 1, interval: 10 * time.Millisecond, stop: stopOptions{within: time.Minute}, metrics: n.metrics, plan: n.plan}
 		getenv := credentialVariables()
 		cmd := newRunServeCmd()
 		cmd.SetContext(t.Context())
