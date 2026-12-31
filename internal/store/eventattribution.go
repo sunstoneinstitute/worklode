@@ -6,6 +6,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -64,6 +65,43 @@ func readEventKey(payload []byte) eventKey {
 		}
 	}
 	return eventKey{}
+}
+
+// AttributeEventToApproval adds to the event of an act on an approval which
+// project it is in, the task or document that is up for approval, and that
+// thing as people call it. A pull request goes by its task. Like
+// MergeEventPayload it is only for the apply callback of that event.
+func AttributeEventToApproval(tx *sql.Tx, eventID, approvalID int64) error {
+	var project, entityKind, reviewKind, entityID, title, task string
+	var doc int64
+	if err := tx.QueryRow(
+		`SELECT coalesce(`+approvalProjectID+`, ''), a.entity_kind, a.review_kind, a.entity_id, coalesce(`+approvalEntityTitle+`, ''),
+		        coalesce(t.id, tk.id, ''), coalesce(d.id, 0)
+		   FROM approvals a `+approvalEntityJoins+` WHERE a.id = $1`,
+		approvalID).Scan(&project, &entityKind, &reviewKind, &entityID, &title, &task, &doc); err != nil {
+		return fmt.Errorf("what approval %d is about: %w", approvalID, err)
+	}
+	fields := map[string]any{
+		"approval_id": approvalID,
+		"project":     project, "entity_kind": entityKind, "entity_id": entityID, "review_kind": reviewKind, "title": title,
+	}
+	if task != "" {
+		fields["task"] = task
+	}
+	if doc != 0 {
+		fields["doc"] = doc
+	}
+	return MergeEventPayload(tx, eventID, fields)
+}
+
+// AttributeEventToDeliverable is AttributeEventToApproval for the event of an
+// act on a deliverable.
+func AttributeEventToDeliverable(tx *sql.Tx, eventID int64, id string) error {
+	var project, name string
+	if err := tx.QueryRow(`SELECT project_id, name FROM deliverables WHERE id = $1`, id).Scan(&project, &name); err != nil {
+		return fmt.Errorf("project of deliverable %s: %w", id, err)
+	}
+	return MergeEventPayload(tx, eventID, map[string]any{"project": project, "name": name})
 }
 
 // AttributeEvents returns one attribution per event, in the order given
