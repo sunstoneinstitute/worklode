@@ -415,6 +415,16 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 		if more := len(rep.Landed) - len(shown); more > 0 {
 			fmt.Fprintf(w, "  and %d more\n", more)
 		}
+		// How somebody knows that they arrived, where that is not plain.
+		of := map[string][]string{}
+		for _, i := range rep.Landed {
+			if i.Note != "" {
+				of[i.Note] = append(of[i.Note], i.Task)
+			}
+		}
+		for _, note := range slices.Sorted(maps.Keys(of)) {
+			fmt.Fprintf(w, "  %s\n", wrapAt(w, strings.Join(of[note], ", ")+": "+note, 2))
+		}
 	}
 
 	var rest []string

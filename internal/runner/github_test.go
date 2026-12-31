@@ -98,10 +98,12 @@ func (h *hub) serve(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(reply)
 }
 
-func (h *hub) client(env string) *runner.GitHubREST {
+func (h *hub) client(env string) *runner.GitHubREST { return h.deploysWith(env, "") }
+
+func (h *hub) deploysWith(env, workflow string) *runner.GitHubREST {
 	h.t.Helper()
 	g, err := runner.NewGitHub(runner.GitHubConfig{
-		Repository: "o/r", Token: runner.FixedToken(ghToken), BaseURL: h.srv.URL, Environment: env, Now: func() time.Time { return h.now },
+		Repository: "o/r", Token: runner.FixedToken(ghToken), BaseURL: h.srv.URL, Environment: env, DeployWorkflow: workflow, Now: func() time.Time { return h.now },
 	})
 	if err != nil {
 		h.t.Fatal(err)

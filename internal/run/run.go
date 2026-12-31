@@ -98,6 +98,9 @@ type Attempt struct {
 	DeployNewer bool
 	// DeployHiddenWhy is what GitHub answers where Deploy is DeployHidden.
 	DeployHiddenWhy string
+	// DeployWorkflow is the workflow whose success counts as the deploy, or
+	// empty when GitHub records deployments. The notes say so.
+	DeployWorkflow string
 	// Taken is whether somebody else holds the task now, or its lease ended.
 	Taken bool
 }
