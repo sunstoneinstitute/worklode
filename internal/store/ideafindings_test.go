@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"slices"
 	"testing"
@@ -39,7 +40,8 @@ func TestIdeaFindings(t *testing.T) {
 		}
 	}
 
-	if _, err := s.ShareIdea(ctx, "a", idea.ID, "intake"); err != nil {
+	shared, err := s.ShareIdea(ctx, "a", idea.ID, "intake")
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -70,7 +72,7 @@ func TestIdeaFindings(t *testing.T) {
 			t.Fatalf("added = %+v", got)
 		}
 	}
-	wantPayload(t, s, "idea.finding_recorded", map[string]any{"idea": idea.ID, "actor": "b", "kind": "litmus"})
+	wantPayload(t, s, "idea.finding_recorded", map[string]any{"idea": idea.ID, "actor": "b", "kind": "litmus", "task": shared.Task})
 	l, err := s.ListLitmusTests(ctx, "a", idea.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -95,11 +97,25 @@ func TestIdeaFindings(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	wantPayload(t, s, "idea.finding_recorded", map[string]any{"idea": idea.ID, "actor": "b", "kind": "pre_research"})
+	wantPayload(t, s, "idea.finding_recorded", map[string]any{"idea": idea.ID, "actor": "b", "kind": "pre_research", "task": shared.Task})
 	if p, err := s.LatestPreResearch(ctx, "a", idea.ID); err != nil || !slices.Equal(p.Findings, []string{"new"}) {
 		t.Fatalf("latest = %+v, %v", p, err)
 	}
 	if p, err := s.PutPreResearch(ctx, "b", idea.ID, model.PutPreResearchInput{Date: "2026-10-04", Findings: []string{"newer"}}); err != nil || !slices.Equal(p.Findings, []string{"newer"}) {
 		t.Fatalf("same-date put = %+v, %v; want the later row", p, err)
+	}
+}
+
+// adoptIdea has adopter take on an idea in intake.
+func adoptIdea(t *testing.T, s *Store, task, adopter string) {
+	t.Helper()
+	ctx := t.Context()
+	SeedCrewForTests(t, s, "intake", adopter)
+	if _, _, err := s.RecordEvent(ctx, "cli", "adopt-"+task, "task.assigned", []byte(`{"task":"`+task+`"}`),
+		func(tx *sql.Tx, eventID int64) error {
+			_, err := AssignTaskAs(tx, s.Now(), task, adopter, adopter, false, eventID)
+			return err
+		}); err != nil {
+		t.Fatalf("adopt %s: %v", task, err)
 	}
 }

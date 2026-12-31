@@ -182,7 +182,7 @@ func TestIdeaSourcesAPI(t *testing.T) {
 
 	// A tombstoned idea's rows are gone for everyone.
 	decodeBody(t, doReq(t, h, "POST", p, bob, body), http.StatusCreated, &d)
-	if rr := doReq(t, h, "DELETE", "/api/v1/ideas/"+idea.ID, admin, nil); rr.Code != http.StatusNoContent {
+	if rr := doReq(t, h, "DELETE", "/api/v1/ideas/"+idea.ID, bob, nil); rr.Code != http.StatusNoContent {
 		t.Fatalf("delete idea = %d; body %s", rr.Code, rr.Body)
 	}
 	for _, who := range []string{admin, bob} {

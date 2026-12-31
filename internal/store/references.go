@@ -70,7 +70,14 @@ type CreateEntityEdgeInput struct {
 // kind is ErrInvalidInput; a missing end is ErrNotFound; a duplicate
 // (from_kind, from_id, to_kind, to_id, rel) is ErrReferenceExists. A refusal
 // about the far end is a FieldError on "to", for the form it was typed into.
+// seeded_by an idea in intake is ErrProcess: that edge says the idea became a
+// project, and nobody declares that by hand.
 func CreateEntityEdge(tx *sql.Tx, now time.Time, in CreateEntityEdgeInput) (*model.EntityEdge, error) {
+	if in.Rel == "seeded_by" {
+		if err := refuseIntakeTask(tx, in.To); err != nil {
+			return nil, err
+		}
+	}
 	shape, ok := referenceShapes[in.Rel]
 	if !ok {
 		return nil, fmt.Errorf("unknown reference rel %q: %w", in.Rel, ErrInvalidInput)

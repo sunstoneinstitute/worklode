@@ -63,6 +63,7 @@ services:
       # delete does not have to carry a justification (WL-REQ-1600).
       LODE_INSTANCE_ENV: ${LODE_INSTANCE_ENV:-dev}
       LODE_BRANCH_TEMPLATE: ${LODE_BRANCH_TEMPLATE:-}
+      LODE_INTAKE_PROJECT: ${LODE_INTAKE_PROJECT:-}
       # Plan token budget, soft and hard (12 S19). Unset means the server
       # defaults (32000, 64000).
       LODE_PLAN_TOKENS_SOFT: ${LODE_PLAN_TOKENS_SOFT:-}

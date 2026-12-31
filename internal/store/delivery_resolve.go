@@ -100,7 +100,12 @@ func ResolveDelivery(tx *sql.Tx, now time.Time, taskID, repo string, eventID int
 	if err != nil {
 		return false, err
 	}
-	if container {
+	// Nor does a commit that names an idea in intake move it past its gates.
+	intake, err := isIntakeTask(tx, taskID)
+	if err != nil {
+		return false, err
+	}
+	if container || intake {
 		return false, nil
 	}
 

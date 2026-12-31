@@ -363,6 +363,13 @@ func Transition(tx *sql.Tx, now time.Time, taskID, from, to string, eventID int6
 // caller believes and current is what the row says, and the mismatch between
 // them is the ErrBadTransition this function reports.
 func transitionKnown(tx *sql.Tx, now time.Time, taskID, current, from, to string, eventID int64) error {
+	// An idea in intake moves only by its gates and sign-offs. A lease taken
+	// before that was so may still end.
+	if from != "in_progress" || to != "ready" {
+		if err := refuseIntakeTask(tx, taskID); err != nil {
+			return err
+		}
+	}
 	if !legalTransitions[[2]string{from, to}] {
 		return fmt.Errorf("task %s: %s -> %s: %w", taskID, from, to, ErrBadTransition)
 	}
@@ -604,7 +611,17 @@ func checkKindRetag(tx *sql.Tx, id, kind string) error {
 // other value must name a milestone in the task's own project (WL-REQ-120) — a
 // cross-project attach and an unknown milestone are both ErrInvalidInput,
 // checked inside this transaction against the task's current project.
+//
+// An idea in intake is ErrProcess: its title and body are the idea's, so they
+// change there. A system rewrite of one uses writeTaskFields.
 func UpdateTaskFields(tx *sql.Tx, now time.Time, id string, title, body *model.Markdown, priority, concern *string, secretNames *[]string, needsDecomposition, humanOnly *bool, kind, milestone, due *string) error {
+	if err := refuseIntakeTask(tx, id); err != nil {
+		return err
+	}
+	return writeTaskFields(tx, now, id, title, body, priority, concern, secretNames, needsDecomposition, humanOnly, kind, milestone, due)
+}
+
+func writeTaskFields(tx *sql.Tx, now time.Time, id string, title, body *model.Markdown, priority, concern *string, secretNames *[]string, needsDecomposition, humanOnly *bool, kind, milestone, due *string) error {
 	if body != nil {
 		n := model.Markdown(normalizeBody("task", string(*body)))
 		body = &n
@@ -1191,6 +1208,15 @@ func insertEdge(tx *sql.Tx, now time.Time, fromTask, toTask, typ, source string,
 		if _, ok := project[id]; !ok {
 			return fmt.Errorf("task %s: %w", id, ErrNotFound)
 		}
+	}
+	// An idea in intake has no parts, belongs to nothing and waits for nobody.
+	// Other work may wait for it.
+	intakeEnds := []string{fromTask}
+	if typ == "childOf" {
+		intakeEnds = append(intakeEnds, toTask)
+	}
+	if err := refuseIntakeTask(tx, intakeEnds...); err != nil {
+		return err
 	}
 	if typ == "childOf" {
 		if err := checkHierarchy(tx, fromTask, toTask, project); err != nil {

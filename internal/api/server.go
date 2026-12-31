@@ -730,6 +730,9 @@ type server struct {
 	// ideaWrites counts successful ideas writes (WL-REQ-1799) by op; see
 	// ideas.go.
 	ideaWrites *prometheus.CounterVec
+	// intakeFlow counts the steps ideas take from intake to a project
+	// (WL-REQ-1609); see intake.go.
+	intakeFlow *prometheus.CounterVec
 	// jumpCompletions counts jump box requests (WL-REQ-1246); see observeJump.
 	jumpCompletions *prometheus.CounterVec
 
@@ -1125,6 +1128,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("PUT /api/v1/ideas/{id}/pre-research", s.putPreResearch)
 	r.api("GET /api/v1/ideas/{id}/sources", s.listIdeaSources)
 	r.api("POST /api/v1/ideas/{id}/sources", s.createIdeaSource)
+	r.api("GET /api/v1/intake/{id}", s.getIntake)
 	r.api("POST /api/v1/projects/{id}/participants", s.addCrewMember)
 	r.api("DELETE /api/v1/projects/{id}/participants/{actor}", s.removeCrewMember)
 	r.api("POST /api/v1/projects/{id}/lead-handoff", s.requestLeadHandoff)
