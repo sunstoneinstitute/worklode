@@ -289,7 +289,9 @@ func newPass(f Facts) *pass {
 }
 
 // since is how long ago the latest of the given times was, not counting time
-// before the named services last came back.
+// before the named services last came back. A pause before something is repeated
+// names no service: the start of the runner counts as such a return, and one
+// that is restarted every few minutes would never get to the repeat.
 func (p *pass) since(services []Service, times ...time.Time) time.Duration {
 	latest := time.Time{}
 	for _, s := range services {

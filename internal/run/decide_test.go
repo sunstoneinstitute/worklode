@@ -135,6 +135,17 @@ func preparing(minutes float64) edit {
 	}
 }
 
+// other is another attempt beside WL-1.
+func other(id int64, edits ...edit) edit {
+	return func(f *Facts, _ *Attempt) {
+		b := attempt(id)
+		for _, e := range edits {
+			e(f, &b)
+		}
+		f.Attempts = append(f.Attempts, b)
+	}
+}
+
 // asked remembers that WL-1's test check was repeated for a failure.
 func asked(log string, since, last float64, tasks ...string) edit {
 	return forRun(func(f *Facts) {
@@ -579,15 +590,6 @@ func TestDecide(t *testing.T) {
 
 // What several attempts do to each other.
 func TestDecideTogether(t *testing.T) {
-	other := func(id int64, edits ...edit) edit {
-		return func(f *Facts, _ *Attempt) {
-			b := attempt(id)
-			for _, e := range edits {
-				e(f, &b)
-			}
-			f.Attempts = append(f.Attempts, b)
-		}
-	}
 	agents := func(n int) edit { return forRun(func(f *Facts) { f.Run.Limits.MaxAgents = n }) }
 	ask := forRun(func(f *Facts) { f.LastNext = "" })
 	shared := func(o Outage) edit {
@@ -817,6 +819,24 @@ func TestDecideKeepsAPanicToItsAttempt(t *testing.T) {
 		p := newPass(facts(tt.facts...))
 		if got := shorts(p.guarded(p.open[0], broken)); got != tt.want {
 			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+// A runner that is restarted every few minutes still gets to every repeat.
+func TestRestartsPutNoRepeatOff(t *testing.T) {
+	for name, tt := range map[string]struct {
+		facts []edit
+		want  string
+	}{
+		"no network a third time for 15 minutes": {[]edit{red(netLog, 3, 15)}, "rerun"},
+		"others fail like it for 10 minutes":     {[]edit{red(oddLog, 9, 10), other(2, red(oddLog, 1, 30)), asked(oddLog, 200, 15)}, "rerun"},
+		"thrown out for the network 15 minutes ago": {[]edit{thrownOut(16, queueCheck(netLog, 15)), greenAt(30, 30), set(func(a *Attempt) { a.PR.Dequeues = 5 })},
+			"state waiting, state merging, merge"},
+		"thrown out without a word 5 minutes ago": {[]edit{thrownOut(5)}, "state waiting, state merging, merge"},
+	} {
+		if got := shorts(Decide(facts(append(tt.facts, back(ServiceGitHub, 1), back(ServiceWorklode, 1))...))); got != tt.want {
+			t.Errorf("%s: %q, want %q", name, got, tt.want)
 		}
 	}
 }
