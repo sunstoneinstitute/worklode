@@ -148,7 +148,7 @@ func (r *Runner) handReasons(ctx context.Context, s *seen, reason model.ParkReas
 // with a commit that is on the pull request, for the note of a hand-over.
 func (r *Runner) stillAsked(s *seen) string {
 	st := r.st.attempt(&s.RunAttempt)
-	if s.Gate == nil || s.PR == nil || !s.PR.Open || s.Gate.State != "rejected" || len(s.Gate.Asked) == 0 {
+	if s.Gate == nil || s.PR != nil && !s.PR.Open || s.Gate.State != "rejected" || len(s.Gate.Asked) == 0 {
 		return ""
 	}
 	last := s.Gate.Asked[len(s.Gate.Asked)-1]

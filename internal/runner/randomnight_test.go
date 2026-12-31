@@ -1424,11 +1424,15 @@ func (w watchedLauncher) Start(ctx context.Context, spec runner.Spec) error {
 	n := w.n
 	n.about = spec.Branch
 	n.held(w.m, spec.Branch, "an agent starts on")
+	defer func(before int) { // the answer can be lost, or the runner die right after it
+		if len(w.Specs()) > before {
+			n.begins(spec)
+		}
+	}(len(w.Specs()))
 	err := w.Launcher.Start(ctx, spec)
 	if err != nil {
 		return err
 	}
-	n.begins(spec)
 	if n.stop != nil && w.m.run >= n.stop.since {
 		n.breaks(atTheEnd, "an agent starts on %s, and the run has read that it is stopped", spec.Task)
 	}

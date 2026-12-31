@@ -183,8 +183,8 @@ func (n *randomNight) begins(spec runner.Spec) {
 		return
 	}
 	a, head := n.of(spec.Branch), n.remote.Head(spec.Branch)
-	if a.closed {
-		return // nobody asks for changes of what is closed
+	if a.everClosed {
+		return // nobody asks for changes of what is closed, as it may have been a moment ago
 	}
 	for _, q := range v.asks {
 		if q.a == a && !q.over && (q.thread || q.head == head) && !q.at.After(spec.Agent.StartedAt) && !a.hers && !strings.Contains(spec.Prompt, q.text) {

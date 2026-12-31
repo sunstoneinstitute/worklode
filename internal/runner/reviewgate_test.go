@@ -238,6 +238,34 @@ func TestReasonsBeforeReady(t *testing.T) {
 	}
 }
 
+// TestReasonsGetLost loses each call that tells the server something in turn, for
+// two passes. No change becomes ready before the server knows whether a person has to
+// see it.
+func TestReasonsGetLost(t *testing.T) {
+	ready := 0
+	for at := 1; at < 12; at++ {
+		n := gateNight(t, "enforce", nil)
+		calls := 0
+		n.calls.Fault = func(_ int, name string) runnertest.Fault {
+			switch name {
+			case "github.SetDraft":
+				if ready++; n.attempt("WL-1").NeedsPerson == nil {
+					t.Errorf("call %d is lost, and it is made ready before the gate knows:\n%s", at, n.story())
+				}
+			case "server.UpdateAttempt":
+				if calls++; calls == at || calls == at+1 {
+					return runnertest.Fail
+				}
+			}
+			return runnertest.None
+		}
+		n.play()
+	}
+	if ready < 11 {
+		t.Errorf("only %d became ready", ready)
+	}
+}
+
 // TestRejectedRightBeforeTheMerge asks for changes before every call that the
 // runner makes once a change is approved. After it has read the run again it may
 // not merge, and the change comes out of the queue. The server's refusal is no
@@ -460,6 +488,25 @@ func TestRequestNobodyAnswered(t *testing.T) {
 				t.Error(err)
 			}
 		})
+	}
+}
+
+// TestRequestStillOpenWithoutGitHub says so too when GitHub does not answer as the
+// run ends: the server says that it is open.
+func TestRequestStillOpenWithoutGitHub(t *testing.T) {
+	n := gateNight(t, "enforce", nil)
+	n.untilReady(1)
+	n.server.Discuss(1, runnertest.Checker, "a.txt", 3, "Rename it.")
+	n.server.Stop()
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		if strings.HasPrefix(name, "github.") {
+			return runnertest.Fail
+		}
+		return runnertest.None
+	}
+	n.play2()
+	if a := n.attempt("WL-1"); a.EndedAt == nil || !strings.Contains(a.Note, "What checker asks for in Worklode is still open.") {
+		t.Errorf("it came to\n%s\n%q", n.story(), a.Note)
 	}
 }
 
