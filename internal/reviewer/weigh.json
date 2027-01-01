@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "properties": {
+    "weights": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "finding": {"type": "integer"},
+          "why": {"type": "string"},
+          "real": {"type": "number", "minimum": 0, "maximum": 1},
+          "fix": {"type": "number", "minimum": 0, "maximum": 1}
+        },
+        "required": ["finding", "why", "real", "fix"]
+      }
+    }
+  },
+  "required": ["weights"]
+}
