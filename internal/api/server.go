@@ -625,7 +625,7 @@ type server struct {
 	fan eventFanout
 
 	// progressStreamsActive is the number of open Progress page follows
-	// (GET /projects/{id}/progress/events, WL-REQ-1339) and progressStreamFramesSent
+	// (GET /api/v1/projects/{id}/progress/events, WL-REQ-1339) and progressStreamFramesSent
 	// the frames pushed over them; see progress.go. A per-project label is
 	// deliberately not added: unlike the log follow, one of these opens
 	// per Progress page view, so a project label here would be the page's own
@@ -838,20 +838,8 @@ func (s *server) registerCockpit(r *router) {
 	// honest placeholder.
 	r.web("GET /projects/{id}/milestones", s.navWrap("milestones", s.milestonesPage))
 	r.web("POST /projects/{id}/milestones/{mid}/references", s.navWrap("milestones", s.addMilestoneReferenceFromForm))
-	r.web("GET /projects/{id}/progress", s.navWrap("progress", s.progressPage))
-	r.web("GET /projects/{id}/progress/events", s.progressEvents)
-	// Not navWrapped: fragments are fetched by the page script, never
-	// navigated to directly, like the events stream above.
-	r.web("GET /projects/{id}/progress/spec/{doc}", s.progressRowFragment)
-	r.web("GET /projects/{id}/progress/summary", s.progressSummaryFragment)
 	// Not navWrapped: the page script fetches it and reads JSON back, so it
 	// is never a navigated page (WL-REQ-1338 rule 4), like /preview.
-	r.web("POST /projects/{id}/progress/accept", s.progressAccept)
-	r.web("POST /projects/{id}/progress/plan", s.progressPlan)
-	r.web("POST /projects/{id}/progress/rally/add", s.progressRallyAdd)
-	r.web("POST /projects/{id}/progress/rally/confirm", s.progressRallyConfirm)
-	r.web("POST /projects/{id}/progress/rally/discard", s.progressRallyDiscard)
-	r.web("POST /projects/{id}/progress/merge", s.progressMerge)
 	r.web("POST /projects/{id}/tasks/publish", s.publishTasksFromPage)
 	r.web("GET /projects/{id}/deliverables", s.navWrap("deliverables", s.deliverablesPage))
 	r.web("GET /projects/{id}/deliverables/new", s.navWrap("deliverable_new", s.newDeliverablePage))
@@ -1135,6 +1123,15 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("GET /api/v1/projects/{id}/cockpit", s.projectCockpit)
 	r.api("GET /api/v1/projects/{id}/rally", s.getProjectRally)
 	r.api("GET /api/v1/projects/{id}/progress", s.getProjectProgress)
+	r.api("GET /api/v1/projects/{id}/progress/spec/{doc}", s.getProgressSpec)
+	r.api("GET /api/v1/projects/{id}/progress/summary", s.getProgressSummary)
+	r.api("GET /api/v1/projects/{id}/progress/events", s.progressEvents)
+	r.api("POST /api/v1/projects/{id}/progress/accept", s.progressAccept)
+	r.api("POST /api/v1/projects/{id}/progress/plan", s.progressPlan)
+	r.api("POST /api/v1/projects/{id}/progress/rally/add", s.progressRallyAdd)
+	r.api("POST /api/v1/projects/{id}/progress/rally/confirm", s.progressRallyConfirm)
+	r.api("POST /api/v1/projects/{id}/progress/rally/discard", s.progressRallyDiscard)
+	r.api("POST /api/v1/projects/{id}/progress/merge", s.progressMerge)
 	r.api("GET /api/v1/projects/{id}/graph", s.getProjectGraph)
 	r.api("GET /api/v1/projects/{id}/activity", s.getProjectActivity)
 	r.api("GET /api/v1/projects/{id}/deliverables", s.listProjectDeliverables)
