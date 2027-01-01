@@ -119,6 +119,7 @@ func TestActivityWording(t *testing.T) {
 		{"intake.selection_started", "cli", `{"actor":"bo","round":2}`, task, "Bo Ek started a new round of Selection of " + one},
 		{"intake.parked", "cli", `{"actor":"bo","reason":"later"}`, task, "Bo Ek parked " + one},
 		{"intake.closed", "cli", `{"actor":"bo"}`, task, "Bo Ek closed " + one},
+		{"intake.promoted", "cli", `{"actor":"bo"}`, task, one + " became a project"},
 		{"pull_request.closed", "github", pr, task, "Pull request [o/r#5](https://github.com/o/r/pull/5) was merged for " + one},
 		{"pull_request.opened", "github", pr, task, "Ann Lee opened pull request [o/r#5](https://github.com/o/r/pull/5) for " + one},
 		{"push", "github", `{"repository":{"full_name":"o/r"}}`, several, one + " and [AB-2 Two](/projects/p/chore/2) landed on the main branch of o/r"},

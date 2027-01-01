@@ -10,6 +10,7 @@ type Milestone struct {
 	Project   string            `json:"project"`
 	Title     Markdown          `json:"title"`
 	Position  int               `json:"position"`
+	DueOn     string            `json:"due_on"` // YYYY-MM-DD or ""
 	CreatedBy string            `json:"created_by"`
 	CreatedAt time.Time         `json:"created_at"`
 	UpdatedAt time.Time         `json:"updated_at"`

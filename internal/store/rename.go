@@ -344,7 +344,7 @@ func RenameRef(tx *sql.Tx, now time.Time, in model.RefRenameInput, eventID int64
 		return res, err
 	}
 	moving := project != n.project
-	if err := checkMove(tx, n, moving); err != nil {
+	if err := checkMove(tx, n, moving, project, key); err != nil {
 		return res, err
 	}
 	if in.To != "" {
@@ -388,8 +388,9 @@ func RenameRef(tx *sql.Tx, now time.Time, in model.RefRenameInput, eventID int64
 	return res, nil
 }
 
-// checkMove refuses a project move the backbone cannot hold (WL-REQ-1945).
-func checkMove(tx *sql.Tx, n renameNode, moving bool) error {
+// checkMove refuses a move to project, whose key is key, that the backbone
+// cannot hold (WL-REQ-1945).
+func checkMove(tx *sql.Tx, n renameNode, moving bool, project, key string) error {
 	if !moving {
 		return nil
 	}
@@ -420,6 +421,20 @@ func checkMove(tx *sql.Tx, n renameNode, moving bool) error {
 		err = tx.QueryRow(`SELECT count(*) FROM deliverables WHERE id = $1 AND milestone_id IS NOT NULL`, n.id).Scan(&n1)
 		if err == nil && n1 > 0 {
 			return fmt.Errorf("%s is in a milestone; detach it before moving it: %w", n.ref, ErrInvalidInput)
+		}
+		if err != nil {
+			break
+		}
+		var name string
+		if err = tx.QueryRow(`SELECT name FROM deliverables WHERE id = $1`, n.id).Scan(&name); err != nil {
+			break
+		}
+		piece, other, err := flowPieceNamed(tx, project, name)
+		if err != nil {
+			return err
+		}
+		if other != "" {
+			return plainly(ErrProcess, "project %s already has its %s, %s, and cannot take in a second one", key, piece, other)
 		}
 	}
 	if err != nil {

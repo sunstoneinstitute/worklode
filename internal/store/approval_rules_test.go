@@ -3,6 +3,7 @@ package store_test
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
@@ -307,6 +308,44 @@ func TestFlowEntityKindsAreApprovalEntityKinds(t *testing.T) {
 		if !slices.Contains(model.ApprovalEntityKinds, k) {
 			t.Errorf("FlowEntityKinds has %q, not in model.ApprovalEntityKinds %v", k, model.ApprovalEntityKinds)
 		}
+	}
+}
+
+// TestValidateFlowMilestones covers what a promoted project starts with.
+func TestValidateFlowMilestones(t *testing.T) {
+	t.Parallel()
+	d := func(name, stage string, on ...string) model.FlowDeliverable {
+		return model.FlowDeliverable{Name: name, Stage: stage, BuiltOn: on}
+	}
+	cases := []struct {
+		name string
+		ds   []model.FlowDeliverable
+		want string // part of the refusal, "" when the flow is fine
+	}{
+		{"a chain, in any order and case", []model.FlowDeliverable{d("C", "story", "b", "A"), d("B", "report", "a"), d("A", "research")}, ""},
+		{"no name", []model.FlowDeliverable{d(" ", "research")}, "no name"},
+		{"no stage", []model.FlowDeliverable{d("A", "")}, "stage"},
+		{"unknown stage", []model.FlowDeliverable{d("A", "draft")}, "stage"},
+		{"one name twice", []model.FlowDeliverable{d("A", "research"), d("a", "research")}, "twice"},
+		{"built on nothing we know", []model.FlowDeliverable{d("A", "research", "Z")}, "does not declare"},
+		{"built on itself", []model.FlowDeliverable{d("A", "research", "a")}, "built on itself"},
+		{"a cycle", []model.FlowDeliverable{d("A", "research", "C"), d("B", "research", "A"), d("C", "research", "B")}, "built on itself"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// One milestone each: built_on reaches across milestones.
+			f := model.ApprovalFlow{Name: "x", Rev: "1"}
+			for _, one := range c.ds {
+				f.Milestones = append(f.Milestones, model.FlowMilestone{Title: "M", Deliverables: []model.FlowDeliverable{one}})
+			}
+			err := store.ValidateFlow(f)
+			if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
+				t.Errorf("ValidateFlow() = %v, want %q", err, c.want)
+			}
+		})
+	}
+	if err := store.ValidateFlow(model.ApprovalFlow{Name: "x", Rev: "1", Milestones: []model.FlowMilestone{{}}}); err == nil {
+		t.Error("a milestone without a title is accepted")
 	}
 }
 
