@@ -2,6 +2,7 @@ import { HttpResponse, delay, http } from "msw"
 import type { components } from "@/api/schema"
 import { sha256Hex } from "@/editor/bytes"
 import { type ReviewThread, type CrewMember, type LeadHandoff, type LitmusTest, type MockLock, type ProjectDocument, type Task, db, idea, projectDetail, sharedIdea, visibleIdea } from "./db"
+import { refuseChanged } from "./as-read"
 import type { Ok } from "./typed"
 
 // Visible loading states in development; instant in tests
@@ -114,12 +115,14 @@ export const handlers = [
     await delay(LATENCY_MS)
     const members = db.participants[String(params.id)]
     const i = members?.findIndex((m) => m.actor === params.actor) ?? -1
-    if (!members || i < 0) return HttpResponse.json({ error: "not found" }, { status: 404 })
+    if (!members) return HttpResponse.json({ error: "not found" }, { status: 404 })
+    if (i < 0) {
+      const name = db.crew.find((c) => c.actor === params.actor)?.display_name || String(params.actor)
+      return HttpResponse.json({ error: `${name} is not on this project's Crew; somebody may have removed them already` }, { status: 404 })
+    }
     if (members[i].lead) {
-      return HttpResponse.json(
-        { error: "project lead cannot be removed; hand the lead off first (lode project crew transfer): invalid input" },
-        { status: 422 },
-      )
+      const error = `${members[i].display_name} leads this project; hand the lead off first, then remove them`
+      return HttpResponse.json({ error }, { status: 422 })
     }
     members.splice(i, 1)
     return new HttpResponse(null, { status: 204 })
@@ -177,8 +180,11 @@ export const handlers = [
       task.body = blocksMarkdown(input.blocks)
       delete input.blocks
     }
+    const { title, if_title: read } = input
+    if (title != null && read != null && task.title !== read && task.title !== title) return refuseChanged("saved", "the title", `someone changed the title to “${task.title}” after you read it`)
     delete input.if_body_sha256
     delete input.lock_session
+    delete input.if_title
     const states = ["draft", "ready", "in_progress", "in_review", "merged", "completed", "deployed_dev", "deployed_prod", "released", "abandoned"]
     if (input.state && !states.includes(input.state)) {
       return HttpResponse.json({ error: `unknown state ${input.state}` }, { status: 400 })
@@ -341,6 +347,7 @@ export const handlers = [
     await delay(LATENCY_MS)
     const thread = db.threads.find((t) => String(t.id) === params.tid)
     if (!thread) return HttpResponse.json({ error: "thread not found" }, { status: 404 })
+    if (thread.status !== "open") return HttpResponse.json({ error: `this comment thread is already ${thread.status}. To say more, start a new one` }, { status: 422 })
     const input = (await request.json()) as components["schemas"]["ThreadReplyInput"]
     const message = { id: (thread.messages?.length ?? 0) + 1, thread: thread.id, author: db.me.id, role: "reviewer", body: input.body }
     thread.messages = [...(thread.messages ?? []), message]
