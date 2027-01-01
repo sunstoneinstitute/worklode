@@ -14,8 +14,9 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
-// These tests cover the path of a private pitch into Selection (WL-REQ-1609)
-// the way people walk it: through the API, each with their own token.
+// These tests cover the path of a private pitch through Selection (WL-REQ-1609,
+// WL-REQ-1610) the way people walk it: through the API, each with their own
+// token.
 
 // intakeTest is a server with an intake project and the people around it: ada
 // pitches, sam adopts, edda is an Editor, sig a Science Lead, both is both,
@@ -81,7 +82,7 @@ func (it *intakeTest) refused(task, who, method, path string, body any, code int
 	}
 	after := it.get(task)
 	if after.Revision != before.Revision || after.Phase != before.Phase || after.Step != before.Step ||
-		after.Round != before.Round || !after.Task.UpdatedAt.Equal(before.Task.UpdatedAt) || after.Task.State != before.Task.State || after.Task.Assignee != before.Task.Assignee {
+		len(after.Gates) != len(before.Gates) || after.Round != before.Round || !after.Task.UpdatedAt.Equal(before.Task.UpdatedAt) || after.Task.State != before.Task.State || after.Task.Assignee != before.Task.Assignee {
 		it.Errorf("%s %s %s was refused but changed the idea:\n%+v\n%+v", who, method, path, before, after)
 	}
 }
@@ -119,58 +120,148 @@ func (it *intakeTest) adopted() model.IntakeCandidate {
 	return it.ok(c.Task.ID, "sam", "POST", "/api/v1/tasks/"+c.Task.ID+"/assign", nil)
 }
 
-// TestIdeaIsAdopted walks one idea from its pitch to its adopter.
-func TestIdeaIsAdopted(t *testing.T) {
+// atGate2 takes an adopted or returned idea to an open Gate 2 with findings.
+func (it *intakeTest) atGate2(c model.IntakeCandidate) model.IntakeCandidate {
+	it.Helper()
+	id, idea := c.Task.ID, "/api/v1/ideas/"+c.Idea.ID
+	if len(c.Gates) == 0 {
+		it.ok(id, "sam", "POST", "/api/v1/intake/"+id+"/selection", nil)
+	}
+	it.ok(id, "sam", "POST", idea+"/litmus-tests", map[string]any{"date": "2026-10-01", "summary": "fits"})
+	it.ok(id, "sam", "POST", "/api/v1/intake/"+id+"/gate1", map[string]any{"value": "yes"})
+	return it.ok(id, "sam", "PUT", idea+"/pre-research", map[string]any{"date": "2026-10-02", "findings": []string{"a dam list exists"}})
+}
+
+// editorial is an idea that passed Gate 2.
+func (it *intakeTest) editorial() model.IntakeCandidate {
+	it.Helper()
+	c := it.atGate2(it.adopted())
+	return it.ok(c.Task.ID, "sam", "POST", "/api/v1/intake/"+c.Task.ID+"/gate2", model.Gate2Input{Picked: "accept"})
+}
+
+// TestIdeaPassesSelection walks one idea all the way.
+func TestIdeaPassesSelection(t *testing.T) {
 	t.Parallel()
 	it := newIntakeTest(t)
 
 	c := it.pitch()
 	id, idea := c.Task.ID, "/api/v1/ideas/"+c.Idea.ID
 	it.at(c, model.IntakeIdea, model.StepAdopt)
-	if c.Round != 1 || len(c.Facts) != 1 || c.Facts[0].Type != "idea.shared" ||
+	if c.Round != 1 || c.Gates == nil || len(c.Facts) != 1 || c.Facts[0].Type != "idea.shared" ||
 		c.Facts[0].Actor != "ada" || c.Revision != c.Facts[0].Revision {
 		t.Fatalf("shared idea = %+v", c)
 	}
-	// What anyone records about it is a fact in its dossier.
-	c = it.ok(id, "rob", "POST", idea+"/litmus-tests", map[string]any{"date": "2026-10-01", "summary": "fits"})
-	it.at(c, model.IntakeIdea, model.StepAdopt)
-	if len(c.Facts) != 2 || c.Facts[1].Type != "idea.finding_recorded" || c.Facts[1].Actor != "rob" || c.Revision != c.Facts[1].Revision {
-		t.Fatalf("after a litmus test: %+v", c)
-	}
+
 	c = it.ok(id, "ada", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "sam"})
 	it.at(c, model.IntakeSelection, model.StepStartSelection)
+	c = it.ok(id, "sam", "POST", "/api/v1/intake/"+id+"/selection", nil)
+	it.at(c, model.IntakeSelection, model.StepLitmus)
+	if len(c.Gates) != 1 || c.Gate1 == nil || c.Gate1.Key != "gate1" || c.Gate1.Answer != nil {
+		t.Fatalf("Selection poses %+v, want one open gate1", c.Gates)
+	}
+	c = it.ok(id, "rob", "POST", idea+"/litmus-tests", map[string]any{"date": "2026-10-01", "summary": "fits"})
+	it.at(c, model.IntakeSelection, model.StepGate1)
+	c = it.ok(id, "sam", "POST", "/api/v1/intake/"+id+"/gate1", map[string]any{"value": "unsure", "notes": "ask Rob"})
+	it.at(c, model.IntakeSelection, model.StepGate1)
+	if len(c.Gates) != 2 || c.Gates[0].Answer.Value != "unsure" || c.Gates[0].Answer.Notes != "ask Rob" ||
+		c.Gates[0].DecidedBy != "sam" || c.Gate1.Key != "gate1-2" || c.Idea.Intake.PreResearchAuthorized {
+		t.Fatalf("after unsure: %+v", c.Gates)
+	}
+	c = it.ok(id, "sam", "POST", "/api/v1/intake/"+id+"/gate1", map[string]any{"value": "yes"})
+	it.at(c, model.IntakeSelection, model.StepPreResearch)
+	if !c.Idea.Intake.PreResearchAuthorized || c.Gate2 == nil || c.Gate2.Answer != nil {
+		t.Fatalf("after yes: %+v", c)
+	}
+	c = it.ok(id, "sam", "PUT", idea+"/pre-research", map[string]any{"date": "2026-10-02", "findings": []string{"x"}})
+	it.at(c, model.IntakeSelection, model.StepGate2)
+	c = it.ok(id, "sam", "POST", "/api/v1/intake/"+id+"/gate2", map[string]any{"picked": "park", "notes": "next month"})
+	it.at(c, model.IntakeSelection, model.StepGate2)
+	if c.Idea.Intake.Decision != "park" || c.Gate2.Key != "gate2-2" {
+		t.Fatalf("after park: %+v", c)
+	}
+	c = it.ok(id, "sam", "POST", "/api/v1/intake/"+id+"/gate2",
+		model.Gate2Input{Picked: "narrow", Notes: "only dams after 1990"})
+	it.at(c, model.IntakeEditorial, model.StepSignOff)
+	if c.Idea.Intake.Decision != "narrow" || len(c.Gates) != 4 {
+		t.Fatalf("after narrow: %+v", c)
+	}
 
 	metrics := doReq(t, it.metrics, "GET", "/metrics", "", nil).Body.String()
-	for _, action := range []string{"captured", "adopted"} {
-		if want := fmt.Sprintf("worklode_intake_flow_total{action=%q} 1\n", action); !strings.Contains(metrics, want) {
+	for action, n := range map[string]int{"captured": 1, "adopted": 1, "selection_started": 1, "gate1_recorded": 2,
+		"gate2_recorded": 2, "killed": 0} {
+		if want := fmt.Sprintf("worklode_intake_flow_total{action=%q} %d\n", action, n); !strings.Contains(metrics, want) {
 			t.Errorf("metrics missing %s", want)
 		}
 	}
 }
 
-// TestAdoptingRefusals tries what does not belong to an idea or belongs to
-// somebody else.
-func TestAdoptingRefusals(t *testing.T) {
+// TestSelectionRefusals takes one idea through Selection and, at each step,
+// tries what does not belong there yet or belongs to somebody else.
+func TestSelectionRefusals(t *testing.T) {
 	t.Parallel()
 	it := newIntakeTest(t)
 	c := it.pitch()
-	id, idea := c.Task.ID, "/api/v1/ideas/"+c.Idea.ID
+	id, idea, intake := c.Task.ID, "/api/v1/ideas/"+c.Idea.ID, "/api/v1/intake/"+c.Task.ID
+	yes := map[string]any{"value": "yes"}
 
+	// Nobody has adopted it, and an agent cannot by starting.
+	it.refused(id, "bot", "POST", intake+"/selection", nil, 409, "Nobody has adopted this idea yet")
 	it.refused(id, "sam", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "bot"}, 422, "not a person")
 	it.refused(id, "sam", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "nobody"}, 422, "not a person")
+	it.refused(id, "sam", "PUT", idea+"/pre-research", map[string]any{"date": "2026-10-02"}, 409, "Pre-research starts when Gate 1")
 
 	it.ok(id, "sam", "POST", "/api/v1/tasks/"+id+"/assign", nil)
 	it.refused(id, "rob", "POST", "/api/v1/tasks/"+id+"/assign", nil, 403, "sam adopted this idea")
 	it.refused(id, "rob", "POST", "/api/v1/tasks/"+id+"/unassign", nil, 403, "sam adopted this idea")
+	it.refused(id, "rob", "POST", intake+"/selection", nil, 403, "only sam can do this")
+	it.refused(id, "sam", "POST", intake+"/gate1", yes, 409, "Selection has not started yet")
+	it.refused(id, "sam", "POST", intake+"/gate2", model.Gate2Input{Picked: "stop"}, 409, "Selection has not started yet")
+
+	it.ok(id, "sam", "POST", intake+"/selection", nil)
+	it.refused(id, "sam", "POST", intake+"/selection", nil, 409, "already started")
+	it.refused(id, "sam", "POST", "/api/v1/tasks/"+id+"/unassign", nil, 409, "Assign it to another person instead")
+	it.refused(id, "sam", "POST", intake+"/gate1", yes, 409, "Record a litmus test for this round")
+	it.refused(id, "sam", "POST", intake+"/gate1", map[string]any{"value": "maybe"}, 422, "yes, no or unsure")
+	it.refused(id, "sam", "POST", intake+"/gate2", model.Gate2Input{Picked: "stop"}, 409, "Gate 1 comes first")
+	it.refused(id, "sam", "PUT", idea+"/pre-research", map[string]any{"date": "2026-10-02"}, 409, "Pre-research starts when Gate 1")
+	it.refused(id, "ada", "DELETE", idea, nil, 409, "Selection has started")
 	it.refused(id, "rob", "DELETE", idea, nil, 403, "Only the author")
-	c = it.ok(id, "sam", "POST", "/api/v1/tasks/"+id+"/unassign", nil)
-	it.at(c, model.IntakeIdea, model.StepAdopt)
+
+	it.ok(id, "sam", "POST", idea+"/litmus-tests", map[string]any{"date": "2026-10-01"})
+	it.refused(id, "rob", "POST", intake+"/gate1", yes, 403, "only sam can do this")
+	it.refused(id, "ada", "POST", intake+"/gate1", yes, 403, "only sam can do this")
+	it.refused(id, "admin", "POST", intake+"/gate1", yes, 403, "only sam can do this")
+	it.refused(id, "bot", "POST", intake+"/gate1", yes, 403, "only sam can do this")
+	it.ok(id, "sam", "POST", intake+"/gate1", yes)
+	it.refused(id, "sam", "POST", intake+"/gate1", yes, 409, "already recorded")
+
+	accept := model.Gate2Input{Picked: "accept"}
+	it.refused(id, "sam", "POST", intake+"/gate2", accept, 409, "Record the pre-research findings")
+	it.refused(id, "sam", "POST", intake+"/gate2", model.Gate2Input{Picked: "stop"}, 409, "Record the pre-research findings")
+	it.ok(id, "sam", "PUT", idea+"/pre-research", map[string]any{"date": "2026-10-02"})
+	it.refused(id, "rob", "POST", intake+"/gate2", accept, 403, "only sam can do this")
+	it.refused(id, "sam", "POST", intake+"/gate2", model.Gate2Input{Picked: "go"}, 422, "accept, narrow, park or stop")
+	it.refused(id, "sam", "POST", intake+"/gate2", model.Gate2Input{Picked: "narrow"}, 422, "narrowed question")
+
+	// Stop ends it, and the record stays.
+	c = it.ok(id, "sam", "POST", intake+"/gate2", model.Gate2Input{Picked: "stop", Notes: "no data"})
+	it.at(c, model.IntakeKilled, model.StepDone)
+	if c.Task.State != "abandoned" || len(c.Gates) != 2 || c.Idea.Intake.Decision != "stop" {
+		t.Fatalf("stopped = %+v", c)
+	}
+	const kept = "This idea was stopped"
+	it.refused(id, "ada", "PATCH", idea, map[string]any{"title": "x"}, 409, kept)
+	it.refused(id, "ada", "DELETE", idea, nil, 409, kept)
+	it.refused(id, "sam", "POST", idea+"/litmus-tests", map[string]any{"date": "2026-10-01"}, 409, kept)
+	it.refused(id, "sam", "POST", intake+"/gate2", accept, 409, kept)
+	it.refused(id, "admin", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "rob"}, 409, kept)
 
 	wantErr(t, it.do("sam", "GET", "/api/v1/intake/IN-999", nil), http.StatusNotFound, "")
+	wantErr(t, it.do("sam", "POST", "/api/v1/intake/IN-999/selection", nil), http.StatusNotFound, "")
 }
 
 // TestIntakeTaskHasNoSideDoors tries every ordinary task, decision and
-// reference route on an idea nobody has adopted and on one somebody has.
+// reference route on an idea in Selection and in Editorial Evaluation.
 func TestIntakeTaskHasNoSideDoors(t *testing.T) {
 	t.Parallel()
 	it := newIntakeTest(t)
@@ -178,14 +269,16 @@ func TestIntakeTaskHasNoSideDoors(t *testing.T) {
 		"project": "intake", "title": "Other work", "priority": "high", "kind": "chore"})["id"].(string)
 	const intakeOnly = "is an idea in intake"
 
-	for _, c := range []model.IntakeCandidate{it.pitch(), it.adopted()} {
+	for _, c := range []model.IntakeCandidate{it.atGate2(it.adopted()), it.editorial()} {
 		id, task := c.Task.ID, "/api/v1/tasks/"+c.Task.ID
+		gate := c.Gates[len(c.Gates)-1].Key
 		doors := []struct {
 			method, path string
 			body         any
 		}{
 			{"POST", task + "/decisions", map[string]any{"key": "x", "question": "q", "response_type": "yes_no"}},
 			{"POST", task + "/decisions", map[string]any{"key": "gate2-9", "group": "gate2", "question": "q", "response_type": "yes_no"}},
+			{"POST", task + "/decisions/" + gate + "/decide", map[string]any{"picked": []string{"accept"}}},
 			{"PATCH", task, map[string]any{"title": "x"}},
 			{"PATCH", task, map[string]any{"body": "x"}},
 			{"PATCH", task, map[string]any{"priority": "high"}},
@@ -209,7 +302,7 @@ func TestIntakeTaskHasNoSideDoors(t *testing.T) {
 		}
 		for _, d := range doors {
 			// sam adopted the idea and admin may do anything an administrator
-			// can: neither gets past intake here.
+			// can: neither gets past the gates here.
 			for _, who := range []string{"sam", "admin"} {
 				before := it.get(id)
 				rr := it.do(who, d.method, d.path, d.body)
@@ -231,10 +324,21 @@ func TestIntakeTaskHasNoSideDoors(t *testing.T) {
 		if strings.Contains(rr.Body.String(), id) {
 			t.Errorf("claim-next handed out %s, want no idea in intake", rr.Body)
 		}
+		// A gate that is still open cannot be reworded either.
+		if c.Phase == model.IntakeSelection {
+			it.refused(id, "sam", "PATCH", task+"/decisions/"+gate, map[string]any{"question": "Really?"}, 409, intakeOnly)
+		}
 	}
 
+	// A stopped idea stays stopped.
+	c := it.atGate2(it.adopted())
+	id := c.Task.ID
+	it.ok(id, "sam", "POST", "/api/v1/intake/"+id+"/gate2", model.Gate2Input{Picked: "stop"})
+	it.refused(id, "admin", "POST", "/api/v1/tasks/"+id+"/reopen", nil, 409, intakeOnly)
+	it.refused(id, "admin", "DELETE", "/api/v1/tasks/"+id, map[string]any{"justification": "x"}, 409, intakeOnly)
+
 	// A deleted one stays deleted, unless its idea comes back too.
-	c := it.pitch()
+	c = it.pitch()
 	if rr := it.do("ada", "DELETE", "/api/v1/ideas/"+c.Idea.ID, nil); rr.Code != http.StatusNoContent {
 		t.Fatalf("delete idea = %d %s", rr.Code, rr.Body)
 	}
@@ -311,6 +415,26 @@ func TestDeletedIdeaFreesItsAdopter(t *testing.T) {
 	}
 }
 
+// TestStartingSelectionAdopts: a person's own pitch needs no adoption first
+// (WL-REQ-125), so whoever starts Selection has taken it on. An AI's does.
+func TestStartingSelectionAdopts(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.pitch()
+	c = it.ok(c.Task.ID, "ada", "POST", "/api/v1/intake/"+c.Task.ID+"/selection", nil)
+	it.at(c, model.IntakeSelection, model.StepLitmus)
+	if c.Task.Assignee != "ada" {
+		t.Errorf("adopter = %q, want ada", c.Task.Assignee)
+	}
+
+	i := decodeIdea(t, it.do("bot", "POST", "/api/v1/ideas",
+		map[string]any{"title": "Lakes", "body": "Which ones shrink?", "type": "general"}), http.StatusCreated)
+	i = decodeIdea(t, it.do("bot", "POST", "/api/v1/ideas/"+i.ID+"/share", nil), http.StatusOK)
+	it.refused(i.Task, "ada", "POST", "/api/v1/intake/"+i.Task+"/selection", nil, 409, "Nobody has adopted this idea yet")
+	it.ok(i.Task, "ada", "POST", "/api/v1/tasks/"+i.Task+"/assign", nil)
+	it.ok(i.Task, "ada", "POST", "/api/v1/intake/"+i.Task+"/selection", nil)
+}
+
 // TestAdoptingSeveralAtOnce: one person takes on ideas at the same moment, and
 // none of them trips over the Crew row another one adds.
 func TestAdoptingSeveralAtOnce(t *testing.T) {
@@ -324,7 +448,11 @@ func TestAdoptingSeveralAtOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	for i, id := range ids {
 		wg.Go(func() {
-			codes[i] = it.do("edda", "POST", "/api/v1/tasks/"+id+"/assign", nil)
+			path := "/api/v1/tasks/" + id + "/assign"
+			if i%2 == 1 {
+				path = "/api/v1/intake/" + id + "/selection"
+			}
+			codes[i] = it.do("edda", "POST", path, nil)
 		})
 	}
 	wg.Wait()
@@ -332,6 +460,20 @@ func TestAdoptingSeveralAtOnce(t *testing.T) {
 		if rr.Code/100 != 2 || it.get(ids[i]).Task.Assignee != "edda" {
 			t.Errorf("idea %d = %d %s", i, rr.Code, rr.Body)
 		}
+	}
+}
+
+// TestEndedIdeaSaysWhy: an idea that was stopped keeps who, when and why.
+func TestEndedIdeaSaysWhy(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.atGate2(it.adopted())
+	if c.Ended != nil {
+		t.Errorf("a running idea ended: %+v", c.Ended)
+	}
+	c = it.ok(c.Task.ID, "sam", "POST", "/api/v1/intake/"+c.Task.ID+"/gate2", model.Gate2Input{Picked: "stop", Notes: "No data before 2010."})
+	if c.Ended == nil || c.Ended.By != "sam" || c.Ended.At.IsZero() || c.Ended.Reason != "No data before 2010." {
+		t.Errorf("ended by a stop = %+v", c.Ended)
 	}
 }
 
@@ -346,6 +488,7 @@ func TestIntakeRefusalsNamePeople(t *testing.T) {
 	}
 	c := it.adopted()
 	id := c.Task.ID
+	it.refused(id, "rob", "POST", "/api/v1/intake/"+id+"/selection", nil, 403, "Sam Vik adopted this idea, so only Sam Vik can do this.")
 	it.refused(id, "rob", "POST", "/api/v1/tasks/"+id+"/assign", nil, 403, "Only Sam Vik or an administrator")
 	it.refused(id, "sam", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "bot"}, 422, `"Bot" is not a person`)
 }

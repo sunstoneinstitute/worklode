@@ -526,8 +526,21 @@ func TestWebAppIdeas(t *testing.T) {
 	resp, body = call(srv.URL, http.MethodPost, path+"/litmus-tests",
 		`{"date":"2026-10-01","summary":"Passes","recommendations":["Narrow to offshore"]}`, adm)
 	want(resp, body, http.StatusCreated)
-	resp, body = call(srv.URL, http.MethodPut, path+"/pre-research",
-		`{"date":"2026-10-02","findings":["Three subsidy schemes"]}`, adm)
+	// Pre-research waits for Gate 1, which the adopter records (WL-REQ-1610).
+	preResearch := `{"date":"2026-10-02","findings":["Three subsidy schemes"]}`
+	resp, body = call(srv.URL, http.MethodPut, path+"/pre-research", preResearch, adm)
+	want(resp, body, http.StatusConflict)
+	resp, body = call(srv.URL, http.MethodPost, "/api/v1/projects/intake/participants", `{"actor":"bob","role":"member"}`, adm)
+	want(resp, body, http.StatusCreated)
+	for _, act := range []struct{ path, body string }{
+		{"/api/v1/tasks/" + idea.Task + "/assign", `{}`},
+		{"/api/v1/intake/" + idea.Task + "/selection", `{}`},
+		{"/api/v1/intake/" + idea.Task + "/gate1", `{"value":"yes"}`},
+	} {
+		resp, body = call(srv.URL, http.MethodPost, act.path, act.body, b)
+		want(resp, body, http.StatusOK)
+	}
+	resp, body = call(srv.URL, http.MethodPut, path+"/pre-research", preResearch, adm)
 	want(resp, body, http.StatusOK)
 	resp, body = call(srv.URL, http.MethodGet, path+"/litmus-tests", "", b)
 	want(resp, body, http.StatusOK)
@@ -547,11 +560,12 @@ func TestWebAppIdeas(t *testing.T) {
 	if !strings.Contains(body, "Subsidy register") {
 		t.Errorf("sources = %s, want the added source", body)
 	}
-	resp, body = call(srv.URL, http.MethodPatch, path+"/intake",
-		`{"pre_research_authorized":true,"decision":"narrow"}`, b)
+	resp, body = call(srv.URL, http.MethodPost, "/api/v1/intake/"+idea.Task+"/gate2", `{"picked":"park"}`, b)
 	want(resp, body, http.StatusOK)
-	if !strings.Contains(body, `"decision":"narrow"`) {
-		t.Errorf("patched intake = %s, want decision narrow", body)
+	resp, body = call(srv.URL, http.MethodGet, path, "", a)
+	want(resp, body, http.StatusOK)
+	if !strings.Contains(body, `"decision":"park"`) {
+		t.Errorf("idea after Gate 2 = %s, want decision park", body)
 	}
 	resp, body = call(srv.URL, http.MethodGet, "/ideas/"+idea.ID+"/intake", "", map[string]string{"Cookie": b["Cookie"]})
 	want(resp, body, http.StatusOK)
@@ -572,13 +586,21 @@ func TestWebAppIdeas(t *testing.T) {
 	resp, body = call(srv.URL, http.MethodGet, "/api/v1/ideas/"+priv.ID+"/litmus-tests", "", b)
 	want(resp, body, http.StatusNotFound)
 
-	// 4. Deleting the shared idea tombstones its task.
+	// 4. An idea in Selection is kept. One nobody has started on is deleted
+	// with its task.
 	resp, body = call(srv.URL, http.MethodDelete, path, "", a)
+	want(resp, body, http.StatusConflict)
+	resp, body = call(srv.URL, http.MethodPost, "/api/v1/ideas/"+priv.ID+"/share", "", a)
+	want(resp, body, http.StatusOK)
+	if err := json.Unmarshal([]byte(body), &priv); err != nil || priv.Task == "" {
+		t.Fatalf("shared idea = %s (err %v), want a task", body, err)
+	}
+	resp, body = call(srv.URL, http.MethodDelete, "/api/v1/ideas/"+priv.ID, "", a)
 	want(resp, body, http.StatusNoContent)
 	resp, body = call(srv.URL, http.MethodGet, "/api/v1/tasks?project=intake&deleted=true", "", b)
 	want(resp, body, http.StatusOK)
-	if !strings.Contains(body, idea.Task) {
-		t.Errorf("tombstoned intake tasks = %s, want %s", body, idea.Task)
+	if !strings.Contains(body, priv.Task) {
+		t.Errorf("tombstoned intake tasks = %s, want %s", body, priv.Task)
 	}
 
 	// 5. The pages are the SPA shell.

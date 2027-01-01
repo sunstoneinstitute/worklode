@@ -43,11 +43,6 @@ func (c *Client) DeleteIdea(ctx context.Context, id, justification string) error
 	return err
 }
 
-// SetIdeaIntake calls PATCH /api/v1/ideas/{id}/intake.
-func (c *Client) SetIdeaIntake(ctx context.Context, id string, in model.PatchIdeaIntakeInput) (model.Idea, []byte, error) {
-	return doJSON[model.Idea](ctx, c, http.MethodPatch, ideaPath(id)+"/intake", in, "idea")
-}
-
 // ListLitmusTests calls GET /api/v1/ideas/{id}/litmus-tests.
 func (c *Client) ListLitmusTests(ctx context.Context, id string) (model.LitmusTestListResponse, []byte, error) {
 	return doJSON[model.LitmusTestListResponse](ctx, c, http.MethodGet, ideaPath(id)+"/litmus-tests", nil, "litmus test list")

@@ -1,30 +1,92 @@
-// intake.go serves the path of a shared idea (WL-REQ-1609): one candidate's
-// dossier.
+// intake.go serves the path of a shared idea (WL-REQ-1609, WL-REQ-1610): one
+// candidate's dossier, and the acts of Selection.
 package api
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/store"
 )
+
+// writeIntakeErr maps an intake store error. A store.FieldError is 422 naming
+// the field and saying what to enter; every other refusal carries the store's
+// own sentence, which says what is missing and who can do it.
+func (s *server) writeIntakeErr(w http.ResponseWriter, err error) {
+	var fe *store.FieldError
+	if errors.As(err, &fe) {
+		writeJSON(w, http.StatusUnprocessableEntity, model.ErrorResponse{
+			Error: fe.Msg, Fields: map[string]string{fe.Field: fe.Msg}})
+		return
+	}
+	s.mapStoreErr(w, err)
+}
+
+// writeCandidate answers an act of Selection with the candidate as it now
+// stands, counting it under action.
+func (s *server) writeCandidate(w http.ResponseWriter, c *model.IntakeCandidate, err error, action string) {
+	if err != nil {
+		s.writeIntakeErr(w, err)
+		return
+	}
+	s.observeIntake(action)
+	if c.Phase == model.IntakeKilled && action != intakeKilled {
+		s.observeIntake(intakeKilled)
+	}
+	writeJSON(w, http.StatusOK, c)
+}
 
 // getIntake handles GET /api/v1/intake/{id}, id being the intake task.
 func (s *server) getIntake(w http.ResponseWriter, r *http.Request) {
 	c, err := s.st.GetIntake(r.Context(), r.PathValue("id"))
 	if err != nil {
-		s.mapStoreErr(w, err)
+		s.writeIntakeErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, c)
 }
 
+// startSelection handles POST /api/v1/intake/{id}/selection. No body.
+func (s *server) startSelection(w http.ResponseWriter, r *http.Request) {
+	c, err := s.st.StartSelection(r.Context(), actorIDFrom(r), r.PathValue("id"))
+	s.writeCandidate(w, c, err, intakeSelectionStarted)
+}
+
+// recordGate1 handles POST /api/v1/intake/{id}/gate1.
+func (s *server) recordGate1(w http.ResponseWriter, r *http.Request) {
+	var in model.Gate1Input
+	if err := readJSON(w, r, &in); err != nil {
+		writeBodyErr(w, err)
+		return
+	}
+	c, err := s.st.RecordGate1(r.Context(), actorIDFrom(r), r.PathValue("id"), in)
+	s.writeCandidate(w, c, err, intakeGate1Recorded)
+}
+
+// recordGate2 handles POST /api/v1/intake/{id}/gate2.
+func (s *server) recordGate2(w http.ResponseWriter, r *http.Request) {
+	var in model.Gate2Input
+	if err := readJSON(w, r, &in); err != nil {
+		writeBodyErr(w, err)
+		return
+	}
+	c, err := s.st.RecordGate2(r.Context(), actorIDFrom(r), r.PathValue("id"), in)
+	s.writeCandidate(w, c, err, intakeGate2Recorded)
+}
+
 // intakeActions bounds worklode_intake_flow_total's one label, in the order an
 // idea passes them.
-var intakeActions = []string{intakeCaptured, intakeAdopted}
+var intakeActions = []string{intakeCaptured, intakeAdopted, intakeSelectionStarted,
+	intakeGate1Recorded, intakeGate2Recorded, intakeKilled}
 
 const (
-	intakeCaptured = "captured"
-	intakeAdopted  = "adopted"
+	intakeCaptured         = "captured"
+	intakeAdopted          = "adopted"
+	intakeSelectionStarted = "selection_started"
+	intakeGate1Recorded    = "gate1_recorded"
+	intakeGate2Recorded    = "gate2_recorded"
+	intakeKilled           = "killed"
 )
 
 // observeIntake counts one step an idea took. Nil-safe.
@@ -39,6 +101,20 @@ func (s *server) observeIntake(action string) {
 var intakeRouteDocs = map[string]routeDoc{
 	"GET /api/v1/intake/{id}": {
 		summary:   "Read one idea's dossier by its intake task",
+		responses: map[int]any{http.StatusOK: model.IntakeCandidate{}},
+	},
+	"POST /api/v1/intake/{id}/selection": {
+		summary:   "Start Selection on an adopted idea",
+		responses: map[int]any{http.StatusOK: model.IntakeCandidate{}},
+	},
+	"POST /api/v1/intake/{id}/gate1": {
+		summary:   "Record Gate 1: accept and authorize pre-research, or not yet",
+		request:   model.Gate1Input{},
+		responses: map[int]any{http.StatusOK: model.IntakeCandidate{}},
+	},
+	"POST /api/v1/intake/{id}/gate2": {
+		summary:   "Record Gate 2: accept, narrow, park or stop",
+		request:   model.Gate2Input{},
 		responses: map[int]any{http.StatusOK: model.IntakeCandidate{}},
 	},
 }

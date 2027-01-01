@@ -1363,7 +1363,7 @@ func (s *server) observeProjectDocumentWrite(op string) {
 }
 
 // ideaWriteOps bounds worklode_ideas_writes_total's one label.
-var ideaWriteOps = []string{"create", "update", "share", "intake", "delete", "litmus", "pre_research"}
+var ideaWriteOps = []string{"create", "update", "share", "delete", "litmus", "pre_research"}
 
 var jumpOutcomes = []string{"ok", "empty", "error"}
 

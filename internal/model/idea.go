@@ -48,13 +48,6 @@ type PatchIdeaInput struct {
 	LitmusTestID *string   `json:"litmus_test_id,omitempty"`
 }
 
-// PatchIdeaIntakeInput is the request body of PATCH
-// /api/v1/ideas/{id}/intake; it replaces both fields.
-type PatchIdeaIntakeInput struct {
-	PreResearchAuthorized bool   `json:"pre_research_authorized"`
-	Decision              string `json:"decision"`
-}
-
 // IdeaListResponse is the response body of GET /api/v1/ideas.
 type IdeaListResponse struct {
 	Ideas []Idea `json:"ideas"`
@@ -62,7 +55,7 @@ type IdeaListResponse struct {
 
 // LitmusTest is one litmus-test result recorded on a shared idea
 // (WL-REQ-1800). Date is YYYY-MM-DD. Round is the pass through Selection it
-// belongs to.
+// belongs to: only one of the idea's current round counts at Gate 1.
 type LitmusTest struct {
 	ID              string   `json:"id"`
 	Date            string   `json:"date"`
