@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { type Ref, useState } from "react"
 import { useOpenThread, useReplyThread, useResolveThread } from "@/api/mutations"
 import type { ReviewThread, ThreadSubject } from "@/api/queries"
 import { AppLink } from "@/components/view/app-link"
@@ -20,9 +20,11 @@ type Intent = keyof typeof INTENTS
  * viewer who is not signed in: the threads without the forms. `comparing` is
  * for a body that shows its changes, where no text can be selected (WL-REQ-1912).
  * `sections` names the headings on the page by their anchor, so a comment links
- * to the one it is about.
+ * to the one it is about. `reading` says the body is a BodyView, where BodyKeys
+ * selects the text.
  */
 export function CommentPanel({
+  ref,
   subject,
   version,
   threads,
@@ -31,7 +33,9 @@ export function CommentPanel({
   readOnly = false,
   comparing = false,
   sections,
+  reading = false,
 }: {
+  ref?: Ref<HTMLElement>
   subject: ThreadSubject
   version: number
   threads: ReviewThread[]
@@ -40,9 +44,10 @@ export function CommentPanel({
   readOnly?: boolean
   comparing?: boolean
   sections?: Record<string, string>
+  reading?: boolean
 }) {
   return (
-    <section aria-label="Comments" className="flex flex-col gap-4 text-sm">
+    <section ref={ref} aria-label="Comments" className="flex flex-col gap-4 text-sm">
       <h2 className="font-medium">Comments</h2>
       {readOnly ? (
         <p>Sign in to comment.</p>
@@ -53,7 +58,10 @@ export function CommentPanel({
       ) : pending ? (
         <Composer subject={subject} openOn={subject.openOn} version={version} pending={pending} onOpened={onOpened} />
       ) : (
-        <p className="text-text-primary/70">Select text in the body to comment on it. A comment anchors to the text as loaded.</p>
+        <p className="text-text-primary/70">
+          Select text in the body to comment on it. A comment anchors to the text as loaded.
+          {reading ? " With the keyboard, press Tab until the text has the frame, move with the arrow keys, select with Shift, then press Enter." : null}
+        </p>
       )}
       {threads.length === 0 && (readOnly || subject.openOn !== undefined) ? <p className="text-text-primary/70">No comments yet.</p> : null}
       <ul className="flex flex-col gap-3">
