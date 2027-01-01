@@ -284,6 +284,15 @@ export const handlers = [
     return HttpResponse.json(body)
   }),
 
+  http.post("/api/v1/docs/:id/body/measure", async ({ request }) => {
+    await delay(LATENCY_MS)
+    const { blocks } = (await request.json()) as components["schemas"]["MeasureBodyInput"]
+    const tokens = Math.floor((blocksMarkdown(blocks ?? []).length * 4) / 7)
+    const { soft, hard } = db.planBudget
+    const body: Ok<"/api/v1/docs/{id}/body/measure", "post"> = { tokens, soft, hard, outcome: tokens > hard ? "refused" : tokens > soft ? "warn" : "ok" }
+    return HttpResponse.json(body)
+  }),
+
   // Threads (WL-REQ-1323). Opening checks the anchor's quote against the stored bytes, as the server does.
   // Reviews are read-only here: the review, its list and its guide (WL-REQ-1775)
   http.get("/api/v1/reviews", async ({ request }) => {

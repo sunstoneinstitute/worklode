@@ -307,6 +307,15 @@ export async function saveBody(target: BodyTarget, subject: BodySubject, input: 
   throw failure(error as ErrorResponse, response)
 }
 
+export type BodyMeasure = components["schemas"]["BodyMeasure"]
+
+/** How long a document's text in an editor is, and what a save of it would get */
+export async function measureBody(id: string, blocks: components["schemas"]["EditorBlock"][]): Promise<BodyMeasure> {
+  const { data, error, response } = await api.POST("/api/v1/docs/{id}/body/measure", { params: { path: { id } }, body: { blocks } })
+  if (error) throw failure(error, response)
+  return data
+}
+
 export type FormSubmitResult = { ok: true } | { ok: false; conflict: BodyConflict } | { ok: false; lock: BodyLock }
 type RawSubmit = (url: string, init: { body: unknown }) => Promise<{ error?: unknown; response: Response }>
 

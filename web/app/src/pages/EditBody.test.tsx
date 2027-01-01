@@ -184,6 +184,41 @@ test("an existing draft opens before the server's blocks, and Discard draft goes
   expect(draftKey()).toBeUndefined()
 })
 
+test("a plan that gets too long says so before it is saved, and takes it back", async () => {
+  db.planBudget = { soft: 10, hard: 20 }
+  db.docs.push({ id: 90, ref: "WEB-PLAN-90", project: "web", kind: "plan", number: 90, title: "Web plan", status: "draft", body: "plan text\n" })
+  const saves: string[] = []
+  server.events.on("request:start", ({ request }) => {
+    if (request.method === "PUT" && request.url.endsWith("/body")) saves.push(request.url)
+  })
+  await renderApp("/projects/web/plan/90/edit")
+  await waitFor(async () => expect(await body()).toHaveAttribute("contenteditable", "true"))
+  expect(screen.queryByText(/This plan is/)).not.toBeInTheDocument()
+
+  await userEvent.type(await body(), "twenty characters ok")
+  expect(await screen.findByText(/This plan is getting long: over 10 tokens/, undefined, { timeout: 3000 })).toHaveTextContent("It has about 17 now.")
+  await userEvent.type(await body(), "twenty characters ok")
+  expect(await screen.findByText(/This plan is too long to save: the limit is 20 tokens/, undefined, { timeout: 3000 })).toHaveTextContent("It has about 28 now.")
+  expect(await body()).toHaveAttribute("contenteditable", "true")
+  expect(saves).toEqual([])
+
+  await userEvent.type(await body(), "{Backspace>45/}")
+  await waitFor(() => expect(screen.queryByText(/This plan is/)).not.toBeInTheDocument(), { timeout: 3000 })
+})
+
+test("a rule is not measured, since it has no limit", async () => {
+  const asked: string[] = []
+  server.events.on("request:start", ({ request }) => {
+    if (request.url.includes("/measure")) asked.push(request.url)
+  })
+  db.planBudget = { soft: 0, hard: 1 }
+  await renderApp("/projects/web/rule/7/edit")
+  await waitFor(async () => expect(await body()).toHaveAttribute("contenteditable", "true"))
+  await typeAndSave("more")
+  await waitFor(() => expect(rule().body).toBe("morev1 text\n"))
+  expect(asked).toEqual([])
+})
+
 test("leaving with unsaved changes asks first", async () => {
   const { router } = await renderApp("/projects/web/rule/7/edit")
   await waitFor(async () => expect(await body()).toHaveAttribute("contenteditable", "true"))

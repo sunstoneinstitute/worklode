@@ -65,6 +65,7 @@ var staysOpen = map[string]string{
 	// Nothing of the project changes.
 	"POST /api/v1/home/reviewed":            "a person's own reading mark",
 	"POST /api/v1/projects/{id}/preview":    "shows a text that nobody has saved",
+	"POST /api/v1/docs/{id}/body/measure":   "measures a text that nobody has saved",
 	"POST /mcp":                             "calls the routes below",
 	"POST /auth/oidc/token":                 "sign-in",
 	"POST /auth/cli/token":                  "sign-in",

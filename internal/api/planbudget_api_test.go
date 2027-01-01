@@ -83,6 +83,49 @@ func TestCreateDocPlanTokenBudget(t *testing.T) {
 	}
 }
 
+// TestMeasureBody: the editor hears what a save would get before it saves, and
+// nothing is stored.
+func TestMeasureBody(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServerWithConfig(t, api.Config{
+		WebOpen: true, PlanTokensSoft: "50", PlanTokensHard: "100",
+	})
+	createProject(t, st, "proj")
+	plan := createDocViaAPI(t, h, token, model.CreateDocInput{
+		Project: "proj", Kind: "plan", Slug: "long-plan", Body: model.Markdown(planBudgetBody(50)),
+	})
+	spec := createDocViaAPI(t, h, token, model.CreateDocInput{
+		Project: "proj", Kind: "spec", Slug: "long-spec", Body: docSpecBody,
+	})
+	measure := func(id int64, runes int) model.BodyMeasure {
+		t.Helper()
+		blocks := []model.EditorBlock{{Type: "paragraph", Content: []model.InlineContent{{Type: "text", Text: strings.Repeat("x", runes)}}}}
+		rr := doReq(t, h, "POST", docPath(id, "/body/measure"), token, model.MeasureBodyInput{Blocks: blocks})
+		if rr.Code != http.StatusOK {
+			t.Fatalf("measure = %d %s", rr.Code, rr.Body)
+		}
+		var got model.BodyMeasure
+		decodeInto(t, rr, &got)
+		return got
+	}
+	for runes, want := range map[int]string{70: "ok", 140: "warn", 350: "refused"} {
+		got := measure(plan.ID, runes)
+		// Save measures the text with its final newline
+		if got.Outcome != want || got.Soft != 50 || got.Hard != 100 || got.Tokens < runes*4/7 || got.Tokens > runes*4/7+1 {
+			t.Errorf("%d runes measured as %+v, want %s", runes, got, want)
+		}
+	}
+	if got := measure(spec.ID, 350); got.Outcome != "ok" || got.Hard != 0 {
+		t.Errorf("a spec measured as %+v, want no limit", got)
+	}
+	if rr := doReq(t, h, "POST", docPath(99999, "/body/measure"), token, model.MeasureBodyInput{}); rr.Code != http.StatusNotFound {
+		t.Errorf("an unknown document = %d, want 404", rr.Code)
+	}
+	if d, err := st.GetDoc(t.Context(), plan.ID); err != nil || d.Version != plan.Version || d.Body != plan.Body {
+		t.Errorf("the plan changed: %+v, %v", d, err)
+	}
+}
+
 func TestUpdateDocBodyPlanTokenBudget(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServerWithConfig(t, api.Config{

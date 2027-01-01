@@ -1851,6 +1851,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/docs/{id}/body/measure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Measure a body that is being edited against its project's length budget, storing nothing */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["MeasureBodyInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BodyMeasure"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/docs/{id}/edges": {
         parameters: {
             query?: never;
@@ -13130,6 +13190,12 @@ export interface components {
             session?: string;
             subject_id?: string;
         };
+        BodyMeasure: {
+            hard?: number;
+            outcome?: string;
+            soft?: number;
+            tokens?: number;
+        };
         Brief: {
             blobs?: components["schemas"]["TaskBlob"][] | null;
             blocking_plans?: components["schemas"]["DocRef"][] | null;
@@ -14729,6 +14795,9 @@ export interface components {
             by?: string;
             lock?: components["schemas"]["BodyLock"];
             reason?: string;
+        };
+        MeasureBodyInput: {
+            blocks?: components["schemas"]["EditorBlock"][] | null;
         };
         MergeReport: {
             repo?: string;

@@ -386,6 +386,27 @@ type UpdateDocBodyInput struct {
 	LockSession  string `json:"lock_session,omitempty"`
 }
 
+// MeasureBodyInput is the body of POST /api/v1/docs/{id}/body/measure: a text
+// somebody is still writing, as the editor would save it.
+type MeasureBodyInput struct {
+	Blocks []EditorBlock `json:"blocks"`
+}
+
+// BodyMeasure is how long a body is, in estimated tokens, against the soft and
+// hard budget of its project (WL-REQ-172). Outcome is one of
+// BodyMeasureOutcomes. Only a plan has a budget: for any other document Soft and
+// Hard are 0 and Outcome is ok.
+type BodyMeasure struct {
+	Tokens  int    `json:"tokens"`
+	Soft    int    `json:"soft"`
+	Hard    int    `json:"hard"`
+	Outcome string `json:"outcome"`
+}
+
+// BodyMeasureOutcomes are what a save of the body would get: saved, saved with
+// a warning, or refused.
+var BodyMeasureOutcomes = []string{"ok", "warn", "refused"}
+
 // DocEdgeInput is one document edge as a caller names it: the request body of
 // POST and DELETE /api/v1/docs/{id}/edges, and an element of
 // ReplaceDocEdgesInput. Type is a declared doc_edges type (WL-REQ-1288);

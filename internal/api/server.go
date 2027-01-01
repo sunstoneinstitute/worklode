@@ -752,6 +752,10 @@ type server struct {
 	// observePlanBudgetCheck. Only plan bodies are checked, so a spec/ADR
 	// write never contributes a data point.
 	planBudgetChecks *prometheus.CounterVec
+
+	// planMeasures counts the plan texts measured while they are edited, by
+	// outcome. Pre-seeded with the same outcomes.
+	planMeasures *outcomeCounter
 }
 
 // intakeProject returns the project shared ideas go to (WL-REQ-1799), and
@@ -1012,6 +1016,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("GET /api/v1/projects/{id}/terms", s.listTerms)
 	r.api("GET /api/v1/projects/{id}/terms/{slug}", s.getTerm)
 	r.api("PUT /api/v1/docs/{id}/body", s.updateDocBody)
+	r.api("POST /api/v1/docs/{id}/body/measure", s.measureBody)
 	r.api("POST /api/v1/docs/{id}/patch", s.patchDoc)
 	r.api("PUT /api/v1/docs/{id}/edges", s.replaceDocEdges)
 	r.api("POST /api/v1/docs/{id}/edges", s.linkDocEdge)
