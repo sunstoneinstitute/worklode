@@ -16,6 +16,8 @@ const TYPED = "The numbers in part two do not add up"
 
 const corner = () => within(screen.getByRole("region", { name: /Notifications/ }))
 const toast = async (title: string | RegExp) => (await corner().findByText(title)).closest("li")!
+/** What was typed in a form that has left the page */
+const kept = (act: string) => within(screen.getByRole("region", { name: `What you wrote under “${act}”` }))
 const rowOf = async (text: string) => within((await screen.findByText(text)).closest("li")!)
 
 let user = userEvent.setup()
@@ -105,7 +107,7 @@ describe("a write whose answer is lost", () => {
         const note = await toast(`No clear answer to “${one.name}”`)
         expect(note).toHaveTextContent(/it is not known whether (this|it) was recorded\. The page has been read again, so look there before you try again\./)
         expect(document.body).not.toHaveTextContent(/refused/)
-        if (one.box) expect(within(note).getByRole("textbox", { name: "What you wrote:" })).toHaveValue(TYPED)
+        if (one.box) expect(kept(one.name).getByText(TYPED)).toBeInTheDocument()
       })
     }
 
@@ -282,9 +284,9 @@ describe("typed text when somebody else was first", () => {
   }
 
   it.each([
-    { page: "Reviews", path: "/reviews", text: "Launch plan", button: "Request changes", box: "What has to change?", send: "Request changes", route: "/api/v1/approvals/:id/decide", error: "this approval has already been decided", first: decided },
-    { page: "Decisions", path: "/projects/p1/decisions", text: "Which unit leads?", button: "Answer", box: "Your answer", send: "Record answer", route: "/api/v1/tasks/:id/decisions/:key/decide", error: "Ada Lovelace already answered this question, and an answer is final: “Grams”. To ask again, add a new question", first: answered },
-  ])("$page keeps it with the reason, to copy, until the reader dismisses it", async ({ path, text, button, box, send, route, error, first }) => {
+    { page: "Reviews", act: askForChanges.name, path: "/reviews", text: "Launch plan", button: "Request changes", box: "What has to change?", send: "Request changes", route: "/api/v1/approvals/:id/decide", error: "this approval has already been decided", first: decided },
+    { page: "Decisions", act: "Answer WL-3/unit", path: "/projects/p1/decisions", text: "Which unit leads?", button: "Answer", box: "Your answer", send: "Record answer", route: "/api/v1/tasks/:id/decisions/:key/decide", error: "Ada Lovelace already answered this question, and an answer is final: “Grams”. To ask again, add a new question", first: answered },
+  ])("$page keeps it, to copy, until the reader discards it", async ({ act, path, text, button, box, send, route, error, first }) => {
     const { row } = await write(path, text, button, box)
     server.use(
       http.post(route, () => {
@@ -293,36 +295,32 @@ describe("typed text when somebody else was first", () => {
       }),
     )
     await user.click(row.getByRole("button", { name: send }))
-    const note = await toast(/was refused$/)
+    const note = await toast(`“${act}” was refused`)
     expect(note).toHaveTextContent(new RegExp(error, "i"))
-    expect(within(note).getByRole("textbox", { name: "What you wrote:" })).toHaveValue(TYPED)
-    await user.click(within(note).getByRole("button", { name: "Copy" }))
+    await user.click(kept(act).getByRole("button", { name: "Copy it" }))
     expect(await navigator.clipboard.readText()).toBe(TYPED)
 
-    // Another act takes back a refusal, but not the reader's own words
-    await user.click(screen.getAllByRole("button", { name: button })[0])
-    expect(within(note).getByRole("textbox")).toHaveValue(TYPED)
+    // Closing the reason leaves the reader's own words
     await user.click(within(note).getByRole("button", { name: "Close toast" }))
     await waitFor(() => expect(note).not.toBeInTheDocument())
+    await user.click(kept(act).getByRole("button", { name: "Discard it" }))
+    expect(screen.queryByText(TYPED)).not.toBeInTheDocument()
   })
 
   it("keeps it when the form goes while they are still writing, but not when they cancel", async () => {
     const { queryClient, row } = await write("/reviews", "Launch plan", "Request changes", "What has to change?")
     decided()
     await act(() => queryClient.invalidateQueries())
-    const note = await toast("“Request changes: Launch plan, version 1” was not sent")
-    expect(note).toHaveTextContent("It is no longer open here. Somebody else may have been first.")
-    expect(within(note).getByRole("textbox")).toHaveValue(TYPED)
+    await waitFor(() => expect(kept(askForChanges.name).getByText(TYPED)).toBeInTheDocument())
     expect(row.queryByRole("textbox")).not.toBeInTheDocument()
-    await user.click(within(note).getByRole("button", { name: "Close toast" }))
-    await waitFor(() => expect(note).not.toBeInTheDocument())
+    await user.click(kept(askForChanges.name).getByRole("button", { name: "Discard it" }))
 
     const next = within(screen.getAllByRole("button", { name: "Request changes" })[0].closest("li")!)
     await user.click(next.getByRole("button", { name: "Request changes" }))
     await user.type(next.getByRole("textbox"), "Never mind")
     await user.click(next.getByRole("button", { name: "Cancel" }))
     expect(next.queryByRole("textbox")).not.toBeInTheDocument()
-    expect(corner().queryByText(/was not sent$/)).not.toBeInTheDocument()
+    expect(screen.queryByText("Never mind")).not.toBeInTheDocument()
   })
 })
 

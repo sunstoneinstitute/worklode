@@ -1,86 +1,61 @@
-import { createContext, useContext, useEffect, useEffectEvent, useRef, useState } from "react"
+import { createContext, useContext, useEffect, useRef, useState } from "react"
 import { useRouter } from "@tanstack/react-router"
-import { LostAnswer } from "@/api/queries"
+import { LostAnswer, onceRecorded } from "@/api/queries"
 import { focusMain } from "@/components/view/main"
-import { dismissRefusals, keepLaterWords, keepRefusal, keepWords, takeBack } from "@/lib/corner"
-
-interface Failure {
-  act: string
-  error: Error
-  /** What the form held when it was sent, and when it left the page */
-  sent: string
-  words?: string
-  /** Its line in the corner, once it is there */
-  corner?: string | number
-}
+import { dismissRefusals, keepRefusal } from "@/lib/corner"
 
 /** Set to true by a popover as its reader closes it: they have seen what is in it */
 export const ClosedByReader = createContext({ current: false })
+
+/**
+ * The place on the page for failures whose controls have gone (`KeepRefusals`).
+ * It takes the error, or undefined when the reader acts again. It answers
+ * false when it has left the page itself.
+ */
+export const RefusalPlace = createContext<((error: Error | undefined) => boolean) | undefined>(undefined)
 
 /**
  * Sends a write that may fail, for a control that says so beside itself. A
  * refusal often means that the page was out of date, and an answer that got lost
  * may hide a write that was recorded. The page then reads its data again, and
  * that can take the control away before anyone has read the reason. The reason
- * then stays in the corner of the window (`src/lib/corner.tsx`). It goes from
- * either place when it turns out that the write was recorded (`LostAnswer`).
- *
- * A form passes what is typed in it. Those words go to the corner too when the
- * form leaves the page, also when somebody else was first while they were still
- * being written.
+ * then goes to the `KeepRefusals` around the control. Without one it stays in
+ * the corner of the window (`src/lib/corner.tsx`). It goes from any of these
+ * when it turns out that the write was recorded (`LostAnswer`).
  */
-export function useRefusal(form?: { act: string; words: string }) {
+export function useRefusal() {
   const [failed, setFailed] = useState<Error | null>(null)
   const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | null
   const closed = useContext(ClosedByReader)
+  const place = useContext(RefusalPlace)
   const mounted = useRef(false)
   const acted = useRef(false)
-  const sending = useRef(false)
-  const shown = useRef<Failure>(undefined)
-  /** The words that need no keeping: recorded, or given up by their writer */
-  const settled = useRef("")
-  /** What was sent turned out to be recorded, so words that differ were typed after it */
-  const late = useRef(false)
-
-  const keep = useEffectEvent(() => {
-    const { act = "", words = "" } = form ?? {}
-    const unsent = words.trim() && words !== settled.current ? words : ""
-    if (shown.current) {
-      shown.current.words = unsent
-      shown.current.corner = keepRefusal(shown.current.act, shown.current.error, unsent)
-    }
-    // A write on its way answers for itself
-    else if (unsent && !sending.current) (late.current ? keepLaterWords : keepWords)(act, unsent)
-  })
-
-  /** The write that nobody knew the outcome of was recorded: nothing says otherwise any more */
-  function recorded(failure: Failure) {
-    if (failure.corner !== undefined) {
-      if (takeBack(failure.corner) && failure.words && failure.words !== failure.sent) keepLaterWords(failure.act, failure.words)
-    } else if (shown.current === failure) {
-      shown.current = undefined
-      settled.current = failure.sent
-      late.current = true
-      setFailed(null)
-    }
-  }
+  const shown = useRef<{ act: string; error: Error; path?: string }>(undefined)
 
   useEffect(() => {
     mounted.current = true
-    const path = router?.state.location.pathname
     return () => {
       mounted.current = false
-      if (path === router?.state.location.pathname && !closed.current) keep()
+      const last = shown.current
       shown.current = undefined
+      if (last && !closed.current) {
+        const say = () => {
+          if (!place?.(last.error) && last.path === router?.state.location.pathname) keepRefusal(last.act, last.error)
+        }
+        // What took the control away may also show that the write was recorded
+        if (last.error instanceof LostAnswer) void last.error.isRecorded().then((recorded) => recorded || say())
+        else say()
+      }
       // The control took the keyboard's place with it, unless its list has kept that
       if (acted.current) setTimeout(() => document.activeElement === document.body && focusMain())
     }
-  }, [router, closed])
+  }, [router, closed, place])
 
   /** For a control about to act again, or closed by its reader */
   function clear() {
     shown.current = undefined
     dismissRefusals()
+    place?.(undefined)
     setFailed(null)
   }
 
@@ -88,32 +63,29 @@ export function useRefusal(form?: { act: string; words: string }) {
     /** Why the last write failed, null when it did not */
     failed,
     clear,
-    /** For a form whose writer cancels it, words and all */
-    drop() {
-      settled.current = form?.words ?? ""
-      clear()
-    },
-    /** Sends the write. `act` names it in full, as the control asked it: "Accept WL-REQ-12 v3". */
+    /** Sends the write and says whether it went through. `act` names it in full, as the control asked it: "Accept WL-REQ-12 v3". */
     async attempt(act: string, write: () => Promise<unknown>) {
-      const words = form?.words
       clear()
-      late.current = false
       acted.current = true
-      sending.current = true
       try {
         await write()
-        settled.current = words ?? ""
+        return true
       } catch (thrown) {
         const error = thrown instanceof Error ? thrown : new Error("Something went wrong, so it is not known whether this was recorded.")
-        const failure: Failure = { act, error, sent: words ?? "", words }
-        if (error instanceof LostAnswer) void error.recorded.then(() => recorded(failure))
-        if (!mounted.current) failure.corner = keepRefusal(act, error, words)
-        else {
-          shown.current = failure
-          setFailed(error)
+        // Reading the page again may have shown that it was recorded
+        if (error instanceof LostAnswer && (await error.isRecorded())) return true
+        if (!mounted.current) {
+          if (!place?.(error)) keepRefusal(act, error)
+          return false
         }
-      } finally {
-        sending.current = false
+        shown.current = { act, error, path: router?.state.location.pathname }
+        setFailed(error)
+        onceRecorded(error, () => {
+          if (shown.current?.error !== error) return
+          shown.current = undefined
+          setFailed(null)
+        })
+        return false
       }
     },
   }
