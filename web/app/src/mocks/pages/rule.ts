@@ -51,7 +51,8 @@ function detail(ref: string): Detail | undefined {
   const more = rulePages.details[rule.id ?? 0]
   const older = rulePages.older[rule.id ?? 0] ?? []
   const full: Detail = { version: 1, body: "", owner: "", tags: [], arranged_in: [], covered_by: [], governed_tasks: [], edges: [], ...more, ...rule }
-  full.last_accepted_version = full.status === "draft" ? older.find((v) => v.accepted)?.version : full.version
+  // A rule can be withdrawn or superseded while its newest version is a draft
+  full.last_accepted_version = full.status === "accepted" ? full.version : older.find((v) => v.accepted)?.version
   if (full.status !== "draft") return full
   const draft = { substantive: (full.version ?? 1) > 1, sha256: shaOf([full.heading, full.body]) }
   const accept: Detail["accept"] = !db.me.id

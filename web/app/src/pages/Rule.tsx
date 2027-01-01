@@ -58,12 +58,13 @@ function RuleAt({ ruleRef, path, version }: { ruleRef: string; path: string; ver
 /**
  * Which version the text is compared with, from `?view=`: a version's number,
  * or `draft` for no comparison. A draft is compared with the accepted version
- * it would replace unless the address says otherwise (WL-REQ-1912).
+ * it would replace unless the address says otherwise (WL-REQ-1912). A withdrawn
+ * or superseded rule is no draft, even if nobody accepted its newest version.
  */
 function useComparison(rule: RuleVersionDetail, current: RuleDetail) {
   const view = String((useSearch({ strict: false }) as { view?: unknown }).view)
-  const newest = rule.version === current.version && current.last_accepted_version !== current.version
-  const accepted = newest ? current.last_accepted_version : undefined
+  const draft = rule.version === current.version && current.status === "draft"
+  const accepted = draft ? current.last_accepted_version : undefined
   const named = NUMBER.test(view) && Number(view) !== rule.version ? Number(view) : undefined
   return { accepted, from: named ?? (view === "draft" ? undefined : accepted) }
 }

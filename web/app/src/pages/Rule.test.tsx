@@ -80,6 +80,17 @@ test("a first draft and an accepted rule have nothing to compare", async () => {
   expect(screen.queryByRole("group", { name: "Show" })).not.toBeInTheDocument()
 })
 
+test.each(["withdrawn", "superseded"])("a %s rule shows its own text, not what a draft would change", async (status) => {
+  db.rules.find((r) => r.id === 11)!.status = status
+  await renderApp(RULE)
+  const text = await part("Text")
+  expect(await within(text).findByLabelText("Body")).toHaveTextContent("Every icon comes from one font.")
+  await heading("WL-RULE-11: One icon font")
+  expect(marks(text)).toEqual([])
+  expect(text).not.toHaveTextContent("Draft")
+  expect(screen.queryByRole("group", { name: "Show" })).not.toBeInTheDocument()
+})
+
 test("any two versions compare, the older one first", async () => {
   rulePages.details[11].version = 3
   rulePages.older[11].unshift({ version: 2, heading: "One icon set", body: "Every icon comes from one shared set.\n", created_at: "2026-09-02T09:00:00Z", accepted: false })
