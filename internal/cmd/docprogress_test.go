@@ -33,6 +33,9 @@ func setupDocProgress(t *testing.T, p model.ProjectProgress) *string {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/projects/{id}/progress", func(w http.ResponseWriter, r *http.Request) {
 		asked = r.PathValue("id")
+		if by := r.URL.Query().Get("by"); by != model.ProgressBySpec {
+			asked += " by " + by
+		}
 		writeTestJSON(t, w, p)
 	})
 	ts := httptest.NewServer(mux)
@@ -98,6 +101,45 @@ func TestDocProgressTable(t *testing.T) {
 	// WL-REQ-339 forbids a completion percentage, so the table shows none.
 	if strings.Contains(out, "%") {
 		t.Errorf("output = %q, want no percentage anywhere", out)
+	}
+}
+
+// TestDocProgressByUserStory: --by userstory asks for the user stories and
+// prints them like specs, the requirements outside every one last. Any other
+// value, and the flag beside a spec, are refused before anything is asked.
+func TestDocProgressByUserStory(t *testing.T) {
+	asked := setupDocProgress(t, model.ProjectProgress{Project: "proj", Groups: []model.ProgressGroup{
+		{Key: "active"},
+		{Key: "planning", UserStories: []model.ProgressUserStory{{
+			Ref: "WL-US-7", Title: "Export", Next: model.ProgressAct{Kind: "unplanned", Text: "no requirement builds it"},
+		}}},
+		{Key: "no_user_story", UserStories: []model.ProgressUserStory{{
+			Title: "Requirements outside every user story", Next: model.ProgressAct{Kind: "unplanned", Text: "1 requirement unplanned"},
+			Sections: []model.ProgressSection{{Rule: "WL-REQ-4", State: "unplanned"}},
+		}}},
+	}})
+	out, err := runLode(t, "doc", "progress", "--by", "userstory")
+	if err != nil {
+		t.Fatalf("doc progress --by userstory: %v\noutput: %s", err, out)
+	}
+	if *asked != "proj by userstory" {
+		t.Errorf("asked for %q", *asked)
+	}
+	if !strings.Contains(out, "Needs planning · 1") || !hasLine(out, "WL-US-7", "Export", "-", "no requirement builds it") {
+		t.Errorf("output = %q, want the user story under Needs planning", out)
+	}
+	if !strings.Contains(out, "No user story  (requirements no user story asks for)") || !hasLine(out, "-", "Requirements outside every user story", "unplanned 1", "1 requirement unplanned") {
+		t.Errorf("output = %q, want the rest at the end", out)
+	}
+
+	*asked = ""
+	for _, args := range [][]string{{"--by", "kind"}, {"--by", "userstory", "WL-SPEC-66"}} {
+		if out, err := runLode(t, append([]string{"doc", "progress"}, args...)...); err == nil {
+			t.Errorf("doc progress %v succeeded: %s", args, out)
+		}
+	}
+	if *asked != "" {
+		t.Errorf("a refused command asked for %q", *asked)
 	}
 }
 

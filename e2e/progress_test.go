@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -190,7 +191,7 @@ func TestProgressOverAMintedPlan(t *testing.T) {
 	wantNext := fmt.Sprintf("1 open task in %s", plan.Ref)
 
 	// 3. The JSON API: the spec is in the active group with that next act.
-	p, _, err := planner.ProjectProgress(ctx, "prog")
+	p, _, err := planner.ProjectProgress(ctx, "prog", model.ProjectProgressParams{})
 	if err != nil {
 		t.Fatalf("GET /api/v1/projects/prog/progress: %v", err)
 	}
@@ -237,6 +238,39 @@ func TestProgressOverAMintedPlan(t *testing.T) {
 	}
 	if cliSpec := progressSpecByRef(t, fromCLI, spec.Ref); cliSpec.Next.Text != wantNext {
 		t.Fatalf("lode doc progress next = %q, want %q", cliSpec.Next.Text, wantNext)
+	}
+
+	// 5b. By user story, the same requirement is a cell of the user story it
+	// refines, and the rest are in the last row (WL-REQ-1844).
+	story, _, err := planner.AddRule(ctx, model.AddRuleInput{Project: "prog", Heading: "See the widget", Body: "As a visitor, I want to see it.", Kind: "userstory"})
+	if err != nil {
+		t.Fatalf("add the user story: %v", err)
+	}
+	if _, _, err := planner.AcceptRule(ctx, story.Ref, model.AcceptRuleInput{}); err != nil {
+		t.Fatalf("accept the user story: %v", err)
+	}
+	first := got.Sections[0]
+	if _, err := planner.LinkRules(ctx, first.Rule, model.RuleEdgeInput{Type: "refines", To: story.Ref}); err != nil {
+		t.Fatalf("link %s to the user story: %v", first.Rule, err)
+	}
+	if out, err = runLodeCLI(t, "doc", "progress", "--by", "userstory", "--project", "prog", "--json"); err != nil {
+		t.Fatalf("lode doc progress --by userstory: %v\noutput: %s", err, out)
+	}
+	var byStory model.ProjectProgress
+	if err := json.Unmarshal([]byte(out), &byStory); err != nil {
+		t.Fatalf("decode `lode doc progress --by userstory --json` output %q: %v", out, err)
+	}
+	cells := map[string]int{}
+	for _, g := range byStory.Groups {
+		for _, us := range g.UserStories {
+			cells[us.Ref] = len(us.Sections)
+			if us.Ref == story.Ref && (us.Sections[0].Rule != first.Rule || us.Sections[0].State != first.State) {
+				t.Errorf("%s holds %+v, want %+v as in the spec", us.Ref, us.Sections[0], first)
+			}
+		}
+	}
+	if want := map[string]int{story.Ref: 1, "": len(got.Sections) - 1}; !maps.Equal(cells, want) {
+		t.Fatalf("requirements by user story = %v, want %v", cells, want)
 	}
 
 	// 6. The still-open second task picks up a PR, correlated by a signed

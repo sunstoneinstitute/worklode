@@ -20,9 +20,13 @@ import (
 // derivation. A reader fills it (Task 4); tests fill it by hand.
 type Input struct {
 	Project string
-	Specs   []Spec
-	Plans   []Plan
-	Rally   *model.RallyBand
+	Specs   []Spec // what Derive reads
+	// UserStories and NoUserStory are what DeriveByUserStory reads: every user
+	// story, and the requirements that belong to none, by rule number.
+	UserStories []UserStory
+	NoUserStory []Section
+	Plans       []Plan
+	Rally       *model.RallyBand
 	// Draft is the project's draft rally, the one WL-REQ-1784's footer
 	// offers to confirm or discard. Nil when the project has none.
 	Draft *model.RallyBand
@@ -74,10 +78,19 @@ type Plan struct {
 	Tasks     []Task
 }
 
-// Cover is one covers edge from a plan to a spec section.
+// UserStory is one user story and the requirements that refine it, directly or
+// through other rules, by rule number.
+type UserStory struct {
+	Ref, Title   string
+	Requirements []Section
+}
+
+// Cover is one covers edge from a plan to a rule, once per spec section that
+// arranges the rule. Spec is 0 for a rule no spec arranges.
 type Cover struct {
 	Spec   int64
 	Anchor string
+	Rule   string // the rule's ref
 }
 
 // Task is one task minted from a plan. DoneState is the done_state of the
@@ -119,8 +132,12 @@ var BarOrder = append(append([]string{}, sectionRank...), "unplanned")
 // built either, and no count includes them.
 const NoRequirements = "no_requirements"
 
-// groupOrder is WL-REQ-1335's fixed group order, then NoRequirements.
-var groupOrder = []string{"active", "planning", "no_record", "built", NoRequirements}
+// NoUserStory is the key of the group that holds the one row for requirements
+// outside every user story. No count includes it.
+const NoUserStory = "no_user_story"
+
+// groupOrder is WL-REQ-1335's fixed group order, which every view starts with.
+var groupOrder = []string{"active", "planning", "no_record", "built"}
 
 // actGroup is the group each kind of next act belongs in.
 var actGroup = map[string]string{"in_progress": "active", "draft": "planning", "no_record": "no_record"}
@@ -211,16 +228,28 @@ type planInfo struct {
 // rule of WL-REQ-1335.
 func Derive(in Input) model.ProjectProgress {
 	plans := planInfos(in.Plans)
-	byGroup := make(map[string][]model.ProgressSpec, len(groupOrder))
+	byGroup := make(map[string][]model.ProgressSpec, len(groupOrder)+1)
 	var cells []model.ProgressSection
 	for _, spec := range in.Specs {
-		row := deriveSpec(spec, plans)
-		byGroup[row.Group] = append(byGroup[row.Group], row)
-		cells = append(cells, row.Sections...)
+		r := deriveRow(spec.Sections, plans,
+			func(s Section) string { return s.Anchor },
+			func(c Cover) (string, bool) { return c.Anchor, c.Spec == spec.Doc })
+		byGroup[r.group] = append(byGroup[r.group], model.ProgressSpec{
+			Doc: spec.Doc, Ref: spec.Ref, Title: spec.Title, Updated: spec.Updated,
+			Status:       spec.Status,
+			Owner:        spec.Owner,
+			PlanningTask: spec.PlanningTask,
+			Group:        r.group,
+			Next:         r.next,
+			Sections:     r.sections,
+			Plans:        r.plans,
+			Counts:       r.counts,
+		})
+		cells = append(cells, r.sections...)
 	}
 
 	out := model.ProjectProgress{Project: in.Project, Rally: in.Rally, Draft: in.Draft, Bar: bar(cells)}
-	for _, key := range groupOrder {
+	for _, key := range append(slices.Clone(groupOrder), NoRequirements) {
 		specs := byGroup[key]
 		sort.SliceStable(specs, func(i, j int) bool { return specs[i].Updated.After(specs[j].Updated) })
 		out.Groups = append(out.Groups, model.ProgressGroup{Key: key, Specs: specs})
@@ -229,8 +258,51 @@ func Derive(in Input) model.ProjectProgress {
 	return out
 }
 
-// countGroup puts n rows in the count of the group key names. NoRequirements
-// has none.
+// DeriveByUserStory is Derive with a row per user story in place of the specs
+// (WL-REQ-1844), by the same rules. One that no requirement refines needs
+// planning: nothing builds it. The requirements outside every user story are one
+// last row in a group of its own.
+func DeriveByUserStory(in Input) model.ProjectProgress {
+	plans := planInfos(in.Plans)
+	byGroup := make(map[string][]model.ProgressUserStory, len(groupOrder)+1)
+	var cells []model.ProgressSection
+	add := func(ref, title, group string, requirements []Section) {
+		has := make(map[string]bool, len(requirements))
+		for _, req := range requirements {
+			has[req.Rule] = true
+		}
+		r := deriveRow(requirements, plans,
+			func(s Section) string { return s.Rule },
+			func(c Cover) (string, bool) { return c.Rule, has[c.Rule] })
+		if len(requirements) == 0 {
+			r.group, r.next = "planning", model.ProgressAct{Kind: "unplanned", Text: "no requirement builds it"}
+		}
+		if group == "" {
+			group = r.group
+		}
+		byGroup[group] = append(byGroup[group], model.ProgressUserStory{
+			Ref: ref, Title: title, Group: group,
+			Next: r.next, Sections: r.sections, Plans: r.plans, Counts: r.counts,
+		})
+		cells = append(cells, r.sections...)
+	}
+	for _, us := range in.UserStories {
+		add(us.Ref, us.Title, "", us.Requirements)
+	}
+	if len(in.NoUserStory) > 0 {
+		add("", "Requirements outside every user story", NoUserStory, in.NoUserStory)
+	}
+
+	out := model.ProjectProgress{Project: in.Project, Rally: in.Rally, Draft: in.Draft, Bar: bar(cells)}
+	for _, key := range append(slices.Clone(groupOrder), NoUserStory) {
+		out.Groups = append(out.Groups, model.ProgressGroup{Key: key, UserStories: byGroup[key]})
+		countGroup(&out.Counts, key, len(byGroup[key]))
+	}
+	return out
+}
+
+// countGroup puts n rows in the count of the group key names. NoRequirements and
+// NoUserStory have none.
 func countGroup(counts *model.ProgressCounts, key string, n int) {
 	switch key {
 	case "active":
@@ -302,23 +374,34 @@ func planInfos(in []Plan) []planInfo {
 	return plans
 }
 
-// deriveSpec derives one row: the state of each requirement, the plans that
-// cover the spec, the next act and the group.
-func deriveSpec(spec Spec, plans []planInfo) model.ProgressSpec {
-	coversByAnchor := make(map[string][]CoverState)
+// row is what a spec's row and a user story's have in common.
+type row struct {
+	group    string
+	next     model.ProgressAct
+	sections []model.ProgressSection
+	plans    []model.ProgressPlan
+	counts   []model.ProgressSlice
+}
+
+// deriveRow derives one row: the state of each requirement in cells, the plans
+// that cover the row, the next act and the group. covers says whether a covers
+// edge is about this row, and which cell it covers, by the key cellKey gives.
+func deriveRow(cells []Section, plans []planInfo, cellKey func(Section) string, covers func(Cover) (string, bool)) row {
+	coverStates := make(map[string][]CoverState)
 	var covering []planInfo
 	for _, pi := range plans {
-		covers := false
+		found := false
 		for _, c := range pi.Covers {
-			if c.Spec != spec.Doc {
+			key, ok := covers(c)
+			if !ok {
 				continue
 			}
-			coversByAnchor[c.Anchor] = append(coversByAnchor[c.Anchor], CoverState{
+			found = true
+			coverStates[key] = append(coverStates[key], CoverState{
 				Cover: c, PlanRef: pi.Ref, State: pi.State,
 			})
-			covers = true
 		}
-		if covers {
+		if found {
 			covering = append(covering, pi)
 		}
 	}
@@ -326,12 +409,14 @@ func deriveSpec(spec Spec, plans []planInfo) model.ProgressSpec {
 	var sections []model.ProgressSection
 	var sawActive, sawPlanning, sawNoRecord bool
 	unplannedCount := 0
-	for _, sec := range spec.Sections {
-		covers := coversByAnchor[sec.Anchor]
-		state := SectionState(covers)
+	for _, sec := range cells {
+		states := coverStates[cellKey(sec)]
+		state := SectionState(states)
 		var coverPlans []string
-		for _, c := range covers {
-			coverPlans = append(coverPlans, c.PlanRef)
+		for _, c := range states {
+			if !slices.Contains(coverPlans, c.PlanRef) { // two edges of one plan
+				coverPlans = append(coverPlans, c.PlanRef)
+			}
 		}
 		sections = append(sections, model.ProgressSection{
 			Anchor: sec.Anchor, Heading: sec.Heading, Rule: sec.Rule, Depth: sec.Depth,
@@ -350,13 +435,13 @@ func deriveSpec(spec Spec, plans []planInfo) model.ProgressSpec {
 		}
 	}
 
-	var specPlans []model.ProgressPlan
+	var rowPlans []model.ProgressPlan
 	var openPlans, draftPlans, noRecordPlans []string
-	var specTasks []Task
+	var rowTasks []Task
 	openTasks := 0
 	for _, pi := range covering {
-		specTasks = append(specTasks, pi.Tasks...)
-		specPlans = append(specPlans, model.ProgressPlan{
+		rowTasks = append(rowTasks, pi.Tasks...)
+		rowPlans = append(rowPlans, model.ProgressPlan{
 			Doc: pi.Doc, Ref: pi.Ref, Title: pi.Title, Status: pi.Status,
 			Owner: pi.Owner,
 			State: pi.State, Requires: pi.Requires, BlockedBy: pi.BlockedBy, Tasks: pi.TaskCells,
@@ -390,16 +475,9 @@ func deriveSpec(spec Spec, plans []planInfo) model.ProgressSpec {
 		groupKey = NoRequirements
 	}
 
-	return model.ProgressSpec{
-		Doc: spec.Doc, Ref: spec.Ref, Title: spec.Title, Updated: spec.Updated,
-		Status:       spec.Status,
-		Owner:        spec.Owner,
-		PlanningTask: spec.PlanningTask,
-		Group:        groupKey,
-		Next:         next,
-		Sections:     sections,
-		Plans:        specPlans,
-		Counts:       StallCounts(specTasks, 0, 0),
+	return row{
+		group: groupKey, next: next, sections: sections, plans: rowPlans,
+		counts: StallCounts(rowTasks, 0, 0),
 	}
 }
 
