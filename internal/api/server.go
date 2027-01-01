@@ -523,7 +523,7 @@ type server struct {
 	inboxRenders *prometheus.CounterVec
 
 	// formSubmissions counts the web UI's form POSTs, by form (deliverable,
-	// task_restore, ...) and outcome; see webform.go and
+	// milestone_reference) and outcome; see webform.go and
 	// observeFormSubmission.
 	// These are the cockpit's form writes; the Progress page's script writes
 	// are counted by progressWrites.
@@ -851,9 +851,6 @@ func (s *server) registerCockpit(r *router) {
 	r.web("GET /projects/{id}/deliverables/new", s.navWrap("deliverable_new", s.newDeliverablePage))
 	r.web("POST /projects/{id}/deliverables", s.navWrap("deliverable_new", s.createDeliverableFromForm))
 	r.web("POST /deliverables/{id}/report", s.navWrap("deliverables", s.reportDeliverableFromForm))
-	r.web("GET /projects/{id}/deleted", s.navWrap("deleted", s.deletedPage))
-	r.web("POST /projects/{id}/deleted/tasks/restore", s.navWrap("deleted", s.restoreTaskFromForm))
-	r.web("POST /projects/{id}/deleted/docs/restore", s.navWrap("deleted", s.restoreDocFromForm))
 	// The MarkdownInput component's fragment endpoint (WL-299): not
 	// navWrapped — it answers a fragment to the component's fetch, never a
 	// navigated page.

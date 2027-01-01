@@ -28,7 +28,7 @@ func TestFrameKind(t *testing.T) {
 		{"task.started", "task", "api/assign.go"},
 		{"task.stopped", "task", "api/assign.go"},
 		{"task.deleted", "task", "api/softdelete.go"},
-		{"task.undeleted", "task", "api/deleted.go"},
+		{"task.undeleted", "task", "api/softdelete.go"},
 		{"task.transition", "task", "api/progress.go rally confirm, via recordTaskEvent"},
 		{"task.decomposed", "task", "api/hierarchy.go, via recordTaskEvent"},
 		{"task.checklist_set", "task", "api/checklist.go, via recordTaskEvent"},
