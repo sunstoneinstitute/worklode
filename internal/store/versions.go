@@ -78,6 +78,28 @@ func bumpDocVersion(tx *sql.Tx, docID int64, change string) (int, error) {
 	return version, nil
 }
 
+// carryDocMarks brings what stands on document docID's own text to version,
+// after a bump that leaves that text alone: its inline references (WL-REQ-1852)
+// and its open range threads (WL-REQ-1317). A writer that changes the text
+// derives and relocates them instead.
+func carryDocMarks(tx *sql.Tx, docID int64, version int) error {
+	if _, err := tx.Exec(
+		`INSERT INTO inline_refs (from_kind, from_id, field, from_version, to_kind, to_id, via_doc, via_anchor, lines, source)
+		 SELECT from_kind, from_id, field, $2::int, to_kind, to_id, via_doc, via_anchor, lines, source
+		   FROM inline_refs
+		  WHERE from_kind = 'doc' AND from_id = $1::bigint::text AND from_version = $2::int - 1`, docID, version,
+	); err != nil {
+		return fmt.Errorf("carry inline refs of doc %d: %w", docID, err)
+	}
+	if _, err := tx.Exec(
+		`UPDATE review_threads SET version = $2::int
+		  WHERE doc_id = $1 AND version = $2::int - 1 AND status = 'open' AND byte_start IS NOT NULL`, docID, version,
+	); err != nil {
+		return fmt.Errorf("carry open threads of doc %d: %w", docID, err)
+	}
+	return nil
+}
+
 // moveSpecsToAcceptedRules moves every live spec arranging one of ruleIDs
 // at an older version than the rule's accepted one to that version
 // (WL-REQ-1298). An accepted spec is bumped first, so its prior version
@@ -122,6 +144,9 @@ func moveSpecsToAcceptedRules(tx *sql.Tx, ruleIDs []int64, except int64, change 
 		version := 0
 		if sp.accepted {
 			if version, err = bumpDocVersion(tx, sp.id, change); err != nil {
+				return nil, err
+			}
+			if err := carryDocMarks(tx, sp.id, version); err != nil {
 				return nil, err
 			}
 			bumped[sp.id] = version
