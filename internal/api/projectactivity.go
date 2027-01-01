@@ -228,7 +228,7 @@ var activityShowsChanges = map[string]bool{
 func (s *server) getProjectActivity(w http.ResponseWriter, r *http.Request) {
 	var p model.ProjectActivityParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	limit := projectActivityLimit
@@ -891,6 +891,32 @@ func activityChange(raw json.RawMessage) string {
 		return field + " removed, was " + value(c.Old)
 	}
 	return field + " changed from " + value(c.Old) + " to " + value(c.New)
+}
+
+// projectActivityOutcomes bounds worklode_project_activity_reads_total's
+// outcome label.
+var projectActivityOutcomes = []string{"entries", "empty"}
+
+// projectActivityKindLabels bounds its kind label: every filter value, and
+// "all" for none.
+func projectActivityKindLabels() []string {
+	labels := []string{"all"}
+	for _, k := range activityKinds {
+		labels = append(labels, k.value)
+	}
+	return labels
+}
+
+// observeProjectActivity counts one served page of n entries. Nil-safe.
+func (s *server) observeProjectActivity(kind string, n int) {
+	if s.projectActivityReads == nil {
+		return
+	}
+	outcome := "entries"
+	if n == 0 {
+		outcome = "empty"
+	}
+	s.projectActivityReads.WithLabelValues(firstNonEmpty(kind, "all"), outcome).Inc()
 }
 
 // projectActivityRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.

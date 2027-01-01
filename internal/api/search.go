@@ -25,7 +25,7 @@ const (
 func (s *server) search(w http.ResponseWriter, r *http.Request) {
 	var p model.SearchParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	text := p.Q

@@ -52,7 +52,7 @@ func toPinnedSkillJSON(sk store.Skill) model.PinnedSkill {
 func (s *server) listSkills(w http.ResponseWriter, r *http.Request) {
 	var p model.SkillListParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	skills, err := s.st.ListSkills(r.Context(), p.Deleted)
