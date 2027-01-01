@@ -71,7 +71,22 @@ func postReviewed(h http.Handler, session, body string, headers map[string]strin
 
 func cutoffBody(id int64) string { return fmt.Sprintf(`{"cutoff":%d}`, id) }
 
-// itemTexts lists the text of a brief tier's lines.
+// kindTexts lists the text of every entry folded into a brief tier's lines.
+func kindTexts(kinds []model.MorningBriefKind) []string {
+	var out []string
+	for _, k := range kinds {
+		for _, e := range k.Entries {
+			var text string
+			for _, p := range e.Sentence {
+				text += p.Text
+			}
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// itemTexts lists the text of the lines that need the person.
 func itemTexts(items []model.MorningBriefItem) []string {
 	out := make([]string, len(items))
 	for i, it := range items {
@@ -301,16 +316,21 @@ func TestHomeMorningBrief(t *testing.T) {
 	cutoff := briefEvent(t, st, "task.created", "WL-5")
 
 	first := pollHome(t, h, session, func(b *model.MorningBrief) bool { return b.Cutoff == cutoff })
-	want := []model.MorningBriefGroup{{
-		Project: "proj1", Name: first.Cards[0].Name,
-		NeedsYou: []model.MorningBriefItem{},
-		Outcomes: []model.MorningBriefItem{{Text: "Task done: WL-1 t", Href: "/projects/proj1/feature/1"}},
-		Stopped:  []model.MorningBriefItem{{Text: "Task stopped: WL-2 t", Href: "/projects/proj1/feature/2"}},
-		Routine:  3,
-	}}
-	if !reflect.DeepEqual(first.Brief.Groups, want) || !first.Brief.CanReview || first.Brief.Truncated {
-		t.Errorf("brief = %+v, want groups %+v", first.Brief, want)
+	if len(first.Brief.Groups) != 1 || !first.Brief.CanReview || first.Brief.Truncated {
+		t.Fatalf("brief = %+v, want one group, to review, whole", first.Brief)
 	}
+	g := first.Brief.Groups[0]
+	if g.Project != "proj1" || g.Name != first.Cards[0].Name || g.NeedsYou == nil || len(g.NeedsYou) != 0 || g.Routine != 3 {
+		t.Errorf("group = %+v, want proj1 with 3 routine updates and an empty needs_you", g)
+	}
+	wantLine := func(kinds []model.MorningBriefKind, want ...model.SentencePart) {
+		t.Helper()
+		if len(kinds) != 1 || len(kinds[0].Entries) != 1 || !slices.Equal(kinds[0].Entries[0].Sentence, want) {
+			t.Errorf("lines = %+v, want one entry %+v", kinds, want)
+		}
+	}
+	wantLine(g.Outcomes, model.SentencePart{Text: "Worklode marked "}, model.SentencePart{Text: "WL-1 t", URL: "/projects/proj1/feature/1"}, model.SentencePart{Text: " done"})
+	wantLine(g.Stopped, model.SentencePart{Text: "Worklode stopped work on "}, model.SentencePart{Text: "WL-2 t", URL: "/projects/proj1/feature/2"})
 
 	if second := getHomeAs(t, h, session); !reflect.DeepEqual(second.Brief, first.Brief) {
 		t.Errorf("brief changed between two reads:\n%+v\n%+v", first.Brief, second.Brief)
@@ -498,17 +518,22 @@ func TestMorningBriefJourney(t *testing.T) {
 
 	// The stop is the last event recorded, so seeing it means the whole
 	// window is past the commit horizon (see pollHome).
-	stopped := "Task stopped: " + stalled + " Backfill the index"
+	stopped := "Alice stopped work on " + stalled + " Backfill the index"
 	home := pollHome(t, h, session, func(b *model.MorningBrief) bool {
-		return len(b.Groups) == 1 && slices.Contains(itemTexts(b.Groups[0].Stopped), stopped)
+		return len(b.Groups) == 1 && slices.Contains(kindTexts(b.Groups[0].Stopped), stopped)
 	})
 	g := home.Brief.Groups[0]
 	needsYou := []string{"Assigned to you: " + mine + " Decide the retention window"}
 	if !slices.Equal(itemTexts(g.NeedsYou), needsYou) {
 		t.Errorf("needs you = %v, want %v", itemTexts(g.NeedsYou), needsYou)
 	}
-	if want := "Task done: " + delivered + " Ship the exporter"; !slices.Contains(itemTexts(g.Outcomes), want) {
-		t.Errorf("outcomes = %v, want %q among them", itemTexts(g.Outcomes), want)
+	if want := delivered + " Ship the exporter was marked done"; !slices.Contains(kindTexts(g.Outcomes), want) {
+		t.Errorf("outcomes = %v, want %q among them", kindTexts(g.Outcomes), want)
+	}
+	// Two people joined the crew: one line that counts them, with who inside
+	i := slices.IndexFunc(g.Outcomes, func(k model.MorningBriefKind) bool { return k.Label == "2 added to the crew" })
+	if i < 0 || !slices.Equal(kindTexts(g.Outcomes[i:i+1]), []string{"Alice added Grace to the crew as engineer", "Alice added Alice to the crew as engineer"}) {
+		t.Errorf("outcomes = %+v, want the two who joined folded into one line", g.Outcomes)
 	}
 	if g.Routine == 0 {
 		t.Error("creating the tasks left no routine count")

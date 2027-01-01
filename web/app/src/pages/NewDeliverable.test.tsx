@@ -31,6 +31,16 @@ describe("/projects/$projectId/deliverables/new", () => {
     })
   })
 
+  it("shows the description as it will read, and keeps the text", async () => {
+    const user = userEvent.setup()
+    await renderApp(path)
+    await user.type(await screen.findByLabelText("Description"), "How we counted.")
+    await user.click(screen.getByRole("tab", { name: "Preview" }))
+    expect(await screen.findByLabelText("Preview", { selector: "[contenteditable]" })).toHaveTextContent("How we counted.")
+    await user.click(screen.getByRole("tab", { name: "Write" }))
+    expect(screen.getByLabelText("Description")).toHaveValue("How we counted.")
+  })
+
   it("asks for a name, and puts the server's refusal under its field", async () => {
     const user = userEvent.setup()
     await renderApp(path)

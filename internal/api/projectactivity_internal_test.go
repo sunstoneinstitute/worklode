@@ -88,6 +88,9 @@ func TestActivityWording(t *testing.T) {
 		{"workflow_run.completed", "github", `{"workflow_run":{"name":"lint","conclusion":"failure"}}`, task, "Check “lint” failed on " + one},
 		{"milestone.created", "cli", `{"id":"AB-MILE-1","title":"Beta {it}","created_by":"ann"}`, project,
 			"Ann Lee added the milestone [“Beta {it}”](/projects/p/milestones#AB-MILE-1)"},
+		{"approval.decided", "cli", `{"actor":"ann","approval_id":7}`, project, "Ann Lee decided [an approval](/approvals/7)"},
+		// A task the store no longer names keeps its id.
+		{"task.done", "cli", `{"actor":"bo"}`, model.EventAttribution{Kind: model.EventEntityTask, ID: "AB-404", Project: "p"}, "Bo Ek marked [AB-404](/tasks/AB-404) done"},
 		// A type nobody has worded still reads as words, never as data.
 		{"task.some_new_thing", "cli", `{"actor":"ann","x":{"y":1}}`, task, one + ": task some new thing"},
 		{"catalog.dataset.published", "catalog", `{}`, project, "Catalog dataset published"},
@@ -129,9 +132,9 @@ func TestActivityLinesAllRead(t *testing.T) {
 
 func TestActivityChange(t *testing.T) {
 	for raw, want := range map[string]string{
-		`{"field":"state","old":"in_review","new":"merged"}`:      "State: in review → merged",
-		`{"field":"milestone","new":"AB-MILE-1"}`:                 "Milestone: AB-MILE-1",
-		`{"field":"title","old":"snake_case","new":""}`:           "Title: snake_case removed",
+		`{"field":"state","old":"in_review","new":"merged"}`:      "State changed from in review to merged",
+		`{"field":"milestone","new":"AB-MILE-1"}`:                 "Milestone set to AB-MILE-1",
+		`{"field":"title","old":"snake_case","new":""}`:           "Title removed, was snake_case",
 		`{"field":"needs_decomposition"}`:                         "Needs decomposition changed",
 		`{"field":"body","old":"a","new":"b"}`:                    "",
 		`{"field":"edge","op":"add","type":"childOf","from":"a"}`: "",

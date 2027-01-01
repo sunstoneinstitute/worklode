@@ -18,7 +18,7 @@ describe("/reviews", () => {
     expect(document.title).toContain("Reviews")
 
     expect(within(plan).getByRole("link", { name: "Launch plan" })).toHaveAttribute("href", "/projects/p1/spec/3")
-    expect(plan).toHaveTextContent("document doc:1")
+    expect(plan).toHaveTextContent("document WL-SPEC-3")
     expect(plan).toHaveTextContent("Version 1")
     expect(plan).toHaveTextContent("Lane actor-1")
     expect(plan).toHaveTextContent("Waiting for Mona Reviewer")

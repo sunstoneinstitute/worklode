@@ -180,6 +180,8 @@ writing markup of your own:
   and tab title), `Section`, `Disclosure` (a native `<details>`), `Fact`,
   `Empty`, and `QueryPage` / `QueryPart` for the loading, not-found and failed
   states of a query.
+- `main.tsx`: `Main`, the page's `<main>` for a page that does not use `Page`.
+  Never write a bare `<main>`: "Skip to content" in `RootLayout` goes to this one.
 - `app-link.tsx`: `AppLink` takes a path the server names. It navigates inside
   the app when `routes.json` has the path and is a plain link otherwise.
   `/rules/<ref>` and `/<ref>` navigate inside too once the ref's page is in
@@ -192,6 +194,10 @@ writing markup of your own:
 - `chip.tsx`: `StateChip` for any stored state word, `EvidenceChip` for how a
   state is known, `Chip` for other labels.
 - `fact-card.tsx`: `FactCard`, one fact on its own card under a quiet heading.
+- `short-list.tsx`: `ShortList`, a list on a card that shows five rows and opens
+  the rest.
+- `activity-sentence.tsx`: `ActivitySentence`, one recorded event in the server's
+  words. The Activity page and the Morning Brief share it.
 - `scroll-table.tsx`: `ScrollTable`, a read-only table that scrolls inside its
   own box when the window is narrow.
 - `filters.tsx`: `FilterSelect` and `SearchBox`, for a list's filters in the URL.
@@ -205,6 +211,11 @@ writing markup of your own:
   and draws a write the viewer may not make disabled with its reason: hover
   text for a mouse, a line under it for touch and the keyboard. Where the page
   already prints that reason, pass its element's id as `reasonId`.
+
+A write marks everything read so far as old (`markStale` in
+`src/api/query-client.ts`), so any page reads its data again when it next shows.
+`useMutation` does this by itself; a write sent any other way calls `markStale`.
+A write that changes the page it is on also invalidates that page's own query.
 
 A page that shows a body reads it with `?as=blocks&reading=true` and gives the
 blocks to `src/editor/BodyView.tsx`. The server then links every reference and

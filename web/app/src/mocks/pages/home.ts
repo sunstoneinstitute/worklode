@@ -37,8 +37,19 @@ function seed(): Home {
             { text: "2 approvals awaiting you", href: "/reviews" },
             { text: "Assigned to you: WL-102 Choose the retention window", href: "/projects/p1/decision/102" },
           ],
-          outcomes: [{ text: "Task done: WL-90 Ship the exporter", href: "/projects/p1/feature/90" }, { text: "Crew member added", href: "" }],
-          stopped: [{ text: "Lease expired: WL-91 Backfill the index", href: "/projects/p1/task/91" }],
+          outcomes: [
+            { entries: [{ id: 401, at: "2026-10-05T08:00:00Z", kind: "tasks", sentence: [{ text: "Ada Lovelace marked " }, { text: "WL-90 Ship the exporter", url: "/projects/p1/feature/90" }, { text: " done" }] }] },
+            {
+              label: "2 added to the crew",
+              entries: [
+                { id: 402, at: "2026-10-05T08:10:00Z", kind: "project", sentence: [{ text: "Stig Bakken added Grace Hopper to the crew as engineer" }] },
+                { id: 403, at: "2026-10-05T08:11:00Z", kind: "project", sentence: [{ text: "Stig Bakken added Alan Turing to the crew as editor" }] },
+              ],
+            },
+          ],
+          stopped: [
+            { entries: [{ id: 404, at: "2026-10-05T09:00:00Z", kind: "tasks", sentence: [{ text: "The claim on " }, { text: "WL-91 Backfill the index", url: "/projects/p1/task/91" }, { text: " ran out" }] }] },
+          ],
           routine: 3,
         },
       ],
