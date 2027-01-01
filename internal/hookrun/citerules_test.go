@@ -104,7 +104,7 @@ func TestSubagentStartInjectsCiteRules(t *testing.T) {
 
 func TestSessionStartInjectsCiteRulesOutsideWorktree(t *testing.T) {
 	stdout, _ := runHookOutput(t, "session-start", Payload{Cwd: initGitRepo(t), HookEventName: "SessionStart"})
-	if !strings.Contains(additionalContext(t, stdout), citeRulesContext) {
+	if !strings.Contains(citeRulesContext, "WL-US-<n>") || !strings.Contains(additionalContext(t, stdout), citeRulesContext) {
 		t.Fatalf("session-start context must carry the citation rule: %q", stdout)
 	}
 }

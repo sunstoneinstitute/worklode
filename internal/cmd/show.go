@@ -64,7 +64,7 @@ type showTarget struct {
 // is checked as a task first, so `lode show 45` stays task 45 — spec 45 is
 // `--spec 45` or `WL-SPEC-45` (the grammar collision WL-129 records).
 func classify(arg string) showTarget {
-	// A rule ref reads through designdoc's grammar: WL-REQ-<n> or WL-RULE-<n>.
+	// A rule ref reads through designdoc's grammar: WL-REQ-<n>, WL-RULE-<n> or WL-US-<n>.
 	if _, ok := designdoc.ParseRuleRef(arg); ok {
 		return showTarget{Kind: targetRule}
 	}
@@ -478,7 +478,7 @@ func dispatchShowPositional(cmd *cobra.Command, arg, section string, sectionSet,
 	case targetRule:
 		return runRuleShow(cmd, arg, version, versionSet, inline)
 	case targetUnknownType:
-		return fmt.Errorf(`unknown entity type %q in %s; known types: SPEC, ADR, PLAN, MILE, DEL, REQ, RULE (a task id has no type segment: WL-12)`, t.Type, arg)
+		return fmt.Errorf(`unknown entity type %q in %s; known types: SPEC, ADR, PLAN, MILE, DEL, REQ, RULE, US (a task id has no type segment: WL-12)`, t.Type, arg)
 	default:
 		return fmt.Errorf("cannot tell what %s names; pass a task id (12, WL-12) or a document ref (WL-SPEC-77, a slug, a corpus path)", arg)
 	}

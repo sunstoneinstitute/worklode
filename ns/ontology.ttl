@@ -499,7 +499,7 @@ wl:Rule a owl:Class ;
     skos:definition "rule" ;
     wl:layer wlc:intent ;
     rdfs:subClassOf wl:Section ;
-    rdfs:comment "The lowest heading unit of a spec or ADR: the thing that carries an identity (WL-REQ-<n> or WL-RULE-<n>), a kind, a status, versions and edges (S8 to S11)." .
+    rdfs:comment "The lowest heading unit of a spec or ADR: the thing that carries an identity (WL-REQ-<n>, WL-RULE-<n> or WL-US-<n>), a kind, a status, versions and edges (S8 to S11)." .
 
 wl:ruleKind a owl:ObjectProperty, owl:FunctionalProperty ;
     skos:definition "is of kind" ;
@@ -507,10 +507,11 @@ wl:ruleKind a owl:ObjectProperty, owl:FunctionalProperty ;
     rdfs:domain wl:Rule ;
     rdfs:range skos:Concept ;
     rdfs:comment """The rule's kind, from wlc:RuleKind: wlc:requirement, wlc:catalogue,
-        wlc:invariant, wlc:definition, wlc:principle or wlc:capability (WL-REQ-1642). A plan
+        wlc:invariant, wlc:definition, wlc:principle or wlc:userstory (WL-REQ-1642). A plan
         covers requirements and catalogues; an invariant governs every task in its project; a
         definition and a principle are read through a rule's context closure (WL-REQ-1367); a
-        capability is covered when every requirement and catalogue refining it is covered.
+        user story is covered when at least one requirement or catalogue refines it and every
+        one of them is covered.
         wlc:informative is retired and reads as a principle until the migration (WL-REQ-1301).""" .
 
 wl:Arrangement a owl:Class ;

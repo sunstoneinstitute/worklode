@@ -34,6 +34,7 @@ func init() {
 	add("rule", "definition", "definition")
 	add("rule", "principle", "principle")
 	add("rule", "catalogue", "catalogue")
+	add("rule", "userstory", "userstory")
 }
 
 func normalizeKindWord(w string) string {

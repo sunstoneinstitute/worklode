@@ -129,18 +129,21 @@ Every rule has exactly one kind, and each kind states one obligation
 | `invariant` | `WL-RULE-<n>` | a property that holds in every state, with the checks that enforce it; binds every task in its project | against the state, not the change | never covered, never a gap |
 | `definition` | `WL-RULE-<n>` | one term, one meaning, in one scope | whether the term is used as defined | never covered, never a gap |
 | `principle` | `WL-RULE-<n>` | a design stance other rules `refine`; not checkable on its own | through its refiners only | never covered, never a gap |
-| `capability` | `WL-RULE-<n>` | something people can do with the system; the rules refining it build it | through its refiners only | covered when every requirement and catalogue under it is covered |
+| `userstory` | `WL-US-<n>` | something a persona can do with the system, and why; the rules refining it build it | through its refiners only | never covered directly; covered when at least one requirement or catalogue refines it and every one is covered |
 
-A capability names what people can do ("manage Worklode from an
-MCP client"); a principle names a stance on how ("never pick a project
-silently").
+A user story names what a persona can do and why ("As someone who does not
+use a terminal, I want to manage Worklode from an MCP client, so that I can
+file and shape work"); a principle names a stance on how ("never pick a project
+silently"). A persona may be a group of agents. A user story may refine a wider
+user story. Write "user story" in text, never "story" alone; `userstory` is the
+kind's value.
 
 New rules are requirements. Set another kind with
 `lode rule set <rule-ref> --kind <kind>`.
 A rule an accepted plan covers stays a requirement or catalogue. Rationale is
 not a kind: it ends the body of the rule it explains. Background nothing
 refines is template text of the spec, not a rule. The number alone names the
-rule: `WL-REQ-<n>` and `WL-RULE-<n>` both resolve, and output prints
+rule: `WL-REQ-<n>`, `WL-RULE-<n>` and `WL-US-<n>` all resolve, and output prints
 the current kind's infix. A rule that both builds something and binds later
 work is two rules: split it into a requirement and an invariant.
 
@@ -173,7 +176,7 @@ chain is what tells a search hit which feature it belongs to, so:
 
 - Every rule except a definition `refines` a wider rule or a root. Definitions
   are leaves and need no parent.
-- A **root** is a `capability` or `principle` that refines nothing. Its lead
+- A **root** is a `userstory` or `principle` that refines nothing. Its lead
   sentence names the subject concretely and reads correctly alone, because it
   is printed above every rule below it: "lode-server runs an MCP server that
   lets people manage Worklode tasks, documents and rules from Claude Code,
@@ -188,7 +191,7 @@ chain is what tells a search hit which feature it belongs to, so:
 A rule is sized so a reader with it and its closure can decide whether a change
 complies. Apply the six sizing tests (WL-REQ-1367) before submitting:
 
-1. **It decides something.** It is one of the five kinds. Overviews,
+1. **It decides something.** It is one of the six kinds. Overviews,
    motivation, non-goals, plan indexes and open questions are template text.
 2. **It is self-contained over its closure.** No reference by position ("§N",
    "above"); needed context is a `refines` or `specDependsOn` edge. Every term
@@ -267,7 +270,7 @@ it. An absent `covers` reads as a forgotten one. Each entry is a plain
 reference: a `covers` edge means the plan builds the whole requirement, with
 no levels. See `lode:splitting-specs-into-plans` for the cases that used to
 be expressed with a coverage level: splitting a rule the plan only partly
-builds, invariants, definitions and principles.
+builds, invariants, definitions, principles and user stories.
 
 Header keys are ontology property local names (WL-SPEC-77, WL-SPEC-78,
 WL-SPEC-79). A key with no term behind it means the ontology is missing one,
@@ -277,7 +280,7 @@ so do not invent one. An unknown key is an error.
 |---|---|---|---|
 | `status` | spec, plan | ignored by `lode doc add`, which creates every document as `draft`. Only `lode doc import` reads it (none stated means `draft`; stating one needs admin), and takes `draft`, `accepted`, `stale` (plan), `superseded` (spec), `withdrawn` or `executed` (plan). `proposed` is retired: a document under review stays `draft` | `lode doc submit`, `accept` |
 | `issued` | spec | `YYYY-MM-DD` of first publication | `lode doc edit --issued` |
-| `covers` | plan | scalar or list of requirement refs (`WL-REQ-<n>`), spec-section references, or whole-document references this plan builds in full; a section or document entry skips invariants, definitions and principles, a direct ref to one is refused; `coverage:`/`fullCoverageWith:` are refused | `lode doc link --covers` |
+| `covers` | plan | scalar or list of requirement refs (`WL-REQ-<n>`), spec-section references, or whole-document references this plan builds in full; a section or document entry skips invariants, definitions, principles and user stories, a direct ref to one is refused; `coverage:`/`fullCoverageWith:` are refused | `lode doc link --covers` |
 | `implements` | plan | retired spelling of `covers`; still parses, reported as retired. A header carrying both is an error | none |
 | `defers` | plan | list of `{spec, to}`: a section this plan hands off, and the document expected to cover it (WL-REQ-204) | `lode doc link --defers --owner` |
 | `requires` | any | list of references; plain dependency, no ordering semantics | `lode doc link --requires` |

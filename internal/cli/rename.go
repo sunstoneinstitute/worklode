@@ -8,6 +8,7 @@ import (
 	"regexp"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/refkind"
 )
 
 // RenameRef calls POST /api/v1/refs/rename (WL-REQ-1945).
@@ -94,14 +95,14 @@ var fullRef = regexp.MustCompile(`^([A-Z][A-Z0-9]{1,9})-(?:([A-Z]+)-)?([0-9]+)$`
 
 // RenamedNotice prints a one-line notice when asked, a full ref, resolved
 // to a node now known by another ref: the old ref of a renamed node
-// (WL-RULE-1946). A rule's two infixes name the same rule, so REQ against
+// (WL-RULE-1946). Every rule infix names the same rule, so REQ against
 // RULE alone is no rename.
 func RenamedNotice(w io.Writer, asked, current string) {
 	a, c := fullRef.FindStringSubmatch(asked), fullRef.FindStringSubmatch(current)
 	if a == nil || c == nil || asked == current || (a[2] == "") != (c[2] == "") {
 		return
 	}
-	rule := func(infix string) bool { return infix == "REQ" || infix == "RULE" }
+	rule := func(infix string) bool { t, _ := refkind.Lookup(infix); return t == refkind.Rule }
 	if a[1] == c[1] && a[3] == c[3] && rule(a[2]) && rule(c[2]) {
 		return
 	}

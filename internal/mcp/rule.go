@@ -11,6 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/sunstoneinstitute/worklode/internal/cli"
+	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
@@ -53,7 +54,7 @@ func (s *server) addRuleTools() {
 		`{"type":"object","properties":{`+projectProp+`,"doc":{"type":"string","description":"A spec's ref, as written or spoken."},"status":{"type":"string","description":"draft, accepted, superseded or withdrawn, or all for every rule."},"cursor":{"type":"string","description":"The cursor from the previous page."}}}`,
 		s.ruleList)
 	s.addTool("rule_add", "Add a rule as a draft you own, arranged in no document. kind is requirement unless you say otherwise.",
-		`{"type":"object","properties":{`+projectProp+`,"heading":{"type":"string"},"body":{"type":"string","description":"The text under the heading."},"kind":{"type":"string","description":"requirement, catalogue, invariant, definition, principle or an alias word."}},"required":["heading","body"]}`,
+		`{"type":"object","properties":{`+projectProp+`,"heading":{"type":"string"},"body":{"type":"string","description":"The text under the heading."},"kind":{"type":"string","description":"requirement, catalogue, invariant, definition, principle, userstory or an alias word."}},"required":["heading","body"]}`,
 		s.ruleAdd)
 	s.addTool("rule_edit", "Write a rule's next draft version. Give a body, a heading or both; what you leave out stays as it is.",
 		`{"type":"object","properties":{`+projectProp+`,"id":{"type":"string","description":"The rule's ref, as written or spoken."},"body":{"type":"string"},"heading":{"type":"string"}},"required":["id"]}`,
@@ -76,7 +77,7 @@ func ruleKind(word string) (string, error) {
 	case kind == "":
 		return "", &toolError{outcome: outcomeInvalid, msg: fmt.Sprintf("%q is not a rule kind. Did you mean %s?", word, strings.Join(closest, ", "))}
 	case KindAliases[normalizeKindWord(word)].Entity != "rule":
-		return "", &toolError{outcome: outcomeInvalid, msg: fmt.Sprintf("%q is not a rule kind. Rules are requirements, catalogues, invariants, definitions and principles.", word)}
+		return "", &toolError{outcome: outcomeInvalid, msg: fmt.Sprintf("%q is not a rule kind. The kinds are %s.", word, strings.Join(designdoc.RuleKinds, ", "))}
 	}
 	return kind, nil
 }
@@ -144,7 +145,7 @@ func (s *server) ruleAdd(ctx context.Context, c *cli.Client, req *mcp.CallToolRe
 	if err != nil {
 		return nil, err
 	}
-	return say(fmt.Sprintf("Added the draft %s %s: %s.", r.Kind, r.Ref, r.Heading), nil), nil
+	return say(fmt.Sprintf("Added the draft %s %s: %s.", designdoc.RuleKindName(r.Kind), r.Ref, r.Heading), nil), nil
 }
 
 func (s *server) addRule(ctx context.Context, c *cli.Client, a ruleAddArgs) (model.Rule, error) {

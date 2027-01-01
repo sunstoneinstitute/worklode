@@ -71,7 +71,7 @@ func (p parsedRef) kind() model.NodeKind {
 }
 
 // aliasKey is the spelling ref_aliases stores a ref under: a rule's infix is
-// folded to RULE, since both rule infixes name one rule (WL-REQ-1642).
+// folded to RULE, since every rule infix names one rule (WL-REQ-1642).
 func (p parsedRef) aliasKey() string {
 	if p.kind() == "rule" {
 		return p.Key + "-" + refkind.RULE + "-" + strconv.FormatInt(p.Number, 10)
@@ -187,10 +187,7 @@ func lookupRenameNode(tx *sql.Tx, ref string) (renameNode, error) {
 		return renameNode{}, fmt.Errorf("read %s: %w", ref, err)
 	}
 	if n.kind == "rule" {
-		n.ref.Infix = refkind.RULE
-		if designdoc.RuleKindCovered(n.rule) {
-			n.ref.Infix = refkind.REQ
-		}
+		n.ref.Infix = designdoc.RuleKindInfix(n.rule)
 	}
 	return n, nil
 }
