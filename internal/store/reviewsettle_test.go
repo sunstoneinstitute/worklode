@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
@@ -88,14 +89,41 @@ func TestSettledDocReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantSettled(t, s, "accepted", task, rereview, third)
+
+	rejected := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "d", Body: specBody, CreatedBy: "stig"})
+	assignDocReviewers(t, s, rejected.ID, []string{"ada", "stig"})
+	fourth := docReviewTask(t, s, rejected.ID, 0, 0)
+	requestApproval(t, s, rejected.ID, 1)
+	decideLane(t, s, rejected.ID, "ada", "reject")
+	wantSettled(t, s, "rejected while stig is awaited", task, rereview, third, fourth)
+	// A review minted after the rejection asks for a newer decision.
+	createTask(t, s, s.Now().Add(time.Minute), TaskInput{ProjectID: "p1", Kind: "review", Priority: "medium",
+		Title: "Later", CreatedBy: "stig", AboutDoc: rejected.ID})
+	wantSettled(t, s, "rejected before the task was minted", task, rereview, third, fourth)
+	if err := s.Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE docs SET version = version + 1 WHERE id = $1`, rejected.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantSettled(t, s, "rejection of an older version", task, rereview, third)
 }
 
 // TestSettledRuleReview: the review an accepted rule version mints settles
-// when the approval the accept requested is approved, whatever the accepting
+// when the approval the accept requested is approved or rejected, whatever the accepting
 // actor's own lane says, and a review about a rule and a document waits for
 // both (WL-REQ-1929).
 func TestSettledRuleReview(t *testing.T) {
 	t.Parallel()
+	for _, decision := range []string{"approve", "reject"} {
+		t.Run(decision, func(t *testing.T) {
+			t.Parallel()
+			testSettledRuleReview(t, decision)
+		})
+	}
+}
+
+func testSettledRuleReview(t *testing.T, decision string) {
 	s := openDocStore(t)
 	spec := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "t", Body: ruleDocV1, CreatedBy: "stig"})
 	if _, _, err := acceptDoc(t, s, spec.ID, "stig"); err != nil {
@@ -123,7 +151,7 @@ func TestSettledRuleReview(t *testing.T) {
 	if _, err := s.db.Exec(`UPDATE tasks SET about_doc = $1 WHERE id = $2`, other.ID, task); err != nil {
 		t.Fatal(err)
 	}
-	decideLane(t, s, spec.ID, "ada", "approve")
+	decideLane(t, s, spec.ID, "ada", decision)
 	wantSettled(t, s, "one subject of two settled")
 	if _, _, err := acceptDoc(t, s, other.ID, "stig"); err != nil {
 		t.Fatal(err)
