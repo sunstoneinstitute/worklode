@@ -330,11 +330,10 @@ only, over a copy of the repository as of the change, with no history.
 `--model` and `--weigher` name the models of the first and the second agent. By
 default another vendor's model reads, because Claude writes most of the code, and
 Claude weighs. A Claude model runs through Claude Code, which must be installed and signed in. The
-models listed in `apiModels` (`internal/reviewer/api.go`) are asked over their
-vendor's API instead, with the key in `OPENAI_API_KEY` or `GEMINI_API_KEY`. That
-table also holds their prices, which only feed `cost_usd` and `--monthly-limit`:
-correct them when a vendor changes them, and add a model there with a benchmark
-result.
+models listed in `apiModels` (`internal/reviewer/api.go`) are asked over OpenAI's
+API instead, with the key in `OPENAI_API_KEY`. That table also holds their
+prices, which only feed `cost_usd` and `--monthly-limit`: correct them when the
+vendor changes them, and add a model there with a benchmark result.
 
 `lode review check [--base <ref>] [--head <ref>] [--json]` reviews a local range
 and prints the verdict. It needs no server and posts nothing. `--json` prints
