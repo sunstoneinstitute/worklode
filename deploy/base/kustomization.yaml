@@ -113,3 +113,5 @@ configMapGenerator:
       - migrations/0146_approval-decision-note.down.sql
       - migrations/0147_version-accepted.up.sql
       - migrations/0147_version-accepted.down.sql
+      - migrations/0148_rule-version-authors.up.sql
+      - migrations/0148_rule-version-authors.down.sql

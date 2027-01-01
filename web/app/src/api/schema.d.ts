@@ -14009,6 +14009,7 @@ export interface components {
         };
         RuleVersion: {
             accepted?: boolean;
+            authors?: string[];
             /** Format: date-time */
             created_at?: string;
             heading?: string;
