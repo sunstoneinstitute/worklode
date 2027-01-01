@@ -137,6 +137,7 @@ route fails the type check. The pages are `/projects`, `/tasks`,
 `/projects/$projectId/rule/$n` and `/$ver` (WL-REQ-1756),
 a task's page at `/projects/$projectId/<its kind>/$n` and `/tasks/$taskId` (WL-REQ-1755; `src/lib/task-kinds.ts` lists the kinds), `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit` and `/ideas/$ideaId/intake`; anything else
 `/projects/$projectId/tasks`, `/projects/$projectId/reviews`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775), `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit`, `/ideas/$ideaId/intake`, `/docs` (every project's documents) and `/drift` (WL-REQ-1362); anything else
+`/projects/$projectId/tasks`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775), `/projects/$projectId/spec/$n` and `/plan/$n` with a page per version at `/$ver` (WL-REQ-1757), `/docs/$id` and `/docs/versions/$id/$n` for a document with no number, `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit`, `/ideas/$ideaId/intake`, `/docs` (every project's documents), `/deliveries` (every project's deliverables, `GET /api/v1/deliverables`; no bar destination, `/projects` links it) and `/drift` (WL-REQ-1362); anything else
 renders `NotFound`. `src/routes.json` lists the same paths for the Go
 server (WL-REQ-1305), and `src/router.test.tsx` fails when the tree and
 the file disagree. Add a page to both, and to `spaRoutes` in
@@ -206,6 +207,13 @@ block: a heading's anchor is its `id`, and `BodyView` scrolls to the one in the
 address. `diagrams.ts` draws mermaid blocks. `useBodyComments`
 (`src/editor/use-body-comments.tsx`) gives a body its highlighted threads and
 its comment panel. `src/pages/Rule.tsx` uses all of it.
+
+A document's page reads one answer, `GET /api/v1/docs/page` (`DocPage` in
+`internal/model/docpage.go`): the text cut at its headings, each section with
+its rule, its amendments and what is still a draft, and who may accept it.
+`src/components/document/SectionList.tsx` shows the sections, a few at a time,
+each in a `BodyView` of its own, so a spec of 60 rules stays quick to open.
+`use-landing.ts` scrolls to the address's section while they arrive.
 
 A page that shows what changed between two versions uses
 `src/components/view/BodyChanges.tsx` (WL-REQ-1912):

@@ -160,12 +160,6 @@
   }
 }
 @layer utilities {
-  .collapse {
-    visibility: collapse;
-  }
-  .relative {
-    position: relative;
-  }
   .sticky {
     position: sticky;
   }
@@ -186,9 +180,6 @@
     @media (width >= 96rem) {
       max-width: 96rem;
     }
-  }
-  .contents {
-    display: contents;
   }
   .grid {
     display: grid;

@@ -17,6 +17,7 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -527,16 +528,24 @@ func TestDocPatch(t *testing.T) {
 		t.Fatalf("note = %+v, want the patch's own note anchored at sec-2", notes[0])
 	}
 	// A numbered document is served under its citable ref, not its row id:
-	// /docs/<id> is the fallback for a document that has no number.
+	// /docs/<id> is the fallback for a document that has no number. The page
+	// behind it reads the note over the API.
 	if doc.Ref == "" {
 		t.Fatalf("created doc carries no ref: %+v", doc)
 	}
-	code, page := getPageAs(t, srv.URL+"/docs/"+doc.Ref, sessions[reviewers[0]])
-	if code != http.StatusOK {
+	if code, _ := getPageAs(t, srv.URL+"/docs/"+doc.Ref, sessions[reviewers[0]]); code != http.StatusOK {
 		t.Fatalf("GET /docs/%s: status = %d, want 200", doc.Ref, code)
 	}
-	if !strings.Contains(page, note) {
-		t.Fatalf("the document page does not render the patch note:\n%s", page)
+	code, page := getPageAs(t, srv.URL+"/api/v1/docs/page?project=docpatch&kind=spec&number=1", sessions[reviewers[0]])
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/v1/docs/page: status = %d, want 200; body %s", code, page)
+	}
+	var shown model.DocPage
+	if err := json.Unmarshal([]byte(page), &shown); err != nil {
+		t.Fatalf("decode the document page: %v", err)
+	}
+	if len(shown.Notes) != 1 || shown.Notes[0].Anchor != "sec-2" || !strings.Contains(string(shown.Notes[0].Body), note) {
+		t.Fatalf("the document page's notes = %+v, want the patch note", shown.Notes)
 	}
 
 	// 4. §8.2: a second accepted spec that requires sec-2 is open work
