@@ -156,4 +156,15 @@ func TestWaitingDocuments(t *testing.T) {
 	if got := getHomeAs(t, h, login("Frank")).WaitingDocuments; len(got) != 0 {
 		t.Errorf("Frank's Home lists %v, want nothing", waitingRefs(got))
 	}
+
+	// Nobody can decide on a document of a closed project any more.
+	if _, err := st.DBForTests().Exec(`UPDATE projects SET closed_at = now(), closed_by = 'dana' WHERE id = 'team'`); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := waitingRefs(getHomeAs(t, h, danas).WaitingDocuments), []string{"SOLO-SPEC-5"}; !slices.Equal(got, want) {
+		t.Errorf("once team is closed Dana's Home lists %v, want %v", got, want)
+	}
+	if got := overview(danas, "team"); len(got) != 0 {
+		t.Errorf("the Overview of a closed project lists %v, want nothing", waitingRefs(got))
+	}
 }

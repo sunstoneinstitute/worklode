@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -134,12 +135,14 @@ var operationsModeBasis = model.EvidenceSummary{
 	Summary:  "Existing Worklode project; no intake lifecycle facts are present",
 }
 
-// modeBasis names the facts the mode was derived from: the approved idea or the
-// latest stage decision.
+// modeBasis names the facts the mode was derived from: the approved idea, the
+// latest stage decision, or the close.
 func modeBasis(f *store.LifecycleFacts) model.EvidenceSummary {
 	const day = "2 January 2006"
 	var said string
 	switch n := len(f.Decisions); {
+	case !f.ClosedAt.IsZero():
+		said = "Closed by " + f.ClosedBy + " on " + f.ClosedAt.Format(day)
 	case n > 0:
 		said = "In " + store.StageName(f.Decisions[n-1].Stage) + " by the project lead's decision of " + f.Decisions[n-1].DecidedAt.Format(day)
 	case f.SeededBy != "":
@@ -533,7 +536,10 @@ func (s *server) projectCockpit(w http.ResponseWriter, r *http.Request) {
 	proj, err := s.assembleProjectCockpit(r.Context(), r.PathValue("id"))
 	if err == nil {
 		var rows []model.AwaitingApproval
-		if rows, err = s.waitingOnCaller(r, model.ApprovalListParams{Project: proj.Project.ID, EntityKind: "doc"}); err == nil {
+		// The whole queue, as Home reads it: it leaves out a closed project,
+		// where nobody can decide any more, and a project's own list does not.
+		if rows, err = s.waitingOnCaller(r, model.ApprovalListParams{EntityKind: "doc"}); err == nil {
+			rows = slices.DeleteFunc(rows, func(a model.AwaitingApproval) bool { return a.Project != proj.Project.ID })
 			proj.WaitingDocuments, err = s.waitingDocuments(r.Context(), rows)
 		}
 	}

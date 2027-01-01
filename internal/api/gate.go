@@ -20,7 +20,7 @@ import (
 const specReconcilerSubscriber = "spec-reconciler"
 
 // reconcilerOutcomes is the bounded label set of worklode_spec_reconciler_total.
-var reconcilerOutcomes = []string{"linked", "no_task", "no_trailer", "malformed", "section", "none", "planned", "unknown_target", "already"}
+var reconcilerOutcomes = []string{"linked", "no_task", "no_trailer", "malformed", "section", "none", "planned", "unknown_target", "already", "closed"}
 
 // reconcilerMetrics counts what the subscriber did with each event. Nil-safe.
 type reconcilerMetrics struct {
@@ -168,6 +168,8 @@ func (s *server) handleSpecReconcile(ctx context.Context, ev store.Event) (event
 	case errors.Is(err, store.ErrNotFound):
 		s.log.Warn("spec-reconciler: trailer names nothing", "event", ev.ID, "task", taskID, "spec", decl.String(), "err", err)
 		outcome = "unknown_target"
+	case errors.Is(err, store.ErrProjectClosed):
+		outcome = "closed"
 	case err != nil:
 		return eventbus.OutcomeError, fmt.Errorf("spec-reconciler: event %d: %w", ev.ID, err)
 	}

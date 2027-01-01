@@ -31,8 +31,8 @@ type ProjectStage struct {
 	// SeededBy is the intake task the project came from, "" for a project
 	// that did not come from an idea.
 	SeededBy string `json:"seeded_by"`
-	// Lead and Deputy are the two people who may enter a stage (WL-REQ-1605),
-	// "" for none.
+	// Lead and Deputy are the two people who may enter a stage or close the
+	// project (WL-REQ-1605), "" for none.
 	Lead   string `json:"lead"`
 	Deputy string `json:"deputy"`
 	StageView
@@ -45,17 +45,27 @@ type ProjectStage struct {
 	Next string `json:"next"`
 	// NextBlocked says why Next cannot be entered yet, "" when it can.
 	NextBlocked string `json:"next_blocked"`
-	// NeedsReason is true when entering Next leaves work unfinished, so the
-	// lead must say why. Unfinished lists that work: open
+	// NeedsReason is true when entering Next, or closing, leaves work
+	// unfinished, so the lead must say why. Unfinished lists that work: open
 	// tasks, deliverables of this stage and, at the last step, open questions
 	// whether an approval still holds.
 	NeedsReason bool     `json:"needs_reason"`
 	Unfinished  []string `json:"unfinished"`
+	// CloseBlocked says why the project cannot be closed yet, "" when it can.
+	CloseBlocked string     `json:"close_blocked"`
+	ClosedAt     *time.Time `json:"closed_at"`
+	ClosedBy     string     `json:"closed_by"`
 }
 
 // EnterStageInput is the body of POST /api/v1/projects/{id}/stage. Notes is
 // the reason, required when work is left unfinished and when going back.
 type EnterStageInput struct {
 	Stage string `json:"stage"`
+	Notes string `json:"notes,omitempty"`
+}
+
+// CloseProjectInput is the body of POST /api/v1/projects/{id}/close. Notes is
+// what was decided about unfinished work, required when there is any.
+type CloseProjectInput struct {
 	Notes string `json:"notes,omitempty"`
 }

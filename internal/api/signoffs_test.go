@@ -637,12 +637,14 @@ func sameRow(a, b model.AwaitingApproval) bool {
 	return a.ID == b.ID && a.State == b.State && a.SubjectRevision == b.SubjectRevision
 }
 
-// TestStageWithAnOpenQuestion: whether a sign-off still holds is unfinished
-// work like an open task. The lead takes the project on by saying what happens
-// to it (WL-REQ-1602).
-func TestStageWithAnOpenQuestion(t *testing.T) {
+// TestCloseWithAnOpenQuestion: whether a sign-off still holds is unfinished
+// work like an open task. The lead takes the project on, and closes it, by
+// saying what happens to it (WL-REQ-1602). Afterwards the question can be read
+// as it stood, and nobody can answer it.
+func TestCloseWithAnOpenQuestion(t *testing.T) {
 	t.Parallel()
-	e := newSignoffEnv(t)
+	st, h, iss := newOIDCServer(t, api.Config{WebOpen: true, CatalogWebhookSecret: signoffHookSecret})
+	e := newSignoffEnvOn(t, st, h, seedActor(t, st, "alice", "human", "Alice", true))
 	live := func(name, revision string) {
 		t.Helper()
 		e.signOff(name, revision)
@@ -681,6 +683,60 @@ func TestStageWithAnOpenQuestion(t *testing.T) {
 	e.refused(http.StatusUnprocessableEntity, "POST", "/api/v1/projects/heat/stage", e.crew, go4it, "say why", asks)
 	go4it.Notes = "The newsletter goes out today."
 	e.want(http.StatusOK, "POST", "/api/v1/projects/heat/stage", e.crew, go4it, nil)
+
+	const shut = "/api/v1/projects/heat/close"
+	if at := stage(); at.RecommendClosure || at.CloseBlocked != "" || !at.NeedsReason || len(at.Unfinished) != 1 || !strings.HasPrefix(at.Unfinished[0], first) {
+		t.Errorf("in External Distribution = %+v", at)
+	}
+	e.refused(http.StatusUnprocessableEntity, "POST", shut, e.crew, model.CloseProjectInput{Notes: "  "},
+		"questions about sign-offs are still open, so say what happens to them", first)
+	q := e.impact(story, "awaiting")[0]
+	e.explain(q.ID)
+	e.refused(http.StatusUnprocessableEntity, "POST", shut, e.crew, model.CloseProjectInput{}, asks)
+	if at := stage(); len(at.Unfinished) != 1 || strings.Contains(at.Unfinished[0], "First") {
+		t.Errorf("after the note = %+v", at.Unfinished)
+	}
+	task := createTaskViaAPI(t, e.h, e.admin, map[string]any{"project": "heat", "title": "Send the newsletter", "priority": "low", "kind": "chore"})["id"].(string)
+	e.refused(http.StatusUnprocessableEntity, "POST", shut, e.crew, model.CloseProjectInput{},
+		"questions about sign-offs and tasks are still open", task, asks)
+	e.want(http.StatusOK, "POST", shut, e.crew, model.CloseProjectInput{Notes: "The story keeps to v1 of the report."}, nil)
+
+	// It stays readable as it was left, on nobody's desk.
+	left := e.impact(story, "awaiting")
+	if len(left) != 1 || left[0].ID != q.ID || left[0].Note == nil || left[0].WaitingOn != "nobody" {
+		t.Fatalf("the question after the close = %+v", left)
+	}
+	listed := func(query string) bool {
+		var list model.ApprovalListResponse
+		e.want(http.StatusOK, "GET", "/api/v1/approvals"+query, e.crew, nil, &list)
+		return slices.ContainsFunc(list.Approvals, func(a model.AwaitingApproval) bool { return a.ID == q.ID })
+	}
+	if listed("") || !listed("?project=heat") || !listed("?state=all") {
+		t.Error("the queue of all projects asks for an answer nobody can give, or the project's own list lost the question")
+	}
+	g := e.gate(story, "")
+	if len(g.Impact) != 1 || g.Impact[0].ID != q.ID || !strings.Contains(strings.Join(g.Reasons, " "),
+		"Nobody had said whether the sign-offs of v1 still hold when the project closed.") {
+		t.Errorf("gate after the close = %+v", g)
+	}
+	if at := stage(); at.ClosedAt == nil || at.NeedsReason || !at.Published {
+		t.Errorf("after the close = %+v", at)
+	}
+	const closed = "this project is closed"
+	note := fmt.Sprintf("/api/v1/approvals/%d/note", q.ID)
+	cora := sessionFor(t, h, iss, map[string]any{"preferred_username": "cora", "name": "cora", "groups": []string{"user"}, "githubUsername": "corah"})
+	if rr := sessionAPI(t, h, cora, "POST", note, model.ApprovalNoteInput{Note: "It changes a table."}); rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), closed) {
+		t.Errorf("a note after the close = %d: %s", rr.Code, rr.Body)
+	}
+	for _, who := range []string{e.crew, e.person["publishers"], e.person["editors"]} {
+		for _, verdict := range []string{"approve", "request_changes"} {
+			e.refused(http.StatusConflict, "POST", decidePath(q.ID), who,
+				model.DecideApprovalInput{Verdict: verdict, Revision: q.SubjectRevision, Note: "x"}, closed)
+		}
+	}
+	if now := e.impact(story, "awaiting"); len(now) != 1 || *now[0].Note != *left[0].Note {
+		t.Errorf("the refusals changed the question: %+v", now)
+	}
 }
 
 // TestQuestionEndsWithItsVersion: a dependent's new version is built on the
