@@ -173,7 +173,7 @@ func TestGroupAndNextAct(t *testing.T) {
 				}},
 			},
 			wantGroup: "active", wantKind: "in_progress",
-			wantText: "1 open task(s) in WL-PLAN-1", wantPlans: []string{"WL-PLAN-1"},
+			wantText: "1 open task in WL-PLAN-1", wantPlans: []string{"WL-PLAN-1"},
 		},
 		{
 			name: "five open plans: active group, act names all five",
@@ -190,7 +190,7 @@ func TestGroupAndNextAct(t *testing.T) {
 				},
 			},
 			wantGroup: "active", wantKind: "in_progress",
-			wantText:  "10 open task(s) in WL-PLAN-10, WL-PLAN-11, WL-PLAN-12, WL-PLAN-13, WL-PLAN-14",
+			wantText:  "10 open tasks in WL-PLAN-10, WL-PLAN-11, WL-PLAN-12, WL-PLAN-13, WL-PLAN-14",
 			wantPlans: []string{"WL-PLAN-10", "WL-PLAN-11", "WL-PLAN-12", "WL-PLAN-13", "WL-PLAN-14"},
 		},
 		{
@@ -211,7 +211,7 @@ func TestGroupAndNextAct(t *testing.T) {
 				Specs: []Spec{{Doc: 4, Ref: "WL-SPEC-4", Sections: []Section{{Anchor: "sec-1"}}}},
 			},
 			wantGroup: "planning", wantKind: "unplanned",
-			wantText: "1 section(s) unplanned",
+			wantText: "1 section unplanned",
 		},
 		{
 			name: "accepted plan with no minted tasks: no_record group and act",

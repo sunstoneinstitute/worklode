@@ -26,7 +26,7 @@ function seed() {
             title: "Icon set",
             status: "accepted",
             group: "active",
-            next: { kind: "in_progress", text: "2 open task(s) in WL-PLAN-5", plans: ["WL-PLAN-5"] },
+            next: { kind: "in_progress", text: "2 open tasks in WL-PLAN-5", plans: ["WL-PLAN-5"] },
             counts: [
               { state: "your_turn", count: 1 },
               { state: "failing", count: 1 },
@@ -89,7 +89,7 @@ function seed() {
             title: "Launch plan",
             status: "draft",
             group: "planning",
-            next: { kind: "unplanned", text: "1 section(s) unplanned" },
+            next: { kind: "unplanned", text: "1 section unplanned" },
             sections: [{ anchor: "sec-1", depth: 2, heading: "Copy", state: "unplanned", plans: [] }],
             plans: [],
             acts: [{ act: "accept" }, { act: "plan" }, { act: "rally" }, { act: "review" }],

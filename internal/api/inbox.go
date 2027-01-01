@@ -178,7 +178,7 @@ func assembleInbox(in inboxInputs) []model.InboxBucket {
 	}
 	for _, c := range in.Changes {
 		href := cmp.Or(hrefs[c.Task], "/tasks/"+c.Task)
-		d := dated{c.OpenedAt, model.InboxItem{Text: c.Title, Href: href, Project: c.Project, Since: c.OpenedAt}}
+		d := dated{c.OpenedAt, model.InboxItem{Text: c.Title, Href: href, Ref: c.Task, Project: c.Project, Since: c.OpenedAt}}
 		if c.Assigned {
 			assignedD = append(assignedD, d)
 		} else {
@@ -300,10 +300,14 @@ func workItems(facts []store.ProjectWorkFact, pos map[string]int, hrefs map[stri
 }
 
 func reviewItem(r store.InboxReview) model.InboxItem {
-	return model.InboxItem{
+	item := model.InboxItem{
 		Text:    cmp.Or(r.Title, r.EntityID),
 		Href:    cmp.Or(r.URL, pullRequestURL(r.EntityID)),
 		Project: r.Project,
 		Since:   r.CreatedAt,
 	}
+	if r.Title != "" {
+		item.Ref = r.EntityID
+	}
+	return item
 }

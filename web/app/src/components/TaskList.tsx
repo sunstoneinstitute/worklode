@@ -199,6 +199,7 @@ export function TaskList({
       onRemoveRow={onRemoveRow}
       onAddRow={onAddRow}
       title="Tasks"
+      titleAs={syncWithUrl ? "h1" : "h2"}
       {...urlState}
       toolbarActions={({ addRow }) => (
         <NewTask

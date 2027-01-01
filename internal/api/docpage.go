@@ -295,7 +295,7 @@ func (s *server) docActs(ctx context.Context, page *model.DocPage, d *model.DocD
 // docOwnerAct is whether viewer may accept d or its candidate, which only its
 // owner may (WL-REQ-170).
 func docOwnerAct(d model.Doc, viewer string) model.DocAct {
-	reason := offerAccept(d.FormatRef(), d.Owner, viewer).Reason
+	reason := offerAccept(d.FormatRef(), d.Owner, "", viewer).Reason
 	return model.DocAct{Allowed: reason == "", Reason: reason}
 }
 
