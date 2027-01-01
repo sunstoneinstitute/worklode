@@ -30,6 +30,7 @@ import (
 
 	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/eventbus"
+	"github.com/sunstoneinstitute/worklode/internal/kg/iri"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/ns"
 	"github.com/sunstoneinstitute/worklode/internal/store"
@@ -1009,6 +1010,29 @@ func (s *server) writeDocDetail(w http.ResponseWriter, r *http.Request, id int64
 func (s *server) emitDocAccepted(ctx context.Context, doc *model.Doc, actorID string, seen model.AcceptDocInput) (
 	accepted *model.Doc, minted []model.Task, inserted bool, err error) {
 
+	err = s.st.Tx(ctx, func(tx *sql.Tx) error {
+		if err := store.LockProjectOfDoc(tx, doc.ID); err != nil {
+			return err
+		}
+		if err := store.LockDocForAccept(tx, doc.ID); err != nil {
+			return err
+		}
+		accepted, minted, inserted, err = s.emitDocAcceptedTx(ctx, tx, doc, actorID, seen, 0)
+		return err
+	})
+	// Counted before the caller's error branch, exactly as RecordDocEvent
+	// counts it: a refused accept is an outcome of the accept op, not an
+	// absence of one.
+	s.st.RecordDocOp("accept", err)
+	return accepted, minted, inserted, err
+}
+
+// emitDocAcceptedTx is emitDocAccepted inside the caller's transaction, which
+// holds store.LockDocForAccept. informedBy is the event of the approval that
+// led to it, 0 for none. The caller counts the accept once it has committed.
+func (s *server) emitDocAcceptedTx(ctx context.Context, tx *sql.Tx, doc *model.Doc, actorID string, seen model.AcceptDocInput, informedBy int64) (
+	accepted *model.Doc, minted []model.Task, inserted bool, err error) {
+
 	now := s.st.Now()
 	// From is the status the document is actually leaving, not a constant: a
 	// plan re-accepted while accepted leaves "accepted" (WL-REQ-174), and an
@@ -1017,8 +1041,9 @@ func (s *server) emitDocAccepted(ctx context.Context, doc *model.Doc, actorID st
 	ev := eventbus.DocumentAccepted{
 		Doc: store.DocIRI(*doc), Actor: actorID, At: now,
 		Version: doc.Version, From: "wlc:" + doc.Status, To: "wlc:accepted",
+		InformedBy: informedBy,
 	}
-	_, inserted, err = eventbus.Emit(ctx, s.st, docSource, ev,
+	_, inserted, err = eventbus.EmitTx(ctx, s.st, tx, docSource, ev,
 		func(tx *sql.Tx, eventID int64) error {
 			if err := store.CheckDocSeen(ctx, tx, doc.ID, seen); err != nil {
 				return err
@@ -1030,11 +1055,72 @@ func (s *server) emitDocAccepted(ctx context.Context, doc *model.Doc, actorID st
 			accepted, minted = d, tasks
 			return nil
 		})
-	// Counted before the caller's error branch, exactly as RecordDocEvent
-	// counts it: a refused accept is an outcome of the accept op, not an
-	// absence of one.
-	s.st.RecordDocOp("accept", err)
 	return accepted, minted, inserted, err
+}
+
+// approvalAcceptance is what a decision did to the document it was the last to
+// approve. The zero value is a decision that had none to accept.
+type approvalAcceptance struct {
+	out    *model.DocAcceptance
+	minted int
+	err    error
+}
+
+// acceptOnLastApproval accepts the submitted draft whose last open approval a
+// was (WL-REQ-1659), in tx, the transaction that decided a as event eventID. It
+// is the accept of POST /api/v1/docs/{id}/accept, with the document's owner as
+// its actor. The owner has to have submitted the version or given this approval:
+// anybody may submit a document, and only its owner may want it accepted.
+// textSHA256 is the hash of the text the approver named, which has to
+// cover every draft the accept puts into force.
+//
+// An accept that is refused leaves the approval in place and the document
+// draft. The caller passes the result to countAcceptance once tx committed.
+func (s *server) acceptOnLastApproval(ctx context.Context, tx *sql.Tx, a *model.Approval, textSHA256 string, eventID int64) (res approvalAcceptance, err error) {
+	d, err := store.DraftSettledBy(ctx, tx, a)
+	if err != nil || d == nil {
+		return res, err
+	}
+	submitted := eventbus.DocumentSubmitted{Doc: store.DocIRI(*d), Version: d.Version}
+	submitter, err := store.EventAgent(ctx, tx, docSource, submitted.ExternalID())
+	if errors.Is(err, store.ErrNotFound) {
+		return res, nil
+	}
+	if err != nil {
+		return res, err
+	}
+	res.err, err = store.Savepoint(tx, func() error {
+		if owner := iri.CURIE(iri.Agent(d.Owner)); submitter != owner && *a.ResolvingActor != d.Owner {
+			return &store.NotAcceptedError{Why: "its owner did not submit this version, and has to accept it"}
+		}
+		if err := store.CheckDraftsShown(ctx, tx, d.ID, textSHA256); err != nil {
+			return err
+		}
+		_, minted, inserted, err := s.emitDocAcceptedTx(ctx, tx, d, d.Owner, model.AcceptDocInput{}, eventID)
+		if err == nil && !inserted {
+			err = fmt.Errorf("internal: doc %d is draft at version %d, which was accepted before", d.ID, d.Version)
+		}
+		res.minted = len(minted)
+		return err
+	})
+	if err != nil {
+		return res, err
+	}
+	res.out = &model.DocAcceptance{Accepted: res.err == nil}
+	if res.err != nil {
+		res.out.Reason = res.err.Error()
+	}
+	return res, store.RecordAcceptance(ctx, tx, d.ID, eventID, *res.out)
+}
+
+// countAcceptance records the metrics of an accept that acceptOnLastApproval
+// made or was refused, as emitDocAccepted's callers do for theirs.
+func (s *server) countAcceptance(res approvalAcceptance) {
+	if res.out == nil {
+		return
+	}
+	s.st.RecordDocOp("accept", res.err)
+	s.st.RecordPlanTasksMinted(res.minted)
 }
 
 // acceptDoc handles POST /api/v1/docs/{id}/accept: the manual commit of

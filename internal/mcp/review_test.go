@@ -294,3 +294,34 @@ func TestApprovalAddNamesTheRowItGot(t *testing.T) {
 	decide(id, "approve")
 	add("bob", " was already there. It is approved by bob.")
 }
+
+// TestApprovalDecideAcceptsTheDocument: approval_decide says that the last
+// approval accepted the document, or why it did not (WL-REQ-1659, WL-REQ-1842).
+func TestApprovalDecideAcceptsTheDocument(t *testing.T) {
+	f := newFixture(t)
+	bob := f.connect(t, f.bob, oldProtocol, nil)
+	api := f.client(f.alice)
+	for slug, tc := range map[string]struct{ body, want, status string }{
+		"good": {"# Good\n\n## Tasks\n\n### Task 1 — Do it\n\n```yaml\nkind: chore\n```\n\nDo it.\n", "so the document is now accepted.", "accepted"},
+		"bad":  {"# Bad\n\nNo tasks.\n", "but the document was not accepted: ", "draft"},
+	} {
+		doc, _, err := api.CreateDoc(t.Context(), model.CreateDocInput{Project: "worklode", Kind: "plan", Slug: slug, Body: model.Markdown(tc.body)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := api.SubmitDoc(t.Context(), doc.ID); err != nil {
+			t.Fatal(err)
+		}
+		a, _, err := api.RequireApproval(t.Context(), model.RequireApprovalInput{EntityKind: "doc", EntityID: model.DocEntityID(doc.ID), Actor: "bob"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := call(t, bob, "approval_decide", map[string]any{"id": a.ID, "verdict": "approve", "confirmed": true})
+		if res.IsError || !strings.HasPrefix(text(res, 0), "Recorded approved on approval ") || !strings.Contains(text(res, 0), tc.want) {
+			t.Errorf("%s: approval_decide = %q, want %q", slug, text(res, 0), tc.want)
+		}
+		if got, err := api.ResolveDoc(t.Context(), doc.FormatRef()); err != nil || got.Status != tc.status {
+			t.Errorf("%s is %s, %v, want %s", slug, got.Status, err, tc.status)
+		}
+	}
+}

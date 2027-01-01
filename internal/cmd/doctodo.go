@@ -365,10 +365,10 @@ type docTodoRow struct{ doc, typ, sections, plan, detail, reason string }
 
 // docTodoLegend says what act each type asks for. It is printed once, because
 // the alternative is printing it on every row: a plan-draft item's own reason
-// ("plan is draft: accepting it is a human act") only restates its type, and
+// (the plan is draft, and who accepts it) only restates its type, and
 // the detail column is better spent on the section's heading — which the
 // --json consumer could already read and the human reader could not.
-const docTodoLegend = "types: unplanned — write a plan;       plan-draft — a human accepts it\n" +
+const docTodoLegend = "types: unplanned — write a plan;       plan-draft — get it approved, or accept it\n" +
 	"       unexecuted — execute the plan;  blocked — land the plan it waits on"
 
 // docTodoContinuedNote explains a heading the queue comes back to. The repeat

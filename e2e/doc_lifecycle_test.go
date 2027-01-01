@@ -357,8 +357,11 @@ func TestDocLifecycleWatcher(t *testing.T) {
 			doc.ID, describeLanes(awaiting))
 	}
 	session := webSession(t, srv.URL, iss, "reviewer")
-	if code, body := decideAs(t, srv.URL, session, awaiting[0].ID, "approve"); code != http.StatusOK {
-		t.Fatalf("approving the submit's row %d: status = %d, want 200; body %s",
+	// The submitter is not the owner, so this last approval does not accept the
+	// spec, and its answer says so (WL-REQ-1659).
+	if code, body := decideAs(t, srv.URL, session, awaiting[0].ID, "approve"); code != http.StatusOK ||
+		!strings.Contains(body, `"accepted":false`) {
+		t.Fatalf("approving the submit's row %d: status = %d, want 200 and the spec not accepted; body %s",
 			awaiting[0].ID, code, body)
 	}
 	accept, _, err := owner.AcceptDoc(ctx, doc.ID)
@@ -463,5 +466,38 @@ func TestDocLifecycleWatcher(t *testing.T) {
 	if status.LastAckedOffset < mintEvent.ID {
 		t.Fatalf("doc-lifecycle acked offset = %d, want at least the mint event %d (%+v)",
 			status.LastAckedOffset, mintEvent.ID, status)
+	}
+
+	// 7. A plan its owner submitted needs one act more: somebody else approves
+	// it, and that accepts it, mints its tasks and leaves the
+	// subscriber to complete the review task (WL-REQ-1659, WL-REQ-1929).
+	plan, _, err := owner.CreateDoc(ctx, model.CreateDocInput{Project: "doclife", Kind: "plan", Slug: "watched-plan",
+		Body: "# Watched plan\n\n## Tasks\n\n### Task 1 — Do it\n\n```yaml\nkind: feature\n```\n\nDo it.\n"})
+	if err != nil {
+		t.Fatalf("create plan: %v", err)
+	}
+	if _, _, err := owner.SubmitDoc(ctx, plan.ID); err != nil {
+		t.Fatalf("submit plan: %v", err)
+	}
+	planReview := pollTasksAboutDoc(t, ctx, admin, owner, plan.ID, "review", 1, "after submitting the plan")[0]
+	pollDocLifecycleCaughtUp(t, ctx, admin, "after submitting the plan")
+	lanes := docLanes(t, ctx, admin, plan.ID)
+	if len(lanes) != 1 {
+		t.Fatalf("open approvals on the plan = %s, want the submit's one", describeLanes(lanes))
+	}
+	if code, body := decideAs(t, srv.URL, session, lanes[0].ID, "approve"); code != http.StatusOK || !strings.Contains(body, `"accepted":true`) {
+		t.Fatalf("approving the plan = %d, want 200 and the plan accepted; body %s", code, body)
+	}
+	got, _, err := owner.GetDoc(ctx, plan.ID)
+	if err != nil || got.Status != "accepted" {
+		t.Fatalf("plan after its approval = %q, %v, want accepted", got.Status, err)
+	}
+	minted, _, err := owner.ListTasks(ctx, model.TaskListParams{PlanDoc: &plan.ID})
+	if err != nil || len(minted.Tasks) != 1 || minted.Tasks[0].State != "ready" {
+		t.Fatalf("tasks of the plan = %+v, %v, want one that is ready", minted.Tasks, err)
+	}
+	pollDocLifecycleCaughtUp(t, ctx, admin, "after approving the plan")
+	if done, _, err := owner.GetTask(ctx, planReview.ID); err != nil || done.State != "completed" {
+		t.Fatalf("review task %s = %q, %v, want completed", planReview.ID, done.State, err)
 	}
 }

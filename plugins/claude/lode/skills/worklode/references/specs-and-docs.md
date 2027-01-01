@@ -171,7 +171,7 @@ lode doc add --kind spec --slug <slug> --file <file>       # creates a draft spe
 lode doc edit <ref> --file <file>                    # replace a draft's body; on a spec, writes its rules
 lode doc revise <ref> --file <file>                  # open a candidate revision on an accepted doc; --accept lands it
 lode doc revise <ref> --discard                      # withdraw it without landing: owner or its author
-lode doc submit <ref>                                # records a review event; mints a review task
+lode doc submit <ref>                                # records a review event; mints a review task; the last approval accepts it
 lode doc accept <ref>                                # owner-gated; on a plan, mints the declarations that have no task yet
 lode doc set owner <actor> <ref>                     # owner-gated; move one document to another owner
 lode doc transfer --from <actor> --to <actor>        # move every document one actor owns
@@ -261,9 +261,10 @@ double-accept never double-mints):
 | `lode doc submit` (any kind) | a `review` task, `about_doc` = the doc | suppressed if a review task on it is already open |
 | `lode doc accept` **of a spec** | a `design` task charged with decomposing it into plans, `about_doc` = the doc | suppressed if a design task on it is already open; accepting a plan mints nothing here — a plan's own acceptance mints its *task set* directly, not through this watcher |
 
-Minting the prompt is not performing the act: nothing here reviews, accepts,
-or decomposes anything on its own — those stay manual, owner-gated
-commands.
+Minting the prompt is not performing the act: the watcher reviews, accepts and
+decomposes nothing. The decision that settles the last approval of a version
+its owner submitted accepts the document (WL-REQ-1659). The owner runs
+`lode doc accept` on a draft nobody has to approve.
 
 ## The spec / plan / task model, in one paragraph
 
