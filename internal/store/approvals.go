@@ -1369,6 +1369,11 @@ func (s *Store) GetApprovalDetail(ctx context.Context, id int64) (*model.Approva
 	if d.DecisionSource, err = s.decisionSource(ctx, &row.Approval); err != nil {
 		return nil, err
 	}
+	err = s.db.QueryRowContext(ctx,
+		`SELECT coalesce(pr.state, '') FROM approvals a `+approvalEntityJoins+` WHERE a.id = $1 AND NOT `+approvalPROpen, id).Scan(&d.PRState)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("pull request of approval %d: %w", id, err)
+	}
 	return d, nil
 }
 

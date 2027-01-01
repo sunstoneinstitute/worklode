@@ -143,6 +143,9 @@ type ApprovalDetail struct {
 	// CompareURL is GitHub's diff from the last decided revision of a pull
 	// request to this one, "" when nothing was decided before.
 	CompareURL string `json:"compare_url,omitempty"`
+	// PRState is "merged" or "closed" once the pull request the approval is of
+	// is no longer open. GET /api/v1/approvals lists no open approval of one.
+	PRState string `json:"pr_state,omitempty"`
 	// Upstream is the entity whose change opened an impact review, at its new
 	// revision; nil on an ordinary review. ReviewedRevision is the entity's own
 	// revision the earlier approval was for, which an impact review's

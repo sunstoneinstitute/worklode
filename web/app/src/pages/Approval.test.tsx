@@ -53,6 +53,23 @@ describe("/approvals/$approvalId", () => {
     expect(within(gone).queryByRole("link")).toBeNull()
   })
 
+  it.each(["merged", "closed"])("says that the pull request is %s, and not to decide it in a queue that lists no such one", async (state) => {
+    approvals.rows.find(({ id }) => id === 2)!.pr_state = state
+    await renderApp("/approvals/2")
+    const decision = await section("Decision")
+    expect(decision).toHaveTextContent(`The pull request is already ${state}, so this approval is no longer in the Reviews queue.`)
+    expect(decision).not.toHaveTextContent("Decide it in the")
+    expect(within(decision).queryByRole("button")).toBeNull()
+  })
+
+  it("says so beside the buttons of an impact review too", async () => {
+    approvals.rows.find(({ id }) => id === 5)!.pr_state = "merged"
+    await renderApp("/approvals/5")
+    const decision = await section("Decision")
+    expect(decision).toHaveTextContent("The pull request is already merged")
+    expect(within(decision).getByRole("button", { name: "Confirm decision holds" })).toBeInTheDocument()
+  })
+
   it("offers the author's own decision where the flow permits it", async () => {
     const user = userEvent.setup()
     await renderApp("/approvals/6")
