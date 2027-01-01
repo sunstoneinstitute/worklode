@@ -10,14 +10,13 @@ import (
 	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
-	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
 
 // prereqMaxCards is the most tasks the tree draws in full. Past it the
 // nearest are drawn and the rest are counted as hidden; the list keeps all.
 const prereqMaxCards = 60
 
-// prerequisitesView lays out a blocker tree top-down, one level per
+// taskPrerequisites lays out a blocker tree top-down, one level per
 // dependency hop of any kind. Tasks are deduplicated by ID and edges by (ID, Via). A
 // breadth-first walk from the target gives each task its shallowest
 // position, where it is drawn in full; every other edge into it becomes a
@@ -25,12 +24,12 @@ const prereqMaxCards = 60
 // holding the reference. A deployDependsOn edge holds only the merge, so it
 // leaves the task waiting on it unblocked (WL-REQ-1901). Nil when nothing holds
 // the task.
-func prerequisitesView(tree model.BlockerTree) *ui.Prerequisites {
+func taskPrerequisites(tree model.BlockerTree) *model.TaskPrerequisites {
 	if len(tree.Blockers) == 0 && len(tree.BlockingPlans) == 0 {
 		return nil
 	}
 	root := tree.Root
-	info := map[string]*ui.PrerequisiteNode{}
+	info := map[string]*model.PrerequisiteNode{}
 	dependsOn := map[string][]string{}
 	seen := map[[2]string]bool{}
 	kinds := map[[2]string][]string{}
@@ -38,7 +37,7 @@ func prerequisitesView(tree model.BlockerTree) *ui.Prerequisites {
 	var mergeHeldBy []string
 	for _, b := range tree.Blockers {
 		if b.ID != root && info[b.ID] == nil {
-			info[b.ID] = &ui.PrerequisiteNode{ID: b.ID, Title: b.Title, State: b.State}
+			info[b.ID] = &model.PrerequisiteNode{ID: b.ID, Title: b.Title, State: b.State}
 		}
 		edge := [2]string{b.Via, b.ID}
 		k := model.DependencyStage(b.Kind)
@@ -79,7 +78,7 @@ func prerequisitesView(tree model.BlockerTree) *ui.Prerequisites {
 		}
 	}
 
-	v := &ui.Prerequisites{Remaining: len(order), MergeHeldBy: mergeHeldBy}
+	v := &model.TaskPrerequisites{Remaining: len(order), MergeHeldBy: mergeHeldBy}
 	v.Levels, v.Below = below(root, root, dependsOn)
 	for _, id := range dependsOn[root] {
 		if id != root {
@@ -110,7 +109,8 @@ func prerequisitesView(tree model.BlockerTree) *ui.Prerequisites {
 	for _, p := range tree.BlockingPlans {
 		if !seenPlan[p.ID] {
 			seenPlan[p.ID] = true
-			v.Plans = append(v.Plans, ui.PrerequisitePlan{Ref: cmp.Or(p.Ref, p.Slug), Title: p.Title, Status: p.Status, URL: model.DocPageURL(p.ID)})
+			p.Ref = cmp.Or(p.Ref, p.Slug)
+			v.Plans = append(v.Plans, p)
 		}
 	}
 
@@ -122,14 +122,14 @@ func prerequisitesView(tree model.BlockerTree) *ui.Prerequisites {
 	}
 	v.Hidden = len(order) - len(drawn)
 
-	var build func(u string) []ui.PrerequisiteNode
-	build = func(u string) []ui.PrerequisiteNode {
-		var out []ui.PrerequisiteNode
+	var build func(u string) []model.PrerequisiteNode
+	build = func(u string) []model.PrerequisiteNode {
+		var out []model.PrerequisiteNode
 		for _, c := range dependsOn[u] {
 			kind := strings.Join(kinds[[2]string{u, c}], ", ")
 			switch {
 			case c == root:
-				out = append(out, ui.PrerequisiteNode{ID: root, Kinds: kind, Ref: true, Cycle: true})
+				out = append(out, model.PrerequisiteNode{ID: root, Kinds: kind, Ref: true, Cycle: true})
 			case !drawn[c]:
 				// Past the cap: counted in Hidden, carried by the list.
 			case parent[c] == u:
@@ -139,7 +139,7 @@ func prerequisitesView(tree model.BlockerTree) *ui.Prerequisites {
 				out = append(out, n)
 			default:
 				n := info[c]
-				out = append(out, ui.PrerequisiteNode{ID: c, Title: n.Title, State: n.State, Kinds: kind, Ref: true, Cycle: reaches(c, u, dependsOn)})
+				out = append(out, model.PrerequisiteNode{ID: c, Title: n.Title, State: n.State, Kinds: kind, Ref: true, Cycle: reaches(c, u, dependsOn)})
 			}
 		}
 		return out

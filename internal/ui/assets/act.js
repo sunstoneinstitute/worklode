@@ -1,7 +1,7 @@
-// act.js drives the two-step action buttons (WL-REQ-1337) of the document,
-// task and rule pages: Accept and Publish. data-route is an absolute path, a
-// disabled button's reason is shown as its native title, and a successful
-// write reloads the page, since these pages follow no event stream.
+// act.js drives the two-step action buttons (WL-REQ-1337) of the document
+// page: Accept and Publish. data-route is an absolute path, a disabled
+// button's reason is shown as its native title, and a successful write
+// reloads the page, since that page follows no event stream.
 // Served at /assets/act.js by internal/api's assetHandler.
 (function () {
   var armed = null;

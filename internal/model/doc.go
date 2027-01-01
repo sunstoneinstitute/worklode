@@ -496,6 +496,8 @@ type DocRef struct {
 	Ref    string `json:"ref"` // Doc.FormatRef: "WL-PLAN-7"
 	Title  string `json:"title"`
 	Status string `json:"status"`
+	// URL is the document's page, set only by an answer a page is drawn from.
+	URL string `json:"url,omitempty"`
 }
 
 // DocSectionGap is one section of a spec that is not planned, with its

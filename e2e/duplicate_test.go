@@ -5,7 +5,7 @@ package e2e
 import (
 	"context"
 	"net/http/httptest"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
@@ -108,20 +108,12 @@ func TestDuplicateLoop(t *testing.T) {
 		t.Fatalf("claim duplicate while canonical is open: %v", err)
 	}
 
-	// Both directions render on the plain task pages.
-	status, body := getPage(t, srv.URL+"/tasks/"+second.ID)
-	if status != 200 {
-		t.Fatalf("duplicate page status = %d", status)
+	// Each task's page names the other.
+	if got := relatedTasks(getTaskPage(t, srv.URL, second.ID), "duplicate_of"); !slices.Equal(got, []string{canonical.ID}) {
+		t.Fatalf("duplicate's page: duplicate of %v, want %s", got, canonical.ID)
 	}
-	if !strings.Contains(body, "Duplicate of") || !strings.Contains(body, canonical.ID) {
-		t.Fatalf("duplicate page missing \"Duplicate of\" / canonical id %s:\n%s", canonical.ID, body)
-	}
-	status, body = getPage(t, srv.URL+"/tasks/"+canonical.ID)
-	if status != 200 {
-		t.Fatalf("canonical page status = %d", status)
-	}
-	if !strings.Contains(body, "Duplicates") || !strings.Contains(body, second.ID) {
-		t.Fatalf("canonical page missing \"Duplicates\" / duplicate id %s:\n%s", second.ID, body)
+	if got := relatedTasks(getTaskPage(t, srv.URL, canonical.ID), "duplicates"); !slices.Contains(got, second.ID) {
+		t.Fatalf("canonical task's page: duplicates %v, want %s among them", got, second.ID)
 	}
 
 	// Unduplicate removes the edge.

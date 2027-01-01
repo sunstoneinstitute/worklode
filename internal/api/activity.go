@@ -1,19 +1,18 @@
 package api
 
 import (
-	"bytes"
-	"context"
+	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/otlp"
-	"github.com/sunstoneinstitute/worklode/internal/ui"
 )
 
 // maxOTLPBody caps an OTLP log batch at 4 MiB (WL-REQ-1234).
@@ -139,35 +138,61 @@ func activityAgent(service string) string {
 	}
 }
 
-// activityPageSize is the rows the task page loads and the rows one stream
-// poll may carry (WL-REQ-1237). Both call sites pass this constant, so no
-// request-supplied limit ever reaches the store.
+// activityPageSize is the most activity rows one read may carry: a page of
+// the log, or one poll of a stream (WL-REQ-1237).
 const activityPageSize = 200
 
-// taskActivityEvents handles GET /tasks/{id}/activity/events: one task's
-// activity log followed live, so the Activity card grows as the agent works
-// instead of going stale until a reload. Same loop as progressEvents —
-// cursor from ?after or Last-Event-ID, a poll, heartbeat comments while idle,
-// and an end when either the client or the server's background context goes
-// away — over task_activity instead of the event log.
-//
-// The data of a frame is the server-rendered row, so the page inserts markup
-// it never built (WL-REQ-1732). SSE has no multi-line data field, so the markup is
-// split across data: lines and the browser rejoins them.
-//
-// permWebRead, like the page itself: a frame carries nothing a reader could
-// not already see on the task page.
-func (s *server) taskActivityEvents(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	id := r.PathValue("id")
-	// The task is read first so an unknown id answers 404 the way every
-	// other task route does, rather than opening an endless empty stream
-	// that would tell a caller nothing but still let them probe for ids.
-	if _, err := s.st.GetTask(ctx, id); err != nil {
-		s.webStoreErr(w, err)
+// taskActivity handles GET /api/v1/tasks/{id}/activity: one page of a task's
+// activity log, newest first. next_before pages back to the log's start.
+func (s *server) taskActivity(w http.ResponseWriter, r *http.Request) {
+	var p model.TaskActivityParams
+	if err := readQuery(r, &p); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if p.Before < 0 || p.Limit < 0 || p.Limit > activityPageSize {
+		writeErr(w, http.StatusUnprocessableEntity,
+			fmt.Sprintf("before must not be negative, and limit must be 1 to %d", activityPageSize))
+		return
+	}
+	limit := cmp.Or(p.Limit, activityPageSize)
+	t, err := s.st.GetTask(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	// One row more than the page says whether another page follows.
+	rows, err := s.st.TaskActivityBefore(r.Context(), t.ID, p.Before, limit+1)
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	resp := model.TaskActivityResponse{Activity: activityRows(rows[:min(len(rows), limit)])}
+	if len(rows) > limit {
+		resp.NextBefore = rows[limit-1].ID
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
 
+// streamTaskActivity handles GET /api/v1/tasks/{id}/activity/events: one
+// task's activity log followed live, so the task page grows as the agent
+// works. Each message's id is the row's id and its data the row, the shape
+// the list answers with. A client that reads the list and then follows from
+// its newest id misses nothing, and a reconnecting browser sends the last id
+// it had. It polls, sends a heartbeat comment while idle, and ends when
+// either the client or the server's background context goes away. An unknown
+// task is a 404, not an endless empty stream.
+func (s *server) streamTaskActivity(w http.ResponseWriter, r *http.Request) {
+	var p model.TaskActivityStreamParams
+	if err := readQuery(r, &p); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	t, err := s.st.GetTask(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
 	// -1 from beginEventStream means the client gave no cursor, which here
 	// starts the follow at the newest row.
 	ctx, rc, cursor, stop, ok := s.beginEventStream(w, r, "activity event stream", "activity id")
@@ -180,7 +205,7 @@ func (s *server) taskActivityEvents(w http.ResponseWriter, r *http.Request) {
 	defer stop()
 
 	if cursor < 0 {
-		newest, err := s.st.TaskActivity(ctx, id, 0, 1)
+		newest, err := s.st.TaskActivityBefore(ctx, t.ID, 0, 1)
 		if err != nil {
 			s.streamEnd(ctx, "find activity stream head", err)
 			return
@@ -196,7 +221,7 @@ func (s *server) taskActivityEvents(w http.ResponseWriter, r *http.Request) {
 	lastWrite := time.Now()
 
 	for {
-		rows, err := s.activityAfter(ctx, id, cursor)
+		rows, err := s.st.TaskActivityAfter(ctx, t.ID, cursor, activityPageSize)
 		if err != nil {
 			s.streamEnd(ctx, "list task activity", err)
 			return
@@ -204,9 +229,9 @@ func (s *server) taskActivityEvents(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case len(rows) > 0:
 			for _, a := range rows {
-				if err := writeActivityFrame(ctx, w, a); err != nil {
+				if err := writeActivityFrame(w, a); err != nil {
 					if errors.Is(err, errEncodeEvent) {
-						s.log.Error("activity event stream: rendering a row failed", "activity", a.ID, "err", err)
+						s.log.Error("activity event stream: encoding a row failed", "activity", a.ID, "err", err)
 					}
 					return
 				}
@@ -241,46 +266,134 @@ func (s *server) taskActivityEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// activityAfter is store.TaskActivity's forward page in the one shape the
-// stream can consume: oldest of the new rows first, so the cursor ends on the
-// highest id sent. A cursor of 0 (an empty table when the follow opened, or
-// ?after=0 asking for a replay) reads as "newest page, newest first" in the
-// store, so that case is reversed here.
-func (s *server) activityAfter(ctx context.Context, taskID string, after int64) ([]model.TaskActivity, error) {
-	rows, err := s.st.TaskActivity(ctx, taskID, after, activityPageSize)
-	if err != nil || after > 0 {
-		return rows, err
-	}
-	slices.Reverse(rows)
-	return rows, nil
-}
-
-// activityFrameLines normalises the three characters SSE reads as a line
-// terminator down to one, so the split below sees every break the browser's
-// parser would. An attribute the exporter chose (an error message, say) can
-// carry any of them, and an unsplit \r would end a data: line mid-value and
-// let the rest be read as a field of its own.
-var activityFrameLines = strings.NewReplacer("\r\n", "\n", "\r", "\n")
-
-// writeActivityFrame writes one SSE message whose data is the rendered row.
-// SSE defines no multi-line data field, so each line of the markup becomes
-// its own data: line — every line, blank ones included, since an unprefixed
-// blank line would end the frame early — and the browser rejoins them with
-// newlines before the page inserts the row as HTML.
-func writeActivityFrame(ctx context.Context, w io.Writer, a model.TaskActivity) error {
-	var buf bytes.Buffer
-	if err := ui.ActivityRowFragment(activityRow(a)).Render(ctx, &buf); err != nil {
+// writeActivityFrame writes one row as an SSE message. JSON escapes every line
+// break, so the row is always one data: line.
+func writeActivityFrame(w io.Writer, a model.TaskActivity) error {
+	data, err := json.Marshal(activityRow(a))
+	if err != nil {
 		return fmt.Errorf("%w %d: %w", errEncodeEvent, a.ID, err)
 	}
-	if _, err := fmt.Fprintf(w, "id: %d\nevent: activity\n", a.ID); err != nil {
-		return err
+	_, err = fmt.Fprintf(w, "id: %d\nevent: activity\ndata: %s\n\n", a.ID, data)
+	return err
+}
+
+// activityRows maps a task's activity log into rendered rows (WL-REQ-1237).
+// Everything a row shows is derived here, so the page and the stream cannot
+// word one event two ways.
+func activityRows(rows []model.TaskActivity) []model.TaskActivityRow {
+	out := make([]model.TaskActivityRow, 0, len(rows))
+	for _, a := range rows {
+		out = append(out, activityRow(a))
 	}
-	body := strings.TrimRight(activityFrameLines.Replace(buf.String()), "\n")
-	for line := range strings.SplitSeq(body, "\n") {
-		if _, err := fmt.Fprintf(w, "data: %s\n", line); err != nil {
-			return err
+	return out
+}
+
+// activityRow maps one row. The claude_code. prefix is stripped because the
+// card is already a coding agent's log and the prefix would be on every row.
+func activityRow(a model.TaskActivity) model.TaskActivityRow {
+	return model.TaskActivityRow{
+		ID:      a.ID,
+		At:      a.At,
+		Event:   strings.TrimPrefix(a.Event, "claude_code."),
+		Summary: activitySummary(a),
+		Session: a.Session,
+	}
+}
+
+// activitySummary is the one line a row shows beside its event name, built
+// from the allowlisted attributes alone (WL-REQ-1237). The event name is the
+// row's own cell, so no summary repeats it — except for a kind this switch
+// does not model, where naming the event is the only honest thing to say. An
+// attribute the exporter did not record contributes nothing rather than a
+// zero: "ok" is a fact, and an absent success is not "failed".
+func activitySummary(a model.TaskActivity) string {
+	at := a.Attrs
+	var parts []string
+	add := func(s string) {
+		if s != "" {
+			parts = append(parts, s)
 		}
 	}
-	_, err := io.WriteString(w, "\n")
-	return err
+	switch a.Event {
+	case "claude_code.tool_result":
+		add(at.ToolName)
+		if at.Success != nil {
+			if *at.Success {
+				add("ok")
+			} else {
+				add("failed")
+			}
+		}
+		add(activityDuration(at.DurationMS))
+		if at.Success != nil && !*at.Success {
+			add(at.ErrorType)
+		}
+	case "claude_code.tool_decision":
+		add(at.ToolName)
+		add(at.DecisionType)
+		add(at.DecisionSource)
+	case "claude_code.api_request":
+		add(at.Model)
+		add(activityAttempt(at.Attempt))
+	case "claude_code.api_error":
+		if at.StatusCode > 0 {
+			add(strconv.FormatInt(at.StatusCode, 10))
+		}
+		add(at.Error)
+		add(activityAttempt(at.Attempt))
+	case "claude_code.user_prompt":
+		add(activityChars(at.PromptLength))
+		add(at.CommandName)
+	case "claude_code.assistant_response":
+		add(at.Model)
+		add(activityChars(at.ResponseLength))
+	default:
+		return a.Event
+	}
+	return strings.Join(parts, " ")
+}
+
+// activityDuration writes a tool call's duration at the precision a reader
+// scanning the card can use: whole milliseconds under a second, one decimal
+// of a second above it.
+func activityDuration(ms int64) string {
+	switch {
+	case ms <= 0:
+		return ""
+	case ms < 1000:
+		return strconv.FormatInt(ms, 10) + "ms"
+	default:
+		return strconv.FormatFloat(float64(ms)/1000, 'f', 1, 64) + "s"
+	}
+}
+
+// activityAttempt names a retry. The first attempt is the ordinary case and
+// saying so on every row would bury the retries worth noticing.
+func activityAttempt(n int64) string {
+	if n <= 1 {
+		return ""
+	}
+	return "attempt " + strconv.FormatInt(n, 10)
+}
+
+func activityChars(n int64) string {
+	if n <= 0 {
+		return ""
+	}
+	return strconv.FormatInt(n, 10) + " chars"
+}
+
+// activityRouteDocs documents this file's /api/v1 routes.
+var activityRouteDocs = map[string]routeDoc{
+	"GET /api/v1/tasks/{id}/activity": {
+		summary:   "List a task's agent activity, newest first",
+		responses: map[int]any{http.StatusOK: model.TaskActivityResponse{}},
+		params:    model.TaskActivityParams{},
+	},
+	"GET /api/v1/tasks/{id}/activity/events": {
+		summary:             "Follow a task's agent activity as server-sent events; each message's data is one row",
+		responses:           map[int]any{http.StatusOK: model.TaskActivityRow{}},
+		params:              model.TaskActivityStreamParams{},
+		responseContentType: "text/event-stream",
+	},
 }
