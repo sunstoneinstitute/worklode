@@ -272,6 +272,7 @@ func TestSelectionRefusals(t *testing.T) {
 	it.refused(id, "rob", "POST", intake+"/selection", nil, 403, "only sam can do this")
 	it.refused(id, "sam", "POST", intake+"/gate1", yes, 409, "Selection has not started yet")
 	it.refused(id, "sam", "POST", intake+"/gate2", model.Gate2Input{Picked: "stop"}, 409, "Selection has not started yet")
+	it.refused(id, "sam", "POST", intake+"/close", map[string]any{"reason": "no"}, 409, "sent back")
 
 	it.ok(id, "sam", "POST", intake+"/selection", nil)
 	it.refused(id, "sam", "POST", intake+"/selection", nil, 409, "already started")
@@ -635,7 +636,7 @@ func TestDossierApprovalOpensTheDossier(t *testing.T) {
 	}
 }
 
-// TestEndedIdeaSaysWhy: an idea that was stopped keeps who, when and why.
+// TestEndedIdeaSaysWhy: both ways to end an idea keep who, when and why.
 func TestEndedIdeaSaysWhy(t *testing.T) {
 	t.Parallel()
 	it := newIntakeTest(t)
@@ -646,6 +647,36 @@ func TestEndedIdeaSaysWhy(t *testing.T) {
 	c = it.ok(c.Task.ID, "sam", "POST", "/api/v1/intake/"+c.Task.ID+"/gate2", model.Gate2Input{Picked: "stop", Notes: "No data before 2010."})
 	if c.Ended == nil || c.Ended.By != "sam" || c.Ended.At.IsZero() || c.Ended.Reason != "No data before 2010." {
 		t.Errorf("ended by a stop = %+v", c.Ended)
+	}
+
+	c = it.editorial("RIVERS")
+	it.decided(c, "edda", "editor", "reject", "Too wide.")
+	c = it.ok(c.Task.ID, "edda", "POST", "/api/v1/intake/"+c.Task.ID+"/close", map[string]any{"reason": "Nobody has time for a new round."})
+	if c.Ended == nil || c.Ended.By != "edda" || c.Ended.At.IsZero() || c.Ended.Reason != "Nobody has time for a new round." {
+		t.Errorf("ended by a close = %+v", c.Ended)
+	}
+}
+
+// TestFindingsKeepTheirRound: what an earlier pass through Selection found is
+// told from what this one found.
+func TestFindingsKeepTheirRound(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.editorial("RIVERS")
+	it.decided(c, "edda", "editor", "reject", "Too wide.")
+	idea := "/api/v1/ideas/" + c.Idea.ID
+	it.ok(c.Task.ID, "edda", "POST", "/api/v1/intake/"+c.Task.ID+"/selection", nil)
+	var research model.PreResearch
+	it.getInto(idea+"/pre-research", &research)
+	if research.Round != 1 || research.Date != "2026-10-02" || it.get(c.Task.ID).Round != 2 {
+		t.Errorf("pre-research after a rejection = %+v, want round 1", research)
+	}
+	// An older date does not hide the newer round.
+	it.ok(c.Task.ID, "sam", "POST", idea+"/litmus-tests", map[string]any{"date": "2026-09-01", "summary": "narrower"})
+	var tests model.LitmusTestListResponse
+	it.getInto(idea+"/litmus-tests", &tests)
+	if l := tests.LitmusTests; len(l) != 2 || l[0].Round != 2 || l[0].Summary != "narrower" || l[1].Round != 1 {
+		t.Errorf("litmus tests = %+v, want round 2 before round 1", l)
 	}
 }
 

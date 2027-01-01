@@ -522,6 +522,8 @@ var routeGuards = map[string]routeGuard{
 	"POST /api/v1/intake/{id}/gate1":                    guarded(permIdeaWrite),
 	"POST /api/v1/intake/{id}/gate2":                    guarded(permIdeaWrite),
 	"PUT /api/v1/intake/{id}/proposal":                  guarded(permIdeaWrite),
+	"POST /api/v1/intake/{id}/park":                     guarded(permIdeaWrite),
+	"POST /api/v1/intake/{id}/close":                    guarded(permIdeaWrite),
 	"POST /api/v1/projects/{id}/participants":           guarded(permCrewWrite),
 	"DELETE /api/v1/projects/{id}/participants/{actor}": guarded(permCrewWrite),
 	// Invitations (WL-REQ-1605): people who will join the Crew once they can
