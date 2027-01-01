@@ -3,11 +3,13 @@ package runner_test
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -263,6 +265,22 @@ type machine struct {
 	yes    map[string]runner.Yes
 	looked map[string]int // like shown, for a look before a push too
 	frozen bool           // in this pass, between two calls
+}
+
+// turns is whether the process has written down that it makes the pull request of a
+// branch a draft. It can die before it does.
+func (m *machine) turns(branch string) bool {
+	var all struct {
+		Attempts map[string]struct{ Branch, Turning string }
+	}
+	raw, _ := os.ReadFile(filepath.Join(m.dir, "runs", "1", "state.json"))
+	_ = json.Unmarshal(raw, &all)
+	for _, a := range all.Attempts {
+		if a.Branch == branch && a.Turning == "draft" {
+			return true
+		}
+	}
+	return false
 }
 
 func (n *randomNight) String() string {
@@ -830,7 +848,7 @@ func (n *randomNight) act(what, name string) bool {
 			n.late = n.call + 2 + n.rnd.IntN(20)
 		}
 		// Under one login nobody can tell who was faster.
-		if a.taken, a.unclear = true, n.hub.OneLogin && (name == "github.SetDraft" || !a.turning.IsZero()); !a.unclear {
+		if a.taken, a.unclear = true, n.hub.OneLogin && (name == "github.SetDraft" || !a.turning.IsZero() || n.machine.turns(a.branch)); !a.unclear {
 			a.mind = &reason{since: max(n.call, n.late)}
 		}
 		n.happens("alice makes #%d of %s a draft before %s", p.Number, a.ref, name)
