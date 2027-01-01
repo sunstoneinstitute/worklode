@@ -194,7 +194,12 @@ func moveSpecs(tx *sql.Tx, docID int64, ruleIDs []int64, landing int64, change s
 
 // acceptedVersionSQL is the newest accepted version of rule r, NULL for none
 // (WL-REQ-1909).
-const acceptedVersionSQL = `(SELECT max(av.version) FROM rule_versions av WHERE av.rule_id = r.id AND av.accepted)`
+const acceptedVersionSQL = `(SELECT max(v.version) FROM rule_versions v WHERE v.rule_id = r.id AND ` + versionAcceptedSQL + `)`
+
+// versionAcceptedSQL is whether version v of rule r was accepted (WL-REQ-1909).
+// A server from before the flag may have accepted it while this one took over,
+// so an accepted rule's status counts too.
+const versionAcceptedSQL = `(v.accepted OR (r.status = 'accepted' AND v.version = r.version))`
 
 // bumpRuleVersion snapshots rule ruleID's outgoing edges at its current
 // version into rule_edge_versions, carries its manual inline_refs rows to
@@ -209,6 +214,9 @@ func bumpRuleVersion(tx *sql.Tx, ruleID int64, heading, body, change string, eve
 		`SELECT v.body FROM rule_versions v JOIN rules r ON r.id = v.rule_id AND r.version = v.version WHERE r.id = $1`,
 		ruleID).Scan(&old); err != nil {
 		return 0, fmt.Errorf("read rule %d text: %w", ruleID, err)
+	}
+	if err := markRulesAccepted(tx, []int64{ruleID}); err != nil {
+		return 0, err
 	}
 	if _, err := tx.Exec(
 		`INSERT INTO inline_refs (from_kind, from_id, field, from_version, to_kind, to_id, lines, source)

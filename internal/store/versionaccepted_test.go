@@ -45,6 +45,46 @@ func wantRuleFlags(t *testing.T, s *Store, n int64, act, want string) {
 	}
 }
 
+// TestRuleVersionAcceptedByOlderServer: a server from before the flag may accept
+// a rule while the new one takes over. The rule's status then says what the flag
+// does not, and keeps saying it once the rule is edited or withdrawn.
+func TestRuleVersionAcceptedByOlderServer(t *testing.T) {
+	t.Parallel()
+	s, a, b := draftedSpecs(t)
+	if err := reviseDoc(t, s, b, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	for n := int64(1); n <= 2; n++ {
+		if _, err := s.AcceptRule(t.Context(), "P1", n, model.AcceptRuleInput{}, "stig"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(`UPDATE rule_versions SET accepted = false WHERE version = 2`); err != nil {
+		t.Fatal(err)
+	}
+	wantRuleFlags(t, s, 1, "accepted", "yy")
+
+	// Landing a revision opened before keeps the accepted text.
+	if _, err := acceptRevision(t, s, b, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	draftRule(t, s, 1, "Later.")
+	wantRuleFlags(t, s, 1, "edited", "yyn")
+	for _, id := range []int64{a, b} {
+		if body := docBody(t, s, id); !strings.Contains(body, "\nDraft 1.\n") || !strings.Contains(body, "\nDraft 2.\n") {
+			t.Errorf("doc %d must show the accepted texts:\n%s", id, body)
+		}
+	}
+	if _, err := s.AcceptRule(t.Context(), "P1", 1, model.AcceptRuleInput{}, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	wantRuleFlags(t, s, 1, "accepted again", "yyy")
+	if _, err := supersede(t, s, false, entry("P1-REQ-2")); err != nil {
+		t.Fatal(err)
+	}
+	wantRuleFlags(t, s, 2, "withdrawn", "yy")
+}
+
 // TestRuleVersionAcceptedUnrecorded: both reads of a rule version tell one that
 // was not accepted from one nothing recorded that of.
 func TestRuleVersionAcceptedUnrecorded(t *testing.T) {
