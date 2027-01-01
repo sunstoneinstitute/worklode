@@ -16,15 +16,14 @@ import (
 )
 
 // A model of another vendor than the one that writes most of the code is a more
-// independent reader. Those models run here, in this process, over their
-// vendor's API: the loop below hands them the file tools of tree.go and nothing
-// else, so they have no command line, no network and no other file.
+// independent reader. Such a model runs here, in this process, over its
+// vendor's API: the loop below hands it the file tools of tree.go and nothing else,
+// so it has no command line, no network and no other file.
 
 // apiModel is how one model is reached and what it costs.
 type apiModel struct {
 	url    string
 	keyEnv string
-	wire   func(m apiModel) wire
 	// Dollars per million tokens. They only feed the spending limit and the
 	// report: the vendor's bill is the truth.
 	input, cached, cacheWrite, output float64
@@ -35,22 +34,8 @@ type apiModel struct {
 }
 
 var apiModels = map[string]apiModel{
-	"gpt-6.2-sol": {url: "https://api.openai.com/v1/responses", keyEnv: "OPENAI_API_KEY", wire: newResponses,
+	"gpt-6.2-sol": {url: "https://api.openai.com/v1/responses", keyEnv: "OPENAI_API_KEY",
 		input: 2, cached: 0.1, cacheWrite: 2.5, output: 10, longFrom: 272_000, longInput: 2, longOutput: 1.5},
-	"gemini-4-neon": {url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", keyEnv: "GEMINI_API_KEY", wire: newChat,
-		input: 3, cached: 0.15, cacheWrite: 3, output: 15},
-}
-
-// wire is one conversation in a vendor's format.
-type wire interface {
-	// request is the next request's body. With last, only the answer tool is
-	// left.
-	request(o Options, tools []tool, last bool) any
-	// receive stores the model's turn and returns the tools it calls.
-	receive(body []byte) ([]toolCall, usage, error)
-	// reply stores the result of one call, or what the program says when call is
-	// nil.
-	reply(call *toolCall, text string)
 }
 
 type toolCall struct{ id, name, args string }
@@ -109,7 +94,7 @@ func runAPI(ctx context.Context, m apiModel, o Options, dir, system, prompt, sch
 	}
 	tools := append(treeTools[:len(treeTools):len(treeTools)],
 		tool{answerTool, "Give your final answer. Call it once, when you are done.", json.RawMessage(schema)})
-	w := m.wire(m)
+	w := &responses{}
 	w.reply(nil, system)
 	w.reply(nil, prompt)
 	bad := 0
@@ -227,14 +212,14 @@ func retryAfter(h http.Header) time.Duration {
 	return 0
 }
 
-// responses speaks OpenAI's Responses API, without storing anything there.
+// responses is one conversation over OpenAI's Responses API, without storing
+// anything there.
 type responses struct {
 	system string
 	items  []any
 }
 
-func newResponses(apiModel) wire { return &responses{} }
-
+// request is the next request's body. With last, only the answer tool is left.
 func (w *responses) request(o Options, tools []tool, last bool) any {
 	type fn struct {
 		Type string `json:"type"`
@@ -253,6 +238,7 @@ func (w *responses) request(o Options, tools []tool, last bool) any {
 	return req
 }
 
+// receive stores the model's turn and returns the tools it calls.
 func (w *responses) receive(body []byte) ([]toolCall, usage, error) {
 	var res struct {
 		Status     string            `json:"status"`
@@ -295,6 +281,8 @@ func (w *responses) receive(body []byte) ([]toolCall, usage, error) {
 	return calls, u, nil
 }
 
+// reply stores the result of one call, or what the program says when call is nil.
+// The first thing it says is the system prompt.
 func (w *responses) reply(call *toolCall, text string) {
 	switch {
 	case call != nil:
@@ -306,87 +294,8 @@ func (w *responses) reply(call *toolCall, text string) {
 	}
 }
 
-// chat speaks the Chat Completions format, which Gemini answers too.
-type chat struct{ messages []any }
-
-func newChat(apiModel) wire { return &chat{} }
-
-func (w *chat) request(o Options, tools []tool, last bool) any {
-	type fn struct {
-		Type     string `json:"type"`
-		Function tool   `json:"function"`
-	}
-	var fns []fn
-	for _, t := range tools {
-		fns = append(fns, fn{"function", t})
-	}
-	req := map[string]any{"model": o.Model, "reasoning_effort": o.Effort, "messages": w.messages, "tools": fns}
-	if last {
-		req["tool_choice"] = map[string]any{"type": "function", "function": map[string]string{"name": answerTool}}
-	}
-	return req
-}
-
-func (w *chat) receive(body []byte) ([]toolCall, usage, error) {
-	var res struct {
-		Choices []struct {
-			Reason  string          `json:"finish_reason"`
-			Message json.RawMessage `json:"message"`
-		} `json:"choices"`
-		Usage struct {
-			Input   int `json:"prompt_tokens"`
-			Details struct {
-				Cached int `json:"cached_tokens"`
-			} `json:"prompt_tokens_details"`
-			Total int `json:"total_tokens"`
-		} `json:"usage"`
-	}
-	if err := json.Unmarshal(body, &res); err != nil {
-		return nil, usage{}, fmt.Errorf("read the model's answer: %w", err)
-	}
-	// Reasoning is billed as output, and only the total counts it.
-	u := usage{input: res.Usage.Input, cached: res.Usage.Details.Cached, output: res.Usage.Total - res.Usage.Input}
-	if len(res.Choices) == 0 {
-		return nil, u, errors.New("the model gave no choice")
-	}
-	c := res.Choices[0]
-	if c.Reason != "stop" && c.Reason != "tool_calls" {
-		return nil, u, fmt.Errorf("the model stopped early: %s", c.Reason)
-	}
-	// The message goes back as it came: it carries the model's signed reasoning.
-	w.messages = append(w.messages, c.Message)
-	var msg struct {
-		Calls []struct {
-			ID       string `json:"id"`
-			Function struct {
-				Name string `json:"name"`
-				Args string `json:"arguments"`
-			} `json:"function"`
-		} `json:"tool_calls"`
-	}
-	if err := json.Unmarshal(c.Message, &msg); err != nil {
-		return nil, u, fmt.Errorf("read the model's answer: %w", err)
-	}
-	var calls []toolCall
-	for _, t := range msg.Calls {
-		calls = append(calls, toolCall{t.ID, t.Function.Name, t.Function.Args})
-	}
-	return calls, u, nil
-}
-
-func (w *chat) reply(call *toolCall, text string) {
-	switch {
-	case call != nil:
-		w.messages = append(w.messages, map[string]string{"role": "tool", "tool_call_id": call.id, "content": text})
-	case len(w.messages) == 0:
-		w.messages = append(w.messages, map[string]string{"role": "system", "content": text})
-	default:
-		w.messages = append(w.messages, map[string]string{"role": "user", "content": text})
-	}
-}
-
-// schemaNode is the part of JSON Schema the answers use. The vendors do not all
-// hold a model to its schema, and an answer without its findings must not read as
+// schemaNode is the part of JSON Schema the answers use. The vendor does not hold
+// the model to it, and an answer without its findings must not read as
 // a change without faults.
 type schemaNode struct {
 	Type       string                `json:"type"`
