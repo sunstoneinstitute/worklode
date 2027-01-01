@@ -1087,6 +1087,7 @@ func TestReportOfWhatMergedSince(t *testing.T) {
 			*f.now = f.now.Add(time.Minute)
 			f.round("approved", headA, theBot())
 		}},
+		"on GitHub":    {mode: "advisory", by: "ann", do: func(f *runFixture) { f.onGitHub("ann", "changes_requested", nil) }},
 		"nobody asked": {mode: "advisory", do: func(*runFixture) {}},
 		"no gate":      {mode: "off", do: func(*runFixture) {}},
 	} {
@@ -1103,8 +1104,12 @@ func TestReportOfWhatMergedSince(t *testing.T) {
 				t.Fatalf("swept %d, %v, want the attempt whose runner is gone", n, err)
 			}
 			got, by := report(f, r, a), ""
-			if g := got.Gate; g != nil && g.State == "rejected" && g.Mode == "advisory" && g.Review != 0 {
-				by = g.Asked[0].By
+			if g := got.Gate; g != nil && g.State == "rejected" && g.Mode == "advisory" {
+				if g.Review != 0 {
+					by = g.Asked[0].By
+				} else {
+					by, _, _ = strings.Cut(g.Summary, " asked for changes on GitHub")
+				}
 			}
 			if by != tc.by {
 				t.Errorf("gate = %+v, want %q to have asked for changes", got.Gate, tc.by)

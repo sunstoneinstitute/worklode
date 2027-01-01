@@ -500,7 +500,8 @@ func TestReportSaysWhatWasAskedFor(t *testing.T) {
 		return g
 	}
 	landed, open := reportItems(3, model.ParkWaits), reportItems(7, model.ParkWaits)[3:]
-	landed[0].Gate, landed[1].Gate = gate("advisory", "it changes the CI settings"), gate("enforce")
+	landed[0].Gate, landed[1].Gate, landed[2].Gate = gate("advisory", "it changes the CI settings"), gate("enforce"), gate("advisory")
+	landed[2].Gate.Review, landed[2].Gate.Asked = 0, nil
 	open[0].Gate, open[1].Gate = gate("advisory"), gate("advisory", "it changes the CI settings")
 	open[2].Gate, open[2].WaitsFor = gate("enforce"), []model.MergeWait{{Task: "WL-90", State: "ready", Needs: model.NeedsMerge}}
 	broke := reportItems(8, model.ParkDeploy)[7:]
@@ -513,7 +514,7 @@ func TestReportSaysWhatWasAskedFor(t *testing.T) {
 	}
 	wantAll(t, got,
 		"Look at the deploy of #107 first.\n      The reviewer asked for changes (review 31), and it merged all the same: the review gate is only advisory.\n",
-		"\n  The reviewer asked for changes to WL-1 (review 31), which merged all the same: the review gate is only advisory.\n",
+		"\n  The reviewer asked for changes to WL-1 (review 31), WL-3 (on GitHub), which merged all the same: the review gate is only advisory.\n",
 		"The next run goes on by itself with 3 tasks: WL-4, WL-5, WL-7.\n"+
 			"The reviewer asked for changes to WL-4 (review 31), WL-6 (review 31): the next run makes them.\n"+
 			"The reviewer asked for changes to WL-5 (review 31), and no run makes them until a person asks as well.\n")

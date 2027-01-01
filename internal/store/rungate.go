@@ -275,7 +275,8 @@ func (s *Store) runGates(ctx context.Context, pulls []runPull) (map[runPull]*mod
 }
 
 // mergedAnyway returns the gate, as it was, of the pull requests that merged although
-// somebody asked for changes to that commit. Their review is closed by now.
+// somebody asked for changes to that commit, or to any on GitHub. Review is 0 for the
+// latter alone. Their review is closed by now.
 func mergedAnyway(ctx context.Context, db rowsQueryer, pulls []string) (map[prKey]*model.RunGate, error) {
 	merged, err := pullsIn(ctx, db, "merged", `pr.repo || '#' || pr.number = ANY($1)`, pulls)
 	if err != nil || len(merged) == 0 {
@@ -303,7 +304,11 @@ func mergedAnyway(ctx context.Context, db rowsQueryer, pulls []string) (map[prKe
 	}
 	out := map[prKey]*model.RunGate{}
 	for _, c := range changes {
-		if g := c.runGate(c.Open[0]); g.State == "rejected" {
+		g, who := c.runGate(c.Open[0]), c.AskedOnGitHub()
+		if g.State != "rejected" && len(who) > 0 {
+			g.State, g.Summary, g.Review = "rejected", strings.Join(who, ", ")+" asked for changes on GitHub", 0
+		}
+		if g.State == "rejected" {
 			out[c.Open[0].key()] = g
 		}
 	}

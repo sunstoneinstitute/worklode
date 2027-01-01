@@ -624,7 +624,7 @@ func gateSaysOf(i model.RunReportItem) string {
 	case i.Reason != model.ParkDeploy:
 		return gateSays(g)
 	case g != nil && g.Mode == "advisory" && g.State == "rejected" && g.HeadSHA != "":
-		return fmt.Sprintf("The reviewer asked for changes (review %d), and it merged all the same: the review gate is only advisory.", g.Review)
+		return "The reviewer asked for changes (" + asksIn(g) + "), and it merged all the same: the review gate is only advisory."
 	}
 	return ""
 }
@@ -641,10 +641,18 @@ func leftToYou(g *model.RunGate) bool {
 func changesAsked(items []model.RunReportItem, match func(*model.RunGate) bool) (tasks []string) {
 	for _, i := range items {
 		if g := i.Gate; g != nil && g.HeadSHA != "" && g.State == "rejected" && match(g) {
-			tasks = append(tasks, fmt.Sprintf("%s (review %d)", i.Task, g.Review))
+			tasks = append(tasks, i.Task+" ("+asksIn(g)+")")
 		}
 	}
 	return tasks
+}
+
+// asksIn says where the words are of who asks for changes.
+func asksIn(g *model.RunGate) string {
+	if g.Review == 0 {
+		return "on GitHub"
+	}
+	return fmt.Sprintf("review %d", g.Review)
 }
 
 // waitsForReview reports whether a finished change waits for nothing but its
