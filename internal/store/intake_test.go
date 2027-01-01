@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"strings"
@@ -10,8 +11,8 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-// The path itself is tested through the API, in internal/api/intake_test.go.
-// These cover what no request reaches on its own.
+// The path itself is tested through the API, in internal/api/intake_test.go
+// and promotion_test.go. These cover what no request reaches on its own.
 
 // adoptedIdea is a shared idea of a's that b adopted and took to Gate 1.
 func adoptedIdea(t *testing.T) (*Store, *model.Idea) {
@@ -70,7 +71,8 @@ func TestOvertakenFactIsRefused(t *testing.T) {
 	}
 }
 
-// TestDossierFactsOutliveRetention: a swept fact would move the revision back.
+// TestDossierFactsOutliveRetention: a swept fact would move the revision back
+// under its sign-offs.
 func TestDossierFactsOutliveRetention(t *testing.T) {
 	t.Parallel()
 	s, i := adoptedIdea(t)
@@ -131,5 +133,27 @@ func TestDeliveryLeavesIntakeAlone(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestGate2NeedsAStoryFlow: without a flow that names the two approvers, Gate
+// 2 would leave an idea nobody is asked about.
+func TestGate2NeedsAStoryFlow(t *testing.T) {
+	t.Parallel()
+	s, i := adoptedIdea(t)
+	ctx := context.Background()
+	if _, err := s.PutPreResearch(ctx, "b", i.ID, model.PutPreResearchInput{Date: "2026-10-02"}); err != nil {
+		t.Fatal(err)
+	}
+	accept := model.Gate2Input{Picked: "accept", Proposal: &model.LaunchProposal{
+		Key: "RIVERS", Name: "Rivers", Lead: "b", ReviewDue: "2027-02-01", PublicationDue: "2027-03-01"}}
+	noLanes := []model.ApprovalFlow{{Name: "story", Rev: "1", Match: map[string]string{"kind": "sunstone-story"}}}
+	for _, flows := range [][]model.ApprovalFlow{nil, noLanes} {
+		if _, err := s.RecordGate2(ctx, "b", i.Task, accept, flows); !errors.Is(err, ErrProcess) || !strings.Contains(err.Error(), "administrator") {
+			t.Errorf("Gate 2 with flows %v = %v, want ErrProcess", flows, err)
+		}
+	}
+	if c, err := s.GetIntake(ctx, i.Task); err != nil || c.Step != model.StepGate2 || c.Idea.Proposal != nil {
+		t.Fatalf("after = %+v, %v; want it still at Gate 2", c, err)
 	}
 }

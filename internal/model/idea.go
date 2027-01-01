@@ -17,6 +17,9 @@ type Idea struct {
 	Task         string     `json:"task"`      // the intake task id or ""
 	Submitted    string     `json:"submitted"` // created_at as YYYY-MM-DD
 	Intake       IdeaIntake `json:"intake"`
+	// Proposal is the project this idea would become, null until Gate 2
+	// passes.
+	Proposal *LaunchProposal `json:"proposal"`
 	// UpdatedAt is the base a form draft is compared with (WL-REQ-1891).
 	UpdatedAt time.Time `json:"updated_at"`
 }

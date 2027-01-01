@@ -1,6 +1,7 @@
-// intake.go is the way of a shared idea through Selection (WL-REQ-1609,
-// WL-REQ-1610). A shared idea has an intake task. Somebody adopts it and takes
-// it through Gate 1, pre-research and Gate 2.
+// intake.go is the way from a shared idea to an approved one (WL-REQ-1609,
+// WL-REQ-1610). A shared idea has an intake task. Somebody adopts it, takes it
+// through Selection (Gate 1, pre-research, Gate 2), and an Editor and a
+// Science Lead sign off the exact dossier they read (promotion.go).
 //
 // Where an idea stands is never stored. It is read from the gate rows, the
 // findings of the current round and the task itself, and exactly one gate row
@@ -9,36 +10,50 @@
 // The dossier's revision is ev<N>, the id of the newest fact recorded on the
 // intake task (dossierFact). settleIntakeFact runs at the end of every
 // recorded event and keeps that true: it refuses an act that does not belong
-// on an idea, and a fact that another one overtook.
+// on an idea, refuses a fact that another one overtook, and moves the open
+// sign-offs along when a fact lands under them.
 //
-// Every writer here locks the task row before the idea's rows, so two facts
-// cannot pass each other.
+// Every writer here locks the task row before the idea's rows and the
+// approvals, so a decision and a new fact cannot pass each other.
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/refkind"
 )
 
 const (
 	intakeGate1 = "gate1"
 	intakeGate2 = "gate2"
 
+	// editorialLane prefixes the lanes that sign off an idea's dossier.
+	editorialLane = "editorial/"
+	// dossierTarget is what a flow calls the dossier those lanes govern.
+	dossierTarget = "dossier"
+
 	eventSelectionStarted = "intake.selection_started"
 	eventGateAnswered     = "intake.gate_answered"
+	eventProposalChanged  = "intake.proposal_changed"
 )
 
+// storyLabels pick the approval flow that names an idea's approvers.
+var storyLabels = map[string]string{"kind": "sunstone-story"}
+
 // dossierFact selects, among the events e about one task, the facts its
-// dossier is made of: what people did, except asking for and giving
-// approvals.
+// dossier is made of: what people did, except asking for, giving and
+// withdrawing sign-offs.
 const dossierFact = `e.payload ? 'task' AND e.source IN ('cli', 'web')
 	AND e.type NOT LIKE 'approval.%' AND e.type NOT LIKE 'agent\_session.%'
 	AND e.type NOT LIKE 'lease.%'`
@@ -73,9 +88,14 @@ const (
 	intakeTaskQuery  = `SELECT ` + taskColumns + ` FROM tasks WHERE id = ANY($1)`
 	intakeGatesQuery = `SELECT ` + decisionColumns + ` FROM decisions
 		WHERE task_id = ANY($1) AND "group" IN ('gate1', 'gate2') ORDER BY position, id`
+	intakeAdoptersQuery = `SELECT DISTINCT entity_id, change ->> 'new' FROM state_log
+		WHERE entity_kind = 'task' AND entity_id = ANY($1) AND change ->> 'field' = 'assignee' AND change ->> 'new' <> ''`
 	intakeFactsQuery = `SELECT e.payload ->> 'task', e.id, e.type, COALESCE(e.payload ->> 'actor', ''), e.received_at
 		FROM events e WHERE e.payload ->> 'task' = ANY($1) AND ` + dossierFact + ` ORDER BY e.id`
 )
+
+var intakeApprovalsQuery = `SELECT ` + approvalColumns + ` FROM approvals
+	WHERE entity_kind = 'task' AND entity_id = ANY($1) AND lane LIKE 'editorial/%' ORDER BY id DESC`
 
 // loadIntake reads the candidates of the given intake tasks, each with its whole
 // dossier. A candidate whose task was deleted on its
@@ -122,6 +142,16 @@ func loadIntake(ctx context.Context, q rowQueryer, taskIDs ...string) ([]*intake
 	if err != nil {
 		return nil, err
 	}
+	if rows, err = q.QueryContext(ctx, intakeApprovalsQuery, ids); err != nil {
+		return nil, fmt.Errorf("read editorial sign-offs: %w", err)
+	}
+	approvals, err := groupRows(rows, "read editorial sign-offs", func(r rowScanner) (string, model.Approval, error) {
+		a, err := byValue(scanApproval)(r)
+		return a.EntityID, a, err
+	})
+	if err != nil {
+		return nil, err
+	}
 	if rows, err = q.QueryContext(ctx, intakeFactsQuery, ids); err != nil {
 		return nil, fmt.Errorf("read dossier facts: %w", err)
 	}
@@ -136,12 +166,23 @@ func loadIntake(ctx context.Context, q rowQueryer, taskIDs ...string) ([]*intake
 	if err != nil {
 		return nil, err
 	}
+	if rows, err = q.QueryContext(ctx, intakeAdoptersQuery, ids); err != nil {
+		return nil, fmt.Errorf("read adopters: %w", err)
+	}
+	adopters, err := groupRows(rows, "read adopters", func(r rowScanner) (task, actor string, err error) {
+		err = r.Scan(&task, &actor)
+		return task, actor, err
+	})
+	if err != nil {
+		return nil, err
+	}
 	for _, c := range out {
 		id := c.Idea.Task
+		c.Adopters = adopters[id]
 		if t := tasks[id]; len(t) == 1 {
 			c.Task = t[0]
 		}
-		c.Gates, c.Facts = nonNil(gates[id]), nonNil(facts[id])
+		c.Gates, c.Approvals, c.Facts = nonNil(gates[id]), nonNil(approvals[id]), nonNil(facts[id])
 		c.derive()
 	}
 	return out, nil
@@ -149,6 +190,12 @@ func loadIntake(ctx context.Context, q rowQueryer, taskIDs ...string) ([]*intake
 
 // dossierRevision spells the revision one event creates.
 func dossierRevision(eventID int64) string { return "ev" + strconv.FormatInt(eventID, 10) }
+
+// dossierRevisionID is dossierRevision's inverse, 0 for anything else.
+func dossierRevisionID(revision string) int64 {
+	n, _ := strconv.ParseInt(strings.TrimPrefix(revision, "ev"), 10, 64)
+	return n
+}
 
 // derive fills in everything a candidate says about itself that no row says.
 func (c *intakeState) derive() {
@@ -163,8 +210,45 @@ func (c *intakeState) derive() {
 	if n := len(c.Facts); n > 0 {
 		c.Revision = c.Facts[n-1].Revision
 	}
+	slices.SortStableFunc(c.Approvals, func(a, b model.Approval) int {
+		return cmp.Or(
+			cmp.Compare(dossierRevisionID(b.SubjectRevision), dossierRevisionID(a.SubjectRevision)),
+			cmp.Compare(a.Lane, b.Lane))
+	})
 	c.Phase, c.Step = c.place()
+	c.Refusal = c.refusal()
 	c.Ended = c.ending()
+}
+
+// refusedSignOff is the sign-off that ended the round, nil for any other round.
+// A round asks for the sign-offs again whenever the dossier changes, so one that
+// nobody has to give any more, on an idea no gate is open on, was refused.
+func (c *intakeState) refusedSignOff() *model.Approval {
+	var refused *model.Approval
+	for i := range c.Approvals {
+		switch c.Approvals[i].State {
+		case "awaiting":
+			return nil
+		case "rejected", "changes_requested":
+			if refused == nil { // newest revision first
+				refused = &c.Approvals[i]
+			}
+		}
+	}
+	return refused
+}
+
+// refusal is what an idea at step refused waits for, nil at any other step.
+func (c *intakeState) refusal() *model.IntakeRefusal {
+	if c.Step != model.StepRefused {
+		return nil
+	}
+	a := c.refusedSignOff()
+	r := &model.IntakeRefusal{Lane: a.Lane, Role: deref(a.RequiredRole), By: deref(a.ResolvingActor), Reason: deref(a.DecisionNote)}
+	if a.ResolvedAt != nil {
+		r.At = a.ResolvedAt.UTC()
+	}
+	return r
 }
 
 // ending is who stopped a killed idea and why, nil for any other.
@@ -205,6 +289,8 @@ func (c *intakeState) place() (phase, step string) {
 		return model.IntakeIdea, model.StepAdopt
 	case len(c.Gates) == 0:
 		return model.IntakeSelection, model.StepStartSelection
+	case open == nil && c.refusedSignOff() != nil:
+		return model.IntakeEditorial, model.StepRefused
 	case open == nil:
 		return model.IntakeEditorial, model.StepSignOff
 	case open.Group == intakeGate1 && !c.litmus:
@@ -276,11 +362,26 @@ func (c *intakeState) requireGate(group string) (*model.Decision, error) {
 	}
 }
 
+// currentSignOffs are the editorial rows on the dossier as it stands. None of
+// them counts any more once one was refused.
+func currentSignOffs(c *model.IntakeCandidate) []model.Approval {
+	if c.Refusal != nil {
+		return nil
+	}
+	var out []model.Approval
+	for _, a := range c.Approvals {
+		if a.SubjectRevision == c.Revision {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 // --- reading ------------------------------------------------------------
 
 // GetIntake returns one candidate by its intake task, ErrNotFound when the
-// task is not an idea's. It reads from one snapshot, so the revision and
-// the facts always agree.
+// task is not an idea's. It reads from one snapshot, so the revision and the
+// sign-offs on it always agree.
 func (s *Store) GetIntake(ctx context.Context, taskID string) (*model.IntakeCandidate, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
@@ -356,17 +457,29 @@ func refuseIntakeTask(tx *sql.Tx, ids ...string) error {
 	return nil
 }
 
-// refuseIntakeRename keeps an idea's intake task on the ref its dossier was
-// recorded under.
+// refuseIntakeRename keeps an idea's intake task on the ref its dossier and
+// sign-offs were recorded under.
 func refuseIntakeRename(tx *sql.Tx, id string) error {
 	if yes, err := isIntakeTask(tx, id); err != nil || !yes {
 		return err
 	}
-	return intakeRefusal(ErrProcess, "%s is an idea in intake. Its dossier names it, so it keeps that number.", id)
+	return intakeRefusal(ErrProcess, "%s is an idea in intake. Its sign-offs name it, so it keeps that number.", id)
 }
 
 func intakeOnly(taskID string) error {
 	return intakeRefusal(ErrProcess, "%s is an idea in intake. Take its next step on its Intake page instead.", taskID)
+}
+
+// RefuseAdHocSignOff refuses a sign-off filed by hand on an idea in intake.
+// Gate 2 opens the two that count.
+func RefuseAdHocSignOff(tx *sql.Tx, entityKind, entityID string) error {
+	if entityKind != "task" {
+		return nil
+	}
+	if yes, err := isIntakeTask(tx, entityID); err != nil || !yes {
+		return err
+	}
+	return intakeRefusal(ErrProcess, "%s is an idea in intake. Gate 2 asks the Editor and the Science Lead for their sign-off; nobody can add one by hand.", entityID)
 }
 
 // intakeEvent reports whether an event type may be recorded on an intake
@@ -382,8 +495,9 @@ func intakeEvent(typ string) bool {
 // settleIntakeFact runs last in every recorded event. For an event about an
 // idea in intake it holds the three promises the dossier's revision rests on:
 // only intake's own acts are recorded there, nothing is recorded after the
-// idea ended, and the newest fact has the highest id.
-func settleIntakeFact(tx *sql.Tx, eventID int64, source, typ string) error {
+// idea ended, and the newest fact has the highest id. While the sign-offs are
+// open it then moves them to the new revision.
+func settleIntakeFact(tx *sql.Tx, now time.Time, eventID int64, source, typ string) error {
 	if source != "cli" && source != "web" {
 		return nil
 	}
@@ -424,8 +538,8 @@ func settleIntakeFact(tx *sql.Tx, eventID int64, source, typ string) error {
 	}
 	// An event takes its id before it takes the task's lock, so a fact that
 	// waited can carry a lower id than one that is already in the dossier.
-	// Hiding it under the current revision would leave that revision with two
-	// meanings.
+	// Hiding it under the current revision would let an approver sign off
+	// something they never saw.
 	var before int64
 	if err := tx.QueryRow(
 		`SELECT COALESCE(max(e.id), 0) FROM events e
@@ -434,6 +548,35 @@ func settleIntakeFact(tx *sql.Tx, eventID int64, source, typ string) error {
 	}
 	if eventID <= before {
 		return intakeRefusal(ErrProcess, "Somebody else changed this idea at the same moment. Read it again, then try once more.")
+	}
+	if c.Step != model.StepSignOff {
+		return nil
+	}
+	return moveSignOffs(tx, now, c, dossierRevision(before))
+}
+
+// moveSignOffs carries the sign-offs on revision from over to the dossier as
+// it now stands. An open one moves; a given one stays with what its approver
+// read, and its lane is asked again.
+func moveSignOffs(tx *sql.Tx, now time.Time, c *intakeState, from string) error {
+	if from == c.Revision {
+		return nil
+	}
+	for _, a := range c.Approvals {
+		if a.SubjectRevision != from {
+			continue
+		}
+		switch a.State {
+		case "awaiting":
+			if _, err := tx.Exec(`UPDATE approvals SET subject_revision = $2 WHERE id = $1`, a.ID, c.Revision); err != nil {
+				return fmt.Errorf("move sign-off %d to %s: %w", a.ID, c.Revision, err)
+			}
+		case "approved":
+			if _, err := InsertAwaitingApproval(tx, now, "task", c.Task.ID, c.Revision, a.Lane,
+				a.RequiredRole, a.RequiredActor, a.CreatedBy); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -711,15 +854,19 @@ func (s *Store) RecordGate1(ctx context.Context, caller, taskID string, in model
 }
 
 // RecordGate2 answers Gate 2, which needs this round's pre-research. Accept
-// and narrow pass the idea on to Editorial Evaluation. Park asks the question
-// again. Stop ends the idea.
-func (s *Store) RecordGate2(ctx context.Context, caller, taskID string, in model.Gate2Input) (*model.IntakeCandidate, error) {
+// and narrow store the proposed project and ask the Editor and the Science
+// Lead for their sign-off. Park asks the question again. Stop ends the idea.
+func (s *Store) RecordGate2(ctx context.Context, caller, taskID string, in model.Gate2Input, flows []model.ApprovalFlow) (*model.IntakeCandidate, error) {
 	in.Picked, in.Notes = strings.TrimSpace(in.Picked), strings.TrimSpace(in.Notes)
 	if !slices.Contains([]string{"accept", "narrow", "park", "stop"}, in.Picked) {
 		return nil, &FieldError{Field: "picked", Msg: "Answer Gate 2 with accept, narrow, park or stop."}
 	}
+	passes := in.Picked == "accept" || in.Picked == "narrow"
 	if in.Picked == "narrow" && in.Notes == "" {
 		return nil, &FieldError{Field: "notes", Msg: "Write down the narrowed question."}
+	}
+	if passes && in.Proposal == nil {
+		return nil, &FieldError{Field: "proposal", Msg: "Describe the project this idea would become: its key, name, lead and dates."}
 	}
 	return s.intakeAct(ctx, caller, taskID, eventGateAnswered, map[string]any{"gate": intakeGate2, "answer": in.Picked},
 		func(tx *sql.Tx, now time.Time, eventID int64, c *intakeState) error {
@@ -740,12 +887,150 @@ func (s *Store) RecordGate2(ctx context.Context, caller, taskID string, in model
 			case "stop":
 				return endIntakeTask(tx, now, c, "abandoned", eventID)
 			}
-			return nil
+			if err := checkProposal(tx, in.Proposal); err != nil {
+				return err
+			}
+			if err := saveProposal(tx, c, in.Proposal); err != nil {
+				return err
+			}
+			return openEditorialSignOffs(tx, now, c, flows, dossierRevision(eventID))
 		})
+}
+
+// openEditorialSignOffs asks every editorial lane of the story flow for its sign-off
+// on one revision.
+func openEditorialSignOffs(tx *sql.Tx, now time.Time, c *intakeState, flows []model.ApprovalFlow, revision string) error {
+	lanes := editorialLanes(flows)
+	if len(lanes) == 0 {
+		return intakeRefusal(ErrProcess, "This Worklode has no approval flow that names an Editor and a Science Lead for stories. An administrator has to add one first.")
+	}
+	by := FlowActorID
+	for _, r := range lanes {
+		if _, err := InsertAwaitingApproval(tx, now, "task", c.Task.ID, revision, r.Lane, &r.Role, nil, &by); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // endIntakeTask closes the intake task. It is the one way to close it:
 // transitionKnown refuses every other caller.
 func endIntakeTask(tx *sql.Tx, now time.Time, c *intakeState, to string, eventID int64) error {
 	return applyTransition(tx, now, c.Task.ID, c.Task.State, c.Task.State, to, eventID)
+}
+
+// --- the proposed project -----------------------------------------------
+
+// projectKeyRe mirrors the projects_key_format CHECK constraint.
+var projectKeyRe = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,9}$`)
+
+// PutProposal changes the proposed project while the sign-offs are open. It
+// is a new fact, so a sign-off already given is asked for again.
+func (s *Store) PutProposal(ctx context.Context, caller, taskID string, p model.LaunchProposal) (*model.IntakeCandidate, error) {
+	return s.intakeAct(ctx, caller, taskID, eventProposalChanged, nil,
+		func(tx *sql.Tx, _ time.Time, _ int64, c *intakeState) error {
+			if c.Phase != model.IntakeEditorial {
+				return intakeRefusal(ErrProcess, "The proposed project is part of Gate 2. Record Gate 2 with it.")
+			}
+			if err := checkProposal(tx, &p); err != nil {
+				return err
+			}
+			return saveProposal(tx, c, &p)
+		})
+}
+
+// saveProposal stores a checked proposal, ErrNoChange when it is the one
+// already stored and the sign-offs are open on it.
+func saveProposal(tx *sql.Tx, c *intakeState, p *model.LaunchProposal) error {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return fmt.Errorf("encode proposal of %s: %w", c.Task.ID, err)
+	}
+	if c.Phase == model.IntakeEditorial {
+		old, err := json.Marshal(c.Idea.Proposal)
+		if err != nil {
+			return fmt.Errorf("encode proposal of %s: %w", c.Task.ID, err)
+		}
+		if string(old) == string(raw) {
+			return ErrNoChange
+		}
+	}
+	if _, err := tx.Exec(`UPDATE ideas SET proposal = $2 WHERE task = $1`, c.Task.ID, raw); err != nil {
+		return fmt.Errorf("save proposal of %s: %w", c.Task.ID, err)
+	}
+	return nil
+}
+
+// checkProposal trims a proposal and refuses one that could not become a
+// project today. The key is checked again when the project is created.
+func checkProposal(tx *sql.Tx, p *model.LaunchProposal) error {
+	p.Key = strings.ToUpper(strings.TrimSpace(p.Key))
+	p.Name, p.Lead = strings.TrimSpace(p.Name), strings.TrimSpace(p.Lead)
+	p.ReviewDue, p.PublicationDue = strings.TrimSpace(p.ReviewDue), strings.TrimSpace(p.PublicationDue)
+	switch {
+	case !projectKeyRe.MatchString(p.Key):
+		return &FieldError{Field: "key", Msg: "Give the project a key of 2 to 10 capital letters and digits that starts with a letter, for example RIVERS."}
+	case slices.Contains(refkind.ReservedKeys(), p.Key):
+		return &FieldError{Field: "key", Msg: p.Key + " is reserved. Choose another key."}
+	case p.Name == "":
+		return &FieldError{Field: "name", Msg: "Give the project a name."}
+	case p.Lead == "":
+		return &FieldError{Field: "lead", Msg: "Name the person who leads the project."}
+	}
+	for _, d := range []struct{ field, value, what string }{
+		{"review_due", p.ReviewDue, "internal review"}, {"publication_due", p.PublicationDue, "publication"},
+	} {
+		if d.value == "" || ValidDue(d.value) != nil {
+			return &FieldError{Field: d.field, Msg: "Give the date of the " + d.what + " as YYYY-MM-DD."}
+		}
+	}
+	if p.PublicationDue < p.ReviewDue {
+		return &FieldError{Field: "publication_due", Msg: "Publication cannot come before the internal review."}
+	}
+	if err := requirePerson(tx, "lead", p.Lead); err != nil {
+		return err
+	}
+	seen := map[model.ProposedMember]bool{}
+	for i := range p.Crew {
+		m := &p.Crew[i]
+		m.Actor, m.Role = strings.TrimSpace(m.Actor), strings.TrimSpace(m.Role)
+		if m.Role == "" {
+			m.Role = ParticipantRoles()[0]
+		}
+		if !validParticipantRoles[m.Role] {
+			return &FieldError{Field: "crew", Msg: fmt.Sprintf("%q is not a Crew role. Choose one of %s.", m.Role, strings.Join(ParticipantRoles(), ", "))}
+		}
+		if err := requirePerson(tx, "crew", m.Actor); err != nil {
+			return err
+		}
+		if seen[*m] {
+			return &FieldError{Field: "crew", Msg: fmt.Sprintf("%s is named twice as %s.", actorName(tx, m.Actor), m.Role)}
+		}
+		seen[*m] = true
+	}
+	var taken bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM projects WHERE key = $1 OR id = $2)`,
+		p.Key, promotedProjectID(p)).Scan(&taken); err != nil {
+		return fmt.Errorf("look up project key %s: %w", p.Key, err)
+	}
+	if taken {
+		return keyTaken(p.Key)
+	}
+	return nil
+}
+
+func keyTaken(key string) error {
+	return intakeRefusal(ErrKeyTaken, "Another project already uses the key %s. The adopter has to choose another key in the proposal.", key)
+}
+
+// requirePerson is a FieldError unless id names a person.
+func requirePerson(tx *sql.Tx, field, id string) error {
+	human, err := isHuman(tx, id)
+	if err != nil {
+		return err
+	}
+	if !human {
+		return &FieldError{Field: field, Msg: fmt.Sprintf("%q is not a person in Worklode. Name somebody who has logged in.", actorName(tx, id))}
+	}
+	return nil
 }

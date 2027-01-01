@@ -51,13 +51,15 @@ func TestLoadApprovalFlowsShipsTheStoryDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	story := flowByName(t, flows, "story")
-	if story.Rev != "1" || story.Match["kind"] != "sunstone-story" {
+	if story.Rev != "2" || story.Match["kind"] != "sunstone-story" {
 		t.Errorf("story = rev %q match %v", story.Rev, story.Match)
 	}
-	if len(story.Requirements) != 6 {
-		t.Fatalf("story has %d lanes, want 6", len(story.Requirements))
+	if len(story.Requirements) != 8 {
+		t.Fatalf("story has %d lanes, want 8", len(story.Requirements))
 	}
 	want := map[string][2]string{
+		"editorial/editor":          {"editors", "dossier"},
+		"editorial/science-lead":    {"science-leads", "dossier"},
 		"analysis/peer":             {"analysis-reviewers", "Reproducible analysis"},
 		"methodology/science-lead":  {"science-leads", "Methodology"},
 		"methodology/domain-expert": {"domain-experts", "Methodology"},
@@ -74,8 +76,12 @@ func TestLoadApprovalFlowsShipsTheStoryDefault(t *testing.T) {
 		if r.Role != w[0] || r.Target != w[1] {
 			t.Errorf("lane %s = role %q target %q, want %q / %q", r.Lane, r.Role, r.Target, w[0], w[1])
 		}
-		if r.EntityKind != "deliverable" {
-			t.Errorf("lane %s entity_kind = %q, want deliverable", r.Lane, r.EntityKind)
+		kind := "deliverable"
+		if strings.HasPrefix(r.Lane, "editorial/") {
+			kind = "task"
+		}
+		if r.EntityKind != kind {
+			t.Errorf("lane %s entity_kind = %q, want %s", r.Lane, r.EntityKind, kind)
 		}
 		delete(want, r.Lane)
 	}
@@ -269,8 +275,8 @@ func TestApplyFlowStampsSnapshotAndBackfills(t *testing.T) {
 	}
 	var out model.ApplyApprovalFlowResponse
 	decodeInto(t, rr, &out)
-	if out.Materialized != 3 || out.Project.ApprovalFlowName != "story" || out.Project.ApprovalFlowRev != "1" {
-		t.Errorf("materialized=%d flow=%q rev=%q, want 3 / story / 1",
+	if out.Materialized != 3 || out.Project.ApprovalFlowName != "story" || out.Project.ApprovalFlowRev != "2" {
+		t.Errorf("materialized=%d flow=%q rev=%q, want 3 / story / 2",
 			out.Materialized, out.Project.ApprovalFlowName, out.Project.ApprovalFlowRev)
 	}
 

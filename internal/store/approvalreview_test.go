@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
 // What a review on GitHub decides is tested in internal/hooks. These cover
@@ -33,7 +35,7 @@ func TestSignOffAskedForDuringAPush(t *testing.T) {
 	go func() {
 		var revision string
 		if err := s.Tx(t.Context(), func(tx *sql.Tx) (err error) {
-			revision, err = AdhocApprovalRevision(tx, "pr", "acme/site#7", "")
+			revision, err = AdhocApprovalRevision(tx, "pr", "acme/site#7", model.ApprovalLaneByHand, "")
 			return err
 		}); err != nil {
 			t.Error(err)

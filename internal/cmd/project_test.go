@@ -719,7 +719,7 @@ func TestProjectSetFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("set flow: %v\noutput: %s", err, out)
 	}
-	if want := "applied story rev 1 to proj (PROJ): 3 requirements materialized"; !strings.Contains(out, want) {
+	if want := "applied story rev 2 to proj (PROJ): 3 requirements materialized"; !strings.Contains(out, want) {
 		t.Fatalf("set flow output = %q, want it to contain %q", out, want)
 	}
 
