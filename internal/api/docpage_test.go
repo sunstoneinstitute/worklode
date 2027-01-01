@@ -583,7 +583,7 @@ func TestDocPageActsJourney(t *testing.T) {
 			t.Fatalf("link %s to the plan = %d, body %s", id, rr.Code, rr.Body.String())
 		}
 	}
-	if p := as(erin).Publish; p == nil || !p.Allowed || p.Tasks != 2 {
+	if p := as(erin).Publish; p == nil || !p.Allowed || len(p.Tasks) != 2 {
 		t.Errorf("Publish = %+v, want 2 tasks any signed-in reader may publish", p)
 	}
 }
