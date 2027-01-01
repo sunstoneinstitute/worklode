@@ -47,6 +47,9 @@ func (s *server) renameRef(w http.ResponseWriter, r *http.Request) {
 		if res, err = store.RenameRef(tx, now, req, eventID); err != nil {
 			return err
 		}
+		if err := requireRenameAuthority(tx, res.Renames, subjectFrom(r)); err != nil {
+			return err
+		}
 		if req.DryRun {
 			return errDeriveRollback
 		}
@@ -61,7 +64,8 @@ func (s *server) renameRef(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		outcome := "error"
-		if errors.Is(err, store.ErrInvalidInput) || errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrRefTaken) {
+		if errors.Is(err, store.ErrInvalidInput) || errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrRefTaken) ||
+			errors.Is(err, store.ErrProcess) || errors.Is(err, store.ErrForbidden) || errors.Is(err, store.ErrProjectClosed) {
 			outcome = "refused"
 		}
 		s.observeRefRename(kind, outcome)
@@ -72,6 +76,24 @@ func (s *server) renameRef(w http.ResponseWriter, r *http.Request) {
 		s.observeRefRename(kind, "renamed")
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// requireRenameAuthority holds a rename of a milestone or a deliverable to the
+// rule for the plan it belongs to, in the project it leaves and the one it
+// joins. It runs after the rename, which the refusal rolls back, because only
+// the rename knows what an old ref stands for.
+func requireRenameAuthority(tx *sql.Tx, renames []model.RefRename, sub Subject) error {
+	for _, m := range renames {
+		if m.Kind != "milestone" && m.Kind != "deliverable" {
+			continue
+		}
+		for _, ref := range []string{m.From, m.To} {
+			if err := requirePlanAuthority(tx, string(m.Kind), ref, sub); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // recordRenameOutcome adds what the rename resolved to — every ref it moved

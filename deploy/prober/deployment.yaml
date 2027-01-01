@@ -3,8 +3,9 @@
 # checkers mount into this Deployment, never into the server's.
 #
 # LODE_TOKEN comes from the worklode-prober-token Secret, which the operator
-# creates from a minted wl_... token. This manifest references that Secret,
-# never contains the token.
+# creates from a minted wl_... token. The token belongs to an actor of kind
+# service: a report from a person counts only where that person may change the
+# plan. This manifest references that Secret, never contains the token.
 ---
 apiVersion: apps/v1
 kind: Deployment

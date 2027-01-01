@@ -37,7 +37,8 @@ const defaultCrewRole = "member"
 // the roster now shows them — every role they hold, not just the one just
 // added. source is the event source; by is the acting actor ("" on an open
 // instance, stored as NULL).
-func (s *server) recordCrewAdd(ctx context.Context, source, projectID, actorID, role string, lead, deputy bool, by string) (model.CrewMember, error) {
+func (s *server) recordCrewAdd(ctx context.Context, source, projectID, actorID, role string, lead, deputy bool, sub Subject) (model.CrewMember, error) {
+	by := sub.ActorID
 	actorID = strings.TrimSpace(actorID)
 	if actorID == "" {
 		return model.CrewMember{}, fmt.Errorf("actor is required: %w", store.ErrInvalidInput)
@@ -52,6 +53,9 @@ func (s *server) recordCrewAdd(ctx context.Context, source, projectID, actorID, 
 		"project": projectID, "actor": actorID, "roles": []string{role},
 		"lead": lead, "deputy": deputy, "by": by,
 	}, func(tx *sql.Tx, eventID int64) error {
+		if err := requireCrewAuthority(tx, projectID, actorID, deputy, sub); err != nil {
+			return err
+		}
 		return store.AddParticipant(tx, now, projectID, actorID, role, lead, deputy, by, eventID)
 	}); err != nil {
 		return model.CrewMember{}, err
@@ -71,6 +75,16 @@ func (s *server) recordCrewAdd(ctx context.Context, source, projectID, actorID, 
 		}
 	}
 	return model.CrewMember{}, fmt.Errorf("crew member %s vanished from project %s after the add", actorID, projectID)
+}
+
+// requireCrewAuthority is store.RequireCrewAuthority for a request's subject.
+func requireCrewAuthority(tx *sql.Tx, projectID, target string, deputy bool, sub Subject) error {
+	return store.RequireCrewAuthority(tx, projectID, target, deputy, sub.ActorID, sub.HasRole(RoleAdmin))
+}
+
+// requirePlanAuthority is store.RequirePlanAuthority for a request's subject.
+func requirePlanAuthority(tx *sql.Tx, kind, id string, sub Subject) error {
+	return store.RequirePlanAuthority(tx, kind, id, sub.ActorID, sub.HasRole(RoleAdmin))
 }
 
 // listCrewMembers handles GET /api/v1/projects/{id}/participants: the whole
@@ -143,7 +157,7 @@ func (s *server) addCrewMember(w http.ResponseWriter, r *http.Request) {
 		writeBodyErr(w, err)
 		return
 	}
-	member, err := s.recordCrewAdd(r.Context(), "cli", r.PathValue("id"), req.Actor, req.Role, req.Lead, req.Deputy, actorIDFrom(r))
+	member, err := s.recordCrewAdd(r.Context(), "cli", r.PathValue("id"), req.Actor, req.Role, req.Lead, req.Deputy, subjectFrom(r))
 	if err != nil {
 		s.observeCrewChange("api", "add", crewOutcome(err))
 		s.mapStoreErr(w, err)
@@ -184,7 +198,8 @@ func (s *server) crewMember(ctx context.Context, projectID, actorID string) (mod
 // back with it — so a roster that changed between the two commits nothing.
 // The only residue of that race is a payload one role label stale, which
 // needs a concurrent add to the very member being removed.
-func (s *server) recordCrewRemove(ctx context.Context, source, projectID, actorID, by string) error {
+func (s *server) recordCrewRemove(ctx context.Context, source, projectID, actorID string, sub Subject) error {
+	by := sub.ActorID
 	actorID = strings.TrimSpace(actorID)
 	if actorID == "" {
 		return fmt.Errorf("actor is required: %w", store.ErrInvalidInput)
@@ -198,6 +213,9 @@ func (s *server) recordCrewRemove(ctx context.Context, source, projectID, actorI
 		"project": projectID, "actor": actorID, "roles": member.Roles,
 		"lead": member.Lead, "by": by,
 	}, func(tx *sql.Tx, eventID int64) error {
+		if err := requireCrewAuthority(tx, projectID, actorID, false, sub); err != nil {
+			return err
+		}
 		return store.RemoveParticipant(tx, now, projectID, actorID, by, eventID)
 	})
 }
@@ -208,7 +226,7 @@ func (s *server) recordCrewRemove(ctx context.Context, source, projectID, actorI
 // open item the member still owns, so the caller has the responsibility list
 // without a second request.
 func (s *server) removeCrewMember(w http.ResponseWriter, r *http.Request) {
-	err := s.recordCrewRemove(r.Context(), "cli", r.PathValue("id"), r.PathValue("actor"), actorIDFrom(r))
+	err := s.recordCrewRemove(r.Context(), "cli", r.PathValue("id"), r.PathValue("actor"), subjectFrom(r))
 	if err != nil {
 		s.observeCrewChange("api", "remove", crewOutcome(err))
 		s.mapStoreErr(w, err)
@@ -274,8 +292,8 @@ func (s *server) requestLeadHandoff(w http.ResponseWriter, r *http.Request) {
 		writeBodyErr(w, err)
 		return
 	}
-	projectID, to, by := r.PathValue("id"), strings.TrimSpace(req.To), actorIDFrom(r)
-	ho, err := s.recordLeadHandoffRequest(r.Context(), projectID, to, by)
+	projectID, to := r.PathValue("id"), strings.TrimSpace(req.To)
+	ho, err := s.recordLeadHandoffRequest(r.Context(), projectID, to, subjectFrom(r))
 	if err != nil {
 		s.observeCrewChange("api", "handoff_request", crewOutcome(err))
 		s.mapStoreErr(w, err)
@@ -285,7 +303,7 @@ func (s *server) requestLeadHandoff(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toLeadHandoff(ho))
 }
 
-func (s *server) recordLeadHandoffRequest(ctx context.Context, projectID, to, by string) (*store.LeadHandoff, error) {
+func (s *server) recordLeadHandoffRequest(ctx context.Context, projectID, to string, sub Subject) (*store.LeadHandoff, error) {
 	if to == "" {
 		return nil, fmt.Errorf("to is required: %w", store.ErrInvalidInput)
 	}
@@ -301,9 +319,12 @@ func (s *server) recordLeadHandoffRequest(ctx context.Context, projectID, to, by
 	}
 	now := s.st.Now()
 	if err := s.recordEvent(ctx, "cli", "crew.lead_handoff_requested", map[string]any{
-		"project": projectID, "from": from, "to": to, "by": by,
+		"project": projectID, "from": from, "to": to, "by": sub.ActorID,
 	}, func(tx *sql.Tx, eventID int64) error {
-		_, err := store.RequestLeadHandoff(tx, now, projectID, to, by, eventID)
+		if err := requireCrewAuthority(tx, projectID, "", false, sub); err != nil {
+			return err
+		}
+		_, err := store.RequestLeadHandoff(tx, now, projectID, to, sub.ActorID, eventID)
 		return err
 	}); err != nil {
 		return nil, err
@@ -387,6 +408,9 @@ var errHandoffStepMisnamed = errors.New("handoff step recorded under the wrong e
 // transaction knows which of the two it is, so a step that turns out to be the
 // other one is rolled back and recorded again under its right name.
 func (s *server) recordHandoffStep(ctx context.Context, projectID string, handoffID int64, eventType, by string, step handoffStep) (*store.LeadHandoff, error) {
+	if err := s.openForHandoff(ctx, projectID); err != nil {
+		return nil, err
+	}
 	if handoffID == 0 {
 		return nil, &store.FieldError{Field: "handoff", Msg: "required, the id of the handoff you read"}
 	}
@@ -421,8 +445,25 @@ func (s *server) recordHandoffStep(ctx context.Context, projectID string, handof
 	return s.st.GetLeadHandoff(ctx, ho.ID)
 }
 
-// pendingHandoff is the project's open handoff, or ErrNotFound.
+// openForHandoff is ErrNotFound for an unknown project. Closing a project
+// cancels its handoff, so a closed one says that it is closed.
+func (s *server) openForHandoff(ctx context.Context, projectID string) error {
+	life, err := s.st.ProjectLifecycleFacts(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	if !life.ClosedAt.IsZero() {
+		return store.ErrProjectClosed
+	}
+	return nil
+}
+
+// pendingHandoff is the project's open handoff, or ErrNotFound for the project
+// or for the handoff.
 func (s *server) pendingHandoff(ctx context.Context, projectID string) (*store.LeadHandoff, error) {
+	if err := s.openForHandoff(ctx, projectID); err != nil {
+		return nil, err
+	}
 	ho, err := s.st.PendingLeadHandoff(ctx, projectID)
 	if err != nil {
 		return nil, err
@@ -443,7 +484,7 @@ func (s *server) inviteToCrew(w http.ResponseWriter, r *http.Request) {
 		writeBodyErr(w, err)
 		return
 	}
-	inv, err := s.recordCrewInvite(r.Context(), r.PathValue("id"), req, actorIDFrom(r))
+	inv, err := s.recordCrewInvite(r.Context(), r.PathValue("id"), req, subjectFrom(r))
 	if err != nil {
 		s.observeCrewChange("api", "invite", crewOutcome(err))
 		s.mapStoreErr(w, err)
@@ -453,7 +494,8 @@ func (s *server) inviteToCrew(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, inv)
 }
 
-func (s *server) recordCrewInvite(ctx context.Context, projectID string, req model.InviteCrewInput, by string) (*model.CrewInvitation, error) {
+func (s *server) recordCrewInvite(ctx context.Context, projectID string, req model.InviteCrewInput, sub Subject) (*model.CrewInvitation, error) {
+	by := sub.ActorID
 	role := strings.TrimSpace(req.Role)
 	if role == "" {
 		role = defaultCrewRole
@@ -463,6 +505,9 @@ func (s *server) recordCrewInvite(ctx context.Context, projectID string, req mod
 	if err := s.recordEvent(ctx, "cli", "crew.invited", map[string]any{
 		"project": projectID, "display_name": strings.TrimSpace(req.DisplayName), "role": role, "by": by,
 	}, func(tx *sql.Tx, eventID int64) (err error) {
+		if err := requireCrewAuthority(tx, projectID, "", false, sub); err != nil {
+			return err
+		}
 		if id, err = store.InviteParticipant(tx, now, projectID, req.DisplayName, req.Email, role, by, eventID); err != nil {
 			return err
 		}
@@ -504,7 +549,7 @@ func (s *server) linkCrewInvitation(w http.ResponseWriter, r *http.Request) {
 		writeBodyErr(w, err)
 		return
 	}
-	member, err := s.recordCrewInviteLink(r.Context(), r.PathValue("id"), id, strings.TrimSpace(req.Actor), actorIDFrom(r))
+	member, err := s.recordCrewInviteLink(r.Context(), r.PathValue("id"), id, strings.TrimSpace(req.Actor), subjectFrom(r))
 	if err != nil {
 		s.observeCrewChange("api", "link", crewOutcome(err))
 		s.mapStoreErr(w, err)
@@ -514,7 +559,8 @@ func (s *server) linkCrewInvitation(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, member)
 }
 
-func (s *server) recordCrewInviteLink(ctx context.Context, projectID string, id int64, actorID, by string) (model.CrewMember, error) {
+func (s *server) recordCrewInviteLink(ctx context.Context, projectID string, id int64, actorID string, sub Subject) (model.CrewMember, error) {
+	by := sub.ActorID
 	inv, err := s.crewInvitation(ctx, projectID, id)
 	if err != nil {
 		return model.CrewMember{}, err
@@ -527,6 +573,9 @@ func (s *server) recordCrewInviteLink(ctx context.Context, projectID string, id 
 		"project": projectID, "invitation": id, "display_name": inv.DisplayName,
 		"actor": actorID, "role": inv.Role, "by": by,
 	}, func(tx *sql.Tx, eventID int64) error {
+		if err := requireCrewAuthority(tx, projectID, actorID, false, sub); err != nil {
+			return err
+		}
 		return store.LinkInvitation(tx, now, id, actorID, by, eventID)
 	}); err != nil {
 		return model.CrewMember{}, err
@@ -544,7 +593,7 @@ func (s *server) withdrawCrewInvitation(w http.ResponseWriter, r *http.Request) 
 		s.observeCrewChange("api", "withdraw", "rejected")
 		return
 	}
-	if err := s.recordCrewInviteWithdrawal(r.Context(), r.PathValue("id"), id, actorIDFrom(r)); err != nil {
+	if err := s.recordCrewInviteWithdrawal(r.Context(), r.PathValue("id"), id, subjectFrom(r)); err != nil {
 		s.observeCrewChange("api", "withdraw", crewOutcome(err))
 		s.mapStoreErr(w, err)
 		return
@@ -553,7 +602,8 @@ func (s *server) withdrawCrewInvitation(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *server) recordCrewInviteWithdrawal(ctx context.Context, projectID string, id int64, by string) error {
+func (s *server) recordCrewInviteWithdrawal(ctx context.Context, projectID string, id int64, sub Subject) error {
+	by := sub.ActorID
 	inv, err := s.crewInvitation(ctx, projectID, id)
 	if err != nil {
 		return err
@@ -562,6 +612,9 @@ func (s *server) recordCrewInviteWithdrawal(ctx context.Context, projectID strin
 	return s.recordEvent(ctx, "cli", "crew.invite_withdrawn", map[string]any{
 		"project": projectID, "invitation": id, "display_name": inv.DisplayName, "role": inv.Role, "by": by,
 	}, func(tx *sql.Tx, eventID int64) error {
+		if err := requireCrewAuthority(tx, projectID, "", false, sub); err != nil {
+			return err
+		}
 		return store.WithdrawInvitation(tx, now, id, by, eventID)
 	})
 }

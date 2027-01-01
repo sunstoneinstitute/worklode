@@ -3,6 +3,7 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -30,7 +31,13 @@ func (s *server) probeTargets(w http.ResponseWriter, r *http.Request) {
 // declared the artifact address (WL-RULE-121). A report for an address nobody
 // declares still lands in events with no evidence rows and an "unrouted"
 // ack — the same shape the signed catalog/ci/pipeline ingests use — and
-// stays a replay candidate since RecordEvent never marks it applied.
+// stays a replay candidate since RecordEvent never marks it applied. The event
+// keeps who sent it.
+//
+// The prober is a service. A person may send a report too, but not one about a
+// deliverable whose plan they may not change (requirePlanAuthority): what an
+// investigation delivers is not for anybody signed in to call live or failed.
+// The whole report is refused then, also when others declared the address.
 func (s *server) createArtifactReport(w http.ResponseWriter, r *http.Request) {
 	var req model.ArtifactReportInput
 	if err := readJSON(w, r, &req); err != nil {
@@ -60,23 +67,45 @@ func (s *server) createArtifactReport(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusUnprocessableEntity, "invalid occurred_at: must be RFC3339")
 			return
 		}
-		occurredAt = t
+		// Nothing can be reported before it happens. Dated ahead, a report would
+		// outrank every later one until that day comes.
+		if t.Before(occurredAt) {
+			occurredAt = t
+		}
 	}
 
-	payload, err := json.Marshal(req)
+	sub := subjectFrom(r)
+	payload, err := json.Marshal(map[string]string{
+		"artifact": req.Artifact, "state": req.State, "version": req.Version, "url": req.URL,
+		"dedupe_key": req.DedupeKey, "occurred_at": req.OccurredAt, "actor": sub.ActorID,
+	})
 	if err != nil {
 		result = "error"
 		s.mapStoreErr(w, err)
 		return
 	}
 
+	// Keys can be guessed, and only the first report under one counts, so
+	// everybody else's keys are kept apart from the prober's.
+	key := req.DedupeKey
+	if sub.Kind != "service" {
+		key = "actor:" + sub.ActorID + ":" + key
+	}
 	var targets []store.DeclaredEntity
-	_, inserted, err := s.st.RecordEvent(r.Context(), "prober", req.DedupeKey,
+	_, inserted, err := s.st.RecordEvent(r.Context(), "prober", key,
 		"prober."+req.State, payload,
 		func(tx *sql.Tx, eventID int64) error {
 			targets, err = store.OpenDeclarationsForArtifact(tx, "address", req.Artifact)
 			if err != nil {
 				return err
+			}
+			for _, target := range targets {
+				if sub.Kind == "service" || target.Kind != "deliverable" {
+					continue
+				}
+				if err := requirePlanAuthority(tx, target.Kind, target.ID, sub); err != nil {
+					return err
+				}
 			}
 			for _, target := range targets {
 				if _, err := store.InsertArtifactEvidence(tx, eventID, model.ArtifactEvidence{
@@ -97,6 +126,9 @@ func (s *server) createArtifactReport(w http.ResponseWriter, r *http.Request) {
 		})
 	if err != nil {
 		result = "error"
+		if errors.Is(err, store.ErrForbidden) || errors.Is(err, store.ErrProjectClosed) {
+			result = "refused"
+		}
 		s.mapStoreErr(w, err)
 		return
 	}
@@ -121,8 +153,13 @@ var probeRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.ProbeTargetsResponse{}},
 	},
 	"POST /api/v1/artifact-reports": {
-		summary:   "Record a probed artifact state as evidence against declaring entities",
-		request:   model.ArtifactReportInput{},
-		responses: map[int]any{http.StatusOK: model.WebhookAck{}},
+		summary: "Record a probed artifact state as evidence against declaring entities",
+		request: model.ArtifactReportInput{},
+		responses: map[int]any{
+			http.StatusOK:                  model.WebhookAck{},
+			http.StatusForbidden:           model.ErrorResponse{},
+			http.StatusConflict:            model.ErrorResponse{},
+			http.StatusUnprocessableEntity: model.ErrorResponse{},
+		},
 	},
 }

@@ -22,15 +22,18 @@ import (
 // once the transaction has run — the minted id, the trimmed title, and a
 // position 0 resolved against the project's existing milestones — so they are
 // merged in from apply the way task.created merges its task id.
-func (s *server) recordMilestone(ctx context.Context, source, projectID, title string, position int, createdBy string) (*model.Milestone, error) {
+func (s *server) recordMilestone(ctx context.Context, source, projectID, title string, position int, sub Subject) (*model.Milestone, error) {
 	now := s.st.Now()
 
 	var created *model.Milestone
 	if err := s.recordEvent(ctx, source, "milestone.created", map[string]string{
 		"project":    projectID,
-		"created_by": createdBy,
+		"created_by": sub.ActorID,
 	}, func(tx *sql.Tx, eventID int64) error {
-		m, err := store.CreateMilestone(tx, now, projectID, title, position, createdBy)
+		if err := requirePlanAuthority(tx, "project", projectID, sub); err != nil {
+			return err
+		}
+		m, err := store.CreateMilestone(tx, now, projectID, title, position, sub.ActorID)
 		if err != nil {
 			return err
 		}
@@ -137,7 +140,7 @@ func (s *server) createMilestone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	created, err := s.recordMilestone(r.Context(), "cli", r.PathValue("id"),
-		string(req.Title), req.Position, actorIDFrom(r))
+		string(req.Title), req.Position, subjectFrom(r))
 	s.observeMilestoneChange("create", err)
 	if err != nil {
 		s.mapStoreErr(w, err)
@@ -152,11 +155,14 @@ func (s *server) createMilestone(w http.ResponseWriter, r *http.Request) {
 // the deliverables it deleted under cascade, the references it dropped. After
 // the commit the log is the only record of a grouping that is not derivable
 // from anything else.
-func (s *server) recordMilestoneDelete(ctx context.Context, source, id string, cascade bool, by string) (*model.MilestoneDeletion, error) {
+func (s *server) recordMilestoneDelete(ctx context.Context, source, id string, cascade bool, sub Subject) (*model.MilestoneDeletion, error) {
 	var out *model.MilestoneDeletion
 	if err := s.recordEvent(ctx, source, "milestone.deleted", map[string]any{
-		"id": id, "deleted_by": by, "cascade": cascade,
+		"id": id, "deleted_by": sub.ActorID, "cascade": cascade,
 	}, func(tx *sql.Tx, eventID int64) error {
+		if err := requirePlanAuthority(tx, "milestone", id, sub); err != nil {
+			return err
+		}
 		got, err := store.DeleteMilestone(tx, id, cascade)
 		if err != nil {
 			return err
@@ -190,7 +196,7 @@ func (s *server) deleteMilestone(w http.ResponseWriter, r *http.Request) {
 		writeBodyErr(w, err)
 		return
 	}
-	deleted, err := s.recordMilestoneDelete(r.Context(), "cli", r.PathValue("id"), p.Cascade, actorIDFrom(r))
+	deleted, err := s.recordMilestoneDelete(r.Context(), "cli", r.PathValue("id"), p.Cascade, subjectFrom(r))
 	s.observeMilestoneChange(milestoneDeleteAction(p.Cascade), err)
 	if err != nil {
 		s.mapStoreErr(w, err)

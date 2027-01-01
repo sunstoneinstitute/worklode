@@ -490,3 +490,67 @@ func TestTwoPromotionsWantOneKey(t *testing.T) {
 		t.Fatalf("%d of two promotions got the key, want 1", won)
 	}
 }
+
+// TestPromotedPiecesStayPut: the milestones and deliverables that came with
+// the sign-offs cannot be deleted, renamed or moved, by the lead or by an
+// administrator. What the Crew adds beside them can.
+func TestPromotedPiecesStayPut(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	c := it.editorial("RIVERS")
+	it.decided(c, "edda", "editor", "approve", "")
+	if out := it.decided(c, "sig", "science-lead", "approve", ""); out.PromotedTo != "rivers" {
+		t.Fatalf("promoted to %q", out.PromotedTo)
+	}
+	var plan model.MilestoneListResponse
+	decodeBody(t, it.do("sam", "GET", "/api/v1/projects/rivers/milestones", nil), http.StatusOK, &plan)
+	var pieces model.DeliverableListResponse
+	decodeBody(t, it.do("sam", "GET", "/api/v1/projects/rivers/deliverables", nil), http.StatusOK, &pieces)
+	if len(plan.Milestones) == 0 || len(pieces.Deliverables) != 5 {
+		t.Fatalf("promoted plan = %+v %+v", plan, pieces)
+	}
+	var extra model.Milestone
+	decodeBody(t, it.do("sam", "POST", "/api/v1/projects/rivers/milestones", model.CreateMilestoneInput{Title: "Fieldwork"}), http.StatusCreated, &extra)
+
+	kept := func(who, method, path string, body any) {
+		t.Helper()
+		rr := it.do(who, method, path, body)
+		if rr.Code != http.StatusConflict || !strings.Contains(errorText(rr), "nobody can delete, rename or move it") {
+			t.Errorf("%s %s %s %+v = %d: %s", who, method, path, body, rr.Code, rr.Body)
+		}
+	}
+	for _, who := range []string{"sam", "admin"} {
+		for i, m := range plan.Milestones {
+			kept(who, "DELETE", "/api/v1/milestones/"+m.ID, nil)
+			kept(who, "DELETE", "/api/v1/milestones/"+m.ID+"?cascade=true", nil)
+			kept(who, "POST", "/api/v1/refs/rename", model.RefRenameInput{From: m.ID, To: fmt.Sprint("RIVERS-MILE-9", i)})
+			kept(who, "POST", "/api/v1/refs/rename", model.RefRenameInput{From: m.ID, Project: "INTAKE"})
+		}
+		for i, d := range pieces.Deliverables {
+			if d.Label == "" {
+				t.Errorf("%s declares no label", d.Name)
+			}
+			kept(who, "PATCH", "/api/v1/deliverables/"+d.ID, map[string]any{"milestone": ""})
+			kept(who, "PATCH", "/api/v1/deliverables/"+d.ID, map[string]any{"milestone": extra.ID})
+			kept(who, "POST", "/api/v1/refs/rename", model.RefRenameInput{From: d.ID, To: fmt.Sprint("RIVERS-DEL-9", i)})
+			kept(who, "POST", "/api/v1/refs/rename", model.RefRenameInput{From: d.ID, Project: "INTAKE"})
+		}
+	}
+
+	// Beside them, the Crew arranges its own.
+	var own model.Deliverable
+	decodeBody(t, it.do("sam", "POST", "/api/v1/projects/rivers/deliverables", model.CreateDeliverableInput{Name: "Map of the dams"}), http.StatusCreated, &own)
+	for _, act := range []struct {
+		method, path string
+		body         any
+	}{
+		{"PATCH", "/api/v1/deliverables/" + own.ID, map[string]any{"milestone": plan.Milestones[0].ID}},
+		{"PATCH", "/api/v1/deliverables/" + own.ID, map[string]any{"milestone": extra.ID}},
+		{"POST", "/api/v1/refs/rename", model.RefRenameInput{From: own.ID, To: "RIVERS-DEL-90"}},
+		{"DELETE", "/api/v1/milestones/" + extra.ID + "?cascade=true", nil},
+	} {
+		if rr := it.do("sam", act.method, act.path, act.body); rr.Code != http.StatusOK {
+			t.Errorf("sam %s %s = %d: %s", act.method, act.path, rr.Code, rr.Body)
+		}
+	}
+}

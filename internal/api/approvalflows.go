@@ -123,6 +123,9 @@ func (s *server) applyApprovalFlow(w http.ResponseWriter, r *http.Request) {
 		"rev":             flow.Rev,
 		"materialized_by": store.FlowActorID,
 	}, func(tx *sql.Tx, _ int64) error {
+		if err := store.CheckFlowChange(tx, projectID, flow.Name); err != nil {
+			return err
+		}
 		if err := store.CheckFlowFits(tx, projectID, snap); err != nil {
 			return err
 		}
