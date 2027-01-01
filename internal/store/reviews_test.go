@@ -309,6 +309,30 @@ func TestReviewNamesItsSubject(t *testing.T) {
 	}
 }
 
+// TestReviewOfPullRequest: a review of a pull request with no task is listed in
+// the project of its repository, under the pull request's own title and address.
+func TestReviewOfPullRequest(t *testing.T) {
+	s := reviewGateFixture(t, "enforce")
+	h := prHead(gateRepo, 1, headA)
+	putPR(t, s, "", h)
+	wantWork(t, s, "a pull request with no task", "open")
+	got, err := s.ListReviews(t.Context(), model.ReviewListParams{Project: "horndb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("reviews of the project = %+v, want the one of %s#1", got, gateRepo)
+	}
+	r := got[0]
+	if got, want := [4]string{r.Project, r.SubjectRef, r.SubjectTitle, r.SubjectURL},
+		([4]string{"horndb", gateRepo + "#1", "t", "https://github.com/" + gateRepo + "/pull/1"}); got != want {
+		t.Errorf("subject = %q, want %q", got, want)
+	}
+	if got, err := s.ListReviews(t.Context(), model.ReviewListParams{Project: "nope"}); err != nil || len(got) != 0 {
+		t.Errorf("reviews of another project = %+v, %v", got, err)
+	}
+}
+
 // setTaskReviewers drives SetTaskReviewers through RecordEvent, the way the
 // API does.
 func setTaskReviewers(t *testing.T, s *Store, taskID string, reviewers []string) error {

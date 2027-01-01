@@ -233,8 +233,9 @@ type ReviewRoundInput struct {
 }
 
 // ReviewListParams are the query parameters of the review list route. Project
-// keeps the reviews of that project's tasks, documents and rules, and Open
-// the reviews not yet closed.
+// keeps the reviews of that project's tasks, documents and rules, and of the
+// pull requests with no task in its repositories. Open keeps the reviews not
+// yet closed.
 type ReviewListParams struct {
 	Project  string `query:"project"`
 	Subject  string `query:"subject"`
