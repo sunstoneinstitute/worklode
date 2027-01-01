@@ -1,25 +1,25 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/oidc/oidctest"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
-// These tests cover POST /approvals/{id}/decide (WL-REQ-124): who may
-// decide, what a decision does, and what each refusal answers. The first is
-// the property the route exists for — approving is a web-session act, so
-// nothing else reaches the handler.
+// These tests cover POST /api/v1/approvals/{id}/decide as the web app calls it
+// for a signed-in person (WL-REQ-124): who may decide, what a decision does,
+// and what each refusal answers.
 
 // sessionFor logs a person in through the full Keycloak round trip and
 // returns their session cookie. claims are the ID token's, so a test states
@@ -31,16 +31,19 @@ func sessionFor(t *testing.T, h http.Handler, iss *oidctest.Issuer, claims map[s
 	return webLogin(t, h, fmt.Sprint(claims["preferred_username"]))
 }
 
-// decideForm submits the decide form the way a browser would. An empty
-// session omits the cookie; headers are applied last, so a test can add
-// Sec-Fetch-Site or an Authorization header.
-func decideForm(t *testing.T, h http.Handler, session string, id int64,
-	decision string, headers map[string]string) *httptest.ResponseRecorder {
+// decideAs sends a decision the way the web app does. An empty session omits
+// the cookie; headers are applied last, so a test can change Sec-Fetch-Site.
+func decideAs(t *testing.T, h http.Handler, session string, id int64,
+	verdict string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	form := url.Values{"decision": {decision}, "note": {"looked at it"}}
-	req := httptest.NewRequest("POST", fmt.Sprintf("/approvals/%d/decide", id),
-		strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	body, err := json.Marshal(model.DecideApprovalInput{Verdict: verdict, Note: "looked at it"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", fmt.Sprintf("/api/v1/approvals/%d/decide", id), bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	req.Header.Set("X-Requested-With", "lode-web")
 	if session != "" {
 		req.AddCookie(&http.Cookie{Name: "wl_session", Value: session})
 	}
@@ -81,36 +84,23 @@ func assertUntouched(t *testing.T, st *store.Store, id int64) {
 	}
 }
 
-// TestDecideApprovalRefusesBearerAndOpenSubjects is the property WL-SPEC-75
-// §7.3 exists for: deciding is a web-session act. An open instance has no
-// identity to attribute a decision to, and a bearer token's group claims are
-// as stale as the token — neither reaches the handler, and neither moves the
-// row.
-func TestDecideApprovalRefusesBearerAndOpenSubjects(t *testing.T) {
+// TestDecideApprovalNeedsAnIdentity: an open instance has no identity to
+// attribute a decision to, and a caller with no session on an instance with a
+// login provider has none either. Neither moves the row. What a token may
+// decide is in approvaldecideapi_test.go.
+func TestDecideApprovalNeedsAnIdentity(t *testing.T) {
 	t.Parallel()
-	// Open instance: the authOpen subject clears webGuard but not requireSession.
 	st, h, _ := newTestServer(t)
 	seeded := seedAwaitingPRApproval(t, st, "acme/site#7", "Fix the widget")
-
-	rr := doForm(t, h, fmt.Sprintf("/approvals/%d/decide", seeded.ID),
-		url.Values{"decision": {"approve"}}, nil)
-	if rr.Code != http.StatusForbidden {
+	if rr := decideAs(t, h, "", seeded.ID, "approve", nil); rr.Code != http.StatusForbidden {
 		t.Fatalf("open-instance decide = %d, want 403", rr.Code)
 	}
 	assertUntouched(t, st, seeded.ID)
 
-	// A perfectly valid bearer token on an instance with a login provider:
-	// the web surface never reads the Authorization header, so an admin
-	// token decides nothing.
 	stOIDC, hOIDC, _ := newOIDCServer(t, api.Config{})
-	token := seedActor(t, stOIDC, "carol", "human", "Carol", true)
 	seededOIDC := seedAwaitingPRApproval(t, stOIDC, "acme/site#8", "Fix the other widget")
-
-	rr = doForm(t, hOIDC, fmt.Sprintf("/approvals/%d/decide", seededOIDC.ID),
-		url.Values{"decision": {"approve"}},
-		map[string]string{"Authorization": "Bearer " + token})
-	if rr.Code != http.StatusFound {
-		t.Fatalf("a bearer token with no session cookie = %d, want 302 (webGuard login redirect)", rr.Code)
+	if rr := decideAs(t, hOIDC, "", seededOIDC.ID, "approve", nil); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("decide with no session = %d, want 401", rr.Code)
 	}
 	assertUntouched(t, stOIDC, seededOIDC.ID)
 }
@@ -130,12 +120,9 @@ func TestDecideApprovalBySessionResolves(t *testing.T) {
 		"groups": []string{"user"}, "githubUsername": "danah",
 	})
 
-	rr := decideForm(t, h, session, seeded.ID, "approve", nil)
-	if rr.Code != http.StatusSeeOther {
-		t.Fatalf("decide = %d, want 303; body %s", rr.Code, rr.Body.String())
-	}
-	if got := rr.Header().Get("Location"); got != "/reviews" {
-		t.Errorf("Location = %q, want /reviews", got)
+	rr := decideAs(t, h, session, seeded.ID, "approve", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("decide = %d, want 200; body %s", rr.Code, rr.Body.String())
 	}
 
 	a, err := st.GetApproval(ctx, seeded.ID)
@@ -187,7 +174,7 @@ func TestDecideApprovalRefusesSelfApproval(t *testing.T) {
 		"groups": []string{"user"}, "githubUsername": "danah",
 	})
 	holdLease(t, st, seeded.TaskID, "dana")
-	rr := decideForm(t, h, author, seeded.ID, "approve", nil)
+	rr := decideAs(t, h, author, seeded.ID, "approve", nil)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("self-approval = %d, want 403; body %s", rr.Code, rr.Body.String())
 	}
@@ -197,8 +184,8 @@ func TestDecideApprovalRefusesSelfApproval(t *testing.T) {
 		"preferred_username": "erin", "name": "Erin",
 		"groups": []string{"user"}, "githubUsername": "erinm",
 	})
-	if rr := decideForm(t, h, other, seeded.ID, "approve", nil); rr.Code != http.StatusSeeOther {
-		t.Fatalf("a non-author decide = %d, want 303; body %s", rr.Code, rr.Body.String())
+	if rr := decideAs(t, h, other, seeded.ID, "approve", nil); rr.Code != http.StatusOK {
+		t.Fatalf("a non-author decide = %d, want 200; body %s", rr.Code, rr.Body.String())
 	}
 	if got := approvalState(t, st, seeded.ID); got != "approved" {
 		t.Errorf("state = %q after a non-author approved, want approved", got)
@@ -242,11 +229,11 @@ func TestDecideApprovalRefusesUndesignatedRevision(t *testing.T) {
 		"githubUsername": "danah",
 	})
 
-	rr := decideForm(t, h, session, id, "approve", nil)
+	rr := decideAs(t, h, session, id, "approve", nil)
 	if rr.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("decide on an undesignated row = %d, want 422; body %s", rr.Code, rr.Body.String())
 	}
-	if !strings.Contains(rr.Body.String(), "Nothing has been designated for review yet") {
+	if !strings.Contains(rr.Body.String(), "nothing has been designated for review yet") {
 		t.Errorf("body = %q, want it to name the missing designation", rr.Body.String())
 	}
 	assertUntouched(t, st, id)
@@ -271,7 +258,7 @@ func TestDecideApprovalRefusesUnqualifiedRole(t *testing.T) {
 		"preferred_username": "frank", "name": "Frank",
 		"groups": []string{"user"}, "githubUsername": "frankie",
 	})
-	rr := decideForm(t, h, outsider, seeded.ID, "approve", nil)
+	rr := decideAs(t, h, outsider, seeded.ID, "approve", nil)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("unqualified decide = %d, want 403; body %s", rr.Code, rr.Body.String())
 	}
@@ -281,8 +268,8 @@ func TestDecideApprovalRefusesUnqualifiedRole(t *testing.T) {
 		"preferred_username": "gina", "name": "Gina",
 		"groups": []string{"user", "crew-backbone"}, "githubUsername": "ginag",
 	})
-	if rr := decideForm(t, h, member, seeded.ID, "approve", nil); rr.Code != http.StatusSeeOther {
-		t.Fatalf("qualified decide = %d, want 303; body %s", rr.Code, rr.Body.String())
+	if rr := decideAs(t, h, member, seeded.ID, "approve", nil); rr.Code != http.StatusOK {
+		t.Fatalf("qualified decide = %d, want 200; body %s", rr.Code, rr.Body.String())
 	}
 	if got := approvalState(t, st, seeded.ID); got != "approved" {
 		t.Errorf("state = %q after a qualified decision, want approved", got)
@@ -301,10 +288,10 @@ func TestDecideApprovalConflictsOnResolvedRow(t *testing.T) {
 		"groups": []string{"user"}, "githubUsername": "danah",
 	})
 
-	if rr := decideForm(t, h, session, seeded.ID, "approve", nil); rr.Code != http.StatusSeeOther {
-		t.Fatalf("first decide = %d, want 303; body %s", rr.Code, rr.Body.String())
+	if rr := decideAs(t, h, session, seeded.ID, "approve", nil); rr.Code != http.StatusOK {
+		t.Fatalf("first decide = %d, want 200; body %s", rr.Code, rr.Body.String())
 	}
-	rr := decideForm(t, h, session, seeded.ID, "reject", nil)
+	rr := decideAs(t, h, session, seeded.ID, "reject", nil)
 	if rr.Code != http.StatusConflict {
 		t.Fatalf("second decide = %d, want 409; body %s", rr.Code, rr.Body.String())
 	}
@@ -324,7 +311,7 @@ func TestDecideApprovalRejectsUnknownDecision(t *testing.T) {
 		"groups": []string{"user"}, "githubUsername": "danah",
 	})
 
-	rr := decideForm(t, h, session, seeded.ID, "frobnicate", nil)
+	rr := decideAs(t, h, session, seeded.ID, "frobnicate", nil)
 	if rr.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("unknown decision = %d, want 422; body %s", rr.Code, rr.Body.String())
 	}
@@ -342,7 +329,7 @@ func TestDecideApprovalRefusesCrossOrigin(t *testing.T) {
 		"groups": []string{"user"}, "githubUsername": "danah",
 	})
 
-	rr := decideForm(t, h, session, seeded.ID, "approve",
+	rr := decideAs(t, h, session, seeded.ID, "approve",
 		map[string]string{"Sec-Fetch-Site": "cross-site"})
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("cross-origin decide = %d, want 403; body %s", rr.Code, rr.Body.String())
@@ -365,21 +352,21 @@ func TestApprovalDecisionMetric(t *testing.T) {
 		"groups": []string{"user"}, "githubUsername": "danah",
 	})
 
-	if rr := decideForm(t, h, session, gated.ID, "approve", nil); rr.Code != http.StatusForbidden {
+	if rr := decideAs(t, h, session, gated.ID, "approve", nil); rr.Code != http.StatusForbidden {
 		t.Fatalf("unqualified decide = %d, want 403", rr.Code)
 	}
 	// changes_requested is still an open state (WL-REQ-124's re-request edge),
 	// so the row is decidable again; the approval after it closes the row.
-	if rr := decideForm(t, h, session, open.ID, "request_changes", nil); rr.Code != http.StatusSeeOther {
-		t.Fatalf("request_changes = %d, want 303", rr.Code)
+	if rr := decideAs(t, h, session, open.ID, "request_changes", nil); rr.Code != http.StatusOK {
+		t.Fatalf("request_changes = %d, want 200", rr.Code)
 	}
-	if rr := decideForm(t, h, session, open.ID, "approve", nil); rr.Code != http.StatusSeeOther {
-		t.Fatalf("approve after request_changes = %d, want 303", rr.Code)
+	if rr := decideAs(t, h, session, open.ID, "approve", nil); rr.Code != http.StatusOK {
+		t.Fatalf("approve after request_changes = %d, want 200", rr.Code)
 	}
-	if rr := decideForm(t, h, session, open.ID, "reject", nil); rr.Code != http.StatusConflict {
+	if rr := decideAs(t, h, session, open.ID, "reject", nil); rr.Code != http.StatusConflict {
 		t.Fatalf("decide on a resolved row = %d, want 409", rr.Code)
 	}
-	if rr := decideForm(t, h, session, open.ID, "frobnicate", nil); rr.Code != http.StatusUnprocessableEntity {
+	if rr := decideAs(t, h, session, open.ID, "frobnicate", nil); rr.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("unknown decision = %d, want 422", rr.Code)
 	}
 

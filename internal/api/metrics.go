@@ -1108,7 +1108,7 @@ func (s *server) observeApprovalAct(act, outcome string) {
 }
 
 // approvalActOutcome classifies a SetImpactNote error for the outcome label,
-// mirroring approvalActErr's status mapping.
+// mirroring approvalActAPIErr's status mapping.
 func approvalActOutcome(err error) string {
 	switch {
 	case err == nil:
@@ -1141,11 +1141,7 @@ func (s *server) observeApprovalDecision(decision, outcome string) {
 }
 
 // approvalDecisionOutcome classifies a DecideApproval error for the outcome
-// label. It mostly mirrors approvalActErr's status mapping, but not for
-// ErrInvalidInput: that case is unreachable through decideApproval today (the
-// decision string is validated before the store is called), and if it ever
-// did fire, approvalActErr's default case would route it to webStoreErr,
-// which reports 500 ("error"), not this function's "invalid".
+// label, mirroring approvalActAPIErr's status mapping.
 func approvalDecisionOutcome(err error) string {
 	switch {
 	case err == nil:
@@ -1221,9 +1217,7 @@ var (
 	progressWriteOutcomes = []string{"ok", "refused", "conflict", "error"}
 )
 
-// observeProgressWrite records one Progress page write, called once per POST:
-// by beginJSONPost when the gate answers the request itself, by the handler
-// otherwise.
+// observeProgressWrite records one Progress page write, called once per POST.
 // Nil-safe: tests build a *server directly without initMetrics.
 func (s *server) observeProgressWrite(route, outcome string) {
 	if s.progressWrites == nil {

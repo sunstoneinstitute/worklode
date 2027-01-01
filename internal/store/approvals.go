@@ -564,7 +564,7 @@ func resolveApproval(tx *sql.Tx, id int64, state string,
 type DecideInput struct {
 	ApprovalID int64
 	Decision   string // approve | request_changes | reject
-	ActorID    string // the deciding actor; never "" (requireSession holds)
+	ActorID    string // the deciding actor; never ""
 	Groups     []string
 	// HumanSession is true when a human decides on their own credential: a
 	// cockpit session or a `lode login` token, never a task-scoped one.
