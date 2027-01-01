@@ -142,7 +142,17 @@ var activityLines = map[string]activityLine{
 	"review.thread_opened":           {by: "commented on {it}", plain: "A comment was left on {it}"},
 	"approval_flow.applied":          {by: "", plain: "The approval flow {flow} was applied"},
 	"approval.awaiting_materialized": {plain: "{it} is waiting for approval"},
+	"approval.required":              {by: "asked for a sign-off of {approval}", plain: "A sign-off of {approval} was asked for"},
+	"approval.impact_noted":          {by: "wrote what a change means for {approval}", plain: "Somebody wrote what a change means for {approval}"},
 	"approval.decided":               {by: "decided {approval}", plain: "{approval} was decided"},
+	"approval.decided:approve":       {by: "approved {approval}"},
+	"approval.decided:request_changes": {by: "asked for changes to {approval}",
+		plain: "Changes to {approval} were asked for"},
+	"approval.decided:reject": {by: "turned down {approval}", plain: "{approval} was turned down"},
+	"approval.decided:holds": {by: "said that the sign-offs of {approval} still hold",
+		plain: "The sign-offs of {approval} still hold"},
+	"approval.decided:reopened": {by: "said that {approval} has to be signed off again",
+		plain: "{approval} has to be signed off again"},
 
 	"pull_request.opened":             {by: "opened {pr} for {it}"},
 	"pull_request.reopened":           {by: "reopened {pr} for {it}"},
@@ -177,17 +187,21 @@ var activityLines = map[string]activityLine{
 	"release.published":                {plain: "{it} was released in {tag}"},
 	"registry_package.published":       {plain: "A package with {it} was published"},
 
-	"project.focus_set":            {by: "set the focus to {focus}", plain: "The focus was set to {focus}"},
-	"project.focus_set:none":       {by: "cleared the focus", plain: "The focus was cleared"},
-	"crew.member_added":            {by: "added {member} to the crew as {roles}", plain: "{member} joined the crew as {roles}"},
-	"crew.member_removed":          {by: "removed {member} from the crew", plain: "{member} left the crew"},
-	"crew.invited":                 {by: "invited someone to the crew", plain: "Someone was invited to the crew"},
-	"crew.invite_withdrawn":        {by: "withdrew an invitation to the crew", plain: "An invitation to the crew was withdrawn"},
-	"crew.lead_handoff_requested":  {by: "asked {to_actor} to take over as lead", plain: "{to_actor} was asked to take over as lead"},
-	"crew.lead_handoff_cancelled":  {by: "called off the handover of the lead to {to_actor}", plain: "The handover of the lead to {to_actor} was called off"},
-	"milestone.created":            {by: "added the milestone {milestone}", plain: "The milestone {milestone} was added"},
-	"milestone.deleted":            {by: "deleted the milestone {milestone}", plain: "The milestone {milestone} was deleted"},
-	"deliverable.created":          {by: "declared the deliverable {deliverable}", plain: "The deliverable {deliverable} was declared"},
+	"project.focus_set":           {by: "set the focus to {focus}", plain: "The focus was set to {focus}"},
+	"project.focus_set:none":      {by: "cleared the focus", plain: "The focus was cleared"},
+	"crew.member_added":           {by: "added {member} to the crew as {roles}", plain: "{member} joined the crew as {roles}"},
+	"crew.member_removed":         {by: "removed {member} from the crew", plain: "{member} left the crew"},
+	"crew.invited":                {by: "invited someone to the crew", plain: "Someone was invited to the crew"},
+	"crew.invite_withdrawn":       {by: "withdrew an invitation to the crew", plain: "An invitation to the crew was withdrawn"},
+	"crew.lead_handoff_requested": {by: "asked {to_actor} to take over as lead", plain: "{to_actor} was asked to take over as lead"},
+	"crew.lead_handoff_cancelled": {by: "called off the handover of the lead to {to_actor}", plain: "The handover of the lead to {to_actor} was called off"},
+	"milestone.created":           {by: "added the milestone {milestone}", plain: "The milestone {milestone} was added"},
+	"milestone.deleted":           {by: "deleted the milestone {milestone}", plain: "The milestone {milestone} was deleted"},
+	"deliverable.created":         {by: "declared the deliverable {deliverable}", plain: "The deliverable {deliverable} was declared"},
+	"deliverable.updated": {by: "changed the milestone of the deliverable {deliverable}",
+		plain: "The milestone of the deliverable {deliverable} was changed"},
+	"deliverable.reported": {by: "reported the deliverable {deliverable} as {state}",
+		plain: "The deliverable {deliverable} was reported as {state}"},
 	"idea.created":                 {by: "wrote the idea {it}", plain: "The idea {it} was written"},
 	"idea.updated":                 {by: "changed the idea {it}", plain: "The idea {it} was changed"},
 	"idea.shared":                  {by: "shared the idea {it}", plain: "The idea {it} was shared"},
@@ -501,6 +515,15 @@ func (a *activityEvent) variant() string {
 		}
 	case "idea.finding_recorded":
 		return a.str("kind")
+	case "approval.decided":
+		switch decision := a.str("decision"); {
+		case a.str("review_kind") != "impact":
+			return decision
+		case decision == "approve":
+			return "holds"
+		default:
+			return "reopened"
+		}
 	}
 	return ""
 }
@@ -663,7 +686,18 @@ func (a *activityEvent) fill(name string) []model.SentencePart {
 		if id := a.num("approval_id"); id != "" {
 			link = "/approvals/" + id
 		}
-		return []model.SentencePart{{Text: "an approval", URL: link}}
+		switch a.str("entity_kind") {
+		case "deliverable":
+			return append(word("the deliverable ", ""), quoted(a.str("title"), "without a name", page+"/deliverables")...)
+		case "pr":
+			return []model.SentencePart{{Text: "pull request " + a.str("entity_id"), URL: link}}
+		}
+		if a.str("title") == "" {
+			return []model.SentencePart{{Text: "an approval", URL: link}}
+		}
+		return quoted(a.str("title"), "something", link)
+	case "state":
+		return word(a.str("state"), "changed")
 	case "repo":
 		return word(firstNonEmpty(a.str("repository", "full_name"), a.str("repo")), "its repository")
 	case "environment":
