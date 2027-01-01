@@ -10,6 +10,7 @@ import (
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
 	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
 // TestIdeaFindingsAPI covers WL-REQ-1800's routes: a private idea's findings
@@ -44,7 +45,7 @@ func TestIdeaFindingsAPI(t *testing.T) {
 			http.StatusNotFound, "")
 	}
 
-	decodeIdea(t, doReq(t, h, "POST", p+"/share", bob, nil), http.StatusOK)
+	shared := decodeIdea(t, doReq(t, h, "POST", p+"/share", bob, nil), http.StatusOK)
 
 	var lts model.LitmusTestListResponse
 	decodeBody(t, doReq(t, h, "GET", p+"/litmus-tests", admin, nil), http.StatusOK, &lts)
@@ -66,6 +67,22 @@ func TestIdeaFindingsAPI(t *testing.T) {
 	decodeBody(t, doReq(t, h, "GET", p+"/pre-research", admin, nil), http.StatusOK, &pr)
 	if pr.Findings == nil || len(pr.Findings) != 0 {
 		t.Fatalf("empty pre-research = %+v", pr)
+	}
+	// Pre-research waits for the adopter's yes at Gate 1 (WL-REQ-1610).
+	wantErr(t, doReq(t, h, "PUT", p+"/pre-research", admin, map[string]any{"date": "2026-10-03"}), http.StatusConflict,
+		"Pre-research starts when Gate 1 is answered with yes. The person who adopted this idea records that.")
+	store.SeedCrewForTests(t, st, "intake", "bob")
+	for _, act := range []struct {
+		path string
+		body any
+	}{
+		{"/api/v1/tasks/" + shared.Task + "/assign", map[string]any{"assignee": "bob"}},
+		{"/api/v1/intake/" + shared.Task + "/selection", nil},
+		{"/api/v1/intake/" + shared.Task + "/gate1", map[string]any{"value": "yes"}},
+	} {
+		if rr := doReq(t, h, "POST", act.path, bob, act.body); rr.Code != http.StatusOK {
+			t.Fatalf("POST %s = %d; body %s", act.path, rr.Code, rr.Body)
+		}
 	}
 	decodeBody(t, doReq(t, h, "PUT", p+"/pre-research", admin, map[string]any{
 		"date": "2026-10-03", "findings": []string{"a", "b"}}), http.StatusOK, &pr)

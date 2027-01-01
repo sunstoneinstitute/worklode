@@ -370,6 +370,12 @@ func transitionKnown(tx *sql.Tx, now time.Time, taskID, current, from, to string
 			return err
 		}
 	}
+	return applyTransition(tx, now, taskID, current, from, to, eventID)
+}
+
+// applyTransition is transitionKnown without the refusal of intake tasks. Only
+// intake's own acts call it directly.
+func applyTransition(tx *sql.Tx, now time.Time, taskID, current, from, to string, eventID int64) error {
 	if !legalTransitions[[2]string{from, to}] {
 		return fmt.Errorf("task %s: %s -> %s: %w", taskID, from, to, ErrBadTransition)
 	}

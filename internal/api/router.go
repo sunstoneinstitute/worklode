@@ -501,13 +501,12 @@ var routeGuards = map[string]routeGuard{
 	"GET /api/v1/inbox/indicator": guarded(permWebRead),
 	// Ideas (WL-REQ-1799). Who may see or change one idea is the store's
 	// visibility predicate; these only say who may use the routes.
-	"GET /api/v1/ideas":               guardedAny(permIdeaRead),
-	"POST /api/v1/ideas":              guardedAny(permIdeaWrite),
-	"GET /api/v1/ideas/{id}":          guardedAny(permIdeaRead),
-	"PATCH /api/v1/ideas/{id}":        guardedAny(permIdeaWrite),
-	"POST /api/v1/ideas/{id}/share":   guardedAny(permIdeaWrite),
-	"DELETE /api/v1/ideas/{id}":       guardedAny(permIdeaWrite),
-	"PATCH /api/v1/ideas/{id}/intake": guardedAny(permIdeaWrite),
+	"GET /api/v1/ideas":             guardedAny(permIdeaRead),
+	"POST /api/v1/ideas":            guardedAny(permIdeaWrite),
+	"GET /api/v1/ideas/{id}":        guardedAny(permIdeaRead),
+	"PATCH /api/v1/ideas/{id}":      guardedAny(permIdeaWrite),
+	"POST /api/v1/ideas/{id}/share": guardedAny(permIdeaWrite),
+	"DELETE /api/v1/ideas/{id}":     guardedAny(permIdeaWrite),
 	// Idea findings (WL-REQ-1800) and sources (WL-REQ-1798); the store's visibility predicate decides.
 	"GET /api/v1/ideas/{id}/litmus-tests":  guardedAny(permIdeaRead),
 	"POST /api/v1/ideas/{id}/litmus-tests": guardedAny(permIdeaWrite),
@@ -515,9 +514,13 @@ var routeGuards = map[string]routeGuard{
 	"PUT /api/v1/ideas/{id}/pre-research":  guardedAny(permIdeaWrite),
 	"GET /api/v1/ideas/{id}/sources":       guardedAny(permIdeaRead),
 	"POST /api/v1/ideas/{id}/sources":      guardedAny(permIdeaWrite),
-	// A shared idea's dossier (WL-REQ-1609). guarded, not guardedAny: a
-	// task-scoped token reads none.
+	// A shared idea through Selection (WL-REQ-1609). guarded, not guardedAny:
+	// a task-scoped token decides nothing here. Who may take each act is the
+	// store's.
 	"GET /api/v1/intake/{id}":                           guarded(permIdeaRead),
+	"POST /api/v1/intake/{id}/selection":                guarded(permIdeaWrite),
+	"POST /api/v1/intake/{id}/gate1":                    guarded(permIdeaWrite),
+	"POST /api/v1/intake/{id}/gate2":                    guarded(permIdeaWrite),
 	"POST /api/v1/projects/{id}/participants":           guarded(permCrewWrite),
 	"DELETE /api/v1/projects/{id}/participants/{actor}": guarded(permCrewWrite),
 	// Invitations (WL-REQ-1605): people who will join the Crew once they can
