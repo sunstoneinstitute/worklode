@@ -27,7 +27,7 @@ const (
 // accessPath matches a path that has to do with who may do what. It matches
 // parts of words, because the names run together (githubauth, authzmetrics).
 // An author is not an authorization.
-var accessPath = regexp.MustCompile(`auth(?:[^o]|o[^r]|ori[sz]|$)|oidc|token|secret|session|crypt|passw|credential|permission|guard`)
+var accessPath = regexp.MustCompile(`auth(?:[^o]|o[^r]|ori[sz]|$)|oidc|token|secret|session|crypt|passw|credential|permission|guard|login|consent`)
 
 // NeedsPersonFor returns why a person must approve a change to files, from
 // their paths alone, or nil. What a path cannot tell, such as a removed command
