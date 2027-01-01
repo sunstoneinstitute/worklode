@@ -610,8 +610,7 @@ func (s *Store) progressPositions(ctx context.Context, projectID, subject string
 
 // progressApprovalsFor maps each task to the actors an awaiting approval on
 // the task, or on its open PR, waits for: the required actor, and every actor
-// whose stored groups hold the required role (the match ApprovalsAwaiting
-// makes against a subject's groups).
+// whose stored groups hold the required role.
 func (s *Store) progressApprovalsFor(ctx context.Context, taskIDs []string) (map[string][]string, error) {
 	return s.progressActorsFor(ctx, "approvals", `
 WITH subj AS (

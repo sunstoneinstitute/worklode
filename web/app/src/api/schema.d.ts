@@ -3547,7 +3547,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read the caller's Home: their projects and the Morning Brief */
+        /** Read the caller's Home: the documents waiting for their decision, their projects and the Morning Brief */
         get: {
             parameters: {
                 query?: never;
@@ -12801,6 +12801,7 @@ export interface components {
             decision_note?: null | string;
             decision_sha256?: string;
             decision_source?: string;
+            doc?: components["schemas"]["ApprovalDoc"];
             entity_id?: string;
             entity_kind?: string;
             entity_ref?: string;
@@ -12836,6 +12837,12 @@ export interface components {
             waiting_on?: string;
             withdraw?: components["schemas"]["ApprovalAct"];
             write_note?: components["schemas"]["ApprovalAct"];
+        };
+        ApprovalDoc: {
+            deleted?: boolean;
+            kind?: string;
+            owner?: components["schemas"]["ActorSummary"];
+            status?: string;
         };
         ApprovalHistoryEntry: {
             /** Format: date-time */
@@ -12899,6 +12906,7 @@ export interface components {
             decide?: components["schemas"]["ApprovalAct"];
             decision_note?: null | string;
             decision_sha256?: string;
+            doc?: components["schemas"]["ApprovalDoc"];
             entity_id?: string;
             entity_kind?: string;
             entity_ref?: string;
@@ -13123,6 +13131,7 @@ export interface components {
             ranking_focus?: string[] | null;
             repositories?: components["schemas"]["Repository"][] | null;
             secondary_concerns?: components["schemas"]["SecondaryConcern"][] | null;
+            waiting_documents?: components["schemas"]["WaitingDocument"][];
             work?: components["schemas"]["CockpitWork"];
         };
         CockpitRally: {
@@ -14305,6 +14314,7 @@ export interface components {
             brief?: components["schemas"]["MorningBrief"];
             cards?: components["schemas"]["HomeCard"][] | null;
             mode?: string;
+            waiting_documents?: components["schemas"]["WaitingDocument"][];
         };
         Idea: {
             author?: string;
@@ -16232,6 +16242,18 @@ export interface components {
             deliverable?: string;
             name?: string;
             revision?: string;
+        };
+        WaitingDocument: {
+            kind?: string;
+            needs_reviewer?: boolean;
+            project?: string;
+            project_name?: string;
+            ref?: string;
+            /** Format: date-time */
+            submitted_at?: string;
+            submitted_by?: components["schemas"]["ActorSummary"];
+            title?: string;
+            url?: string;
         };
         WebhookAck: {
             status?: string;

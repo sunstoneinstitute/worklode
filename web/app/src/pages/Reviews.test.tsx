@@ -26,6 +26,8 @@ describe("/reviews", () => {
     expect(within(plan).getByRole("link", { name: "Worklode" })).toHaveAttribute("href", "/projects/p1")
     expect(within(plan).getByRole("link", { name: "History of Launch plan, version 1" })).toHaveAttribute("href", "/approvals/1")
     expect(own).toHaveTextContent("This is your own work. Your decision is recorded as a self-review.")
+    // It names nobody, so it waits for the document's owner
+    expect(own).toHaveTextContent("Waiting for Stig Bakken")
 
     // A pull request is reviewed on GitHub, and is the one kind that names a task
     const [pr, impact] = await rows("Assigned to nobody")

@@ -229,6 +229,15 @@ func (s *server) getApproval(w http.ResponseWriter, r *http.Request) {
 // addCallerFacts fills WaitingOn, Decide, WriteNote and Withdraw on each row
 // for r's subject, and what a decision or a note by them sends back.
 func (s *server) addCallerFacts(r *http.Request, rows []*model.AwaitingApproval) error {
+	if err := s.addActs(r, rows); err != nil {
+		return err
+	}
+	return s.addTextHashes(r.Context(), rows)
+}
+
+// addActs is addCallerFacts without the hashes of the documents' texts, which
+// only a reader who decides sends back.
+func (s *server) addActs(r *http.Request, rows []*model.AwaitingApproval) error {
 	sub := subjectFrom(r)
 	ids := make([]int64, len(rows))
 	gated := false
@@ -253,7 +262,7 @@ func (s *server) addCallerFacts(r *http.Request, rows []*model.AwaitingApproval)
 	for _, a := range rows {
 		f := facts[a.ID]
 		if a.State == "awaiting" || a.State == "changes_requested" {
-			a.WaitingOn = waitingOn(sub, &a.Approval, f)
+			a.WaitingOn = waitingOn(sub, a, f)
 		}
 		act := decideAct(sub, &a.Approval, f, stale)
 		a.Decide = &act
@@ -266,7 +275,7 @@ func (s *server) addCallerFacts(r *http.Request, rows []*model.AwaitingApproval)
 			a.Withdraw = &act
 		}
 	}
-	return s.addTextHashes(r.Context(), rows)
+	return nil
 }
 
 // addTextHashes fills TextSHA256 on the open approvals of documents.
@@ -289,21 +298,27 @@ func (s *server) addTextHashes(ctx context.Context, rows []*model.AwaitingApprov
 
 // addQueueFacts is addCallerFacts for a list.
 func (s *server) addQueueFacts(r *http.Request, rows []model.AwaitingApproval) error {
-	each := make([]*model.AwaitingApproval, len(rows))
+	return s.addCallerFacts(r, each(rows))
+}
+
+// each points at every element of rows.
+func each(rows []model.AwaitingApproval) []*model.AwaitingApproval {
+	out := make([]*model.AwaitingApproval, len(rows))
 	for i := range rows {
-		each[i] = &rows[i]
+		out[i] = &rows[i]
 	}
-	return s.addCallerFacts(r, each)
+	return out
 }
 
 // waitingOn is who an open approval waits on from sub's side (WL-REQ-1765):
-// "you" when it names them, names one of their groups, or is their own work
-// and the project's flow leaves the decision to its author; "nobody" when it
-// names neither a person nor a role; else "someone_else". An impact review
-// names nobody, but store.ImpactWaitsOn knows whose turn it is.
-func waitingOn(sub Subject, a *model.Approval, f store.DecisionFacts) string {
+// "you" when it names them, names one of their groups, is their own work and
+// the project's flow leaves the decision to its author, or is about a document
+// they own and names neither a person nor a role; "nobody" when it names
+// neither and no document's owner answers for it; else "someone_else". An
+// impact review names nobody, but store.ImpactWaitsOn knows whose turn it is.
+func waitingOn(sub Subject, a *model.AwaitingApproval, f store.DecisionFacts) string {
 	if a.ReviewKind == "impact" {
-		switch theirs, anybodys := store.ImpactWaitsOn(a, f, sub.Groups); {
+		switch theirs, anybodys := store.ImpactWaitsOn(&a.Approval, f, sub.Groups); {
 		case theirs && sub.ActorID != "":
 			return "you"
 		case anybodys:
@@ -311,12 +326,14 @@ func waitingOn(sub Subject, a *model.Approval, f store.DecisionFacts) string {
 		}
 		return "someone_else"
 	}
+	owner := a.WaitingOwner()
 	switch {
-	case sub.ActorID != "" && a.RequiredActor != nil && *a.RequiredActor == sub.ActorID,
+	case sub.ActorID != "" && owner != nil && owner.ID == sub.ActorID,
+		sub.ActorID != "" && a.RequiredActor != nil && *a.RequiredActor == sub.ActorID,
 		a.RequiredRole != nil && slices.Contains(sub.Groups, *a.RequiredRole),
 		f.SelfReviewable():
 		return "you"
-	case a.RequiredActor == nil && a.RequiredRole == nil:
+	case a.RequiredActor == nil && a.RequiredRole == nil && owner == nil:
 		return "nobody"
 	default:
 		return "someone_else"
@@ -629,6 +646,10 @@ func (s *server) groupsStale(ctx context.Context, actorID string) (bool, error) 
 // up for sign-off.
 const errVersionMoved = "this changed since you opened it: read the current version, then decide"
 
+// errOwnWork answers the author of a change the project's flow does not leave
+// to them.
+const errOwnWork = "you authored this change, so you cannot decide it"
+
 // approvalRefusal is the status and sentence for a rule that refused an act
 // on an approval, each naming something the person can act on. status 0
 // means err is not one of them.
@@ -643,7 +664,7 @@ func approvalRefusal(err error) (status int, msg string) {
 	case errors.Is(err, store.ErrNoDecisionNote):
 		return http.StatusUnprocessableEntity, "say why in a note: the author needs it to know what to do next"
 	case errors.Is(err, store.ErrSelfApproval):
-		return http.StatusForbidden, "you authored this change, so you cannot decide it"
+		return http.StatusForbidden, errOwnWork
 	case errors.Is(err, store.ErrNotNamedReviewer):
 		return http.StatusForbidden, "this sign-off waits for the reviewer it names, and that is somebody else"
 	case errors.Is(err, store.ErrNotQualified):

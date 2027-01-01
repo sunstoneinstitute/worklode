@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react"
 import { useHome, useReviewBrief } from "@/api/home"
 import type { components } from "@/api/schema"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { WaitingDocuments } from "@/components/WaitingDocuments"
 import { ActivitySentence } from "@/components/view/activity-sentence"
 import { AppLink } from "@/components/view/app-link"
 import { Chip } from "@/components/view/chip"
@@ -12,7 +13,7 @@ import { initials } from "@/lib/initials"
 
 type Schemas = components["schemas"]
 
-/** Where a login lands: the Morning Brief and the person's projects (WL-REQ-346). The server picks and orders both. */
+/** Where a login lands: the documents waiting for the person's decision (WL-REQ-1998), the Morning Brief and the person's projects (WL-REQ-346). The server picks and orders both. */
 export function Home() {
   const home = useHome()
   const [reviewed, setReviewed] = useState<number>()
@@ -20,8 +21,9 @@ export function Home() {
     <div className="min-h-screen bg-background pt-13 lg:pt-19">
       <Page title="Home">
         <QueryPart query={home} noun="Home">
-          {({ mode, cards, brief }) => (
+          {({ mode, cards, brief, waiting_documents }) => (
             <>
+              <WaitingDocuments documents={waiting_documents} />
               {reviewed === undefined ? null : <Reviewed key={reviewed} />}
               {brief ? <MorningBrief brief={brief} onReviewed={setReviewed} /> : null}
               {mode === "empty" ? (

@@ -37,9 +37,10 @@ export function subjectName(approval: Approval) {
   return isMoment(version) ? `${name}, as it was on ${formatTime(version)}` : `${name}, version ${version}`
 }
 
-/** Who an open approval waits for: a person, or anyone holding a role */
+/** Who an open approval waits for: a person, anyone holding a role, or a document's owner when it names neither (WL-REQ-1765) */
 export function waitsFor(approval: Approval) {
-  return approval.required_actor_name || approval.required_actor || (approval.required_role ? `anyone in ${approval.required_role}` : "")
+  if (approval.required_actor || approval.required_role) return approval.required_actor_name || approval.required_actor || `anyone in ${approval.required_role}`
+  return approval.review_kind === "impact" ? "" : (approval.doc?.owner?.name ?? "")
 }
 
 const SOURCES: Record<string, string> = { web: "in the web app", cli: "from the command line or an agent", github: "on GitHub" }

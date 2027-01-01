@@ -6,6 +6,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -971,7 +972,7 @@ func (s *Store) GetApproval(ctx context.Context, id int64) (*Approval, error) {
 // approvalEntityJoins correlates an approvals row to whatever it governs,
 // one LEFT JOIN per entity_kind, each matching entity_id the way the writer
 // spelled it (PREntityID, DocEntityID). Kept in one place so
-// ListAwaitingApprovals and ApprovalsAwaiting cannot drift apart.
+// its readers cannot drift apart.
 //
 // Every join is a LEFT JOIN, and that is the point: a doc has no task between
 // it and its project, and an entity_kind added later has no join here at all.
@@ -1057,12 +1058,15 @@ type AwaitingApproval = model.AwaitingApproval
 func scanAwaitingApproval(row rowScanner) (*AwaitingApproval, error) {
 	var aa AwaitingApproval
 	var title, url, author, taskID, projectID, projectName, actorName sql.NullString
+	var docKind, docStatus, docOwner, docOwnerName sql.NullString
+	var docDeleted bool
 	var reopenedBy int64
 	err := row.Scan(&aa.ID, &aa.EntityKind, &aa.EntityID, &aa.SubjectRevision,
 		&aa.Lane, &aa.RequiredRole, &aa.RequiredActor, &aa.ResolvingActor,
 		&aa.State, &aa.ReviewKind, &aa.Note, &aa.ExceptionAuthorizedBy,
 		&aa.CreatedAt, &aa.CreatedBy, &aa.ResolvedAt, &aa.DecisionNote, &reopenedBy,
-		&aa.EntityRef, &title, &url, &author, &taskID, &projectID, &projectName, &actorName)
+		&aa.EntityRef, &title, &url, &author, &taskID, &projectID, &projectName, &actorName,
+		&docKind, &docStatus, &docDeleted, &docOwner, &docOwnerName)
 	if err != nil {
 		return nil, err
 	}
@@ -1076,6 +1080,12 @@ func scanAwaitingApproval(row rowScanner) (*AwaitingApproval, error) {
 	if actorName.Valid {
 		aa.RequiredActorName = &actorName.String
 	}
+	if docKind.Valid {
+		aa.Doc = &model.ApprovalDoc{Kind: docKind.String, Status: docStatus.String, Deleted: docDeleted}
+		if docOwner.String != "" {
+			aa.Doc.Owner = &model.ActorSummary{ID: docOwner.String, Name: cmp.Or(docOwnerName.String, docOwner.String)}
+		}
+	}
 	return &aa, nil
 }
 
@@ -1086,11 +1096,13 @@ func scanAwaitingApproval(row rowScanner) (*AwaitingApproval, error) {
 var awaitingApprovalSelect = `SELECT ` + approvalColumnsA + `,
 	        ` + approvalEntityRef + `, ` + approvalEntityTitle + `, ` + approvalEntityURL + `,
 	        coalesce(pr.author, a.created_by), t.id,
-	        ` + approvalProjectID + `, p.name, ra.display_name
+	        ` + approvalProjectID + `, p.name, ra.display_name,
+	        d.kind, d.status, d.deleted_at IS NOT NULL, d.owner, oa.display_name
 	 FROM approvals a
 	 ` + approvalEntityJoins + `
 	 LEFT JOIN projects p ON p.id = ` + approvalProjectID + `
-	 LEFT JOIN actors ra ON ra.id = a.required_actor`
+	 LEFT JOIN actors ra ON ra.id = a.required_actor
+	 LEFT JOIN actors oa ON oa.id = d.owner`
 
 // ListAwaitingApprovals is ListApprovals for the whole awaiting queue.
 func (s *Store) ListAwaitingApprovals(ctx context.Context) ([]AwaitingApproval, error) {
@@ -1130,49 +1142,6 @@ func (s *Store) ListApprovals(ctx context.Context, p model.ApprovalListParams) (
 		return nil, fmt.Errorf("list %s approvals: %w", p.State, err)
 	}
 	return collectRows(rows, "list "+p.State+" approvals", byValue(scanAwaitingApproval))
-}
-
-// ApprovalCount is one project's tally of awaiting approvals that name an
-// actor or a required_role the actor's groups contain, for the Home page's
-// per-project badge.
-type ApprovalCount struct {
-	ProjectID string
-	Count     int
-}
-
-// ApprovalsAwaiting counts awaiting approvals whose required_actor is
-// actorID or whose required_role names a group actorID belongs to, grouped
-// by project, excluding a pr-kind row whose PR has closed (approvalPROpen —
-// WL-663). An empty actorID with no groups (the open-instance subject)
-// matches nothing, by design. Unlike the queue, a row no entity join
-// correlates is dropped rather than listed: this feeds a per-project badge,
-// and a row with no project has no badge to land on.
-func (s *Store) ApprovalsAwaiting(ctx context.Context,
-	actorID string, groups []string) ([]ApprovalCount, error) {
-	if actorID == "" && len(groups) == 0 {
-		return nil, nil
-	}
-	if groups == nil {
-		groups = []string{}
-	}
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+approvalProjectID+`, count(*)
-		 FROM approvals a
-		 `+approvalEntityJoins+`
-		 WHERE a.state = 'awaiting'
-		   AND `+approvalPROpen+`
-		   AND (a.required_actor = $1 OR a.required_role = ANY($2))
-		   AND `+approvalProjectID+` IS NOT NULL
-		 GROUP BY 1`,
-		actorID, groups)
-	if err != nil {
-		return nil, fmt.Errorf("approvals awaiting for %s: %w", actorID, err)
-	}
-	return collectRows(rows, "approvals awaiting", func(r rowScanner) (ApprovalCount, error) {
-		var c ApprovalCount
-		err := r.Scan(&c.ProjectID, &c.Count)
-		return c, err
-	})
 }
 
 // InboxReview is one open pr-kind approval as the cross-project inbox

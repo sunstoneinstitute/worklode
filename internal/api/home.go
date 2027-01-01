@@ -70,6 +70,7 @@ func (s *server) getHome(w http.ResponseWriter, r *http.Request) {
 		in.Participants[p.ProjectID] = append(in.Participants[p.ProjectID], name)
 	}
 
+	var waitingDocs []model.WaitingDocument
 	if !in.OpenMode {
 		mine, err := s.st.ProjectsForActor(ctx, sub.ActorID)
 		if err != nil {
@@ -81,18 +82,28 @@ func (s *server) getHome(w http.ResponseWriter, r *http.Request) {
 			in.Membership[ap.Project.ID] = memberFacts{IsLead: ap.IsLead}
 		}
 
-		awaiting, err := s.st.ApprovalsAwaiting(ctx, sub.ActorID, sub.Groups)
+		awaiting, err := s.waitingOnCaller(r, model.ApprovalListParams{})
 		if err != nil {
 			s.mapStoreErr(w, err)
 			return
 		}
-		in.Awaiting = make(map[string]int, len(awaiting))
-		for _, c := range awaiting {
-			in.Awaiting[c.ProjectID] = c.Count
+		if waitingDocs, err = s.waitingDocuments(ctx, awaiting); err != nil {
+			s.mapStoreErr(w, err)
+			return
+		}
+		in.Awaiting, in.AwaitingOther = map[string]int{}, map[string]int{}
+		for _, a := range awaiting {
+			if a.Project == "" {
+				continue // no card to count it on
+			}
+			in.Awaiting[a.Project]++
+			if a.Doc == nil {
+				in.AwaitingOther[a.Project]++
+			}
 		}
 	}
 
-	out := model.HomeResponse{Mode: homeModeActor, Cards: homeCards(in)}
+	out := model.HomeResponse{Mode: homeModeActor, Cards: homeCards(in), WaitingDocuments: waitingDocs}
 	switch {
 	case in.OpenMode:
 		out.Mode = homeModeOpen
@@ -111,7 +122,7 @@ func (s *server) getHome(w http.ResponseWriter, r *http.Request) {
 // homeRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
 var homeRouteDocs = map[string]routeDoc{
 	"GET /api/v1/home": {
-		summary:   "Read the caller's Home: their projects and the Morning Brief",
+		summary:   "Read the caller's Home: the documents waiting for their decision, their projects and the Morning Brief",
 		responses: map[int]any{http.StatusOK: model.HomeResponse{}},
 	},
 }
@@ -121,12 +132,15 @@ var homeRouteDocs = map[string]routeDoc{
 // be empty, but the projection never trusts that; it only ever reads them
 // when OpenMode is false.
 type homeInputs struct {
-	Projects     []store.Project                    // every project, in the order to preserve
-	Facts        map[string][]store.ProjectWorkFact // by project id
-	Membership   map[string]memberFacts             // from ProjectsForActor, actor mode only
-	Awaiting     map[string]int                     // from ApprovalsAwaiting, actor mode only
-	Participants map[string][]string                // display names, lead first, by project id
-	OpenMode     bool
+	Projects   []store.Project                    // every project, in the order to preserve
+	Facts      map[string][]store.ProjectWorkFact // by project id
+	Membership map[string]memberFacts             // from ProjectsForActor, actor mode only
+	Awaiting   map[string]int                     // from waitingOnCaller, actor mode only
+	// AwaitingOther is Awaiting without the documents, which Home lists first
+	// (WL-REQ-1998).
+	AwaitingOther map[string]int
+	Participants  map[string][]string // display names, lead first, by project id
+	OpenMode      bool
 }
 
 // memberFacts is the viewer's relationship to one project.
