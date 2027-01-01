@@ -83,7 +83,7 @@ func TestSPAStylePolicy(t *testing.T) {
 		}
 		return rec.Header().Get("Content-Security-Policy")
 	}
-	cockpit := policy("/reviews")
+	cockpit := policy("/intake")
 	if !strings.Contains(cockpit, "; style-src 'self'; ") {
 		t.Fatalf("cockpit policy = %q, want style-src 'self' alone", cockpit)
 	}

@@ -17,8 +17,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"strings"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
@@ -91,8 +89,8 @@ func TestApprovalFlow(t *testing.T) {
 
 	// 2. Declaring a deliverable the flow names by target ("Methodology")
 	// backfills both lanes the flow demands of it. Neither carries a
-	// revision — a deliverable has none — so the Reviews page shows both
-	// rows without a decide form.
+	// revision — a deliverable has none — so both
+	// await and neither can be decided yet.
 	var deliverable model.Deliverable
 	status := postJSON(t, srv.URL+"/api/v1/projects/story/deliverables", bootstrapToken,
 		model.CreateDeliverableInput{Name: "Methodology"}, &deliverable)
@@ -100,20 +98,23 @@ func TestApprovalFlow(t *testing.T) {
 		t.Fatalf("create deliverable: status = %d, want 201", status)
 	}
 
-	code, body := getPage(t, srv.URL+"/reviews")
-	if code != http.StatusOK {
-		t.Fatalf("GET /reviews: status = %d, want 200", code)
+	awaiting := func() []model.AwaitingApproval {
+		t.Helper()
+		list, _, err := admin.ListApprovals(ctx, model.ApprovalListParams{Project: "story"})
+		if err != nil {
+			t.Fatalf("list approvals: %v", err)
+		}
+		return list.Approvals
 	}
-	for _, lane := range []string{"methodology/science-lead", "methodology/domain-expert"} {
-		if !strings.Contains(body, lane) {
-			t.Fatalf("reviews page missing lane %q:\n%s", lane, body)
+	lanes := map[string]bool{}
+	for _, a := range awaiting() {
+		lanes[a.Lane] = true
+		if a.SubjectRevision != "" || a.Decide == nil || a.Decide.Allowed || a.Decide.Reason == "" {
+			t.Fatalf("lane %q = revision %q, decide %+v; want no revision, and refused with a reason", a.Lane, a.SubjectRevision, a.Decide)
 		}
 	}
-	if n := strings.Count(body, "No revision designated for review yet."); n != 2 {
-		t.Fatalf("reviews page has %d undecidable rows, want 2:\n%s", n, body)
-	}
-	if strings.Contains(body, `class="decide"`) {
-		t.Fatalf("reviews page already has a decide form before any row names a revision:\n%s", body)
+	if len(lanes) != 2 || !lanes["methodology/science-lead"] || !lanes["methodology/domain-expert"] {
+		t.Fatalf("awaiting lanes = %v, want the two the flow demands", lanes)
 	}
 
 	// 3. File an ad-hoc requirement on a task, naming an explicit revision:
@@ -132,31 +133,25 @@ func TestApprovalFlow(t *testing.T) {
 		t.Fatalf("require approval: %v", err)
 	}
 
-	code, body = getPage(t, srv.URL+"/reviews")
-	if code != http.StatusOK {
-		t.Fatalf("GET /reviews after the ad-hoc requirement: status = %d, want 200", code)
+	adHocAwaits := func() bool {
+		for _, a := range awaiting() {
+			if a.ID == approval.ID {
+				return a.State == "awaiting" && a.Title == string(task.Title)
+			}
+		}
+		return false
 	}
-	if !strings.Contains(body, string(task.Title)) {
-		t.Fatalf("reviews page missing the ad-hoc row for %q:\n%s", task.Title, body)
+	if !adHocAwaits() {
+		t.Fatalf("the queue does not list the ad-hoc row for %q", task.Title)
 	}
-	m := decideAction.FindStringSubmatch(body)
-	if m == nil {
-		t.Fatalf("reviews page has no decide form for the ad-hoc row:\n%s", body)
-	}
-	action := m[1]
 
 	// 4. Part 1's gate holds for the new kinds too: a decide with no session
-	// is refused on the real wire, and the row stays awaiting.
-	code, _ = postForm(t, srv.URL, action, url.Values{"decision": {"approve"}})
-	if code != http.StatusForbidden {
-		t.Fatalf("POST %s without a session: status = %d, want 403", action, code)
+	// and no token is refused on the real wire, and the row stays awaiting.
+	if code, body := decideAs(t, srv.URL, "", approval.ID, "approve"); code != http.StatusForbidden {
+		t.Fatalf("decide without a session: status = %d, want 403; body %s", code, body)
 	}
-	code, body = getPage(t, srv.URL+"/reviews")
-	if code != http.StatusOK {
-		t.Fatalf("GET /reviews after the refused decide: status = %d, want 200", code)
-	}
-	if !strings.Contains(body, string(task.Title)) {
-		t.Fatalf("the refused decide removed the ad-hoc row:\n%s", body)
+	if !adHocAwaits() {
+		t.Fatal("the refused decide removed the ad-hoc row")
 	}
 
 	// 5. Idempotence over the wire: re-applying the flow materializes

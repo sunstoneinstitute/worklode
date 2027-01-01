@@ -3,22 +3,18 @@ package api_test
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
-// These tests cover the impact review lifecycle's web half (WL-REQ-124): the
-// dependent owner's note on POST /approvals/{id}/note, and the prior
-// approver's decision through the existing decide route.
+// The impact review lifecycle (WL-REQ-124): the prior approver's decision.
+// approvalpage_test.go covers the dependent owner's note.
 
 // impactSeedSeq keeps two seeds in one test off each other's entity ids.
 var impactSeedSeq atomic.Int64
@@ -78,87 +74,6 @@ func seedImpactApproval(t *testing.T, st *store.Store, approver string) (int64, 
 	return 0, ""
 }
 
-// noteForm submits the impact-note form the way a browser would.
-func noteForm(t *testing.T, h http.Handler, session string, id int64, note string) *httptest.ResponseRecorder {
-	t.Helper()
-	form := url.Values{"note": {note}}
-	req := httptest.NewRequest("POST", fmt.Sprintf("/approvals/%d/note", id),
-		strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	if session != "" {
-		req.AddCookie(&http.Cookie{Name: "wl_session", Value: session})
-	}
-	rr := httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	return rr
-}
-
-// TestImpactNotePersists: the dependent's owner records what the upstream
-// change means, the page they land back on is the one that shows it, and the
-// act leaves exactly one event.
-func TestImpactNotePersists(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	st, h, iss := newOIDCServer(t, api.Config{})
-	session := sessionFor(t, h, iss, map[string]any{
-		"preferred_username": "dana", "name": "Dana", "groups": []string{"user"},
-	})
-	id, _ := seedImpactApproval(t, st, "dana")
-
-	rr := noteForm(t, h, session, id, "the schema change does not reach us")
-	if rr.Code != http.StatusSeeOther {
-		t.Fatalf("note = %d, want 303; body %s", rr.Code, rr.Body.String())
-	}
-	if got, want := rr.Header().Get("Location"), fmt.Sprintf("/approvals/%d", id); got != want {
-		t.Errorf("Location = %q, want %q", got, want)
-	}
-
-	a, err := st.GetApproval(ctx, id)
-	if err != nil {
-		t.Fatalf("get approval: %v", err)
-	}
-	if a.Note == nil || *a.Note != "the schema change does not reach us" {
-		t.Errorf("note = %v, want the submitted text", a.Note)
-	}
-
-	events := storeEventsOfType(t, st, "approval.impact_noted", 1)
-	if len(events) != 1 {
-		t.Fatalf("approval.impact_noted events = %d, want exactly 1", len(events))
-	}
-	var payload map[string]any
-	if err := json.Unmarshal(events[0].Payload, &payload); err != nil {
-		t.Fatalf("decode event payload %s: %v", events[0].Payload, err)
-	}
-	if payload["actor"] != "dana" || payload["approval_id"] != float64(id) {
-		t.Errorf("event payload = %v, want the approval and the actor", payload)
-	}
-	if events[0].Source != "web" {
-		t.Errorf("event source = %q, want web", events[0].Source)
-	}
-}
-
-// TestImpactNoteRefusesWithoutSession: the note is a web-session act for the
-// same reason the decision is — an open instance has no identity to attribute
-// it to, so nothing is written.
-func TestImpactNoteRefusesWithoutSession(t *testing.T) {
-	t.Parallel()
-	st, h, _ := newTestServer(t)
-	id, _ := seedImpactApproval(t, st, "")
-
-	rr := doForm(t, h, fmt.Sprintf("/approvals/%d/note", id),
-		url.Values{"note": {"anonymous"}}, nil)
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("open-instance note = %d, want 403", rr.Code)
-	}
-	a, err := st.GetApproval(context.Background(), id)
-	if err != nil {
-		t.Fatalf("get approval: %v", err)
-	}
-	if a.Note != nil {
-		t.Errorf("note = %q after a refused act, want NULL", *a.Note)
-	}
-}
-
 // TestImpactDecideByPriorApprover: the impact question goes to whoever
 // approved the dependent (WL-REQ-124) and travels the ordinary decide route.
 // Anyone else is refused, which is what keeps the first half from passing
@@ -173,15 +88,16 @@ func TestImpactDecideByPriorApprover(t *testing.T) {
 		"preferred_username": "erin", "name": "Erin", "groups": []string{"user"},
 	})
 	id, _ := seedImpactApproval(t, st, "dana")
+	path := fmt.Sprintf("/api/v1/approvals/%d/decide", id)
+	in := model.DecideApprovalInput{Verdict: "approve"}
 
-	if rr := decideForm(t, h, other, id, "approve", nil); rr.Code != http.StatusForbidden {
-		t.Fatalf("a non-prior-approver decide = %d, want 403; body %s", rr.Code, rr.Body.String())
+	if rr := sessionAPI(t, h, other, "POST", path, in); rr.Code != http.StatusForbidden {
+		t.Fatalf("a non-prior-approver decide = %d, want 403; body %s", rr.Code, rr.Body)
 	}
 	assertUntouched(t, st, id)
 
-	rr := decideForm(t, h, approver, id, "approve", nil)
-	if rr.Code != http.StatusSeeOther {
-		t.Fatalf("prior-approver decide = %d, want 303; body %s", rr.Code, rr.Body.String())
+	if rr := sessionAPI(t, h, approver, "POST", path, in); rr.Code != http.StatusOK {
+		t.Fatalf("prior-approver decide = %d, want 200; body %s", rr.Code, rr.Body)
 	}
 	if got := approvalState(t, st, id); got != "approved" {
 		t.Errorf("impact state = %q, want approved", got)

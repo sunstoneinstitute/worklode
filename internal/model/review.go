@@ -11,17 +11,26 @@ type Review struct {
 	Task    string `json:"task,omitempty"`
 	// PRRepo and PRNumber name the one pull request of a change review with no
 	// task. Exactly one of Task, PRNumber, Doc and Rule is set.
-	PRRepo    string     `json:"pr_repo,omitempty"`
-	PRNumber  int64      `json:"pr_number,omitempty"`
-	Doc       int64      `json:"doc,omitempty"`
-	Rule      int64      `json:"rule,omitempty"`
-	State     string     `json:"state"`
-	BaseRef   string     `json:"base_ref"`
-	Round     int        `json:"round"`
-	OpenedBy  string     `json:"opened_by"`
-	OpenedAt  time.Time  `json:"opened_at"`
-	ClosedAt  *time.Time `json:"closed_at,omitempty"`
-	Reviewers []string   `json:"reviewers"`
+	PRRepo   string `json:"pr_repo,omitempty"`
+	PRNumber int64  `json:"pr_number,omitempty"`
+	Doc      int64  `json:"doc,omitempty"`
+	Rule     int64  `json:"rule,omitempty"`
+	// Project owns the subject. SubjectRef, SubjectTitle and SubjectURL are
+	// how people name the subject and where they read it.
+	Project      string     `json:"project,omitempty"`
+	SubjectRef   string     `json:"subject_ref,omitempty"`
+	SubjectTitle string     `json:"subject_title,omitempty"`
+	SubjectURL   string     `json:"subject_url,omitempty"`
+	State        string     `json:"state"`
+	BaseRef      string     `json:"base_ref"`
+	Round        int        `json:"round"`
+	OpenedBy     string     `json:"opened_by"`
+	OpenedByName string     `json:"opened_by_name,omitempty"`
+	OpenedAt     time.Time  `json:"opened_at"`
+	ClosedAt     *time.Time `json:"closed_at,omitempty"`
+	Reviewers    []string   `json:"reviewers"`
+	// ReviewerNames holds the display name of each of Reviewers, in order.
+	ReviewerNames []string `json:"reviewer_names,omitempty"`
 	// Reason is why the review was opened (WL-REQ-1779), read from the
 	// wl:ReviewOpened event.
 	Reason  string         `json:"reason,omitempty"`
@@ -223,9 +232,11 @@ type ReviewRoundInput struct {
 	NeedsPerson []string `json:"needs_person,omitempty"`
 }
 
-// ReviewListParams are the query parameters of the review list route. Open
-// keeps the reviews not yet closed.
+// ReviewListParams are the query parameters of the review list route. Project
+// keeps the reviews of that project's tasks, documents and rules, and Open
+// the reviews not yet closed.
 type ReviewListParams struct {
+	Project  string `query:"project"`
 	Subject  string `query:"subject"`
 	Reviewer string `query:"reviewer"`
 	State    string `query:"state"`

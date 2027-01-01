@@ -279,8 +279,11 @@ export const handlers = [
   // Reviews are read-only here: the review, its list and its guide (WL-REQ-1775)
   http.get("/api/v1/reviews", async ({ request }) => {
     await delay(LATENCY_MS)
-    const state = new URL(request.url).searchParams.get("state")
-    const body: Ok<"/api/v1/reviews", "get"> = db.reviews.filter((r) => !state || r.state === state)
+    const query = new URL(request.url).searchParams
+    const [project, state, open] = [query.get("project"), query.get("state"), query.get("open") === "true"]
+    const body: Ok<"/api/v1/reviews", "get"> = db.reviews.filter(
+      (r) => (!project || r.project === project) && (!state || r.state === state) && (!open || r.state !== "closed"),
+    )
     return HttpResponse.json(body)
   }),
 

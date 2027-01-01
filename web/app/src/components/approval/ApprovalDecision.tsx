@@ -1,0 +1,100 @@
+import { useState } from "react"
+import { cn } from "cn"
+import { toast } from "sonner"
+import { type Approval, type Verdict, useDecideApproval } from "@/api/approvals"
+import { Button } from "@/components/ui/button"
+import { TwoStepButton } from "@/components/view/two-step-button"
+import { ReasonForm } from "./ReasonForm"
+import { asSentence, subjectName } from "./words"
+
+interface Act {
+  verdict: Verdict
+  label: string
+  /** The question its form asks; a verdict without one is confirmed in place */
+  ask?: string
+  done: string
+}
+
+const REVIEW: Act[] = [
+  { verdict: "approve", label: "Approve", done: "Approved" },
+  { verdict: "request_changes", label: "Request changes", ask: "What has to change?", done: "Asked for changes to" },
+  { verdict: "reject", label: "Reject", ask: "Why is this rejected?", done: "Rejected" },
+]
+
+// An impact review asks whether an earlier approval still holds, and sending
+// it back opens that review again (WL-REQ-1766)
+const IMPACT: Act[] = [
+  { verdict: "approve", label: "Confirm decision holds", done: "Confirmed the decision on" },
+  { verdict: "request_changes", label: "Reopen", ask: "Why does the decision no longer hold?", done: "Reopened the review of" },
+]
+
+/**
+ * The decision on one approval. The server says whether the viewer may take
+ * it; a viewer who may not sees the buttons disabled, with its reason.
+ * `onDecided` runs once the decision is in and the page is read again.
+ * In a row it sits at the right (`atEnd`); in the text of a page it does not.
+ */
+export function ApprovalDecision({ approval, atEnd, onDecided }: { approval: Approval; atEnd?: boolean; onDecided?: () => void }) {
+  const decide = useDecideApproval()
+  const [asking, setAsking] = useState<Act | null>(null)
+  // Cancelling the form puts focus back on the button that opened it
+  const [cancelled, setCancelled] = useState<Verdict>()
+
+  if (!approval.subject_revision) return <p className="text-text-primary/75">No version has been chosen for review yet.</p>
+
+  const what = subjectName(approval)
+  const refused = approval.decide?.allowed === false ? asSentence(approval.decide.reason ?? "you cannot decide this approval") : undefined
+  const acts = approval.review_kind === "impact" ? IMPACT : REVIEW
+  const note = cn("text-13 text-text-primary/75", atEnd && "text-balance sm:max-w-80")
+
+  async function send(act: Act, note?: string) {
+    await decide.mutateAsync({ approval, verdict: act.verdict, note })
+    toast.success(`${act.done} ${what}`)
+    onDecided?.()
+  }
+
+  if (asking) {
+    return (
+      <ReasonForm
+        label={asking.ask ?? ""}
+        submit={asking.label}
+        autoFocus
+        onSubmit={async (note) => {
+          await send(asking, note)
+          setAsking(null)
+        }}
+        onCancel={() => {
+          setCancelled(asking.verdict)
+          setAsking(null)
+        }}
+      />
+    )
+  }
+  return (
+    <div className={cn("flex flex-col gap-1.5", atEnd && "sm:items-end sm:text-right")}>
+      <div role="group" aria-label={`Decide ${what}`} className={cn("flex flex-wrap items-center gap-2", atEnd && "sm:justify-end")}>
+        {acts.map((act) =>
+          act.ask && !refused ? (
+            <Button key={act.verdict} type="button" variant="outline" autoFocus={cancelled === act.verdict} onClick={() => setAsking(act)}>
+              {act.label}
+            </Button>
+          ) : (
+            <TwoStepButton
+              key={act.verdict}
+              variant={act.ask ? "outline" : "default"}
+              confirm={`${act.label === "Approve" ? "Approve" : "Confirm the decision on"} ${what}`}
+              disabledReason={refused}
+              onConfirm={() => send(act)}
+            >
+              {act.label}
+            </TwoStepButton>
+          ),
+        )}
+      </div>
+      {refused ? <p className={note}>{refused}</p> : null}
+      {approval.decide?.self_review ? (
+        <p className={note}>This is your own work. Your decision is recorded as a self-review.</p>
+      ) : null}
+    </div>
+  )
+}

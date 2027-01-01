@@ -133,13 +133,21 @@ type ApprovalDetail struct {
 	// CompareURL is GitHub's diff from the last decided revision of a pull
 	// request to this one, "" when nothing was decided before.
 	CompareURL string `json:"compare_url,omitempty"`
+	// Upstream is the entity whose change opened an impact review, at its new
+	// revision; nil on an ordinary review. ReviewedRevision is the entity's own
+	// revision the earlier approval was for, which an impact review's
+	// subject_revision joins with the upstream.
+	Upstream         *GovernedReference `json:"upstream,omitempty"`
+	ReviewedRevision string             `json:"reviewed_revision,omitempty"`
 	// WriteNote says whether the caller may write the impact note, nil on an
 	// ordinary review.
 	WriteNote *ApprovalAct `json:"write_note,omitempty"`
 	// History is every approval of the entity, newest first, this one
 	// included.
-	History  []ApprovalHistoryEntry `json:"history"`
-	Governed []GovernedReference    `json:"governed"`
+	History []ApprovalHistoryEntry `json:"history"`
+	// Governed are the references of SubjectRevision, or of ReviewedRevision on
+	// an impact review.
+	Governed []GovernedReference `json:"governed"`
 }
 
 // ApprovalHistoryEntry is one approval in an entity's decision history.
@@ -149,11 +157,14 @@ type ApprovalHistoryEntry struct {
 }
 
 // GovernedReference is one entity, at one revision, that an approval's own
-// revision refers to (WL-REQ-124).
+// revision refers to (WL-REQ-124). Title and URL are the entity's, "" when
+// Worklode has no record of it.
 type GovernedReference struct {
 	Kind     string `json:"kind"`
 	ID       string `json:"id"`
 	Revision string `json:"revision"`
+	Title    string `json:"title,omitempty"`
+	URL      string `json:"url,omitempty"`
 }
 
 // ApprovalStates are the approvals table's state values. Awaiting and
