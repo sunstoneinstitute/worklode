@@ -1,8 +1,8 @@
 import type { CSSProperties } from "react"
-import { useParams } from "@tanstack/react-router"
+import { useParams, useRouterState } from "@tanstack/react-router"
 import { useProject } from "@/api/queries"
 import { AppLink } from "@/components/view/app-link"
-import { GLOBAL_NAV_ITEMS, projectNavItems } from "@/lib/project-nav"
+import { GLOBAL_NAV_ITEMS, isCurrent, projectNavItems } from "@/lib/project-nav"
 
 // Matches Figma's Mobile Components > Menu Mobile ("Open"): the global
 // destinations, and the open project's pages under its name.
@@ -23,6 +23,7 @@ const LINK = "text-text-light no-underline hover:text-text-light hover:underline
 
 export function MobileMenu({ onNavigate }: { onNavigate?: () => void }) {
   const { projectId } = useParams({ strict: false })
+  const pathname = useRouterState({ select: (state) => state.location.pathname })
   return (
     <div data-mobile-menu className="fixed inset-x-0 top-13 bottom-0 z-40 lg:hidden">
       <nav
@@ -31,7 +32,15 @@ export function MobileMenu({ onNavigate }: { onNavigate?: () => void }) {
         className="flex h-full flex-col items-center gap-8 overflow-y-auto bg-primary px-5 pt-10 pb-10"
       >
         {GLOBAL_NAV_ITEMS.map((item, index) => (
-          <AppLink key={item.path} href={item.path} data-mobile-menu-item style={itemDelay(index)} className={`${LINK} text-xl font-medium`} onClick={onNavigate}>
+          <AppLink
+            key={item.path}
+            href={item.path}
+            aria-current={isCurrent(pathname, item.path, "also" in item ? item.also : undefined) ? "page" : undefined}
+            data-mobile-menu-item
+            style={itemDelay(index)}
+            className={`${LINK} text-xl font-medium`}
+            onClick={onNavigate}
+          >
             {item.label}
           </AppLink>
         ))}

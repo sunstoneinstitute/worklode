@@ -2,17 +2,22 @@ package api_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
+	"github.com/sunstoneinstitute/worklode/internal/graphserver"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-// overviewReadPaths are the three WL-SPEC-82 reads, which share one permission
+// overviewReadPaths are the WL-SPEC-82 reads, which share one permission
 // and one authentication guard.
 var overviewReadPaths = []string{
-	"/api/v1/drift", "/api/v1/gaps", "/api/v1/critical-path",
+	"/api/v1/drift", "/api/v1/drift/board", "/api/v1/gaps", "/api/v1/critical-path",
 }
 
 func TestOverviewEndpointsRequireAuth(t *testing.T) {
@@ -164,5 +169,85 @@ func TestCriticalPathExcludesFinishedChains(t *testing.T) {
 	closeTask("WL-4")
 	if cp := fetch(); len(cp.Tasks) != 0 {
 		t.Fatalf("fully closed chain still reported: %+v", cp.Tasks)
+	}
+}
+
+// driftBoardGraph is a graph-server whose /sparql answers each of the drift
+// reads with the one row a query of its shape binds, or with status when that
+// is not 200.
+func driftBoardGraph(t *testing.T, status int) *graphserver.Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if status != http.StatusOK {
+			http.Error(w, "not serving", status)
+			return
+		}
+		q, _ := io.ReadAll(r.Body)
+		row := ""
+		switch {
+		case strings.Contains(string(q), "DISTINCT ?c "):
+			row = `{"c":{"value":"acme/ungoverned"}}`
+		case strings.Contains(string(q), "DISTINCT ?from"):
+			row = `{"from":{"value":"acme/a"},"to":{"value":"acme/b"}}`
+		}
+		w.Header().Set("Content-Type", "application/sparql-results+json")
+		fmt.Fprintf(w, `{"results":{"bindings":[%s]}}`, row)
+	}))
+	t.Cleanup(srv.Close)
+	return graphserver.New(srv.URL, nil)
+}
+
+// TestDriftBoard: the backbone half answers whatever the graph does, and the
+// board says which of the three graph states it is reporting, because empty
+// lists alone would read as "no drift" (WL-REQ-1362).
+func TestDriftBoard(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		graph func(*testing.T) *graphserver.Client
+		want  string
+		found int
+	}{
+		{"no graph", func(*testing.T) *graphserver.Client { return nil }, model.DriftGraphNotConfigured, 0},
+		{"graph down", func(t *testing.T) *graphserver.Client { return driftBoardGraph(t, http.StatusServiceUnavailable) }, model.DriftGraphUnavailable, 0},
+		{"graph broken", func(t *testing.T) *graphserver.Client { return driftBoardGraph(t, http.StatusBadRequest) }, model.DriftGraphUnavailable, 0},
+		{"graph answers", func(t *testing.T) *graphserver.Client { return driftBoardGraph(t, http.StatusOK) }, model.DriftGraphOK, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			st, h, token := newTestServerWithConfig(t, api.Config{WebOpen: true, Graph: tc.graph(t)})
+			createProject(t, st, "proj")
+			for _, title := range []string{"first", "second"} {
+				createTaskViaAPI(t, h, token, map[string]any{
+					"project": "proj", "title": title, "priority": "high", "kind": "chore",
+				})
+			}
+			if rr := doReq(t, h, http.MethodPost, "/api/v1/tasks/WL-1/edges", token,
+				map[string]any{"type": "dependsOn", "from": "WL-2"}); rr.Code >= 300 {
+				t.Fatalf("edge: %d %s", rr.Code, rr.Body.String())
+			}
+
+			rr := doReq(t, h, http.MethodGet, "/api/v1/drift/board", token, nil)
+			if rr.Code != http.StatusOK {
+				t.Fatalf("status = %d, body %s", rr.Code, rr.Body.String())
+			}
+			var b model.DriftBoard
+			decodeInto(t, rr, &b)
+			if b.Graph != tc.want {
+				t.Errorf("graph = %q, want %q", b.Graph, tc.want)
+			}
+			if len(b.Frontier) != 1 || b.Frontier[0].ID != "WL-1" || !b.Frontier[0].IsCritical || b.Frontier[0].FanOut != 1 {
+				t.Errorf("frontier = %+v, want WL-1, critical, holding one task", b.Frontier)
+			}
+			if len(b.CriticalPath.Tasks) != 2 {
+				t.Errorf("critical path = %+v, want WL-1 then WL-2", b.CriticalPath)
+			}
+			if len(b.Violations) != tc.found || len(b.StaleIntent) != tc.found || len(b.Gaps) != tc.found {
+				t.Errorf("violations %v, stale %v, gaps %v; want %d of each", b.Violations, b.StaleIntent, b.Gaps, tc.found)
+			}
+			if strings.Contains(rr.Body.String(), "null") {
+				t.Errorf("an empty list crossed the wire as null: %s", rr.Body.String())
+			}
+		})
 	}
 }

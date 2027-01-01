@@ -91,13 +91,6 @@ func pages(t *testing.T) map[string]string {
 					Summary: "529 overloaded_error: upstream connect error or disconnect/reset before headers attempt 3"},
 			},
 		}),
-		"docs": Docs(DocsView{
-			Page: PageProps{Title: "Knowledge", ActiveGlobal: "knowledge"},
-			Docs: []DocRow{
-				{Doc: model.Doc{ID: 32, Kind: "spec", Number: 32, Slug: "032-project-cockpit", Title: "Project cockpit", Status: "draft", CreatedBy: "stig", UpdatedAt: now}, URL: "/docs/32", Ref: "spec 32"},
-				{Doc: model.Doc{ID: 41, Kind: "plan", Slug: "032-project-cockpit-part-3-accessibility", Title: "Project cockpit, part 3: accessibility and responsive behaviour", Status: "accepted", CreatedBy: "stig", UpdatedAt: now}, URL: "/docs/41", Ref: "plan"},
-			},
-		}),
 		"doc": Doc(DocView{
 			Page: PageProps{Title: "Project cockpit"},
 			Doc:  model.Doc{ID: 32, Project: "worklode", Kind: "spec", Number: 32, Slug: "032-project-cockpit", Title: "Project cockpit", Status: "draft", CreatedBy: "stig", CreatedAt: now, UpdatedAt: now},
@@ -158,26 +151,6 @@ func pages(t *testing.T) map[string]string {
 				{Version: 2, Heading: tokenTitle, CreatedAt: now},
 			},
 			CanonicalURL: "/projects/worklode/rule/10",
-		}),
-		// GraphEnabled, so the two drift tables and the gap table render
-		// alongside the frontier and critical-path ones.
-		"drift": Drift(DriftView{
-			Page: PageProps{Title: "Drift", ActiveGlobal: "knowledge"},
-			Frontier: []model.FrontierTask{
-				{ID: "WL-234", Title: longTitle, Project: "worklode", Priority: "low", Concern: "usability", FanOut: 2, Depth: 1, IsCritical: true},
-				{ID: "WL-141", Title: tokenTitle, Project: "worklode", Priority: "high", Concern: "reliability", FanOut: 5, Depth: 3},
-			},
-			CriticalPath: model.CriticalPath{
-				MaxDepth: 3,
-				Tasks:    []model.FrontierTask{{ID: "WL-234", Title: longTitle, Depth: 1, FanOut: 2, IsCritical: true}},
-				Cycles:   [][]string{{"WL-301", "WL-302", "WL-303"}},
-			},
-			Drift: model.Drift{
-				Violations:  []model.DriftEdge{{From: "worklode/internal/ui", To: "worklode/internal/api"}},
-				StaleIntent: []model.DriftEdge{{From: "casualty-reconciliation/ingest", To: "casualty-reconciliation/warehouse"}},
-			},
-			Gaps:         []model.Gap{{Component: "worklode/internal/skillstore"}, {Repo: "casualty-reconciliation", Path: "pipelines/daily/reconcile_partitions.py"}},
-			GraphEnabled: true,
 		}),
 		"home": Home(HomeView{
 			Page: PageProps{Title: "Home"},
