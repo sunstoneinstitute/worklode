@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { type QueryClient, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "./client"
-import { HttpError, failure, queryKeys } from "./queries"
+import { HttpError, failure, isUnanswered, lookAgain, queryKeys } from "./queries"
 import { markStale } from "./query-client"
 import type { components } from "./schema"
 
@@ -281,13 +281,19 @@ export function useProgressActs(project: string, refresh: (doc?: number) => void
   return useMemo(() => {
     const params = { path: { id: project } }
     async function sent<T>(call: Promise<{ data?: T; error?: object; response: Response }>, doc?: number) {
-      const { data, error, response } = await call
-      // A refusal means the page was out of date, so it is read again either way
-      refresh(doc)
-      // The document, the task lists and the reviews show it too
-      void markStale(queryClient)
-      if (error) throw failure(error, response)
-      return data as T
+      try {
+        const { data, error, response } = await call
+        if (error) throw failure(error, response)
+        return data as T
+      } catch (error) {
+        if (isUnanswered(error)) await lookAgain(queryClient, error as Error)
+        throw error
+      } finally {
+        // A refusal means the page was out of date, so it is read again either way
+        refresh(doc)
+        // The document, the task lists and the reviews show it too
+        void markStale(queryClient)
+      }
     }
     return {
       accept: (spec: number, doc: number) => sent(api.POST("/api/v1/projects/{id}/progress/accept", { params, body: { doc } }), spec),
