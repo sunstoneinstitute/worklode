@@ -130,7 +130,7 @@ func (s *server) requireApproval(w http.ResponseWriter, r *http.Request) {
 		"role":        req.Role,
 		"required":    req.Actor,
 		"actor":       actor,
-	}, func(tx *sql.Tx, _ int64) error {
+	}, func(tx *sql.Tx, eventID int64) error {
 		// The same call answers "does it exist" (ErrNotFound -> 404) and
 		// "what revision does an unqualified requirement bind to".
 		revision, err := store.DefaultSubjectRevision(tx, req.EntityKind, req.EntityID)
@@ -147,7 +147,10 @@ func (s *server) requireApproval(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		created, err = store.ApprovalByKey(tx, req.EntityKind, req.EntityID, revision, req.Lane)
-		return err
+		if err != nil {
+			return err
+		}
+		return store.AttributeEventToApproval(tx, eventID, created.ID)
 	}); err != nil {
 		s.mapStoreErr(w, err)
 		return
@@ -370,8 +373,11 @@ func (s *server) noteApprovalAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	err = s.recordEvent(r.Context(), "web", "approval.impact_noted", map[string]any{
 		"approval_id": id, "actor": actorIDFrom(r),
-	}, func(tx *sql.Tx, _ int64) error {
-		return store.SetImpactNote(tx, id, string(req.Note))
+	}, func(tx *sql.Tx, eventID int64) error {
+		if err := store.SetImpactNote(tx, id, string(req.Note)); err != nil {
+			return err
+		}
+		return store.AttributeEventToApproval(tx, eventID, id)
 	})
 	s.observeApprovalAct("note", approvalActOutcome(err))
 	if err != nil {
@@ -455,7 +461,7 @@ func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 	var decided *model.Approval
 	err = s.recordEvent(ctx, source, "approval.decided", map[string]any{
 		"approval_id": id, "decision": verdict, "actor": sub.ActorID, "note": req.Note,
-	}, func(tx *sql.Tx, _ int64) error {
+	}, func(tx *sql.Tx, eventID int64) error {
 		var err error
 		decided, err = store.DecideApproval(tx, store.DecideInput{
 			ApprovalID:   id,
@@ -466,7 +472,10 @@ func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 			Note:         req.Note,
 			Now:          s.st.Now(),
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		return store.AttributeEventToApproval(tx, eventID, id)
 	})
 	s.observeApprovalDecision(verdict, approvalDecisionOutcome(err))
 	if err != nil {
