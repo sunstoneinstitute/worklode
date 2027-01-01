@@ -224,4 +224,17 @@ func TestReviewThreadScopedRoutes(t *testing.T) {
 	if len(got) != 1 || len(got[0].Messages) != 2 {
 		t.Errorf("obsolete threads = %+v, want the note with two messages", got)
 	}
+
+	// Somebody whose page still shows the thread as open replies to it, or
+	// closes it once more. They never saw a number, so none is named.
+	for path, body := range map[string]any{
+		"messages": model.ThreadReplyInput{Body: "late"},
+		"resolve":  model.ThreadResolveInput{Status: "resolved"},
+	} {
+		rr := doReq(t, h, "POST", fmt.Sprintf("/api/v1/threads/%d/%s", note.ID, path), token, body)
+		want := "this comment thread is already obsolete. To say more, start a new one"
+		if got := decodeMap(t, rr)["error"]; rr.Code != http.StatusUnprocessableEntity || got != want {
+			t.Errorf("late %s = %d %q, want 422 %q", path, rr.Code, got, want)
+		}
+	}
 }
