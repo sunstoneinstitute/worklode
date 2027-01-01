@@ -21,6 +21,9 @@ type GitHubLoops struct {
 	ReviewGate func(ctx context.Context) (more bool)
 	// ReviewSync looks for deliveries that were lost, every reviewSyncEvery.
 	ReviewSync func(ctx context.Context)
+	// LostPushes lands the merges whose push never came, every lostPushEvery. It
+	// asks GitHub for nothing, so NewServer starts it by itself, also without an App.
+	LostPushes func(ctx context.Context)
 	// ReviewKick has an entry when ReviewGate should not wait for its next turn.
 	ReviewKick <-chan struct{}
 }
@@ -40,7 +43,7 @@ func (s *server) startGitHubLoops() error {
 	poster := &mergeStatusPoster{s: s, retries: map[string]mergeStatusRetry{}}
 	gate := newReviewGateLoop(s, cmp.Or(s.cfg.EventPoll, reviewGateEvery))
 	if test != nil {
-		*test = GitHubLoops{MergeStatus: poster.post, ReviewGate: gate.pass, ReviewSync: s.syncGatedRepos, ReviewKick: s.reviewGateKick}
+		*test = GitHubLoops{MergeStatus: poster.post, ReviewGate: gate.pass, ReviewSync: s.syncGatedRepos, LostPushes: s.takeLostPushes, ReviewKick: s.reviewGateKick}
 		return nil
 	}
 	go lockSweepLoop(ctx, cmp.Or(s.cfg.EventPoll, mergeStatusEvery), poster.post)

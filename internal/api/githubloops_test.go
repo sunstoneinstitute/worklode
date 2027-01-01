@@ -72,7 +72,7 @@ func TestGitHubLoops(t *testing.T) {
 	defer stop()
 	loops := &GitHubLoops{}
 	start(bg, loops)
-	if loops.MergeStatus == nil || loops.ReviewGate == nil || loops.ReviewSync == nil || loops.ReviewKick == nil {
+	if loops.MergeStatus == nil || loops.ReviewGate == nil || loops.ReviewSync == nil || loops.LostPushes == nil || loops.ReviewKick == nil {
 		t.Fatalf("handed over %+v, want every loop", loops)
 	}
 	time.Sleep(10 * cfg.EventPoll)
