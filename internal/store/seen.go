@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -188,10 +189,11 @@ func checkApprovalSeen(tx *sql.Tx, a *Approval, in DecideInput) error {
 }
 
 // CheckTitleSeen refuses to give task id another title unless the stored one is
-// read, the one its writer saw; nil asks for no check. A title that is stored
-// already passes, so a save sent again after a lost answer does.
-func CheckTitleSeen(tx *sql.Tx, id string, title *model.Markdown, read *string) error {
-	if title == nil || read == nil {
+// in known: the one its writer read, or their own from a save whose answer got
+// lost. An empty known asks for no check. A title that is stored already
+// passes, so a save sent again does.
+func CheckTitleSeen(tx *sql.Tx, id string, title *model.Markdown, known []string) error {
+	if title == nil || len(known) == 0 {
 		return nil
 	}
 	var stored string
@@ -202,7 +204,7 @@ func CheckTitleSeen(tx *sql.Tx, id string, title *model.Markdown, read *string) 
 	if err != nil {
 		return fmt.Errorf("lock task %s: %w", id, err)
 	}
-	if stored == *read || stored == string(*title) {
+	if slices.Contains(known, stored) || stored == string(*title) {
 		return nil
 	}
 	e := changed("saved", "the title")
@@ -225,12 +227,24 @@ func ReviewDecisionSHA256(a *Approval) string {
 	return TextSHA256(string(stands))
 }
 
-// checkReviewSeen refuses a decision on a, locked, that would replace another
-// reviewer's, or come after it, without its decider having seen that one.
+// AlreadyDecidedError stops a decision that its decider recorded already, as
+// when the answer to it got lost and they sent it again. Approval is the row as
+// it stands. Nothing is written a second time.
+type AlreadyDecidedError struct{ Approval *Approval }
+
+func (e *AlreadyDecidedError) Error() string { return "you already made this decision" }
+
+// checkReviewSeen refuses a decision on a, locked, that would replace an
+// earlier one, or come after it, without its decider having seen that one. The
+// same decision by the same person is an AlreadyDecidedError.
 func checkReviewSeen(tx *sql.Tx, a *Approval, in DecideInput) error {
 	stands := ReviewDecisionSHA256(a)
 	if in.DecisionSHA256 == "" || stands == "" || in.DecisionSHA256 == stands {
 		return nil
+	}
+	own := a.ResolvingActor != nil && *a.ResolvingActor == in.ActorID
+	if state, _ := DecisionState(in.Decision); own && state == a.State && strings.TrimSpace(in.Note) == deref(a.DecisionNote) {
+		return &AlreadyDecidedError{Approval: a}
 	}
 	ref := a.EntityID
 	if id, ok := model.DocIDFromEntityID(a.EntityID); ok && a.EntityKind == "doc" {
@@ -245,11 +259,14 @@ func checkReviewSeen(tx *sql.Tx, a *Approval, in DecideInput) error {
 		e.Why = "the decision on " + ref + " that you read was taken back"
 		return e
 	}
-	who := "somebody"
-	if a.ResolvingActor != nil {
-		who = actorName(tx, *a.ResolvingActor)
+	switch {
+	case own:
+		e.Why = "you already " + did + " " + ref
+	case a.ResolvingActor != nil:
+		e.Why = actorName(tx, *a.ResolvingActor) + " " + did + " " + ref + " after you read it"
+	default:
+		e.Why = "somebody " + did + " " + ref + " after you read it"
 	}
-	e.Why = who + " " + did + " " + ref + " after you read it"
 	if a.DecisionNote != nil {
 		e.Why += ": " + quoted(*a.DecisionNote)
 	}
