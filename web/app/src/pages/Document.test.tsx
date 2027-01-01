@@ -490,7 +490,7 @@ test("a refusal shows the server's reason and changes nothing", async () => {
 test("a reviewer decides an approval where the document is read", async () => {
   await renderApp(PLAN)
   const reviewers = within(await screen.findByRole("list", { name: "Reviewers" }))
-  expect(reviewers.getByText("bob").closest("li")).toHaveTextContent("bob reviewed")
+  expect(reviewers.getByText("bob").closest("li")).toHaveTextContent("bob approved")
   expect(reviewers.getByText("stig").closest("li")).toHaveTextContent("stig awaiting")
   const approval = within(await screen.findByRole("list", { name: "Approvals" })).getByRole("listitem")
   expect(approval).toHaveTextContent("Approval 31 of Launch party, version 1")
@@ -509,7 +509,13 @@ test("a reviewer decides an approval where the document is read", async () => {
   expect(await within(approval).findByRole("alert")).toHaveTextContent(`Nothing was decided, because someone changed WL-PLAN-7 after you read it. ${NEWEST}`)
   expect(within(approval).getByLabelText("What has to change?")).toHaveValue("Name the cake.")
   await userEvent.click(within(approval).getByRole("button", { name: "Request changes" }))
-  expect(await screen.findByText("No approvals open.")).toBeInTheDocument()
+  // The page then says so, with the reason, to whoever has to act on it
+  const answer = within(await screen.findByRole("list", { name: "What reviewers answered" })).getByRole("listitem")
+  expect(answer).toHaveTextContent(/^Stig Bakken asked for changes to version 1 .*Name the cake\.$/)
+  expect(within(answer).getByRole("link", { name: "version 1" })).toHaveAttribute("href", "/approvals/31")
+  expect(reviewers.getByText("Stig Bakken").closest("li")).toHaveTextContent("Stig Bakken changes requested")
+  expect(screen.queryByRole("list", { name: "Approvals" })).not.toBeInTheDocument()
+  expect(screen.queryByText("No approvals open.")).not.toBeInTheDocument()
   server.events.removeAllListeners()
   const decision = { verdict: "request_changes", note: "Name the cake.", revision: "1", decision_sha256: shaOf("none yet") }
   expect(sent).toEqual([{ ...decision, text_sha256: read }, { ...decision, text_sha256: shaOf(docPages[1].body) }])
@@ -533,6 +539,23 @@ test("takes back that nobody knows about a decision once the page, read again, n
   const corner = within(screen.getByRole("region", { name: /Notifications/ }))
   await waitFor(() => expect(corner.getByText(/^Asked for changes to/)).toBeInTheDocument())
   await waitFor(() => expect(corner.queryByText(/No clear answer/)).not.toBeInTheDocument())
+})
+
+test("says for which version each reviewer answered, and who was never asked", async () => {
+  docPages[1].version = 2
+  docPages[1].approvals = []
+  docPages[1].reviews = [
+    { reviewer: "ada", state: "approved", version: "1", older: true, approval: 28, by: "ada", at: "2026-10-04T12:00:00Z" },
+    { reviewer: "bob", state: "rejected", version: "2", approval: 32, by: "bob", at: "2026-10-04T12:00:00Z", note: "We do not do parties." },
+    { reviewer: "stig" },
+    { state: "changes_requested", version: "1", older: true, approval: 27, by: "ada", at: "2026-10-04T12:00:00Z", note: "Name the cake." },
+  ]
+  await renderApp(PLAN)
+  const reviewers = within(await screen.findByRole("list", { name: "Reviewers" })).getAllByRole("listitem")
+  expect(reviewers.map((item) => item.textContent)).toEqual([expect.stringMatching(/approved on version 1$/), expect.stringMatching(/rejected$/), expect.stringMatching(/not asked yet$/)])
+  const answers = within(screen.getByRole("list", { name: "What reviewers answered" })).getAllByRole("listitem")
+  expect(answers.map((item) => item.textContent)).toEqual([expect.stringMatching(/rejected version 2 .*We do not do parties\.$/), expect.stringMatching(/asked for changes to version 1 .*Name the cake\.$/)])
+  expect(screen.getByText("No approvals open.")).toBeInTheDocument()
 })
 
 test("an approval with no version chosen has nothing to decide", async () => {

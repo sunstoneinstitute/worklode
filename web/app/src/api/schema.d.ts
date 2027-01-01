@@ -13921,6 +13921,7 @@ export interface components {
             relations?: components["schemas"]["DocRelations"];
             reviewers?: string[];
             reviewers_awaiting?: string[];
+            reviews?: components["schemas"]["DocReview"][];
             slug?: string;
             status?: string;
             text?: components["schemas"]["DocText"];
@@ -13998,6 +13999,18 @@ export interface components {
         DocRelations: {
             in?: components["schemas"]["DocRelation"][];
             out?: components["schemas"]["DocRelation"][];
+        };
+        DocReview: {
+            /** Format: int64 */
+            approval?: number;
+            /** Format: date-time */
+            at?: null | string;
+            by?: string;
+            note?: string;
+            older?: boolean;
+            reviewer?: string;
+            state?: string;
+            version?: string;
         };
         DocRevision: {
             body?: string;

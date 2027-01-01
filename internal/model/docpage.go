@@ -32,6 +32,9 @@ type DocPage struct {
 	Publish *DocPublish `json:"publish,omitempty"`
 	// Approvals are the document's approvals that await a decision.
 	Approvals []AwaitingApproval `json:"approvals,omitempty"`
+	// Reviews says how each assigned reviewer stands, in the order of Reviewers,
+	// and then lists the objections that others made.
+	Reviews []DocReview `json:"reviews,omitempty"`
 	// Contents is the table of contents, every section in document order.
 	Contents []DocSection  `json:"contents,omitempty"`
 	Text     DocText       `json:"text"`
@@ -62,6 +65,25 @@ type DocVersionPage struct {
 	// Current says this is the document's newest version.
 	Current bool    `json:"current"`
 	Text    DocText `json:"text"`
+}
+
+// DocReview is the newest approval of a document in one lane (WL-REQ-170): an
+// assigned reviewer's own, or another one whose answer was changes_requested or
+// rejected.
+type DocReview struct {
+	// Reviewer is the assigned reviewer, "" in any other lane.
+	Reviewer string `json:"reviewer,omitempty"`
+	// State is one of ApprovalStates, "" for a reviewer whom nobody has asked.
+	State string `json:"state,omitempty"`
+	// Version is the one the approval is about. Older says that the document has
+	// a newer one by now, for which this answer does not count.
+	Version string `json:"version,omitempty"`
+	Older   bool   `json:"older,omitempty"`
+	// Approval is the approval's id. By decided it, at At, for the reason in Note.
+	Approval int64      `json:"approval,omitempty"`
+	By       string     `json:"by,omitempty"`
+	At       *time.Time `json:"at,omitempty"`
+	Note     string     `json:"note,omitempty"`
 }
 
 // DocAct is whether one caller may do something to a document. Reason says
