@@ -1,6 +1,7 @@
 import { type ReactNode, useRef } from "react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 import { CloseIcon } from "@/components/icons"
+import { useAimed } from "@/hooks/use-aimed"
 import { Dialog, DialogDescription, DialogOverlay, DialogPortal, DialogTitle } from "@/components/ui/dialog"
 
 /**
@@ -37,6 +38,7 @@ export function ConfirmDialog({
   children?: ReactNode
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null)
+  const aimed = useAimed(String(open))
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -61,6 +63,8 @@ export function ConfirmDialog({
               onClick={() => {
                 // It stays on screen, and can be clicked, while it fades out
                 if (!open) return
+                // The second half of a double click on what opened it says nothing
+                if (!aimed()) return
                 onConfirm()
                 onOpenChange(false)
               }}

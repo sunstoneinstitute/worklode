@@ -1,7 +1,9 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from "react"
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
+import { actAnswered, useAimed } from "@/hooks/use-aimed"
 import { useRefusal } from "@/hooks/use-refusal"
+import { takeLostFocus, watchFocus } from "@/lib/focus"
 import { asSentence } from "@/lib/sentence"
 import { Refusal } from "./refusal"
 
@@ -11,13 +13,20 @@ import { Refusal } from "./refusal"
  * Cancel, Escape or a click elsewhere restores it. While the write is in
  * flight it is busy and ignores clicks. It never applies the result itself:
  * `onConfirm` writes and refreshes the queries. A failure restores the button
- * and shows the reason beside it, or in the corner of the window when
- * the page no longer has the button (`useRefusal`).
+ * and shows the reason beside it. `useRefusal` keeps the reason when the button
+ * has left the page.
+ *
+ * The second click of a double click, or a key still held, never answers the
+ * question the first one asked (`useAimed`).
  *
  * `disabledReason` draws it disabled, never hidden. A mouse reads the reason as
  * hover text, a touch screen and a narrow window as a line under the button, and
  * the keyboard on focus. `reasonId` names the element that already says the
  * reason on the page; the button then points at that and prints nothing.
+ *
+ * `subject` names the version the question is about. When it changes under an
+ * open question the button is a button again, so a question about one version
+ * never turns into one about the next.
  *
  * `overlay` is for a button at the end of a dense row: from `lg` up the question
  * is laid over the button, ending at its right edge, so nothing around it moves.
@@ -30,6 +39,7 @@ export function TwoStepButton({
   onConfirm,
   disabledReason,
   reasonId,
+  subject,
   variant = "default",
   size = "default",
   overlay = false,
@@ -40,6 +50,7 @@ export function TwoStepButton({
   onConfirm: () => Promise<unknown>
   disabledReason?: string
   reasonId?: string
+  subject?: string
   variant?: "default" | "outline" | "destructive"
   size?: "default" | "sm" | "xs"
   overlay?: boolean
@@ -50,15 +61,27 @@ export function TwoStepButton({
   const trigger = useRef<HTMLButtonElement>(null)
   const refocus = useRef(false)
   const ownReasonId = useId()
+  const aimed = useAimed(`${step} ${confirm} ${subject ?? ""}`, !disabledReason)
   // The reason laid over the page grows towards the side with room for it
   const [atLeft, setAtLeft] = useState(false)
 
-  useEffect(() => {
+  const asked = useRef(subject)
+  useLayoutEffect(() => {
+    if (asked.current === subject) return
+    asked.current = subject
+    if (step !== "armed") return
+    refocus.current = !!box.current?.contains(document.activeElement)
+    setStep("idle")
+  }, [subject, step])
+  // In the same moment as the question goes, so the focus is never nowhere
+  useLayoutEffect(() => {
     if (step === "idle" && refocus.current) {
       refocus.current = false
       // The page may have put the focus on what came of the act
-      if (document.activeElement === document.body) trigger.current?.focus()
+      takeLostFocus(trigger.current)
     }
+  }, [step])
+  useEffect(() => {
     if (step !== "armed") return
     const cancel = (event: KeyboardEvent | PointerEvent) => {
       if (event instanceof KeyboardEvent) {
@@ -76,9 +99,11 @@ export function TwoStepButton({
   }, [step])
 
   async function send() {
+    const free = watchFocus()
     setStep("sending")
     await refusal.attempt(confirm, onConfirm)
-    refocus.current = true
+    actAnswered()
+    refocus.current = free()
     setStep("idle")
   }
 
@@ -142,6 +167,7 @@ export function TwoStepButton({
           // must not be a transition: a button still turning visible takes no focus.
           className={cn(overlay && "transition-colors", step !== "idle" && "invisible max-lg:hidden")}
           onClick={() => {
+            if (!aimed()) return
             refusal.clear()
             setStep("armed")
           }}
@@ -161,7 +187,19 @@ export function TwoStepButton({
           )}
         >
           <span>{confirm}?</span>
-          <Button type="button" size="sm" variant={variant === "destructive" ? "destructive" : "default"} autoFocus disabled={step === "sending"} onClick={() => void send()}>
+          <Button
+            type="button"
+            size="sm"
+            variant={variant === "destructive" ? "destructive" : "default"}
+            autoFocus
+            disabled={step === "sending"}
+            onKeyDown={(event) => {
+              if (event.repeat) event.preventDefault()
+            }}
+            onClick={() => {
+              if (aimed()) void send()
+            }}
+          >
             {step === "sending" ? "Working…" : "Confirm"}
           </Button>
           <Button
@@ -170,6 +208,7 @@ export function TwoStepButton({
             variant="outline"
             disabled={step === "sending"}
             onClick={() => {
+              if (!aimed()) return
               refocus.current = true
               setStep("idle")
             }}

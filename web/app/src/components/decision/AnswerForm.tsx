@@ -1,6 +1,9 @@
 import { type FormEvent, type ReactNode, useId, useState } from "react"
 import type { Decision, DecisionAnswer } from "@/api/decisions"
+import { actAnswered, useAimed } from "@/hooks/use-aimed"
 import { useRefusal } from "@/hooks/use-refusal"
+import { useSend } from "@/hooks/use-send"
+import { useWritten } from "@/hooks/use-written"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Why } from "@/components/view/why"
@@ -9,8 +12,8 @@ import { YES_NO, picksHint } from "./words"
 /**
  * The form that answers one question, with the controls its kind of answer
  * takes (WL-REQ-1671). The server checks the answer again; its words show
- * above the buttons, and what was entered stays. When the question leaves the
- * page, what was written goes to the corner of the window.
+ * above the buttons, and what was entered stays, also when the question leaves
+ * the page (`useWritten`).
  */
 export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decision; onSubmit: (answer: DecisionAnswer) => Promise<unknown>; onCancel: () => void }) {
   const id = useId()
@@ -19,12 +22,14 @@ export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decisio
   // Picking and writing are two answers to a question that takes either
   const [own, setOwn] = useState(false)
   const [text, setText] = useState("")
-  const [sending, setSending] = useState(false)
+  const { sending, send } = useSend()
   const [problem, setProblem] = useState("")
-  const act = `Answer ${decision.task}/${decision.key}`
-  const refusal = useRefusal({ act, words: text })
+  const refusal = useRefusal()
   // What is missing, or why the answer did not go through
-  const error = problem || (refusal.failed ? <Why error={refusal.failed} /> : null)
+  const error = problem || (refusal.failed && <Why error={refusal.failed} />)
+  const aimed = useAimed(decision.key ?? "")
+  const act = `Answer ${decision.task}/${decision.key}`
+  const written = useWritten(act)
 
   const type = decision.response_type
   const options = decision.options ?? []
@@ -51,20 +56,24 @@ export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decisio
     return type === "single_select_notes" ? { picked, notes: text } : { picked }
   }
 
-  async function send(event: FormEvent) {
+  async function submitted(event: FormEvent) {
     event.preventDefault()
-    if (sending) return
+    if (sending || !aimed()) return
     refusal.clear()
     const gap = missing()
     setProblem(gap)
     if (gap) return
-    setSending(true)
-    await refusal.attempt(act, () => onSubmit(answer()))
-    setSending(false)
+    await send(() => {
+      const write = onSubmit(answer())
+      written.sent(write)
+      return refusal.attempt(act, () => write)
+    })
+    actAnswered()
   }
 
   function cancel() {
-    refusal.drop()
+    refusal.clear()
+    written.drop()
     onCancel()
   }
 
@@ -85,7 +94,8 @@ export function AnswerForm({ decision, onSubmit, onCancel }: { decision: Decisio
 
   return (
     <form
-      onSubmit={(event) => void send(event)}
+      onSubmit={(event) => void submitted(event)}
+      onChange={written.onChange}
       onKeyDown={(event) => {
         if (event.key === "Escape") cancel()
       }}

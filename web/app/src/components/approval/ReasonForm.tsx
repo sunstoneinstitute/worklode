@@ -1,14 +1,18 @@
 import { type FormEvent, useId, useRef, useState } from "react"
+import { whenThrough } from "@/api/queries"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { Why } from "@/components/view/why"
+import { Refusal } from "@/components/view/refusal"
+import { actAnswered, useAimed } from "@/hooks/use-aimed"
 import { useRefusal } from "@/hooks/use-refusal"
+import { useSend } from "@/hooks/use-send"
+import { useWritten } from "@/hooks/use-written"
 
 /**
  * A few words that go with an act: why changes are needed, what a change
  * means here. The server says when they are missing or refused; its words
- * show under the box, and what was typed stays, in the corner of the window when
- * the form leaves the page. `initial` is the text already
+ * show under the box, and what was typed stays, also when the form leaves the
+ * page (`useWritten`). `initial` is the text already
  * stored, which the page shows above the form. The box follows it until someone
  * types in it.
  */
@@ -37,8 +41,10 @@ export function ReasonForm({
   /** The stored text that the one in the box started from */
   const [from, setFrom] = useState(initial)
   const [stored, setStored] = useState(initial)
-  const [sending, setSending] = useState(false)
-  const { failed, attempt, drop } = useRefusal({ act, words: text === from ? "" : text })
+  const { sending, send } = useSend()
+  const { failed, attempt, clear } = useRefusal()
+  const aimed = useAimed(label)
+  const written = useWritten(act)
 
   function start(over: string) {
     setText(over)
@@ -49,27 +55,29 @@ export function ReasonForm({
     setStored(initial)
     if (text === from) start(initial)
   }
-  const overtaken = !sending && stored !== from && text !== from && text !== stored
+  // A text that was taken away replaces nothing
+  const overtaken = !sending && stored !== "" && stored !== from && text !== from && text !== stored
 
   function cancel() {
     if (!onCancel) return
-    drop()
+    clear()
+    written.drop()
     onCancel()
   }
 
-  async function send(event: FormEvent) {
+  async function submitted(event: FormEvent) {
     event.preventDefault()
-    if (sending) return
-    setSending(true)
-    await attempt(act, async () => {
-      await onSubmit(text)
-      setFrom(text)
+    if (!aimed()) return
+    await send(() => {
+      const write = onSubmit(text)
+      written.sent(write)
+      return attempt(act, () => whenThrough(write, () => setFrom(text)))
     })
-    setSending(false)
+    actAnswered()
   }
 
   return (
-    <form onSubmit={(event) => void send(event)} aria-busy={sending} className="flex w-full flex-col gap-2 text-left sm:w-100">
+    <form onSubmit={(event) => void submitted(event)} onChange={written.onChange} aria-busy={sending} className="flex w-full flex-col gap-2 text-left sm:w-100">
       <label htmlFor={id} className="font-medium">
         {label}
       </label>
@@ -80,7 +88,7 @@ export function ReasonForm({
         rows={3}
         readOnly={sending}
         autoFocus={autoFocus}
-        aria-invalid={failed !== null || undefined}
+        aria-invalid={failed ? true : undefined}
         aria-describedby={failed ? `${id}-error` : undefined}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
@@ -88,8 +96,8 @@ export function ReasonForm({
         }}
       />
       {failed ? (
-        <p id={`${id}-error`} role="alert" className="text-[color-mix(in_srgb,var(--color-accent-warn)_70%,var(--color-text-primary))]">
-          <Why error={failed} />
+        <p id={`${id}-error`}>
+          <Refusal error={failed} />
         </p>
       ) : null}
       <div role="status" className="flex flex-col items-start gap-2 empty:hidden">

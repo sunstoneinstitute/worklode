@@ -197,8 +197,9 @@ describe("/approvals/$approvalId", () => {
       await user.type(decision.getByRole("textbox"), " on small phones")
       await reread()
       await waitFor(() => expectReopened(decision))
-      const note = (await corner().findByText("“Reopen: Read the new column” was recorded without your last changes")).closest("li")!
-      expect(within(note).getByRole("textbox")).toHaveValue(`${REASON} on small phones`)
+      const kept = within(await screen.findByRole("region", { name: "What you wrote under “Reopen: Read the new column”" }))
+      expect(kept.getByRole("alert")).toHaveTextContent("was recorded without your last changes. This is what you had written by then.")
+      expect(kept.getByText(`${REASON} on small phones`)).toBeInTheDocument()
       expect(corner().queryByText(/No clear answer|was not sent/)).toBeNull()
     })
 

@@ -1,4 +1,4 @@
-import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { type Query, type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "./client"
 import { LostAnswer, failure, isUnanswered, readAgain } from "./queries"
 import type { components, paths } from "./schema"
@@ -34,77 +34,119 @@ export function useApproval(id: string) {
   })
 }
 
-const LEAVES: Record<Verdict, string> = { approve: "approved", request_changes: "changes_requested", reject: "rejected" }
+type Row = components["schemas"]["Approval"]
 
-/** Whether `now` carries the decision that the reader sent when the approval stood as in `before` */
-function isDecidedAs(now: Approval, before: Approval, verdict: Verdict, note = "") {
-  return (
-    now.state === LEAVES[verdict] && now.resolving_actor === pageSession.reader() && (now.decision_note ?? "") === note.trim() && now.resolved_at !== before.resolved_at
-  )
+/** Tells from what stands now whether a write was recorded */
+interface Proof {
+  /** Asks the server. False also when it cannot be asked now. */
+  look: () => Promise<boolean>
+  /** Whether approvals that the page has just read show it */
+  shows?: (rows: Row[]) => boolean
 }
 
-/** The approval, as far as one can be read */
-async function look(id: string) {
-  const { data } = await api.GET("/api/v1/approvals/{id}", { params: { path: { id } } }).catch(() => ({ data: undefined }))
-  return data
+/** The approvals in what the page has read */
+const approvalsIn = ({ queryKey, state }: Query): Row[] => (queryKey[0] === "approvals" ? [state.data as Row | Row[]].flat() : [])
+
+/** The approval as it stands: null when there is none any more, undefined when it cannot be read now */
+async function look(id: string): Promise<Approval | null | undefined> {
+  try {
+    const { data, response } = await api.GET("/api/v1/approvals/{id}", { params: { path: { id } } })
+    return data ?? (response.status === 404 ? null : undefined)
+  } catch {
+    return undefined
+  }
 }
+
+/** For a write that changes one approval, which then `carries` it */
+const inApproval = (id: string, carries: (now: Row) => boolean): Proof => ({
+  shows: (rows) => rows.some((row) => String(row.id) === id && carries(row)),
+  look: async () => {
+    const now = await look(id)
+    return !!now && carries(now)
+  },
+})
 
 /** By write, "decide 7": stops waiting to see whether the last one was recorded */
 const waiting = new Map<string, () => void>()
 
 /**
- * Sends a write about one approval. When its answer is lost, the approval itself
- * tells whether it was recorded. If it was, the write is done like any other. If
- * that cannot be told now, it throws a `LostAnswer`, and looks again whenever the
- * page has read anything, until the reader sends it again. The server can refuse
- * it then because the first one was recorded, so the approval has the last word.
+ * Sends a write about an approval. When its answer is lost, what stands now
+ * tells whether it was recorded (`proof`). If it was, the write is done like any
+ * other, though without an answer to give. If that cannot be told now, it throws
+ * a `LostAnswer`, and looks again whenever the page has read anything, until the
+ * reader sends it again. The server can refuse it then because the first one was
+ * recorded, so what stands has the last word.
  */
-async function sendSurely<T>(queryClient: QueryClient, act: "decide" | "note", id: string, send: () => Promise<T>, isRecorded: (now: Approval) => boolean) {
-  const key = `${act} ${id}`
-  const again = waiting.get(key)
+async function sendSurely<T>(queryClient: QueryClient, write: string, proof: Proof, send: () => Promise<T>): Promise<T | undefined> {
+  const again = waiting.get(write)
   again?.()
   try {
     return await send()
   } catch (error) {
     const unanswered = isUnanswered(error)
     if (!unanswered && !again) throw error
-    const now = await look(id)
-    if (now && isRecorded(now)) return now
-    throw unanswered ? new LostAnswer(error as Error, seenLater(queryClient, key, id, isRecorded)) : error
+    if (await proof.look()) return undefined
+    throw unanswered ? seenLater(queryClient, write, proof, error as Error) : error
   }
 }
 
-function seenLater(queryClient: QueryClient, key: string, id: string, isRecorded: (now: Approval) => boolean) {
-  return new Promise<void>((resolve) => {
-    let looking = false
-    const check = (now?: Approval) => {
-      if (!now || !isRecorded(now)) return
-      stop()
-      resolve()
-    }
-    const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
-      if (event.type !== "updated" || event.action.type !== "success") return
-      const read = event.query.queryKey[0] === "approvals" ? (event.query.state.data as Approval | Approval[]) : []
-      const now = [read].flat().find((approval) => String(approval.id) === id)
-      if (now || looking) return check(now)
-      // A list of what is open does not show what was decided, and neither does the page of a document
-      looking = true
-      void look(id).then((found) => {
-        looking = false
-        if (waiting.get(key) === stop) check(found)
-      })
+function seenLater(queryClient: QueryClient, write: string, { look, shows }: Proof, error: Error) {
+  let found = false
+  let looking: Promise<void> | undefined
+  let settle = () => {}
+  const recorded = new Promise<void>((resolve) => {
+    settle = resolve
+  })
+  const stop = () => {
+    unsubscribe()
+    if (waiting.get(write) === stop) waiting.delete(write)
+  }
+  const tell = (is: boolean) => {
+    if (!is || waiting.get(write) !== stop) return
+    found = true
+    stop()
+    settle()
+  }
+  const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success") return
+    if (shows?.(approvalsIn(event.query))) return tell(true)
+    // A list of what is open does not show what was decided, and neither does the page of a document
+    looking ??= look().then((is) => {
+      looking = undefined
+      tell(is)
     })
-    const stop = () => {
-      unsubscribe()
-      if (waiting.get(key) === stop) waiting.delete(key)
-    }
-    waiting.set(key, stop)
+  })
+  waiting.set(write, stop)
+  return new LostAnswer(error, recorded, async () => {
+    await looking
+    return found
   })
 }
 
-/** What a decision sends: the verdict, why, the version and the text it is about, and the decision it replaces */
-function decideBody(approval: Approval, verdict: Verdict, note: string): components["schemas"]["DecideApprovalInput"] {
-  return { verdict, note: note.trim() || undefined, revision: approval.subject_revision, text_sha256: approval.text_sha256, decision_sha256: approval.decision_sha256 }
+const LEAVES: Record<Verdict, string> = { approve: "approved", request_changes: "changes_requested", reject: "rejected" }
+
+/** A decision on an approval as it stood on the page: its version, and the text and the decision that the reader saw with it */
+export interface Decision {
+  approval: Pick<Approval, "id" | "subject_revision" | "text_sha256" | "decision_sha256" | "resolved_at">
+  verdict: Verdict
+  note?: string
+}
+
+/** Sends one decision, the same way for every kind of approval. It names what the page showed, so that the server refuses it when that has changed. */
+export function decideApproval(queryClient: QueryClient, { approval, verdict, note: typed = "" }: Decision) {
+  const id = String(approval.id)
+  const note = typed.trim()
+  const mine = (now: Row) =>
+    now.state === LEAVES[verdict] && now.resolving_actor === pageSession.reader() && (now.decision_note ?? "") === note && now.resolved_at !== approval.resolved_at
+  return sendSurely(queryClient, `decide ${id}`, inApproval(id, mine), async () => {
+    const { subject_revision: revision, text_sha256, decision_sha256 } = approval
+    const { data, error, response } = await api.POST("/api/v1/approvals/{id}/decide", {
+      params: { path: { id } },
+      body: { verdict, note: note || undefined, revision, text_sha256, decision_sha256 },
+    })
+    if (error) throw failure(error, response)
+    return data
+  })
 }
 
 /**
@@ -115,20 +157,7 @@ function decideBody(approval: Approval, verdict: Verdict, note: string): compone
 export function useDecideApproval() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ approval, verdict, note = "" }: { approval: Approval; verdict: Verdict; note?: string }) => {
-      const id = String(approval.id)
-      return sendSurely(
-        queryClient,
-        "decide",
-        id,
-        async () => {
-          const { data, error, response } = await api.POST("/api/v1/approvals/{id}/decide", { params: { path: { id } }, body: decideBody(approval, verdict, note) })
-          if (error) throw failure(error, response)
-          return data
-        },
-        (now) => isDecidedAs(now, approval, verdict, note),
-      )
-    },
+    mutationFn: (decision: Decision) => decideApproval(queryClient, decision),
     onSettled: (_, error) => readAgain(queryClient, error),
   })
 }
@@ -138,17 +167,11 @@ export function useNoteApproval(id: string) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (note: string) =>
-      sendSurely(
-        queryClient,
-        "note",
-        id,
-        async () => {
-          const { data, error, response } = await api.POST("/api/v1/approvals/{id}/note", { params: { path: { id } }, body: { note } })
-          if (error) throw failure(error, response)
-          return data
-        },
-        (now) => now.note?.trim() === note.trim(),
-      ),
+      sendSurely(queryClient, `note ${id}`, inApproval(id, (now) => now.note?.trim() === note.trim()), async () => {
+        const { data, error, response } = await api.POST("/api/v1/approvals/{id}/note", { params: { path: { id } }, body: { note } })
+        if (error) throw failure(error, response)
+        return data
+      }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["approvals"] }),
   })
 }
