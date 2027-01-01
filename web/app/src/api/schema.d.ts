@@ -674,6 +674,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deliverables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List every project's deliverables, with their reported state, where they are and their review state */
+        get: {
+            parameters: {
+                query?: {
+                    project?: string;
+                    state?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeliveryListResponse"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deliverables/{id}": {
         parameters: {
             query?: never;
@@ -10842,6 +10899,41 @@ export interface components {
         };
         DeliverableListResponse: {
             deliverables?: components["schemas"]["Deliverable"][] | null;
+        };
+        DeliverableReview: {
+            approved?: number;
+            label?: string;
+            state?: string;
+            total?: number;
+            waiting_for?: string[];
+        };
+        Delivery: {
+            artifact?: string;
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: string;
+            description?: string;
+            id?: string;
+            label?: string;
+            milestone?: string;
+            milestone_title?: string;
+            name?: string;
+            project?: string;
+            project_name?: string;
+            /** Format: date-time */
+            reported_at?: null | string;
+            reported_provenance?: string;
+            reported_state?: string;
+            reported_url?: string;
+            reported_version?: string;
+            review?: components["schemas"]["DeliverableReview"];
+            /** Format: date-time */
+            updated_at?: string;
+            url?: string;
+        };
+        DeliveryListResponse: {
+            deliveries?: components["schemas"]["Delivery"][] | null;
+            states?: string[] | null;
         };
         DeployWarning: {
             environment?: string;
