@@ -2,8 +2,10 @@ import { useId, useState } from "react"
 import { cn } from "cn"
 import { toast } from "sonner"
 import { type Approval, type Verdict, useDecideApproval } from "@/api/approvals"
+import { HttpError } from "@/api/queries"
 import { Button } from "@/components/ui/button"
 import { TwoStepButton } from "@/components/view/two-step-button"
+import { useAsRead } from "@/hooks/use-as-read"
 import { asSentence } from "@/lib/sentence"
 import { ReasonForm } from "./ReasonForm"
 import { subjectName } from "./words"
@@ -34,9 +36,15 @@ const IMPACT: Act[] = [
  * it; a viewer who may not sees the buttons disabled, with its reason.
  * `onDecided` runs once the decision is in and the page is read again.
  * In a row it sits at the right (`atEnd`); in the text of a page it does not.
+ *
+ * The decision is about the version and the text its reader saw. They read it
+ * elsewhere, so it is what stood when this page had loaded (`useAsRead`).
+ * `follow` takes what stands now: while the page still loads, and always on one
+ * that shows the text itself.
  */
-export function ApprovalDecision({ approval, atEnd, onDecided }: { approval: Approval; atEnd?: boolean; onDecided?: () => void }) {
+export function ApprovalDecision({ approval, atEnd, follow = false, onDecided }: { approval: Approval; atEnd?: boolean; follow?: boolean; onDecided?: () => void }) {
   const decide = useDecideApproval()
+  const [read, takeNewest] = useAsRead(approval, follow)
   const [asking, setAsking] = useState<Act | null>(null)
   // Cancelling the form puts focus back on the button that opened it
   const [cancelled, setCancelled] = useState<Verdict>()
@@ -50,7 +58,13 @@ export function ApprovalDecision({ approval, atEnd, onDecided }: { approval: App
   const note = cn("text-13 text-text-primary/75", atEnd && "text-balance sm:max-w-80")
 
   async function send(act: Act, note?: string) {
-    await decide.mutateAsync({ approval, verdict: act.verdict, note })
+    const { subject_revision, text_sha256 } = read
+    try {
+      await decide.mutateAsync({ approval: { ...approval, subject_revision, text_sha256 }, verdict: act.verdict, note })
+    } catch (error) {
+      if (error instanceof HttpError && error.changed) takeNewest()
+      throw error
+    }
     toast.success(`${act.done} ${what}`)
     onDecided?.()
   }

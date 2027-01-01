@@ -1,4 +1,5 @@
-import { keepPreviousData, queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query"
+import { type QueryClient, type QueryKey, keepPreviousData, queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query"
+import { asSentence } from "@/lib/sentence"
 import { api, wordless } from "./client"
 import type { components } from "./schema"
 import type { ErrorResponse } from "./types"
@@ -13,12 +14,15 @@ export class HttpError extends Error {
   status: number
   /** A 422's per-field messages, keyed by wire name (WL-REQ-1811) */
   fields?: Record<string, string>
+  /** What someone changed after the page showed it, on a 409 that refuses to act on the new text (WL-REQ-1925) */
+  changed?: string
 
-  constructor(status: number, message: string, fields?: Record<string, string>) {
+  constructor(status: number, message: string, fields?: Record<string, string>, changed?: string) {
     super(message)
     this.name = "HttpError"
     this.status = status
     this.fields = fields
+    this.changed = changed
   }
 }
 
@@ -37,7 +41,21 @@ const AROUND = new RegExp(`^${KIND}: |: ${KIND}$`, "g")
 /** A body save's 409 carries a BodyConflict or BodyLock, not an ErrorResponse, so it has no words of its own */
 export function failure(error: ErrorResponse | object, response: Response) {
   const e = error as ErrorResponse
-  return new HttpError(response.status, e.error?.replace(AROUND, "") || wordless(response.status), e.fields)
+  const reason = e.error?.replace(AROUND, "") || wordless(response.status)
+  return new HttpError(response.status, reason, e.fields, e.changed)
+}
+
+/**
+ * Reads what is on screen under `keys` again, after a write that sent what the
+ * page showed (WL-REQ-1925). A refusal of what changed since then also says
+ * whether the page has the newest version now, and so does the answer.
+ */
+export async function readAgain(queryClient: QueryClient, error: Error | null, keys: readonly QueryKey[] = [[]]) {
+  await Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })))
+  const behind = keys.some((queryKey) => queryClient.getQueryCache().findAll({ queryKey, type: "active" }).some(({ state }) => state.isInvalidated))
+  const now = behind ? "The page could not load the newest version. Load the page again to see it." : "The page now has the newest version."
+  if (error instanceof HttpError && error.changed) error.message = `${asSentence(error.message)} ${now}`
+  return now
 }
 
 /**
