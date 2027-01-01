@@ -116,6 +116,8 @@ type AwaitingApproval struct {
 	Project           string  `json:"project,omitempty"`
 	ProjectName       string  `json:"project_name,omitempty"`
 	RequiredActorName *string `json:"required_actor_name,omitempty"`
+	// Doc is the document the row is about, nil for every other kind.
+	Doc *ApprovalDoc `json:"doc,omitempty"`
 	// WaitingOn is who the row waits on, from the caller's side (WL-REQ-1765):
 	// one of ApprovalWaitingOn. "" once the row is decided.
 	WaitingOn string `json:"waiting_on,omitempty"`
@@ -138,6 +140,25 @@ type AwaitingApproval struct {
 	TextSHA256 string `json:"text_sha256,omitempty"`
 }
 
+// WaitingOwner is the owner of the document an approval is about when it waits
+// on them because it names neither a person nor a role (WL-REQ-1765), nil
+// otherwise. An impact review waits on others.
+func (a *AwaitingApproval) WaitingOwner() *ActorSummary {
+	if a.Doc == nil || a.RequiredActor != nil || a.RequiredRole != nil || a.ReviewKind == "impact" {
+		return nil
+	}
+	return a.Doc.Owner
+}
+
+// ApprovalDoc is what the row of a document says about the document itself.
+// Owner is nil when it has none.
+type ApprovalDoc struct {
+	Kind    string        `json:"kind"`
+	Status  string        `json:"status"`
+	Deleted bool          `json:"deleted,omitempty"`
+	Owner   *ActorSummary `json:"owner,omitempty"`
+}
+
 // ApprovalAct says whether the caller may take one act on an approval. Reason
 // is the refusal the act would get, set only when Allowed is false.
 // SelfReview is true when taking it records that the author reviewed their
@@ -149,7 +170,7 @@ type ApprovalAct struct {
 }
 
 // ApprovalWaitingOn are the values of AwaitingApproval.WaitingOn: the caller,
-// nobody named, or somebody else.
+// nobody in particular, or somebody else.
 var ApprovalWaitingOn = []string{"you", "nobody", "someone_else"}
 
 // ApprovalDetail is the response of GET /api/v1/approvals/{id}

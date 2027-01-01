@@ -59,7 +59,7 @@ function seed(): Detail[] {
     // The viewer's own document, in a project whose flow leaves it to its author
     row(6, {
       entity_kind: "doc", entity_id: "doc:4", entity_ref: "DP-SPEC-1", title: "Glacier schema", url: "/projects/p2/spec/1", project: "p2", project_name: "Data platform",
-      waiting_on: "you", decide: { allowed: true, self_review: true }, flow_name: "solo", flow_rev: "1",
+      doc: { kind: "spec", status: "draft", owner: { id: "stig", name: "Stig Bakken" } }, waiting_on: "you", decide: { allowed: true, self_review: true }, flow_name: "solo", flow_rev: "1",
     }),
     row(7, {
       entity_kind: "doc", entity_id: "doc:2", entity_ref: "WL-SPEC-4", title: "Icon set", url: "/projects/p1/spec/4", state: "approved", subject_revision: "2",

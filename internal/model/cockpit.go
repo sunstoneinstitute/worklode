@@ -180,4 +180,7 @@ type CockpitProjection struct {
 	SecondaryConcerns []SecondaryConcern    `json:"secondary_concerns"`
 	Repositories      []Repository          `json:"repositories"`
 	Cost              CostReport            `json:"cost"`
+	// WaitingDocuments are the project's documents that wait for the caller's
+	// decision (WL-REQ-1998), absent when none does.
+	WaitingDocuments []WaitingDocument `json:"waiting_documents,omitempty"`
 }

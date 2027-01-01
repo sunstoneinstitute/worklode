@@ -61,7 +61,7 @@ describe("ProjectDirection (WL-REQ-336)", () => {
     server.use(http.get("/api/v1/projects/p1/cockpit", () => HttpResponse.json({ error: "down" }, { status: 500 }), { once: true }))
     const user = userEvent.setup()
     await renderWithRouter(<ProjectDirection projectId="p1" />)
-    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load the rally, focus, agents and next decision.")
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load the rally, focus, agents, next decision and documents waiting for you.")
     await user.click(screen.getByRole("button", { name: "Retry" }))
     expect(await screen.findByRole("region", { name: "Rally" })).toBeInTheDocument()
   })

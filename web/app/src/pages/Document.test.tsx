@@ -41,6 +41,8 @@ test("an accepted spec shows its facts, its relations and its versions", async (
   expect(document.title).toBe("WL-SPEC-4 Icon set · Worklode")
 
   expect(await part("Review")).toHaveTextContent("No reviewers assigned. No approvals open.")
+  // Home and the Overview link here (WL-REQ-1998)
+  expect(await part("Review")).toHaveAttribute("id", "review")
 
   await userEvent.click(screen.getByText("Table of contents"))
   const contents = within(screen.getByText("Table of contents").closest("details")!).getAllByRole("row")

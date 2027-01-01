@@ -76,7 +76,7 @@ func (s *server) morningBrief(ctx context.Context, sub Subject, in homeInputs, f
 		Order:         order,
 		Projects:      projectsByID,
 		Tasks:         tasks,
-		Awaiting:      in.Awaiting,
+		Awaiting:      in.AwaitingOther,
 		Assigned:      assigned,
 		KeyToProject:  keyToProject,
 		RepoToProject: repoToProject,
@@ -253,7 +253,7 @@ type morningBriefInputs struct {
 	Projects      map[string]store.Project             // by id, for Name, Key and FocusNote
 	Tasks         map[string]model.Task                // every live task by id, to link one
 	Entries       map[int64]model.ProjectActivityEntry // the listed events in words, by event id
-	Awaiting      map[string]int                       // ApprovalsAwaiting counts
+	Awaiting      map[string]int                       // open approvals, documents left out
 	Assigned      map[string][]store.OwnedWork
 	KeyToProject  map[string]string
 	RepoToProject map[string]string

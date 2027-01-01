@@ -17,12 +17,12 @@ export function ProjectDirection({ projectId }: { projectId: string }) {
   const { data, isError, refetch } = useProjectCockpit(projectId)
   if (!data) {
     return isError ? (
-      <LoadError message="Couldn't load the rally, focus, agents and next decision." onRetry={() => void refetch()} />
+      <LoadError message="Couldn't load the rally, focus, agents, next decision and documents waiting for you." onRetry={() => void refetch()} />
     ) : null
   }
   if (!data.rally && !data.pinned_focus) return null
   return (
-    <div className="flex min-w-0 flex-col gap-4 max-lg:pt-5">
+    <div className="flex min-w-0 flex-col gap-4 max-lg:[h1+&]:pt-5">
       {data.rally ? <RallyCard rally={data.rally} /> : null}
       {data.pinned_focus ? <FocusCard focus={data.pinned_focus} /> : null}
     </div>
