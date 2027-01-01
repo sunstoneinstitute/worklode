@@ -546,6 +546,9 @@ func (r *Runner) takeUp(ctx context.Context, s *seen, look bool) (ok bool, err e
 // it. Both are done once per commit.
 func (r *Runner) lookAt(ctx context.Context, s *seen, st attemptState) error {
 	sha, judged := s.Change.SHA, st.ReviewedSHA == s.Change.SHA
+	if judged {
+		s.Change.Review = st.Review // also when the change cannot be read now: the run may end like this
+	}
 	var why []string
 	var known *diffOf
 	r.set(func() { known = r.diffs[s.ID] })
@@ -569,7 +572,6 @@ func (r *Runner) lookAt(ctx context.Context, s *seen, st attemptState) error {
 	}
 	s.Change.Diff = known.diff
 	if judged {
-		s.Change.Review = st.Review
 		return nil
 	}
 	switch {

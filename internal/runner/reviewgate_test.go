@@ -635,6 +635,34 @@ func TestAgentThatNeverBegan(t *testing.T) {
 	}
 }
 
+// TestUnreadChangeAtTheEnd: the run's time is up, and the runner cannot read the change
+// any more. What it has told the gate of it holds for the hand-over too.
+func TestUnreadChangeAtTheEnd(t *testing.T) {
+	n := gateNight(t, "enforce", func(spec runner.Spec) runnertest.Script {
+		s := good(spec)
+		s.Last = func(dir string) {
+			runnertest.Write(dir, "secret/a.txt", "a")
+			runnertest.CommitAll(dir, "Do "+spec.Task)
+		}
+		return s
+	})
+	n.until(func() bool { return n.hub.PRs() == 1 })
+	n.server.Change(func(r *model.Run) { r.Limits.ExpiresAt = n.clock.Now() })
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		if name == "repo.Diff" {
+			return runnertest.Fail
+		}
+		return runnertest.None
+	}
+	n.r.Close()
+	n.r = nil
+	_ = n.clock.Sleep(t.Context(), 10*time.Minute) // its checks pass
+	n.play()
+	if a := n.attempt("WL-1"); a.ParkReason != model.ParkReview || !strings.Contains(a.Note, "it changes secret/a.txt") {
+		t.Errorf("it is left as %q: %q\n%s", a.ParkReason, a.Note, n.story())
+	}
+}
+
 // TestPersonsDraftStaysTheirs takes neither an approval nor a request in Worklode
 // for leave to go on with it.
 func TestPersonsDraftStaysTheirs(t *testing.T) {
