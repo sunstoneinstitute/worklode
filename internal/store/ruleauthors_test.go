@@ -52,7 +52,7 @@ func TestRuleVersionAuthors(t *testing.T) {
 	}
 	accept := func() {
 		t.Helper()
-		if _, err := s.AcceptRule(ctx, "P1", 2, false, "stig"); err != nil {
+		if _, err := s.AcceptRule(ctx, "P1", 2, model.AcceptRuleInput{}, "stig"); err != nil {
 			t.Fatal(err)
 		}
 	}

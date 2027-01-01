@@ -573,7 +573,11 @@ type DecideInput struct {
 	// Note says why. A decision that sends the work back or refuses it must
 	// carry one (WL-REQ-1847).
 	Note string
-	Now  time.Time
+	// Revision and TextSHA256 are the subject_revision and the document's text
+	// the decider was shown, "" for a caller who does not say (checkApprovalSeen).
+	Revision   string
+	TextSHA256 string
+	Now        time.Time
 }
 
 // ErrNoDecisionNote refuses a request for changes or a rejection that does not
@@ -613,6 +617,9 @@ func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 	}
 	selfReview, err := CheckDecision(a, facts[a.ID], in.Groups, in.HumanSession)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkApprovalSeen(tx, a, in); err != nil {
 		return nil, err
 	}
 	var note *string
@@ -1396,14 +1403,15 @@ const designationScope = `lane = '' AND review_kind = 'review'`
 // required_actor from the newest decided review row. A designation that moved
 // something (rebind or candidate) then fans the change out to the entities
 // governed by it — see impactFanOut. Returns the outcome and how many impact
-// rows opened, both for the caller's metric.
+// rows opened, both for the caller's metric. It locks the open row, so a
+// decision being made on it keeps the revision that was decided.
 func DesignateRevision(tx *sql.Tx, now time.Time,
 	entityKind, entityID, newRevision string) (RevisionOutcome, int, error) {
 	open, err := scanApproval(tx.QueryRow(
 		`SELECT `+approvalColumns+` FROM approvals
 		 WHERE entity_kind = $1 AND entity_id = $2 AND `+designationScope+`
 		   AND state IN ('awaiting', 'changes_requested')
-		 ORDER BY id DESC LIMIT 1`,
+		 ORDER BY id DESC LIMIT 1 FOR UPDATE`,
 		entityKind, entityID))
 	if errors.Is(err, sql.ErrNoRows) {
 		open = nil

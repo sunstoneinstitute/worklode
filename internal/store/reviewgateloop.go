@@ -20,7 +20,7 @@ import (
 
 // snapshot runs read on one state of the database, so that pull requests, verdicts
 // and threads read one after the other belong together.
-func (s *Store) snapshot(ctx context.Context, read func(db rowsQueryer) error) error {
+func (s *Store) snapshot(ctx context.Context, read func(*sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return fmt.Errorf("begin snapshot: %w", err)
@@ -105,7 +105,7 @@ func (f *gateFacts) approved(k prKey, head, base string) bool {
 // gate on, each head of an open pull request and each live merge queue entry has
 // one. counts is how many open changes the gate has in each state.
 func (s *Store) DueGateStatuses(ctx context.Context) (due []GateStatus, counts map[string]int, err error) {
-	err = s.snapshot(ctx, func(db rowsQueryer) error {
+	err = s.snapshot(ctx, func(db *sql.Tx) error {
 		due, counts, err = dueGateStatuses(ctx, db)
 		return err
 	})
@@ -387,7 +387,7 @@ const landingUnknownFor = 5 * time.Minute
 // requests whose review status is a success on GitHub, that no deploy order holds,
 // and that are not in a merge queue.
 func (s *Store) DueGateLandings(ctx context.Context) (land, undo []GateLanding, err error) {
-	err = s.snapshot(ctx, func(db rowsQueryer) error {
+	err = s.snapshot(ctx, func(db *sql.Tx) error {
 		facts, err := readGateFacts(ctx, db)
 		if err != nil {
 			return err
@@ -552,7 +552,7 @@ func (s *Store) QueueEntryCommits(ctx context.Context, repo string) ([]string, e
 // StillApproved reports whether every pull request in heads is in a change that is
 // approved there now.
 func (s *Store) StillApproved(ctx context.Context, heads []model.ReviewHead) (ok bool, err error) {
-	err = s.snapshot(ctx, func(db rowsQueryer) error {
+	err = s.snapshot(ctx, func(db *sql.Tx) error {
 		for _, h := range heads {
 			c, p, err := changeOfPull(ctx, db, h.Repo, h.Number)
 			if err != nil || c == nil || p.ReviewHead != h || c.Gate().State != "approved" {

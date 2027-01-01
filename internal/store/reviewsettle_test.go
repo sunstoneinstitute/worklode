@@ -108,7 +108,7 @@ func TestSettledRuleReview(t *testing.T) {
 	if err := editRule(t, s, "P1", 1, model.EditRuleInput{Heading: "One", Body: "A narrowed."}, "stig"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AcceptRule(t.Context(), "P1", 1, true, "stig"); err != nil {
+	if _, err := s.AcceptRule(t.Context(), "P1", 1, model.AcceptRuleInput{Substantive: true}, "stig"); err != nil {
 		t.Fatal(err)
 	}
 	var task string

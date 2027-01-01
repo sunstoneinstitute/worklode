@@ -14,6 +14,12 @@ import (
 // deterministic rather than dependent on goroutine timing.
 func waitForBlockedBackend(t *testing.T, s *Store) {
 	t.Helper()
+	waitForBlockedBackends(t, s, 1)
+}
+
+// waitForBlockedBackends is waitForBlockedBackend for want of them.
+func waitForBlockedBackends(t *testing.T, s *Store, want int) {
+	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		var n int
@@ -23,12 +29,12 @@ func waitForBlockedBackend(t *testing.T, s *Store) {
 		).Scan(&n); err != nil {
 			t.Fatalf("poll pg_stat_activity: %v", err)
 		}
-		if n > 0 {
+		if n >= want {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatal("no backend blocked on a lock within 10s")
+	t.Fatalf("fewer than %d backends blocked on a lock within 10s", want)
 }
 
 // TestAssignVsCrewRemovalRace pins the serialisation between assignment and
