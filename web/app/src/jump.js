@@ -1,6 +1,8 @@
 // jump.js: the jump box (WL-REQ-1246). Cmd+K (Ctrl+K off Apple) opens it, and
 // Enter goes to /<ref>. It draws its own dialog, outside React, so it opens over
 // any page or modal. jump.css styles it.
+import { api } from "@/api/client";
+
 (() => {
   const apple = /Mac|iPhone|iPad/.test(navigator.platform);
   // A whole reference: <KEY>-<n> or <KEY>-<INFIX>-<n>
@@ -69,9 +71,9 @@
     let found = [];
     let message = "";
     try {
-      const response = await fetch("/api/v1/jump?q=" + encodeURIComponent(q), { signal });
-      if (!response.ok) throw new Error(response.statusText);
-      found = (await response.json()).entries;
+      const { data, response } = await api.GET("/api/v1/jump", { params: { query: { q } }, signal });
+      if (!data) throw new Error(response.statusText);
+      found = data.entries;
       if (!found.length) message = "No match";
     } catch {
       message = "Couldn't load suggestions";

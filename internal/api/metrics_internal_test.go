@@ -432,7 +432,7 @@ func TestObserveAPISessionRequest(t *testing.T) {
 	// The label is bounded to exactly these outcomes: never an actor, route
 	// or token.
 	want := []string{
-		"outcome=allowed", "outcome=forbidden", "outcome=refused_content_type",
+		"outcome=allowed", "outcome=forbidden", "outcome=refused_actor", "outcome=refused_content_type",
 		"outcome=refused_header", "outcome=refused_origin",
 		"outcome=session_required", "outcome=unauthenticated",
 	}

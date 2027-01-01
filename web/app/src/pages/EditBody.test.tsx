@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event"
 import { HttpResponse, http } from "msw"
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest"
-import { browser } from "@/api/queries"
+import { browser } from "@/api/session"
 import type { components } from "@/api/schema"
 import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"

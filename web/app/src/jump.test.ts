@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw"
 import { createElement } from "react"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { pageSession } from "@/api/session"
 import { server } from "@/mocks/node"
 // The jump box (WL-REQ-1246)
 import "@/jump.js"
@@ -179,6 +180,21 @@ describe("jump box", () => {
     type("WL-REQ-12")
     press("Enter")
     expect(went).toEqual(["/WL-REQ-12"])
+  })
+
+  it("asks as the person the page was loaded for, and tells the page when nobody is signed in", async () => {
+    pageSession.isFor("ada")
+    let named: string | null = null
+    server.use(
+      http.get("/api/v1/jump", ({ request }) => {
+        named = request.headers.get("X-Lode-Actor")
+        return HttpResponse.json({ error: "unauthorized" }, { status: 401 })
+      }),
+    )
+    shortcut()
+    await waitFor(() => expect(status()).toHaveTextContent("Couldn't load suggestions"))
+    expect(named).toBe("ada")
+    expect(pageSession.lasts()).toBe(false)
   })
 
   it("sets server values as text", async () => {

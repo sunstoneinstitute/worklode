@@ -1,4 +1,6 @@
+import { useSyncExternalStore } from "react"
 import { isSignedOut } from "@/api/queries"
+import { pageSession } from "@/api/session"
 import { linkClass } from "@/components/view/app-link"
 import { asSentence } from "@/lib/sentence"
 
@@ -16,15 +18,18 @@ export function SignIn() {
 
 /** Why a write did not go through, or that nobody knows, in the server's words */
 export function Why({ error }: { error: Error }) {
+  const signedOut = useSyncExternalStore(pageSession.subscribe, () => pageSession.refusals() > 0)
   return (
     <>
       {asSentence(error.message)}
-      {isSignedOut(error) ? (
+      {!isSignedOut(error) ? null : signedOut ? (
         <>
           {" "}
           <SignIn />, then try again here.
         </>
-      ) : null}
+      ) : (
+        " You are signed in again, so you can try again here."
+      )}
     </>
   )
 }
