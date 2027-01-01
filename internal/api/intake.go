@@ -57,10 +57,29 @@ func (s *server) getIntake(w http.ResponseWriter, r *http.Request) {
 	s.answerCandidate(w, r, c)
 }
 
+// staleRole reports whether the caller's login groups are too old for an act
+// that takes a role. Like for a decision, only a token's can be (WL-REQ-1608).
+func (s *server) staleRole(r *http.Request) (bool, error) {
+	sub := subjectFrom(r)
+	if sub.Via != authToken {
+		return false, nil
+	}
+	return s.groupsStale(r.Context(), sub.ActorID)
+}
+
 // startSelection handles POST /api/v1/intake/{id}/selection. No body.
 func (s *server) startSelection(w http.ResponseWriter, r *http.Request) {
-	c, err := s.st.StartSelection(r.Context(), actorIDFrom(r), r.PathValue("id"))
-	s.writeCandidate(w, r, c, err, intakeSelectionStarted)
+	stale, err := s.staleRole(r)
+	if err != nil {
+		s.writeIntakeErr(w, err)
+		return
+	}
+	action := intakeSelectionStarted
+	c, err := s.st.StartSelection(r.Context(), actorIDFrom(r), r.PathValue("id"), stale)
+	if err == nil && c.Round > 1 {
+		action = intakeRevised
+	}
+	s.writeCandidate(w, r, c, err, action)
 }
 
 // recordGate1 handles POST /api/v1/intake/{id}/gate1.
@@ -96,11 +115,43 @@ func (s *server) putLaunchProposal(w http.ResponseWriter, r *http.Request) {
 	s.writeCandidate(w, r, c, err, intakeProposalChanged)
 }
 
+// parkIntake handles POST /api/v1/intake/{id}/park.
+func (s *server) parkIntake(w http.ResponseWriter, r *http.Request) {
+	var in model.ParkIntakeInput
+	if err := readJSON(w, r, &in); err != nil {
+		writeBodyErr(w, err)
+		return
+	}
+	stale, err := s.staleRole(r)
+	if err != nil {
+		s.writeIntakeErr(w, err)
+		return
+	}
+	c, err := s.st.ParkIntake(r.Context(), actorIDFrom(r), r.PathValue("id"), in.Reason, stale)
+	s.writeCandidate(w, r, c, err, intakeParked)
+}
+
+// closeIntake handles POST /api/v1/intake/{id}/close.
+func (s *server) closeIntake(w http.ResponseWriter, r *http.Request) {
+	var in model.CloseIntakeInput
+	if err := readJSON(w, r, &in); err != nil {
+		writeBodyErr(w, err)
+		return
+	}
+	stale, err := s.staleRole(r)
+	if err != nil {
+		s.writeIntakeErr(w, err)
+		return
+	}
+	c, err := s.st.CloseIntake(r.Context(), actorIDFrom(r), r.PathValue("id"), in.Reason, stale)
+	s.writeCandidate(w, r, c, err, intakeKilled)
+}
+
 // intakeActions bounds worklode_intake_flow_total's one label, in the order an
 // idea passes them.
 var intakeActions = []string{intakeCaptured, intakeAdopted, intakeSelectionStarted,
 	intakeGate1Recorded, intakeGate2Recorded, intakeProposalChanged, intakeSentBack,
-	intakeKilled}
+	intakeParked, intakeRevised, intakeKilled}
 
 const (
 	intakeCaptured         = "captured"
@@ -110,6 +161,8 @@ const (
 	intakeGate2Recorded    = "gate2_recorded"
 	intakeProposalChanged  = "proposal_changed"
 	intakeSentBack         = "sent_back"
+	intakeParked           = "parked"
+	intakeRevised          = "revised"
 	intakeKilled           = "killed"
 )
 
@@ -136,7 +189,7 @@ var intakeRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.IntakeCandidate{}},
 	},
 	"POST /api/v1/intake/{id}/selection": {
-		summary:   "Start Selection on an adopted idea",
+		summary:   "Start Selection on an adopted idea, or have one that was sent back revised in a new round",
 		responses: map[int]any{http.StatusOK: model.IntakeCandidate{}},
 	},
 	"POST /api/v1/intake/{id}/gate1": {
@@ -152,6 +205,16 @@ var intakeRouteDocs = map[string]routeDoc{
 	"PUT /api/v1/intake/{id}/proposal": {
 		summary:   "Change the proposed project during Editorial Evaluation",
 		request:   model.LaunchProposal{},
+		responses: map[int]any{http.StatusOK: model.IntakeCandidate{}},
+	},
+	"POST /api/v1/intake/{id}/park": {
+		summary:   "Park an idea that Editorial Evaluation sent back",
+		request:   model.ParkIntakeInput{},
+		responses: map[int]any{http.StatusOK: model.IntakeCandidate{}},
+	},
+	"POST /api/v1/intake/{id}/close": {
+		summary:   "Close an idea that Editorial Evaluation sent back",
+		request:   model.CloseIntakeInput{},
 		responses: map[int]any{http.StatusOK: model.IntakeCandidate{}},
 	},
 }

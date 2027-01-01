@@ -211,16 +211,19 @@ var activityLines = map[string]activityLine{
 		plain: "The milestone of the deliverable {deliverable} was changed"},
 	"deliverable.reported": {by: "reported the deliverable {deliverable} as {state}",
 		plain: "The deliverable {deliverable} was reported as {state}"},
-	"idea.created":                 {by: "wrote the idea {it}", plain: "The idea {it} was written"},
-	"idea.updated":                 {by: "changed the idea {it}", plain: "The idea {it} was changed"},
-	"idea.shared":                  {by: "shared the idea {it}", plain: "The idea {it} was shared"},
-	"idea.deleted":                 {by: "deleted the idea {it}", plain: "The idea {it} was deleted"},
-	"idea.intake_updated":          {by: "filled in the intake of {it}", plain: "The intake of {it} was filled in"},
-	"idea.finding_recorded:litmus": {by: "recorded a litmus test of {it}", plain: "A litmus test of {it} was recorded"},
-	"idea.finding_recorded":        {by: "recorded a finding on {it}", plain: "A finding on {it} was recorded"},
-	"intake.selection_started":     {by: "started Selection of {it}", plain: "Selection of {it} started"},
-	"intake.gate_answered":         {by: "answered {gate} for {it}", plain: "{gate} was answered for {it}"},
-	"intake.proposal_changed":      {by: "changed the project plan of {it}", plain: "The project plan of {it} was changed"},
+	"idea.created":                   {by: "wrote the idea {it}", plain: "The idea {it} was written"},
+	"idea.updated":                   {by: "changed the idea {it}", plain: "The idea {it} was changed"},
+	"idea.shared":                    {by: "shared the idea {it}", plain: "The idea {it} was shared"},
+	"idea.deleted":                   {by: "deleted the idea {it}", plain: "The idea {it} was deleted"},
+	"idea.intake_updated":            {by: "filled in the intake of {it}", plain: "The intake of {it} was filled in"},
+	"idea.finding_recorded:litmus":   {by: "recorded a litmus test of {it}", plain: "A litmus test of {it} was recorded"},
+	"idea.finding_recorded":          {by: "recorded a finding on {it}", plain: "A finding on {it} was recorded"},
+	"intake.selection_started":       {by: "started Selection of {it}", plain: "Selection of {it} started"},
+	"intake.gate_answered":           {by: "answered {gate} for {it}", plain: "{gate} was answered for {it}"},
+	"intake.proposal_changed":        {by: "changed the project plan of {it}", plain: "The project plan of {it} was changed"},
+	"intake.selection_started:again": {by: "started a new round of Selection of {it}", plain: "A new round of Selection of {it} started"},
+	"intake.parked":                  {by: "parked {it}", plain: "{it} was parked"},
+	"intake.closed":                  {by: "closed {it}"},
 }
 
 // activityShowsChanges are the types whose sentence does not already say what
@@ -531,6 +534,10 @@ func (a *activityEvent) variant() string {
 		}
 	case "idea.finding_recorded":
 		return a.str("kind")
+	case "intake.selection_started":
+		if round, _ := a.at("round").(float64); round > 1 {
+			return "again"
+		}
 	case "approval.decided":
 		switch decision := a.str("decision"); {
 		case a.str("review_kind") != "impact":

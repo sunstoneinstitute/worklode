@@ -33,6 +33,8 @@ func (c *dossierRules) mayDecide(a *Approval, actorID string, _ []string, _ bool
 		return err
 	}
 	switch {
+	case c.Refusal != nil:
+		return c.notYourMove(ErrProcess)
 	case c.Phase != model.IntakeEditorial:
 		return intakeRefusal(ErrProcess, "This idea is back in Selection. A new sign-off is asked for when it passes Gate 2 again.")
 	case a.SubjectRevision != c.Revision:
@@ -152,7 +154,7 @@ func afterDossierDecision(tx *sql.Tx, a *Approval, in DecideInput) error {
 }
 
 // withdrawSignOffs takes back the sign-offs nobody gave yet when a refuses the
-// dossier. So the first refusal decides which role owns the idea now.
+// dossier. So the first refusal decides which role owns the next move.
 func withdrawSignOffs(tx *sql.Tx, c *intakeState, a *Approval, in DecideInput) error {
 	for _, other := range currentSignOffs(&c.IntakeCandidate) {
 		if other.ID == a.ID || other.State != "awaiting" {
