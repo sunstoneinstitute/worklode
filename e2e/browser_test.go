@@ -169,6 +169,15 @@ func TestBrowser(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create spec: %v", err)
 	}
+	code := "`" + long("code", 200) + "`"
+	if _, _, err := alice.CreateDoc(ctx, model.CreateDocInput{
+		Project: "long", Kind: "plan", Number: 1, Slug: "shapes", Owner: "long",
+		Body: model.Markdown("# Shapes\n\n> Quoted " + code + "\n\n::: {.callout-note}\nNoted " + code + "\n:::\n\n" +
+			"- [ ] Plain task\n- [x] Task <kbd>T</kbd>\n\n1. Plain\n2. Key <kbd>K</kbd>\n3. Last\n\n" +
+			"```\n" + long("line", 200) + "\n```\n\n| A | B |\n|---|---|\n| " + code + " | b |\n\n| A | B |\n|---|---|\n| " + code + " <kbd>K</kbd> | b |\n"),
+	}); err != nil {
+		t.Fatalf("create plan: %v", err)
+	}
 	task, _, err := alice.CreateTask(ctx, model.CreateTaskInput{Project: "long", Title: model.Markdown(long("Task", 200)), Body: "Text", Priority: "high", Kind: "feature"})
 	if err != nil {
 		t.Fatalf("create task: %v", err)
@@ -206,6 +215,7 @@ func TestBrowser(t *testing.T) {
 			{"/tasks/" + task.ID, "Personrheinufer"},
 			{"/projects/long/spec/1", "Rulerheinufer"},
 			{"/projects/long/rule/1", "Rulerheinufer"},
+			{"/projects/long/plan/1", "Quoted coderheinufer"},
 		} {
 			p.open(base + page.path)
 			p.see("main", page.shows)
@@ -213,6 +223,21 @@ func TestBrowser(t *testing.T) {
 				t.Errorf("%s in the %s theme at 320px:\n%s", page.path, theme, found)
 			}
 		}
+	}
+
+	// The items of a list stand in line, whether the editor has a block for
+	// them or the server drew them, and what scrolls is a stop for Tab.
+	p.open(base + "/projects/long/plan/1")
+	for want, script := range map[string]string{
+		"1": `new Set([...["Plain task", "Task", "Plain", "Key", "Last"]].map((text) => {
+			const texts = document.createTreeWalker(document.querySelector(".bn-view"), NodeFilter.SHOW_TEXT)
+			const range = document.createRange()
+			while (texts.nextNode()) if (texts.currentNode.data.trim() === text) { range.selectNode(texts.currentNode); break }
+			return Math.round(range.getBoundingClientRect().left)
+		})).size`,
+		"Code, Table, Table": `[...document.querySelectorAll(".bn-view [tabindex='0'][role=group]")].map((box) => box.ariaLabel).join(", ")`,
+	} {
+		p.until("the plan shows "+want, func() bool { return p.eval(script) == want })
 	}
 
 	// 9. When somebody changes a document behind its open page, the page says so

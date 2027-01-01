@@ -18,6 +18,18 @@ const viewHeading = createBlockSpec(heading.config, {
   },
 })
 
+function fillHtml(dom: HTMLElement, html: string) {
+  dom.innerHTML = html
+  // One item of a list stands among the items the editor has blocks for (index.css)
+  if (dom.childElementCount === 1 && dom.firstElementChild!.matches("ul, ol") && dom.firstElementChild!.childElementCount === 1) dom.classList.add("bn-item")
+  for (const table of dom.querySelectorAll("table")) {
+    const box = document.createElement("div")
+    box.className = "bn-table-box"
+    table.replaceWith(box)
+    box.append(table)
+  }
+}
+
 // `html` is sanitised by the server (internal/mdrender), the only place it
 // comes from. Blocks loaded without ?reading=true have none and show the source.
 const viewSource = createBlockSpec(
@@ -26,7 +38,7 @@ const viewSource = createBlockSpec(
     render: (block) => {
       const dom = document.createElement("div")
       dom.className = block.props.html ? "bn-html" : "bn-source"
-      if (block.props.html) dom.innerHTML = block.props.html
+      if (block.props.html) fillHtml(dom, block.props.html)
       else dom.textContent = block.props.markdown
       // The diagrams are drawn into it after ProseMirror has rendered it
       return { dom, ignoreMutation: () => true }

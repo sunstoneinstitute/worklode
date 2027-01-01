@@ -33,6 +33,17 @@ test("Markdown the editor has no block for shows as the server rendered it", asy
   expect(screen.getByText("<div>raw</div>")).toBeInTheDocument()
 })
 
+test("one list item drawn as HTML is set as the items around it, and a table in HTML has a box to scroll in", async () => {
+  await show([
+    { type: "source", props: { markdown: "1. …", html: '<ol start="2"><li>Two</li></ol>' } },
+    { type: "source", props: { markdown: "<ul>…", html: "<ul><li>A</li><li>B</li></ul>" } },
+    { type: "source", props: { markdown: "|…", html: "<table><tbody><tr><td>Cell</td></tr></tbody></table>" } },
+  ])
+  expect(screen.getByText("Two").closest(".bn-html")).toHaveClass("bn-item")
+  expect(screen.getByText("A").closest(".bn-html")).not.toHaveClass("bn-item")
+  expect(screen.getByRole("table").parentElement).toHaveClass("bn-table-box")
+})
+
 test("a link to a page of the app opens there, and any other is left to the browser", async () => {
   const { router, queryClient } = await show([{
     type: "paragraph",

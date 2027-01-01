@@ -11,6 +11,7 @@ import { appPath, isPlainClick } from "@/lib/ref-path"
 import type { Blocks } from "./BodyEditor"
 import { BodyKeys } from "./BodyKeys"
 import { drawDiagrams } from "./diagrams"
+import { watchScrollBoxes } from "./scroll-boxes"
 import { linkTerms } from "./term-marks"
 import { type BodyComments, threadHighlights, useThreadMarks } from "./threads"
 import { type viewSchema, viewOptions } from "./view-schema"
@@ -89,6 +90,17 @@ export function BodyCanvas({ editor, className, onSelectionChange }: { editor: V
     }
     // The drawings carry the theme's colours
   }, [editor, isDark])
+  useEffect(() => {
+    let clear = () => {}
+    const mounted = () => {
+      if (editor.domElement) clear = watchScrollBoxes(editor.domElement)
+    }
+    const stop = editor.domElement ? mounted() : editor.onMount(mounted)
+    return () => {
+      stop?.()
+      clear()
+    }
+  }, [editor])
   useEffect(() => {
     // The body arrives after the page, so the router's own jump found nothing
     const jump = () => {

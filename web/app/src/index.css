@@ -615,7 +615,7 @@ body[data-scroll-locked] {
   font-size: var(--text-base);
 }
 /* BlockNote spaces blocks for editing; paragraphs read better apart */
-.bn-view .bn-block-group > .bn-block-outer:not(:first-child):not(:has(> .bn-block > [data-content-type$="ListItem"])) {
+.bn-view .bn-block-group > .bn-block-outer:not(:first-child):not(:has(> .bn-block > [data-content-type$="ListItem"], > .bn-block > * > .bn-item)) {
   margin-top: calc(var(--spacing) * 2);
 }
 .bn-view.bn-container .bn-block-group .bn-block-group .bn-block-outer:not([data-prev-depth-changed])::before {
@@ -657,6 +657,21 @@ body[data-scroll-locked] {
 .bn-view :is([data-content-type="table"], .bn-html) table {
   table-layout: auto;
 }
+.bn-view .bn-table-box {
+  overflow-x: auto;
+}
+.bn-view :is(.tableWrapper, .bn-table-box, pre):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.bn-view.bn-container blockquote {
+  color: var(--muted-foreground);
+}
+/* A long word in a quote or a callout breaks: nothing but these boxes scrolls */
+.bn-view .bn-block-content > :is(blockquote, .bn-callout) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .bn-view :is([data-content-type="table"], .bn-html) :is(th, td) {
   word-break: normal;
   overflow-wrap: normal;
@@ -671,6 +686,14 @@ body[data-scroll-locked] {
 .bn-view .bn-block-content[data-content-type="codeBlock"] pre {
   padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
   font-size: 0.9em;
+}
+/* Code keeps its lines, which a box drawing is made of, and scrolls */
+.bn-root .bn-block-content[data-content-type="codeBlock"] pre > .bn-inline-content {
+  white-space: pre;
+}
+.bn-view pre.scroll-hint {
+  --scroll-cover: var(--muted);
+  border-radius: inherit;
 }
 /* Read-only text has no selected block; the library marks a first block it holds no caret in */
 .bn-view.bn-container .ProseMirror-selectednode > ::after {
@@ -711,26 +734,58 @@ body[data-scroll-locked] {
   min-width: 0;
   overflow-x: auto;
 }
-.bn-html > * + * {
+.bn-html > * + *,
+.bn-html li > * + :not(ul, ol) {
   margin-top: calc(var(--spacing) * 3);
 }
+.bn-html :is(p, li, dl, blockquote):not(:has(pre, table)) {
+  max-width: 75ch;
+}
+/* A list as BlockNote draws the items around it: its marker in the first 24 pixels */
 .bn-html :is(ul, ol) {
-  padding-inline-start: calc(var(--spacing) * 6);
-}
-.bn-html ul {
-  list-style: disc;
-}
-.bn-html ol {
-  list-style: decimal;
-}
-.bn-html ul:has(input[type="checkbox"]) {
+  --marker: "•";
   list-style: none;
+}
+.bn-html :is(ul, ol) ul {
+  --marker: "◦";
+}
+.bn-html :is(ul, ol) :is(ul, ol) ul {
+  --marker: "▪\FE0E";
+}
+.bn-view .bn-html li {
+  position: relative;
+  padding-inline-start: 24px;
+}
+.bn-view .bn-html :is(li + li, li li) {
+  padding-block-start: 6px;
+}
+.bn-html li::before {
+  position: absolute;
+  inset-inline-start: 0;
+  min-width: 24px;
+  padding-inline-end: 4px;
+  text-align: center;
+  content: var(--marker);
+}
+.bn-html ol > li::before {
+  content: counter(list-item) ".";
+}
+.bn-html li:has(> input[type="checkbox"], > p:first-child > input[type="checkbox"]:first-child)::before {
+  content: none;
+}
+.bn-html li input[type="checkbox"]:first-child {
+  position: absolute;
+  inset-inline-start: 4px;
+  width: 12px;
+  height: 24px;
 }
 .bn-html a {
   text-decoration: underline;
 }
-.bn-html :is(code, pre, kbd, samp) {
+:is(.bn-view.bn-container, .bn-html) :is(code, pre, kbd, samp) {
   font-family: var(--font-mono);
+}
+.bn-html :is(pre, kbd, samp) {
   font-size: 0.9em;
 }
 .bn-html pre:not(.mermaid) {
@@ -802,7 +857,7 @@ body[data-scroll-locked] {
 .bn-changes :is(.bn-inserted-block, .bn-deleted-block) :is(img, svg, video) {
   opacity: 0.6;
 }
-.bn-changes .bn-block-group > :is(ins, del):not(:first-child):not(:has(> .bn-block-outer > .bn-block > [data-content-type$="ListItem"])) {
+.bn-changes .bn-block-group > :is(ins, del):not(:first-child):not(:has(> .bn-block-outer > .bn-block > [data-content-type$="ListItem"], > .bn-block-outer > .bn-block > * > .bn-item)) {
   margin-top: calc(var(--spacing) * 2);
 }
 .bn-changes .bn-block-outer[id] {
