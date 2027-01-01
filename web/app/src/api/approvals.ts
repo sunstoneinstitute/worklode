@@ -44,8 +44,11 @@ interface Proof {
   shows?: (rows: Row[]) => boolean
 }
 
-/** The approvals in what the page has read */
-const approvalsIn = ({ queryKey, state }: Query): Row[] => (queryKey[0] === "approvals" ? [state.data as Row | Row[]].flat() : [])
+/** The approvals in what the page has read: on their own, or in an idea's dossier */
+function approvalsIn({ queryKey, state }: Query): Row[] {
+  if (queryKey[0] === "approvals") return [state.data as Row | Row[]].flat()
+  return ((state.data ?? {}) as { approvals?: Row[] | null }).approvals ?? []
+}
 
 /** The approval as it stands: null when there is none any more, undefined when it cannot be read now */
 async function look(id: string): Promise<Approval | null | undefined> {

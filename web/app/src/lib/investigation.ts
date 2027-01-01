@@ -112,4 +112,44 @@ export function formatDay(value: string, now = new Date()) {
   return Number.isNaN(t.getTime()) ? value : day(t, now)
 }
 
+/** Today as `2026-03-03`, for a date field */
+export function today(now = new Date()) {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`
+}
+
 export type LaunchProposal = components["schemas"]["LaunchProposal"]
+export type PlanErrors = Partial<Record<keyof LaunchProposal, string>>
+
+const KEY = /^[A-Z][A-Z0-9]{1,9}$/
+const SMALL_WORDS = new Set(["the", "a", "an", "of", "in", "on", "for", "to", "and", "or", "who", "what", "which", "why", "how", "when", "where", "do", "does", "did", "can", "is", "are", "was", "were", "still", "our", "we", "every", "have", "has", "with", "from", "by", "at", "it"])
+
+/** A short project key out of an idea's title that no project has yet */
+export function suggestKey(title: string, taken: string[]) {
+  const words = title
+    .replaceAll("ø", "o").replaceAll("Ø", "O").replaceAll("æ", "ae").replaceAll("Æ", "AE").replaceAll("ß", "ss")
+    .normalize("NFD")
+    .replaceAll(/[̀-ͯ]/g, "")
+    .toUpperCase()
+    .split(/[^A-Z0-9]+/)
+    .filter((w) => w && !SMALL_WORDS.has(w.toLowerCase()))
+  const candidates = words.map((w) => w.slice(0, 8)).filter((w) => KEY.test(w))
+  const free = candidates.find((key) => !taken.includes(key))
+  if (free) return free
+  const base = (candidates[0] ?? "IDEA").slice(0, 8)
+  for (let n = 2; n < 100; n++) if (!taken.includes(`${base}${n}`)) return `${base}${n}`
+  return ""
+}
+
+/** What is missing from a project plan, by field, in words that say how to fix it */
+export function checkPlan(plan: LaunchProposal, takenKeys: string[]): PlanErrors {
+  const errors: PlanErrors = {}
+  if (!KEY.test(plan.key ?? "")) errors.key = "Use 2 to 10 capital letters and digits, starting with a letter."
+  else if (takenKeys.includes(plan.key ?? "")) errors.key = `${plan.key} is already taken by another project. Pick another key.`
+  if (!plan.name?.trim()) errors.name = "Give the project a name."
+  if (!plan.lead) errors.lead = "Pick who leads the project."
+  if (plan.crew?.some((m) => !m.actor)) errors.crew = "Pick a person on every line, or remove the empty line."
+  if (!plan.review_due) errors.review_due = "Set the date the internal review should be done."
+  if (!plan.publication_due) errors.publication_due = "Set the date of publication."
+  else if (plan.review_due && plan.publication_due < plan.review_due) errors.publication_due = "Publication cannot come before the internal review."
+  return errors
+}
