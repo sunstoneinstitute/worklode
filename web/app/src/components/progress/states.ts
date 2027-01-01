@@ -1,4 +1,4 @@
-/** A section's or a plan's state: what it is called, what it means, and its cell (WL-REQ-1335). In the order the section bar draws them. */
+/** A requirement's or a plan's state: what it is called, what it means, and its cell (WL-REQ-1335). In the order the bar draws them. */
 export const SECTION_STATES = [
   { state: "built", label: "Built", help: "all tasks of a plan for it have landed", fill: "border-(--color-accent-success) bg-(--color-accent-success)" },
   { state: "in_progress", label: "In progress", help: "work on a plan for it is under way", fill: "border-primary bg-primary dark:border-highlight dark:bg-highlight" },
@@ -49,9 +49,6 @@ export const STALL_TONE: Record<string, string> = {
   machine: amber,
   working: amber,
 }
-
-/** "§3.1" for the anchor `sec-3.1` */
-export const sectionNumber = (anchor = "") => `§${anchor.replace(/^sec-/, "")}`
 
 /** The id of a plan's line under a spec, which `#p-WL-SPEC-3-WL-PLAN-9` links to */
 export const planLineId = (spec: string, plan: string) => `p-${spec}-${plan}`

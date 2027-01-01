@@ -18,7 +18,7 @@ export interface Cell {
 const HOVER_MS = 150
 
 /**
- * A row of small coloured cells, one per section or task (WL-REQ-1782).
+ * A row of small coloured cells, one per requirement or task (WL-REQ-1782).
  * Hovering or reaching a cell from the keyboard shows its text, which never
  * takes the pointer; clicking it pins the text open with its `detail`.
  * The strip is one tab stop, and the arrow keys move along it.

@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -47,6 +48,10 @@ func (s *server) readProgress(ctx context.Context, projectID string, sub Subject
 		for i := range g.Specs {
 			spec := &g.Specs[i]
 			spec.URL = progressDocURL(projectID, "spec", spec.Doc, spec.Ref)
+			key, _, _ := strings.Cut(spec.Ref, "-SPEC-")
+			for j := range spec.Sections {
+				spec.Sections[j].URL = ruleRefPath(spec.Sections[j].Rule, map[string]string{key: projectID})
+			}
 			for j := range spec.Plans {
 				spec.Plans[j].URL = progressDocURL(projectID, "plan", spec.Plans[j].Doc, spec.Plans[j].Ref)
 			}
@@ -150,7 +155,7 @@ func progressDerivedSpec(p model.ProjectProgress, doc int64) (model.ProgressSpec
 }
 
 // getProgressSummary handles GET /api/v1/projects/{id}/progress/summary: the
-// rally band, the four group counts, the section bar and the draft rally
+// rally band, the four group counts, the bar and the draft rally
 // (WL-REQ-1787), everything the page draws outside the spec rows. These
 // facts are project-wide, so the read is the unfiltered one.
 func (s *server) getProgressSummary(w http.ResponseWriter, r *http.Request) {
@@ -262,7 +267,7 @@ func offerAccept(ref, owner, name, viewer string) model.ProgressOffer {
 	return o
 }
 
-// progressHasUnplanned reports a section no plan covers (WL-REQ-1335): what
+// progressHasUnplanned reports a requirement no plan covers (WL-REQ-1335): what
 // Plan is offered on, and what its route checks before it mints.
 func progressHasUnplanned(spec model.ProgressSpec) bool {
 	return slices.ContainsFunc(spec.Sections, func(sec model.ProgressSection) bool { return sec.State == "unplanned" })
@@ -471,7 +476,7 @@ func progressWriteOutcome(err error) string {
 // The guard runs before anything else: an open design task about the spec is
 // returned as the answer, with existing true, so a second click on a stale
 // page mints nothing (WL-REQ-1338 rule 7). Only then does the route check what the
-// button is offered on — an unplanned section — and refuse a spec that has
+// button is offered on — an unplanned requirement — and refuse a spec that has
 // none with a 409.
 func (s *server) progressPlan(w http.ResponseWriter, r *http.Request) {
 	var body model.ProgressPlanInput
@@ -508,7 +513,7 @@ func (s *server) progressPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	unplanned, err := s.specHasUnplannedSection(ctx, projectID, doc.ID)
+	unplanned, err := s.specHasUnplanned(ctx, projectID, doc.ID)
 	if err != nil {
 		s.observeProgressWrite("plan", progressWriteOutcome(err))
 		s.mapStoreErr(w, err)
@@ -516,7 +521,7 @@ func (s *server) progressPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	if !unplanned {
 		s.observeProgressWrite("plan", "conflict")
-		writeErr(w, http.StatusConflict, fmt.Sprintf("doc %d has no unplanned section", doc.ID))
+		writeErr(w, http.StatusConflict, fmt.Sprintf("doc %d has no unplanned requirement", doc.ID))
 		return
 	}
 
@@ -558,9 +563,9 @@ func (s *server) progressSpec(ctx context.Context, projectID string, doc int64) 
 	return nil, nil
 }
 
-// specHasUnplannedSection reports whether the spec still has a section no
+// specHasUnplanned reports whether the spec still has a requirement no
 // plan covers (WL-REQ-1335) — WL-REQ-1783's condition for offering the Plan button.
-func (s *server) specHasUnplannedSection(ctx context.Context, projectID string, doc int64) (bool, error) {
+func (s *server) specHasUnplanned(ctx context.Context, projectID string, doc int64) (bool, error) {
 	spec, err := s.progressSpec(ctx, projectID, doc)
 	if err != nil || spec == nil {
 		return false, err
@@ -1044,7 +1049,7 @@ var progressRouteDocs = map[string]routeDoc{
 	"POST /api/v1/projects/{id}/progress/accept": progressWriteDoc(
 		"Accept a draft spec or plan as its owner", model.ProgressAcceptInput{}, model.ProgressAcceptResponse{}),
 	"POST /api/v1/projects/{id}/progress/plan": progressWriteDoc(
-		"Create the planning task for a spec with an unplanned section", model.ProgressPlanInput{}, model.ProgressPlanResponse{}),
+		"Create the planning task for a spec with an unplanned requirement", model.ProgressPlanInput{}, model.ProgressPlanResponse{}),
 	"POST /api/v1/projects/{id}/progress/rally/add": progressWriteDoc(
 		"Add a spec's remaining work to the project's draft rally", model.ProgressRallyAddInput{}, model.ProgressRallyAddResponse{}),
 	"POST /api/v1/projects/{id}/progress/rally/confirm": {

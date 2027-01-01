@@ -50,7 +50,7 @@ func TurnKind(f PositionFacts, subject string) string {
 }
 
 // StallCounts counts tasks per stall reason plus a spec's accept items (draft
-// plans the subject owns) and unplanned sections, in StallOrder. Items with no
+// plans the subject owns) and unplanned requirements, in StallOrder. Items with no
 // count are left out (WL-REQ-1962).
 func StallCounts(tasks []Task, accept, unplanned int) []model.ProgressSlice {
 	n := map[string]int{"accept": accept, "unplanned": unplanned}
