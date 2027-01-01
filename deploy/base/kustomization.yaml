@@ -121,5 +121,5 @@ configMapGenerator:
       - migrations/0150_userstory-rule-kind.down.sql
       - migrations/0151_editorial-path.up.sql
       - migrations/0151_editorial-path.down.sql
-      - migrations/NEW-event-subjects.up.sql
-      - migrations/NEW-event-subjects.down.sql
+      - migrations/0152_event-subjects.up.sql
+      - migrations/0152_event-subjects.down.sql
