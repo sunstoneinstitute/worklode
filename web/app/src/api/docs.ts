@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import type { Watched } from "@/hooks/use-newer"
 import { api } from "./client"
 import { failure, queryKeys, readAgain } from "./queries"
 import type { components } from "./schema"
@@ -19,21 +20,46 @@ export type DocShown = DocView | "source" | undefined
 /** A document by its address, or by id when it has none: it was deleted, or never got a number */
 export type DocAddress = { project: string; kind: "spec" | "plan"; number: number } | { id: number }
 
-/** A document as its page shows it */
-export function useDocPage(address: DocAddress, shown: DocShown) {
-  return useQuery({
+/** What the page reads, and what of it its reader is told about when it changes (WL-REQ-1997) */
+export function docPageRead(address: DocAddress, shown: DocShown): Watched<DocPage> {
+  return {
     queryKey: ["docs", "page", address, shown ?? ""],
-    // A reader accepts the drafts they have read, so the text does not change
-    // under them. A write reads it again, and so does opening the page.
-    refetchOnWindowFocus: false,
-    // The text on screen stays until the other one is here
-    placeholderData: (old, query) => (JSON.stringify(query?.queryKey[2]) === JSON.stringify(address) ? old : undefined),
     queryFn: async () => {
       const text = shown === "source" ? { body: shown } : { view: shown }
       const { data, error, response } = await api.GET("/api/v1/docs/page", { params: { query: { ...address, ...text } } })
       if (error) throw failure(error, response)
       return data
     },
+    mark: ({ version, status, title, body, text, candidate, drafts }) => [
+      version,
+      status,
+      title,
+      body,
+      // The hash of what accepting the candidate puts into force
+      candidate?.accept?.sha256,
+      (drafts?.rules ?? []).map(({ rule, version, sha256 }) => [rule, version, sha256]),
+      // Amendments in force are in the text the reader reads, and not in the body
+      (text?.sections ?? []).map(({ amendments }) => amendedText(amendments)),
+    ],
+    redraws: ({ view }) => view === "changes" || view === "revision",
+  }
+}
+
+const amendedText = (amendments: DocTextAmendment[] = []): unknown[] => amendments.map(({ ref, heading, blocks, amendments }) => [ref, heading, blocks, amendedText(amendments)])
+
+/** A document as its page shows it */
+export function useDocPage(address: DocAddress, shown: DocShown) {
+  const { queryKey, queryFn } = docPageRead(address, shown)
+  return useQuery({
+    queryKey,
+    // A reader accepts the drafts they have read, so the text does not change
+    // under them. A write reads it again, and so does opening the page.
+    // ChangeNotice says when there is a newer one.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    // The text on screen stays until the other one is here
+    placeholderData: (old, query) => (JSON.stringify(query?.queryKey[2]) === JSON.stringify(address) ? old : undefined),
+    queryFn,
   })
 }
 
@@ -61,6 +87,7 @@ export function useDocBlocks(id: number, which: DocTextName, sha?: string) {
   return useQuery({
     queryKey: ["docs", "blocks", id, which, sha],
     refetchOnWindowFocus: false, // as useDocPage
+    refetchOnReconnect: false,
     queryFn: async () => {
       const query = { as: "blocks", reading: true }
       const path = { id: String(id) }

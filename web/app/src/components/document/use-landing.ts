@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { useElementScrollRestoration, useRouterState } from "@tanstack/react-router"
+import { MOVES } from "@/lib/hold-scroll"
 
 /** The element a URL fragment names. An old link may carry the fragment percent-encoded. */
 export function hashElement(hash: string) {
@@ -11,8 +12,6 @@ export function hashElement(hash: string) {
   }
   return id ? document.getElementById(id) : null
 }
-
-const MOVES = ["wheel", "touchmove", "keydown", "pointerdown"]
 
 /**
  * Scrolls a long text that arrives in parts to where it was asked for: the

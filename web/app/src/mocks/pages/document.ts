@@ -277,7 +277,7 @@ export const handlers = [
     if (page?.body === undefined) return undefined
     const which = new URL(request.url).searchParams.get("body")
     const body = which === "candidate" ? candidateOf(page) : which === "drafts" ? drafted(page.body) : page.body
-    return HttpResponse.json({ blocks: whole(page, body), body_sha256: which ?? "published" })
+    return HttpResponse.json({ blocks: whole(page, body), body_sha256: shaOf(body) })
   }),
   http.get("/api/v1/docs/:id/versions/:n", ({ params }) => {
     const page = docPages.find((p) => p.id === Number(params.id))

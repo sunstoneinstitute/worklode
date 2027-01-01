@@ -4,7 +4,8 @@
 // server (WL-REQ-1303): signing in, reading a spec, changing a rule in it,
 // comparing the change with the accepted text, accepting it, following
 // addresses the web interface once had (WL-RULE-1306), reading its pages on a
-// narrow screen in both themes (WL-REQ-1761), and acting at several widths.
+// narrow screen in both themes (WL-REQ-1761), being told that the open page is
+// out of date (WL-REQ-1997), and acting at several widths.
 //
 // It needs the app's build and a Chrome-family browser, and skips without
 // them. `make test-browser` and CI set LODE_E2E_BROWSER, and then it fails.
@@ -191,7 +192,31 @@ func TestBrowser(t *testing.T) {
 		}
 	}
 
-	// 9. At any width a button that asks first keeps its question in the
+	// 9. When somebody changes a document behind its open page, the page says so
+	// at once when its reader comes back to it, and Reload shows the new text
+	// (WL-REQ-1997). The notice is as readable as the page.
+	plan, _, err := alice.CreateDoc(ctx, model.CreateDocInput{Project: "web", Kind: "plan", Number: 1, Slug: "hang", Owner: "alice", Body: "# Hang the lamps\n\nIn the hall.\n"})
+	if err != nil {
+		t.Fatalf("create plan: %v", err)
+	}
+	p.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 800, "deviceScaleFactor": 1, "mobile": false}, nil)
+	for theme, place := range map[string]string{"light": "In the kitchen.", "dark": "In the yard."} {
+		p.eval(`localStorage.setItem("worklode.theme", "` + theme + `")`)
+		p.open(base + "/projects/web/plan/1")
+		p.see("h1", "Hang the lamps")
+		if _, _, err := alice.UpdateDocBody(ctx, plan.ID, model.UpdateDocBodyInput{Body: model.Markdown("# Hang the lamps\n\n" + place + "\n")}); err != nil {
+			t.Fatalf("edit plan: %v", err)
+		}
+		p.eval(`dispatchEvent(new Event("visibilitychange"))`)
+		p.see("[data-sonner-toast]", "WEB-PLAN-1 has changed since you opened it.")
+		if found := p.eval(layoutFaults); found != "none" {
+			t.Errorf("the change notice in the %s theme at 390px:\n%s", theme, found)
+		}
+		p.click("[data-sonner-toast] button", "Reload")
+		p.see("main", place)
+	}
+
+	// 10. At any width a button that asks first keeps its question in the
 	// window (WL-REQ-1337): where the Progress row is stacked, and beside it.
 	for _, width := range []int{390, 720, 1040} {
 		p.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 800, "deviceScaleFactor": 1, "mobile": false}, nil)

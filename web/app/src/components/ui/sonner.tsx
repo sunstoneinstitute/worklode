@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react"
 import { Toaster as Sonner } from "sonner"
 import { useHtmlDark } from "@/hooks/use-dark-mode"
 import { useMediaQuery } from "@/hooks/use-media-query"
@@ -15,6 +16,8 @@ export function Toaster() {
   return (
     <Sonner
       theme={useHtmlDark() ? "dark" : "light"}
+      // The outline of the close button, which is a control (WL-REQ-1761)
+      style={{ "--normal-border": "var(--input)" } as CSSProperties}
       position={useMediaQuery("(max-width: 600px)") ? "top-center" : "bottom-right"}
       mobileOffset={{ top: "calc(var(--spacing) * 15)" }}
       toastOptions={{

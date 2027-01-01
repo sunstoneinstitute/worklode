@@ -1,7 +1,8 @@
 import type { ReactNode } from "react"
 import { Link, useParams, useSearch } from "@tanstack/react-router"
 import { useProject } from "@/api/queries"
-import { type RuleDetail, type RuleVersion, type RuleVersionDetail, useAcceptRule, useRule, useRuleVersion, useRuleVersions } from "@/api/rule"
+import { type RuleDetail, type RuleVersion, type RuleVersionDetail, ruleRead, useAcceptRule, useRule, useRuleVersion, useRuleVersions } from "@/api/rule"
+import { ChangeNotice } from "@/components/ChangeNotice"
 import { AppLink, RefLink, linkClass } from "@/components/view/app-link"
 import { BodyChanges, ChangesSwitch, TextChange } from "@/components/view/BodyChanges"
 import { Chip, StateChip } from "@/components/view/chip"
@@ -39,7 +40,11 @@ function RuleAt({ ruleRef, path, version }: { ruleRef: string; path: string; ver
     <QueryPage query={current} noun="the rule">
       {(rule) =>
         version === undefined || version === rule.version ? (
-          <RulePage rule={rule} current={rule} path={path} />
+          <>
+            <RulePage rule={rule} current={rule} path={path} />
+            {/* The page of one numbered version does not look (WL-REQ-1997) */}
+            {version === undefined ? <ChangeNotice shown={current} watched={ruleRead(ruleRef)} name={rule.ref ?? ruleRef} /> : null}
+          </>
         ) : (
           <QueryPage query={named} noun="this version">
             {(old) => <RulePage rule={old} current={rule} path={path} />}
