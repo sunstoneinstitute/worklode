@@ -1,5 +1,6 @@
 import type { ComponentType } from "react"
 import type { FieldItem, FieldSchema } from "../types"
+import { CheckboxWidget } from "./checkbox"
 import { ClearableWidget } from "./clearable"
 import { DateWidget } from "./date"
 import { PeopleWidget } from "./people"
@@ -22,6 +23,7 @@ const WIDGETS: Record<string, ComponentType<WidgetProps>> = {
   people: PeopleWidget,
   richtext: RichTextWidget,
   rows: RowsWidget,
+  checkbox: CheckboxWidget,
 }
 
 /** The item's widget (an unknown name renders as text), else the one that fits the schema */
@@ -30,5 +32,6 @@ export function widgetFor(item: FieldItem, schema: FieldSchema): ComponentType<W
   if (schema.oneOf) return SelectWidget
   if (schema.format === "date") return DateWidget
   if (schema["x-options"]) return PersonWidget
+  if (schema.type === "boolean") return CheckboxWidget
   return TextWidget
 }
