@@ -4738,6 +4738,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the questions a project's tasks pose, open ones first, with whether the caller may answer */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectDecision"][];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/deliverables": {
         parameters: {
             query?: never;
@@ -11999,6 +12055,12 @@ export interface components {
             response_type?: string;
             task?: string;
         };
+        DecisionAct: {
+            allowed?: boolean;
+            assigns?: boolean;
+            closes?: boolean;
+            reason?: string;
+        };
         DecisionAction: {
             effect?: string;
             label?: string;
@@ -13311,6 +13373,34 @@ export interface components {
             kinds?: components["schemas"]["ProjectActivityKind"][] | null;
             /** Format: int64 */
             next_before?: number;
+        };
+        ProjectDecision: {
+            answer?: components["schemas"]["DecisionAnswer"];
+            context?: string;
+            context_blocks?: components["schemas"]["EditorBlock"][];
+            decide?: components["schemas"]["DecisionAct"];
+            /** Format: date-time */
+            decided_at?: null | string;
+            decided_by?: string;
+            decided_by_name?: string;
+            decider?: string;
+            decider_name?: string;
+            group?: string;
+            holds_up?: string[];
+            /** Format: int64 */
+            id?: number;
+            key?: string;
+            max_picks?: null | number;
+            min_picks?: null | number;
+            options?: components["schemas"]["DecisionOption"][];
+            position?: number;
+            question?: string;
+            question_blocks?: components["schemas"]["EditorBlock"][];
+            response_type?: string;
+            status?: string;
+            task?: string;
+            task_state?: string;
+            task_title?: string;
         };
         ProjectDetail: {
             approval_flow_name?: string;

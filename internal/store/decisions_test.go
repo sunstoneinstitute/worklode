@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -456,4 +457,128 @@ func recordAndExpectRefusal(t *testing.T, s *Store, taskID, key, actor string, w
 		t.Fatalf("a refused answer moved the task %s -> %s", before.State, after.State)
 	}
 	return err
+}
+
+// TestListProjectDecisions: open questions lead, the oldest task's first and
+// each task's in authored order, then answered and lapsed ones, newest first;
+// another project's and a deleted task's are left out. Each open row carries
+// the bar RecordDecision applies, so the page and the write agree.
+func TestListProjectDecisions(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	ctx := t.Context()
+	for _, id := range []string{"bob", "eve"} {
+		if err := s.CreateActor(ctx, id, "human", strings.ToUpper(id), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedParticipant(t, s, "horndb", "bob", "member", false)
+	assign := func(taskID, actor string) {
+		t.Helper()
+		if _, _, err := s.RecordEvent(ctx, "cli", nextExt(t), "task.assign", nil,
+			func(tx *sql.Tx, eventID int64) error { return AssignTask(tx, taskTestNow, taskID, actor, eventID) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := func(minutes int, kind string) *model.Task {
+		in := defaultTaskInput()
+		in.Kind = kind
+		return createTask(t, s, taskTestNow.Add(time.Duration(minutes)*time.Minute), in)
+	}
+
+	young := at(9, "decision")
+	poseOn(t, s, young.ID, "only", "yes_no")
+	old := at(1, "decision")
+	poseOn(t, s, old.ID, "b-first", "yes_no")
+	poseOn(t, s, old.ID, "a-second", "freetext")
+	poseOn(t, s, old.ID, "done", "yes_no")
+	if _, err := s.RecordDecision(ctx, old.ID, "done", "stig", answerFor("yes_no")); err != nil {
+		t.Fatal(err)
+	}
+	bobs := at(2, "feature")
+	poseOn(t, s, bobs.ID, "q", "yes_no")
+	assign(bobs.ID, "bob")
+	blocked := at(3, "decision")
+	poseOn(t, s, blocked.ID, "q", "yes_no")
+	if err := addEdge(t, s, blocked.ID, bobs.ID, "buildDependsOn"); err != nil {
+		t.Fatal(err)
+	}
+	draft := at(4, "decision")
+	poseOn(t, s, draft.ID, "q", "yes_no")
+	if _, err := s.db.Exec(`UPDATE tasks SET state = 'draft' WHERE id = $1`, draft.ID); err != nil {
+		t.Fatal(err)
+	}
+	gone := at(5, "feature")
+	poseOn(t, s, gone.ID, "q", "yes_no")
+	walkTo(t, s, gone.ID, "abandoned")
+	deleted := at(6, "decision")
+	poseOn(t, s, deleted.ID, "q", "yes_no")
+	if _, err := s.db.Exec(`UPDATE tasks SET deleted_at = now() WHERE id = $1`, deleted.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	list := func(actor string) ([]string, map[string]ProjectDecisionRow) {
+		t.Helper()
+		rows, err := s.ListProjectDecisions(ctx, "horndb", actor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var order []string
+		byRef := map[string]ProjectDecisionRow{}
+		for _, r := range rows {
+			ref := r.Task + "/" + r.Key
+			order = append(order, ref)
+			byRef[ref] = r
+		}
+		return order, byRef
+	}
+
+	order, rows := list("stig")
+	open := []string{old.ID + "/b-first", old.ID + "/a-second", bobs.ID + "/q", blocked.ID + "/q", draft.ID + "/q", young.ID + "/only"}
+	if len(order) != 8 || !slices.Equal(order[:6], open) {
+		t.Fatalf("order = %v, want %v first and two closed after", order, open)
+	}
+	if got := rows[old.ID+"/done"]; got.Status != "answered" || got.DecidedByName == "" || got.Decide != nil {
+		t.Errorf("answered row = %+v", got)
+	}
+	if got := rows[gone.ID+"/q"]; got.Status != "lapsed" || got.Decide != nil {
+		t.Errorf("row of an abandoned task = %q, %+v", got.Status, got.Decide)
+	}
+	if got := rows[bobs.ID+"/q"]; got.DeciderName != "BOB" || !slices.Equal(got.HoldsUp, []string{blocked.ID}) {
+		t.Errorf("bob's row: decider %q, holds up %v", got.DeciderName, got.HoldsUp)
+	}
+
+	for _, tc := range []struct {
+		actor, ref string
+		bar        AnswerBar
+		act        model.DecisionAct
+	}{
+		{"stig", old.ID + "/b-first", AnswerOpen, model.DecisionAct{Allowed: true}},
+		{"bob", old.ID + "/b-first", AnswerAssigned, model.DecisionAct{}},
+		{"stig", bobs.ID + "/q", AnswerAssigned, model.DecisionAct{}},
+		{"stig", blocked.ID + "/q", AnswerBlocked, model.DecisionAct{}},
+		{"stig", draft.ID + "/q", AnswerDraft, model.DecisionAct{}},
+		{"eve", young.ID + "/only", AnswerNotCrew, model.DecisionAct{}},
+		{"", young.ID + "/only", AnswerNotCrew, model.DecisionAct{}},
+		// Last, since these answers land
+		{"bob", bobs.ID + "/q", AnswerOpen, model.DecisionAct{Allowed: true}},
+		{"stig", young.ID + "/only", AnswerOpen, model.DecisionAct{Allowed: true, Assigns: true, Closes: true}},
+	} {
+		_, rows := list(tc.actor)
+		got := rows[tc.ref]
+		if got.Bar != tc.bar || got.Decide == nil || *got.Decide != tc.act {
+			t.Errorf("%s on %s: bar %q, act %+v; want %q, %+v", tc.actor, tc.ref, got.Bar, got.Decide, tc.bar, tc.act)
+		}
+		if tc.ref == old.ID+"/b-first" && tc.actor == "stig" || tc.actor == "" {
+			continue
+		}
+		taskID, key, _ := strings.Cut(tc.ref, "/")
+		if _, err := s.RecordDecision(ctx, taskID, key, tc.actor, answerFor("yes_no")); (err == nil) != tc.act.Allowed {
+			t.Errorf("%s answers %s: %v, but the list said allowed = %v", tc.actor, tc.ref, err, tc.act.Allowed)
+		}
+	}
+
+	if _, err := s.ListProjectDecisions(ctx, "nope", "stig"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown project err = %v, want ErrNotFound", err)
+	}
 }

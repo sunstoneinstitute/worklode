@@ -343,32 +343,23 @@ func TestAppCSSContent(t *testing.T) {
 	}
 }
 
-// TestEveryPageRendersTheShell sweeps every web page and asserts the
-// unified frame: exactly one .shell grid, one main landmark, the page's exact
-// set of nav landmarks in render order followed by the main landmark
-// (Primary alone on global pages, Primary then Project on project pages,
-// content always after both — WL-51's WCAG 2.4.1 fix, pinned per page), no nav landmark nested inside main content, and — on
-// every page that names a current destination — exactly one
-// aria-current="page". The task page and the new-task form name none (their
-// left column marks nothing), and neither do Reviews and Deliveries, which
-// left the destination list in WL-REQ-331; those assert zero.
+// TestEveryPageRendersTheShell sweeps the global pages the cockpit still
+// draws and asserts the unified frame: exactly one .shell grid, one main
+// landmark, the page's exact set of nav landmarks in render order followed by
+// the main landmark (WL-51's WCAG 2.4.1 fix), no nav landmark nested inside
+// main content, and, on every page that names a current destination, exactly
+// one aria-current="page".
 func TestEveryPageRendersTheShell(t *testing.T) {
 	t.Parallel()
-	st, h, token := newTestServer(t)
-	createProject(t, st, "proj")
-	createTaskViaAPI(t, h, token, map[string]any{
-		"project": "proj", "title": "Swept task", "priority": "low", "kind": "chore",
-	})
+	_, h, _ := newTestServer(t)
 
 	global := []string{"Primary"}
-	project := []string{"Primary", "Project"}
 	pages := []struct {
 		path       string
 		navs       []string // every nav landmark's aria-label, in render order
 		hasCurrent bool
 	}{
 		{"/intake", global, true},
-		{"/projects/proj/decisions", project, true},
 	}
 	for _, page := range pages {
 		t.Run(page.path, func(t *testing.T) {
@@ -404,43 +395,14 @@ func TestEveryPageRendersTheShell(t *testing.T) {
 	}
 }
 
-func TestProjectSections(t *testing.T) {
+// TestUnknownProjectSection: an address under a project that names no page is
+// a 404, not a page about nothing (WL-RULE-1306).
+func TestUnknownProjectSection(t *testing.T) {
 	t.Parallel()
 	st, h, _ := newTestServer(t)
 	createProject(t, st, "proj")
-
-	// Deliverables, Crew, Documents, Activity and Reviews are absent on purpose:
-	// they have their own pages (webform_test.go; the SPA serves the other four).
-	sections := map[string]string{
-		"decisions": "specs 025 and 029",
-	}
-	for section, want := range sections {
-		t.Run(section, func(t *testing.T) {
-			rr := doReq(t, h, "GET", "/projects/proj/"+section, "", nil)
-			if rr.Code != http.StatusOK {
-				t.Fatalf("status = %d, want 200; body %s", rr.Code, rr.Body.String())
-			}
-			body := rr.Body.String()
-			assertShell(t, body)
-			assertOneAriaCurrent(t, body)
-			bodyContains(t, body, "proj", want)
-			main := mainContent(t, body)
-			for _, forbidden := range []string{"<form", "<button"} {
-				if strings.Contains(main, forbidden) {
-					t.Fatalf("section %s unexpectedly renders %q in its main content:\n%s", section, forbidden, body)
-				}
-			}
-		})
-	}
-
-	rr := doReq(t, h, "GET", "/projects/proj/nosuchsection", "", nil)
-	if rr.Code != http.StatusNotFound {
+	if rr := doReq(t, h, "GET", "/projects/proj/nosuchsection", "", nil); rr.Code != http.StatusNotFound {
 		t.Fatalf("unknown section status = %d, want 404; body %s", rr.Code, rr.Body.String())
-	}
-
-	rr = doReq(t, h, "GET", "/projects/nosuch/decisions", "", nil)
-	if rr.Code != http.StatusNotFound {
-		t.Fatalf("unknown project section status = %d, want 404; body %s", rr.Code, rr.Body.String())
 	}
 }
 
