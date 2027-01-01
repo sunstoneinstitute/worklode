@@ -26,7 +26,7 @@ var impactSeedSeq atomic.Int64
 //
 // approver must be an actor the store already knows — log in first, then
 // seed, so the approved row can name them. "" leaves the approval attributed
-// to nobody, which is all a test that never gets past requireSession needs.
+// to nobody, which is all a test that never gets past the session check needs.
 func seedImpactApproval(t *testing.T, st *store.Store, approver string) (int64, string) {
 	t.Helper()
 	n := impactSeedSeq.Add(1)

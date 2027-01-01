@@ -823,9 +823,6 @@ func (s *server) registerCockpit(r *router) {
 	// theirs the same way.
 	r.web("GET /intake", s.navWrap("intake", s.globalPlaceholder("intake", "Intake",
 		"Intake capture and the Discovery-to-Editorial-Evaluation pipeline arrive with WL-REQ-342 and WL-REQ-125.")))
-	// Not navWrapped: the page script fetches it and reads JSON back, so it
-	// is never a navigated page (WL-REQ-1338 rule 4).
-	r.web("POST /projects/{id}/tasks/publish", s.publishTasksFromPage)
 	// Knowledge is the document index at /docs, which the SPA serves
 	// (WL-REQ-331). /knowledge stays as a redirect so the rule's own spelling
 	// of the URL resolves; it renders no page, so it records no navigation.
@@ -855,11 +852,6 @@ func (s *server) registerCockpit(r *router) {
 	r.web("GET /projects/{proj}/{kind}/{n}/{ver}", s.projectEntityPage)
 	r.web("GET /rules/{ref}", s.ruleRefRedirect)
 	r.web("GET /{ref}", s.refShortcut)
-	// The decide form on a document's page is session-only: an open instance
-	// has no identity to attribute a decision to. Everything else decides through
-	// POST /api/v1/approvals/{id}/decide, which checks group freshness
-	// (WL-REQ-1608).
-	r.web("POST /approvals/{id}/decide", s.navWrap("approval_decide", s.requireSession(permApprovalDecide, s.decideApproval)))
 	r.public("GET /assets/", s.assetHandler())
 }
 

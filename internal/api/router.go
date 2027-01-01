@@ -117,7 +117,6 @@ var routeGuards = map[string]routeGuard{
 	"GET /projects/{projectId}/progress":           guarded(permWebRead),
 	// The task and plan pages' Publish button: `lode task publish` (draft ->
 	// ready) from the cockpit, permTaskWrite like PATCH /api/v1/tasks/{id}.
-	"POST /projects/{id}/tasks/publish":        guarded(permTaskWrite),
 	"POST /api/v1/projects/{id}/tasks/publish": sessionOnly(permTaskWrite),
 	"GET /deliveries":                          guarded(permWebRead),
 	"GET /knowledge":                           guarded(permWebRead),
@@ -149,11 +148,6 @@ var routeGuards = map[string]routeGuard{
 	// route above, so it only answers what nothing else claims.
 	"GET /{ref}": guarded(permWebRead),
 	"GET /drift": guarded(permWebRead),
-	// The cockpit's one decision act (WL-REQ-124). permApprovalDecide rather
-	// than permWebWrite: deciding an approval is a different capability from
-	// filing a task through a form, and the route is additionally gated by
-	// requireSession — see authz.go.
-	"POST /approvals/{id}/decide": guarded(permApprovalDecide),
 
 	// --- unauthenticated by design ------------------------------------------
 	"GET /assets/": open("stylesheet and fonts; no project data, and a " +
