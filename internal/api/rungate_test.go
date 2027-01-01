@@ -289,6 +289,13 @@ func TestLostRequestOnGitHub(t *testing.T) {
 	n.onGitHub("ann", "dismissed", false)
 	sync("dismissed", 1)
 	n.pass("no more", "a success", "enqueuePullRequest")
+	// Only the last of what somebody said counts, also within one second.
+	n.onGitHub("ann", "changes_requested", false)
+	n.now = n.now.Add(-time.Minute)
+	n.onGitHub("ann", "approved", false)
+	sync("changed her mind", 1)
+	sync("and stays with it", 0)
+	n.pass("nothing to do")
 
 	// Until GitHub has said who may write, everybody counts.
 	n.readers = []string{"guest"}

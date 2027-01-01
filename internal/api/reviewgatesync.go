@@ -155,15 +155,21 @@ func (s *server) syncReviews(ctx context.Context, rc *githubauth.RepoClient, rep
 		s.observeGitHubCall("review_list")
 		live, err := rc.Reviews(ctx, n)
 		errs = append(errs, err)
+		last := map[string]githubauth.PRReview{} // of each person, as only that one counts
 		for _, r := range live {
-			state, action := strings.ToLower(r.State), "submitted"
-			if state == "dismissed" {
-				action = state
+			if r.State = strings.ToLower(r.State); r.State != "commented" && r.State != "pending" {
+				last[r.User.Login] = r
 			}
-			if state == "commented" || state == "pending" || slices.ContainsFunc(known, func(k store.Review) bool {
-				return k.Reviewer == r.User.Login && k.SubmittedAt.Equal(r.SubmittedAt) && k.State == state
+		}
+		for login, r := range last {
+			if slices.ContainsFunc(known, func(k store.Review) bool {
+				return k.Reviewer == login && k.SubmittedAt.Equal(r.SubmittedAt) && k.State == r.State
 			}) {
 				continue
+			}
+			action := "submitted"
+			if r.State == "dismissed" {
+				action = r.State
 			}
 			repaired++
 			errs = append(errs, s.observeLost(ctx, repo, "pull_request_review", action,
