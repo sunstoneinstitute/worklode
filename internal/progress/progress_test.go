@@ -116,7 +116,7 @@ func TestSectionState(t *testing.T) {
 			"draft",
 		},
 		{
-			"unplanned: no plan covers the section",
+			"unplanned: no plan covers the requirement",
 			nil,
 			"unplanned",
 		},
@@ -211,7 +211,7 @@ func TestGroupAndNextAct(t *testing.T) {
 				Specs: []Spec{{Doc: 4, Ref: "WL-SPEC-4", Sections: []Section{{Anchor: "sec-1"}}}},
 			},
 			wantGroup: "planning", wantKind: "unplanned",
-			wantText: "1 section unplanned",
+			wantText: "1 requirement unplanned",
 		},
 		{
 			name: "accepted plan with no minted tasks: no_record group and act",
@@ -238,6 +238,39 @@ func TestGroupAndNextAct(t *testing.T) {
 			wantGroup: "built", wantKind: "none",
 			wantText: "nothing outstanding",
 		},
+		{
+			name: "no requirement: a group of its own, never built",
+			in: Input{
+				Specs: []Spec{{Doc: 7, Ref: "WL-SPEC-7"}},
+			},
+			wantGroup: NoRequirements, wantKind: "none",
+			wantText: "no requirements",
+		},
+		{
+			name: "no requirement but an open plan, for a catalogue: active, by the act",
+			in: Input{
+				Specs: []Spec{{Doc: 8, Ref: "WL-SPEC-8"}},
+				Plans: []Plan{{
+					Doc: 50, Ref: "WL-PLAN-50", Status: "accepted",
+					Covers: []Cover{{Spec: 8, Anchor: "sec-catalogue"}},
+					Tasks:  []Task{{State: "ready"}},
+				}},
+			},
+			wantGroup: "active", wantKind: "in_progress",
+			wantText: "1 open task in WL-PLAN-50", wantPlans: []string{"WL-PLAN-50"},
+		},
+		{
+			name: "every requirement built and a draft plan for a catalogue: planning, not built",
+			in: Input{
+				Specs: []Spec{{Doc: 9, Ref: "WL-SPEC-9", Sections: []Section{{Anchor: "sec-1"}}}},
+				Plans: []Plan{
+					{Doc: 60, Ref: "WL-PLAN-60", Status: "accepted", Covers: []Cover{{Spec: 9, Anchor: "sec-1"}}, Tasks: []Task{{State: "merged"}}},
+					{Doc: 61, Ref: "WL-PLAN-61", Status: "draft", Covers: []Cover{{Spec: 9, Anchor: "sec-catalogue"}}},
+				},
+			},
+			wantGroup: "planning", wantKind: "draft",
+			wantText: "accept WL-PLAN-61", wantPlans: []string{"WL-PLAN-61"},
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -263,22 +296,27 @@ func plansOrNil(s []string) []string {
 	return s
 }
 
-// TestDeriveBar checks the section bar: fixed state order, and a state with
-// no sections omitted rather than rendered as a zero-count slice.
+// TestDeriveBar checks the bar: fixed state order, a state with no
+// requirement omitted rather than rendered as a zero-count slice, and a
+// requirement two specs arrange counted once.
 func TestDeriveBar(t *testing.T) {
 	in := Input{
 		Specs: []Spec{{
 			Doc: 1, Ref: "WL-SPEC-1",
 			Sections: []Section{
-				{Anchor: "built-1"}, {Anchor: "built-2"},
-				{Anchor: "in-progress-1"}, {Anchor: "not-started-1"},
-				{Anchor: "no-record-1"}, {Anchor: "unplanned-1"},
+				{Anchor: "built-1", Rule: "WL-REQ-1"}, {Anchor: "built-2", Rule: "WL-REQ-2"},
+				{Anchor: "in-progress-1", Rule: "WL-REQ-3"}, {Anchor: "not-started-1", Rule: "WL-REQ-4"},
+				{Anchor: "no-record-1", Rule: "WL-REQ-5"}, {Anchor: "unplanned-1", Rule: "WL-REQ-6"},
 			},
+		}, {
+			Doc: 2, Ref: "WL-SPEC-2",
+			Sections: []Section{{Anchor: "again", Rule: "WL-REQ-1"}},
 		}},
 		Plans: []Plan{
 			{Doc: 1, Ref: "WL-PLAN-1", Status: "accepted", Tasks: []Task{{State: "merged"}}, Covers: []Cover{
 				{Spec: 1, Anchor: "built-1"},
 				{Spec: 1, Anchor: "built-2"},
+				{Spec: 2, Anchor: "again"},
 			}},
 			{Doc: 2, Ref: "WL-PLAN-2", Status: "accepted", Tasks: []Task{{State: "merged"}, {State: "ready"}}, Covers: []Cover{
 				{Spec: 1, Anchor: "in-progress-1"},
@@ -316,7 +354,7 @@ func TestDeriveSort(t *testing.T) {
 		},
 	}
 	pp := Derive(in)
-	specs := findGroup(t, pp, "built")
+	specs := findGroup(t, pp, NoRequirements)
 	var got []string
 	for _, s := range specs {
 		got = append(got, s.Ref)
@@ -331,7 +369,7 @@ func TestDeriveSort(t *testing.T) {
 // counts as accepted (WL-REQ-1335).
 func TestDeriveWithdrawnAndStale(t *testing.T) {
 	in := Input{
-		Specs: []Spec{{Doc: 1, Ref: "WL-SPEC-1", Sections: []Section{{Anchor: "a"}, {Anchor: "b"}}}},
+		Specs: []Spec{{Doc: 1, Ref: "WL-SPEC-1", Sections: []Section{{Anchor: "a", Rule: "WL-REQ-1"}, {Anchor: "b", Rule: "WL-REQ-2"}}}},
 		Plans: []Plan{
 			{Doc: 1, Ref: "WL-PLAN-1", Status: "withdrawn", Tasks: []Task{{State: "merged"}}, Covers: []Cover{{Spec: 1, Anchor: "a"}}},
 			{Doc: 2, Ref: "WL-PLAN-2", Status: "stale", Tasks: []Task{{State: "merged"}}, Covers: []Cover{{Spec: 1, Anchor: "b"}}},
@@ -343,21 +381,17 @@ func TestDeriveWithdrawnAndStale(t *testing.T) {
 	}
 }
 
-func TestDeriveSkipsInformativeSections(t *testing.T) {
+// TestDeriveCountsNoRequirements: a spec without a requirement is listed last
+// and is in none of the four counts.
+func TestDeriveCountsNoRequirements(t *testing.T) {
 	out := Derive(Input{Specs: []Spec{
-		{Doc: 1, Ref: "WL-SPEC-1", Sections: []Section{{Anchor: "sec-not-built", NotOwed: true}}},
-		{Doc: 2, Ref: "WL-SPEC-2", Sections: []Section{{Anchor: "sec-not-built", NotOwed: true}, {Anchor: "sec-1"}}},
+		{Doc: 1, Ref: "WL-SPEC-1"},
+		{Doc: 2, Ref: "WL-SPEC-2", Sections: []Section{{Anchor: "sec-1", Rule: "WL-REQ-1"}}},
 	}})
-	got := map[string]string{}
-	for _, g := range out.Groups {
-		for _, s := range g.Specs {
-			got[s.Ref] = g.Key
-			if s.Ref == "WL-SPEC-2" && len(s.Sections) != 1 {
-				t.Errorf("owed sections = %d, want 1", len(s.Sections))
-			}
-		}
+	if got := out.Groups[len(out.Groups)-1]; got.Key != NoRequirements || len(got.Specs) != 1 || got.Specs[0].Ref != "WL-SPEC-1" {
+		t.Errorf("last group = %+v, want WL-SPEC-1 without requirements", got)
 	}
-	if got["WL-SPEC-1"] != "built" || got["WL-SPEC-2"] != "planning" {
-		t.Errorf("groups = %v", got)
+	if want := (model.ProgressCounts{Planning: 1}); out.Counts != want {
+		t.Errorf("counts = %+v, want %+v", out.Counts, want)
 	}
 }
