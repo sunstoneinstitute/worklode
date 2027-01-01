@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -161,6 +162,20 @@ func TestAcceptsDoNotDeadlock(t *testing.T) {
 				}
 			}
 			return withdraw("P1-REQ-1", "P1-REQ-2"), withdraw("P1-REQ-3", "P1-REQ-4")
+		}},
+		{"specs moved to the accepted rules and a revision of one", rule1, revision, func(t *testing.T, s *Store, a, b int64) (first, second act) {
+			if err := acceptRule1(t, s); err != nil {
+				t.Fatal(err)
+			}
+			dropBehind(t, s, a, b)
+			revise(t, s, b, "\nX.\n", "\nX, reworded.\n")
+			return func(t *testing.T, s *Store) error {
+				moved, err := s.SyncDocs(t.Context(), "p1", "stig", true)
+				if err == nil && len(moved.Specs) != 2 {
+					err = fmt.Errorf("moved %+v, want both specs", moved.Specs)
+				}
+				return err
+			}, land(b)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

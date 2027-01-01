@@ -5789,6 +5789,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/docs/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a project's specs that show older rule text than the newest accepted one */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DocSync"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Move those specs to the newest accepted rule text (the project's lead, their deputy or an administrator) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DocSync"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/documents": {
         parameters: {
             query?: never;
@@ -14047,6 +14125,28 @@ export interface components {
             rule?: string;
             rule_status?: string;
             slug?: string;
+        };
+        DocSync: {
+            applied?: boolean;
+            closed?: boolean;
+            project?: string;
+            specs?: components["schemas"]["DocSyncSpec"][] | null;
+        };
+        DocSyncRule: {
+            accepted?: number;
+            rule?: string;
+            section?: string;
+            shown?: number;
+            status?: string;
+        };
+        DocSyncSpec: {
+            /** Format: int64 */
+            doc?: number;
+            new_version?: number;
+            ref?: string;
+            rules?: components["schemas"]["DocSyncRule"][] | null;
+            status?: string;
+            version?: number;
         };
         DocText: {
             fold_failed?: boolean;

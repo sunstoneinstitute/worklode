@@ -92,6 +92,10 @@ its newest accepted version and marks a pending draft. `lode rule accept
 <rule-ref>` (owner only; `--substantive` for a judged change) accepts the
 draft and bumps every accepted spec arranging it.
 
+Older servers left some specs at an earlier accepted version of a rule. `lode
+doc sync` lists those specs of a project, and the project's lead, deputy or an
+administrator moves them with `--apply`. Do not apply it unless you are asked to.
+
 ## Rules govern plans and their tasks
 
 A `covers` entry is a plain reference: a requirement ref (`WL-REQ-<n>`), a

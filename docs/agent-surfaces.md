@@ -79,6 +79,15 @@ by the query the accept gate runs. The `writing-docs` skill, the
 `working-under-worklode` skill and the `worklode` skill's
 `references/specs-and-docs.md` name it.
 
+**`lode doc sync [--apply] [--json]` (WL-REQ-1298)** lists the specs of one
+project (`--project`) that show a rule at an older version than its newest
+accepted one, from `GET /api/v1/projects/{id}/docs/sync`. `--apply` posts to the
+same path and moves them. Accepting a rule moves the specs that arrange it, so
+this only repairs what older servers left behind. Applying is for the
+project's lead, its deputy and administrators (exit 4 for anybody else), and a
+closed project is refused (exit 6). The `worklode` skill's
+`references/specs-and-docs.md` names it.
+
 **`lode event tail` without `--follow` (WL-REQ-1921)** prints the newest
 `--limit` events (at most 200), oldest first, from `GET /api/v1/events?latest=true`.
 With `--after <id>` it pages forward from that id as before. `--json` carries

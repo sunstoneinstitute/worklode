@@ -93,6 +93,8 @@ Flags: --from, --to
 - `lode doc show` — Show a document: its body, sections, and edges
   Flags: --anchors, --editable, --out, --version
 - `lode doc submit` — Submit a document for review (records a review event; the document's status does not change)
+- `lode doc sync` — List a project's specs that show older rule text than the newest accepted one; --apply moves them
+  Flags: --apply, --project, --repo
 - `lode doc todo` — What is left before a spec is fully implemented
   Flags: --deps
 - `lode doc transfer` — Move every document one actor owns to another

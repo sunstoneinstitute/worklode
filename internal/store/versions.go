@@ -116,29 +116,34 @@ func carryDocMarks(tx *sql.Tx, docID int64, version int) error {
 // moves without a bump of its own. It returns the other accepted specs it
 // bumped, with their new versions. change is bumpDocVersion's.
 func moveSpecsToAcceptedRules(tx *sql.Tx, ruleIDs []int64, landing int64, change string) (map[int64]int, error) {
-	return moveSpecs(tx, 0, ruleIDs, landing, change)
+	return moveSpecs(tx, []int64{}, ruleIDs, landing, change)
 }
 
 // moveSpecToAcceptedRules is moveSpecsToAcceptedRules for all rules of the one
 // spec docID.
 func moveSpecToAcceptedRules(tx *sql.Tx, docID int64) error {
-	_, err := moveSpecs(tx, docID, []int64{}, 0, "edit")
+	_, err := moveSpecs(tx, []int64{docID}, []int64{}, 0, "edit")
 	return err
 }
 
-// moveSpecs moves the live specs arranging one of ruleIDs, and spec docID (0 for
-// none) for all its rules.
-func moveSpecs(tx *sql.Tx, docID int64, ruleIDs []int64, landing int64, change string) (map[int64]int, error) {
+// behindSQL is every place where a live spec d of an open project p shows a rule
+// r, by its doc_rules row dr, at an older version than its newest accepted one.
+// What moves a spec and what lists the specs to move (docsync.go) both read it.
+const behindSQL = `doc_rules dr
+	JOIN rules r ON r.id = dr.rule_id
+	JOIN docs d ON d.id = dr.doc_id
+	JOIN projects p ON p.id = d.project_id
+	WHERE dr.rule_version < ` + acceptedVersionSQL + `
+	  AND d.kind <> 'plan' AND d.deleted_at IS NULL AND d.status IN ('draft', 'accepted')
+	  AND p.closed_at IS NULL`
+
+// moveSpecs moves the live specs arranging one of ruleIDs, and the specs docIDs
+// for all their rules.
+func moveSpecs(tx *sql.Tx, docIDs, ruleIDs []int64, landing int64, change string) (map[int64]int, error) {
 	rows, err := tx.Query(
-		`SELECT DISTINCT dr.doc_id, d.status, d.version FROM doc_rules dr
-		   JOIN rules r ON r.id = dr.rule_id
-		   JOIN docs d ON d.id = dr.doc_id
-		   JOIN projects p ON p.id = d.project_id AND p.closed_at IS NULL
-		  WHERE (dr.rule_id = ANY($1) OR dr.doc_id = $2)
-		    AND dr.rule_version < `+acceptedVersionSQL+`
-		    AND d.kind <> 'plan' AND d.deleted_at IS NULL
-		    AND d.status IN ('draft', 'accepted')
-		  ORDER BY dr.doc_id`, ruleIDs, docID)
+		`SELECT DISTINCT dr.doc_id, d.status, d.version FROM `+behindSQL+`
+		    AND (dr.rule_id = ANY($1) OR dr.doc_id = ANY($2))
+		  ORDER BY dr.doc_id`, ruleIDs, docIDs)
 	if err != nil {
 		return nil, fmt.Errorf("specs arranging rules %v: %w", ruleIDs, err)
 	}
@@ -180,12 +185,12 @@ func moveSpecs(tx *sql.Tx, docID int64, ruleIDs []int64, landing int64, change s
 			`WITH moved AS (
 			     UPDATE doc_rules dr SET rule_version = `+acceptedVersionSQL+`
 			       FROM rules r
-			      WHERE dr.doc_id = $1 AND r.id = dr.rule_id AND (dr.rule_id = ANY($2) OR dr.doc_id = $4)
+			      WHERE dr.doc_id = $1 AND r.id = dr.rule_id AND (dr.rule_id = ANY($2) OR dr.doc_id = ANY($4))
 			        AND dr.rule_version < `+acceptedVersionSQL+`
 			  RETURNING dr.position)
 			 UPDATE doc_sections SET last_revised_in = $3
 			  WHERE $3 > 0 AND doc_id = $1 AND position IN (SELECT position FROM moved)`,
-			sp.id, ruleIDs, version, docID); err != nil {
+			sp.id, ruleIDs, version, docIDs); err != nil {
 			return nil, fmt.Errorf("move doc %d to accepted rule versions: %w", sp.id, err)
 		}
 	}

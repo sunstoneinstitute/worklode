@@ -996,6 +996,8 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("GET /api/v1/rules/{id}/closure", s.getRuleClosure)
 	r.api("GET /api/v1/rules/{id}/referrers", s.listRuleReferrers)
 	r.api("GET /api/v1/projects/{id}/rules/lint", s.getRuleLint)
+	r.api("GET /api/v1/projects/{id}/docs/sync", s.listDocsBehind)
+	r.api("POST /api/v1/projects/{id}/docs/sync", s.syncDocs)
 	r.api("GET /api/v1/rules/{id}/versions", s.listRuleVersions)
 	r.api("GET /api/v1/rules/{id}/versions/{n}", s.getRuleVersion)
 	r.api("POST /api/v1/rules/{id}/edges", s.linkRule)

@@ -514,6 +514,38 @@ func RequireCrewAuthority(tx *sql.Tx, projectID, target string, deputy bool, by 
 	return nil
 }
 
+// requireLead refuses anyone but the project's lead, its deputy, who holds the
+// lead's authority (WL-REQ-1605), and an administrator. act completes "can ...".
+func requireLead(tx *sql.Tx, projectID, by string, admin bool, act string) error {
+	if admin {
+		return nil
+	}
+	rows, err := tx.Query(
+		`SELECT pp.actor_id, coalesce(a.display_name, a.id) FROM project_participants pp JOIN actors a ON a.id = pp.actor_id
+		  WHERE pp.project_id = $1 AND (pp.is_lead OR pp.is_deputy) ORDER BY pp.is_deputy`, projectID)
+	if err != nil {
+		return fmt.Errorf("read the lead of project %s: %w", projectID, err)
+	}
+	type person struct{ id, name string }
+	leads, err := collectRows(rows, "lead of project "+projectID, func(r rowScanner) (p person, err error) {
+		return p, r.Scan(&p.id, &p.name)
+	})
+	if err != nil {
+		return err
+	}
+	if len(leads) == 0 {
+		return plainly(ErrForbidden, "only the project's lead or an administrator can %s, and this project has no lead", act)
+	}
+	names := make([]string, len(leads))
+	for i, p := range leads {
+		if p.id == by {
+			return nil
+		}
+		names[i] = p.name
+	}
+	return plainly(ErrForbidden, "only the project's lead or deputy or an administrator can %s; ask %s", act, strings.Join(names, " or "))
+}
+
 // RequirePlanAuthority refuses a change to an investigation's plan by somebody
 // outside its Crew: its milestones and deliverables, a state reported by hand,
 // and a sign-off asked for by hand (WL-REQ-1605). An administrator may make
