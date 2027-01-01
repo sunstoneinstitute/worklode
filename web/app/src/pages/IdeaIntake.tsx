@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate, useParams } from "@tanstack/react-router"
-import { useAddIdeaSource, useCandidate } from "@/api/intake"
+import { perform, serverErrors, useAddIdeaSource, useCandidate, useChangeProposal } from "@/api/intake"
 import { useDeleteDocument, useDeleteIdea, useShareIdea, useUpdateDocument } from "@/api/mutations"
-import { HttpError, useIdea, useIdeaSources, useLitmusTests, useMe, usePreResearch } from "@/api/queries"
+import { HttpError, useIdea, useIdeaSources, useLitmusTests, useMe, usePreResearch, useProjects } from "@/api/queries"
 import type { Idea, ProjectDocument } from "@/api/types"
 import { SOURCE_COLUMNS } from "@/components/DocumentList"
 import { IdeaForm, type IdeaFormHandle } from "@/components/IdeaForm"
 import { SHARE_IDEA_CONFIRM } from "@/components/IdeaList"
 import { FactList, Quote } from "@/components/investigation/DossierSignOffs"
 import { IntakeNext } from "@/components/investigation/IntakeNext"
-import { LaunchSummary } from "@/components/investigation/LaunchFields"
+import { LaunchFields, LaunchSummary } from "@/components/investigation/LaunchFields"
 import { Moment } from "@/components/investigation/Moment"
 import { NextStep, type NextStepHandle } from "@/components/investigation/NextStep"
 import { StagePath } from "@/components/investigation/StagePath"
@@ -28,7 +28,7 @@ import { STORY_TYPE_OPTIONS } from "@/lib/content-types"
 import { useSend } from "@/hooks/use-send"
 import { focusIsLost, takeLostFocus } from "@/lib/focus"
 import { type Candidate, adopterOf, decisionNote, isEarlierRound } from "@/lib/intake"
-import { type WayStage, formatDay, roleLabel } from "@/lib/investigation"
+import { type LaunchProposal, type WayStage, checkPlan, formatDay, roleLabel } from "@/lib/investigation"
 import { asSentence } from "@/lib/sentence"
 
 // Same outlined style as the tables' toolbar buttons
@@ -109,7 +109,7 @@ function Dossier({ idea }: { idea: Idea }) {
           {(data) => (
             <>
               <StagePath current={PHASES[data.phase ?? ""]?.stage ?? "discovery"} finished={data.phase === "promoted"} stopped={data.phase === "killed"} />
-              <IntakeNext ref={next} candidate={data} />
+              <IntakeNext ref={next} candidate={data} onDone={(free) => next.current?.focus(free)} />
             </>
           )}
         </QueryPart>
@@ -120,7 +120,7 @@ function Dossier({ idea }: { idea: Idea }) {
       <Pitch idea={shown} canEdit={mine && !finished} signing={signing} />
       {shared ? (
         <>
-          {shown.proposal ? <Plan idea={shown} /> : null}
+          {shown.proposal ? <Plan idea={shown} candidate={c} /> : null}
           <LitmusTests ideaId={idea.id ?? ""} version={version} candidate={c} />
           <PreResearch ideaId={idea.id ?? ""} version={version} candidate={c} />
           <Sources idea={shown} version={version} canChange={!!c && !finished} finished={finished} signing={signing} />
@@ -198,12 +198,51 @@ function Pitch({ idea, canEdit, signing }: { idea: Idea; canEdit: boolean; signi
   )
 }
 
-/** The project the idea becomes */
-function Plan({ idea }: { idea: Idea }) {
+/** The project the idea becomes. The adopter can still change it while the two approvers decide, and after one of them sent it back. */
+function Plan({ idea, candidate }: { idea: Idea; candidate: Candidate | undefined }) {
+  const me = useMe().id
+  const [editing, setEditing] = useState(false)
+  const canEdit = candidate?.phase === "editorial" && adopterOf(candidate) === me
   return (
-    <Section title="Project plan">
-      <LaunchSummary plan={idea.proposal ?? {}} />
+    <Section
+      title="Project plan"
+      actions={
+        canEdit && !editing ? (
+          <Button variant="outline" size="sm" onClick={() => setEditing(true)} className={OUTLINED_BUTTON}>
+            Change the plan
+          </Button>
+        ) : null
+      }
+    >
+      {candidate && editing ? (
+        <PlanForm task={candidate.task?.id ?? ""} proposal={idea.proposal ?? {}} signing={candidate.step === "sign_off"} onClose={() => setEditing(false)} />
+      ) : (
+        <LaunchSummary plan={idea.proposal ?? {}} />
+      )}
     </Section>
+  )
+}
+
+function PlanForm({ task, proposal, signing, onClose }: { task: string; proposal: LaunchProposal; signing: boolean; onClose: () => void }) {
+  const change = useChangeProposal(task)
+  const projects = useProjects()
+  const taken = (projects.data ?? []).map((p) => p.key ?? "")
+  const [plan, setPlan] = useState(proposal)
+  const [checked, setChecked] = useState(false)
+  return (
+    <ActForm
+      label="Change the project plan"
+      submit="Save the plan"
+      pending={change.isPending}
+      onSubmit={() => {
+        setChecked(true)
+        return Object.keys(checkPlan(plan, taken)).length === 0 ? perform(change, plan, onClose) : undefined
+      }}
+      onCancel={onClose}
+    >
+      <p>Saving makes a new version of the dossier{signing ? ", and approvals already given stop counting" : ""}.</p>
+      <LaunchFields plan={plan} onChange={setPlan} errors={checked ? { ...serverErrors(change.error), ...checkPlan(plan, taken) } : {}} />
+    </ActForm>
   )
 }
 
