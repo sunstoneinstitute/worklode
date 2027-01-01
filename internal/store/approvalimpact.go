@@ -18,14 +18,15 @@ import (
 )
 
 // noteOwnersColumn reads the people behind an impact review, for noteRulesFor:
-// whoever wrote the thing under review (a document's owner, who declared a
-// deliverable), then the lead and the deputy of its project. It needs approvalEntityJoins and p, the project.
-const noteOwnersColumn = `CASE WHEN a.review_kind = 'impact' THEN (
+// whoever wrote the thing under review (the submitter of a deliverable's
+// current version, a document's owner), then the lead and the deputy of its
+// project. It needs approvalEntityJoins and p, the project.
+var noteOwnersColumn = `CASE WHEN a.review_kind = 'impact' THEN (
 		     SELECT coalesce(jsonb_agg(jsonb_build_object('actor', act.id, 'name', coalesce(nullif(act.display_name, ''), act.id))
 		                      ORDER BY own.wrote DESC, crew.lead DESC, act.id), '[]')
 		       FROM actors act
 		       CROSS JOIN LATERAL (
-		           SELECT coalesce(act.id = coalesce(d.owner, del.created_by, tk.created_by), false)
+		           SELECT coalesce(act.id = coalesce(d.owner, ` + deliverableAuthor("del") + `, tk.created_by), false)
 		               OR coalesce(pr.author <> '' AND lower(act.github_username) = lower(pr.author), false) AS wrote) own
 		       CROSS JOIN LATERAL (
 		           SELECT coalesce(bool_or(pp.is_lead), false) AS lead,

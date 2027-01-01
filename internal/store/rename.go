@@ -508,6 +508,11 @@ func moveNode(tx *sql.Tx, now time.Time, n renameNode, project string, to parsed
 				return fmt.Errorf("move %s.%s from %s to %s: %w", c.table, c.id, n.id, id, err)
 			}
 		}
+		if n.kind == "deliverable" {
+			if err := moveVersionRefs(tx, n.id, id); err != nil {
+				return err
+			}
+		}
 		if n.kind == "milestone" {
 			if _, err := tx.Exec(`UPDATE project_documents SET milestone = $2 WHERE milestone = $1`, n.id, id); err != nil {
 				return fmt.Errorf("move project documents of %s: %w", n.id, err)
@@ -523,6 +528,25 @@ func moveNode(tx *sql.Tx, now time.Time, n renameNode, project string, to parsed
 		return fmt.Errorf("%s is already reserved: %w", n.ref, ErrRefTaken)
 	} else if err != nil {
 		return fmt.Errorf("reserve %s: %w", n.ref, err)
+	}
+	return nil
+}
+
+// moveVersionRefs moves the references that name one version of a deliverable
+// (RevisionRef), which idColumns' exact match does not reach: the edges
+// between versions, and the impact questions other deliverables hold about it.
+func moveVersionRefs(tx *sql.Tx, from, to string) error {
+	for _, q := range []string{
+		`UPDATE entity_edges SET from_id = $2 || substr(from_id, length($1) + 1)
+		  WHERE from_kind = 'deliverable' AND starts_with(from_id, $1 || '@')`,
+		`UPDATE entity_edges SET to_id = $2 || substr(to_id, length($1) + 1)
+		  WHERE to_kind = 'deliverable' AND starts_with(to_id, $1 || '@')`,
+		`UPDATE approvals SET subject_revision = replace(subject_revision, '+' || $1 || '@', '+' || $2 || '@')
+		  WHERE review_kind = 'impact' AND entity_kind = 'deliverable' AND strpos(subject_revision, '+' || $1 || '@') > 0`,
+	} {
+		if _, err := tx.Exec(q, from, to); err != nil {
+			return fmt.Errorf("move version references of %s to %s: %w", from, to, err)
+		}
 	}
 	return nil
 }

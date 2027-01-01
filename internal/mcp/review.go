@@ -80,7 +80,7 @@ func (s *server) addReviewTools() {
 		`{"type":"object","properties":{`+projectProp+`,"entity":{"type":"string","description":"The document or task's ref, as written or spoken."},"approver":{"type":"string","description":"The actor id that decides."}},"required":["entity","approver"]}`,
 		s.approvalAdd)
 	s.addTool("approval_decide", "Record the user's verdict on an approval. The verdict is the user's call: never decide on their behalf. Pass confirmed=true only with the verdict the user gave, and the revision the user was shown.",
-		`{"type":"object","properties":{"id":{"type":"integer","description":"The approval's id."},"verdict":{"type":"string","enum":["approve","request changes","reject"]},"note":{"type":"string","description":"The user's note on the verdict: why. Required with request changes and reject."},"revision":{"type":"string","description":"The revision the user was shown, from the unconfirmed call. An editorial sign-off needs it."},"confirmed":{"type":"boolean","description":"The user gave this verdict."}},"required":["id"]}`,
+		`{"type":"object","properties":{"id":{"type":"integer","description":"The approval's id."},"verdict":{"type":"string","enum":["approve","request changes","reject"]},"note":{"type":"string","description":"The user's note on the verdict: why. Required with request changes and reject."},"revision":{"type":"string","description":"The revision the user was shown, from the unconfirmed call. An editorial or deliverable sign-off needs it."},"confirmed":{"type":"boolean","description":"The user gave this verdict."}},"required":["id"]}`,
 		s.approvalDecide)
 }
 

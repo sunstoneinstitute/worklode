@@ -57,7 +57,8 @@ const deliverableColumns = `id, project_id, name, description, url, created_by, 
 // reported fact, so the row itself has nothing to say about it.
 const deliverableSelect = deliverableColumns + `,
 	COALESCE(decl.selector, ''), COALESCE(decl.artifact_uri, ''),
-	COALESCE(ev.state, ''), COALESCE(ev.provenance, ''), ev.occurred_at`
+	COALESCE(ev.state, ''), COALESCE(ev.provenance, ''), ev.occurred_at,
+	COALESCE(ver.newest, '')`
 
 // deliverableFrom pairs the table with the declared address and the latest
 // evidence filed against that same address. The two LATERALs are chained on
@@ -76,6 +77,8 @@ const deliverableSelect = deliverableColumns + `,
 // about it (WL-RULE-121): ReportDeliverableState files against the empty address
 // in that case. For a deliverable that does declare one the COALESCE is the
 // identity, so the address it reports on is unchanged.
+//
+// ver.newest is the version now up for sign-off.
 const deliverableFrom = `FROM deliverables
 	LEFT JOIN LATERAL (
 	    SELECT ad.selector, ad.artifact_uri FROM artifact_declarations ad
@@ -88,7 +91,11 @@ const deliverableFrom = `FROM deliverables
 	     WHERE e.entity_kind = 'deliverable' AND e.entity_id = deliverables.id
 	       AND e.artifact_uri = COALESCE(decl.artifact_uri, '')
 	     ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1
-	) ev ON true`
+	) ev ON true
+	LEFT JOIN LATERAL (
+	    SELECT 'v' || max(dv.n) AS newest FROM deliverable_versions dv
+	     WHERE dv.deliverable_id = deliverables.id
+	) ver ON true`
 
 // CreateDeliverable allocates the next <KEY>-DEL-<n> id from the project's
 // DEL counter and inserts the deliverable inside the given transaction. Like
@@ -234,7 +241,8 @@ func scanDeliverable(row rowScanner) (*model.Deliverable, error) {
 	var reportedAt sql.NullTime
 	if err := row.Scan(&d.ID, &d.Project, &d.Name, &d.Description, &d.URL,
 		&createdBy, &d.CreatedAt, &d.UpdatedAt, &milestone,
-		&selector, &key, &d.ReportedState, &d.ReportedProvenance, &reportedAt); err != nil {
+		&selector, &key, &d.ReportedState, &d.ReportedProvenance, &reportedAt,
+		&d.Version); err != nil {
 		return nil, err
 	}
 	d.CreatedBy = createdBy.String
@@ -388,9 +396,10 @@ func SetDeliverableMilestone(tx *sql.Tx, now time.Time, id, milestoneID string) 
 // fact. Its reported states (artifact_evidence, WL-RULE-121) and its references
 // (entity_edges, WL-REQ-122) describe the deliverable and say nothing once it is
 // gone, so they go with it — no surface can remove either on its own. Its
-// approvals (WL-REQ-124) are a governance record about a revision that was
-// reviewed; deleting one is a decision this function will not take silently,
-// so a deliverable carrying approvals is refused instead, naming them.
+// versions and approvals (WL-REQ-124) are a governance record about a
+// revision that was reviewed; deleting one is a decision this function will
+// not take silently, so a deliverable carrying either is refused instead,
+// naming them.
 //
 // The event log keeps the deliverable's whole history either way (WL-REQ-77);
 // what goes is the row and the projections read off it.
@@ -407,6 +416,16 @@ func DeleteDeliverable(tx *sql.Tx, id string) error {
 		return fmt.Errorf(
 			"deliverable %s carries %d approval(s), which are a governance record and are not deleted here: %w",
 			id, approvals, ErrInvalidInput)
+	}
+
+	var versions int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT count(*) FROM deliverable_versions WHERE deliverable_id = $1`, id).Scan(&versions); err != nil {
+		return fmt.Errorf("count versions of deliverable %s: %w", id, err)
+	}
+	if versions > 0 {
+		return fmt.Errorf("deliverable %s has %d submitted version(s), which are a governance record and are not deleted here: %w",
+			id, versions, ErrInvalidInput)
 	}
 
 	for _, q := range []struct{ what, stmt string }{

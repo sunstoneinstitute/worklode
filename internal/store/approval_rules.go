@@ -74,7 +74,7 @@ type DecisionFacts struct {
 	// row.
 	note *noteRules
 	// governed holds the editorial path's own rules on the row: nil unless it
-	// signs off an idea's dossier.
+	// signs off an idea's dossier or a deliverable a flow governs.
 	governed governedRules
 }
 
@@ -158,6 +158,9 @@ func ValidateFlow(f model.ApprovalFlow) error {
 				f.Name, r.Lane, r.EntityKind, FlowEntityKinds)
 		case r.Role == "":
 			return fmt.Errorf("flow %q lane %q: no role", f.Name, r.Lane)
+		case r.Revision != "" && r.Revision != revisionIsCommit:
+			return fmt.Errorf("flow %q lane %q: revision %q is not %q or empty",
+				f.Name, r.Lane, r.Revision, revisionIsCommit)
 		}
 		seen[r.Lane] = true
 	}
