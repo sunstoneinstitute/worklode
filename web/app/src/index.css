@@ -303,6 +303,12 @@
     }
 }
 
+/* A toast is a Tab stop, which sonner marks too faintly (WL-REQ-1761). Its own rules are in no layer, so this is not either. */
+[data-sonner-toaster] [data-sonner-toast]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
 /*
  * What Radix would put in the page as a <style> of its own, which the server's
  * policy refuses (noSelectStyle and the alias in vite.config.ts): the scroll

@@ -1,10 +1,12 @@
-import { screen, waitFor, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { http, HttpResponse } from "msw"
-import { expect, test } from "vitest"
+import { describe, expect, test, vi } from "vitest"
+import { charToPos } from "@/editor/threads"
 import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
 import { rulePages } from "@/mocks/pages/rule"
+import { expectNoNotice, findNotice, look, onOurClock } from "@/test/notice"
 import { renderApp } from "@/test/render"
 
 const RULE = "/projects/p1/rule/11"
@@ -207,4 +209,81 @@ test("a rule with nothing attached says so in each part", async () => {
 test.each(["/projects/p1/rule/99", "/projects/p1/rule/0", "/projects/p1/rule/x", `${RULE}/9`, `${RULE}/x`])("%s is not found", async (path) => {
   await renderApp(path)
   expect(await screen.findByRole("heading", { name: /not found/i })).toBeInTheDocument()
+})
+
+// WL-REQ-1997
+describe("when somebody changes the rule behind its open page", () => {
+  onOurClock()
+  const READ = "/api/v1/rules/WL-RULE-11"
+  const NEW = "A page may load an icon as an image."
+  const rewrite = (body = NEW) => void (rulePages.details[11].body = `${body}\n`)
+
+  test("the page says so, keeps its text, and shows the new one on Reload with the comment being written", async () => {
+    await renderApp(`${RULE}?view=draft`)
+    const text = within(await part("Text"))
+    const view = (await text.findByLabelText("Body")) as unknown as {
+      editor: { view: { state: { doc: Parameters<typeof charToPos>[0] } }; commands: { setTextSelection: (r: { from: number; to: number }) => void } }
+    }
+    const { doc } = view.editor.view.state
+    act(() => void view.editor.commands.setTextSelection({ from: charToPos(doc, 0, false)!, to: charToPos(doc, 10, true)! }))
+    await userEvent.type(within(await screen.findByRole("form", { name: "New comment" })).getByLabelText("Comment"), "every one?")
+
+    rewrite()
+    await look(READ)
+    const notice = await findNotice("WL-RULE-11")
+    expect(text.getByText("A page never loads an icon as an image.")).toBeInTheDocument()
+    await userEvent.click(notice.getByRole("button", { name: "Reload" }))
+    expect(await text.findByText(NEW)).toBeInTheDocument()
+    expect(within(screen.getByRole("form", { name: "New comment" })).getByLabelText("Comment")).toHaveValue("every one?")
+    await expectNoNotice()
+  })
+
+  test("a dismissed notice comes back only when it changes again", async () => {
+    await renderApp(RULE)
+    await part("Text")
+    rewrite()
+    await look(READ)
+    await userEvent.click((await findNotice("WL-RULE-11")).getByRole("button", { name: "Close toast" }))
+    await expectNoNotice()
+    await look(READ)
+    await expectNoNotice()
+    rewrite("Icons come from anywhere.")
+    await look(READ)
+    await findNotice("WL-RULE-11")
+  })
+
+  test("the reader's own accept is no news", async () => {
+    await renderApp(RULE)
+    await userEvent.click(await screen.findByRole("button", { name: "Accept" }))
+    await userEvent.click(within(screen.getByRole("group", { name: "Accept WL-RULE-11 v2" })).getByRole("button", { name: "Confirm" }))
+    await expectNoNotice()
+    expect(await screen.findByText("accepted", { selector: "header *" })).toBeInTheDocument()
+    await look(READ)
+    await expectNoNotice()
+  })
+
+  test("a check that fails shows nothing, and links to tasks or plans do not count", async () => {
+    await renderApp(RULE)
+    await part("Text")
+    Object.assign(rulePages.details[11], { governed_tasks: [], covered_by: [] })
+    await look(READ)
+    await expectNoNotice()
+    rewrite()
+    server.use(http.get(READ, () => new HttpResponse(null, { status: 503 }), { once: true }))
+    await look(READ)
+    await expectNoNotice()
+    await look(READ)
+    await findNotice("WL-RULE-11")
+  })
+
+  test("the page of one numbered version does not look", async () => {
+    await renderApp(`${RULE}/1`)
+    await part("Text")
+    let asked = 0
+    server.events.on("request:start", () => void asked++)
+    act(() => void vi.advanceTimersByTime(60_000))
+    await act(() => new Promise((done) => setTimeout(done, 50)))
+    server.events.removeAllListeners()
+    expect(asked).toBe(0)
+  })
 })

@@ -1,7 +1,8 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useParams, useRouterState, useSearch } from "@tanstack/react-router"
 import { cn } from "cn"
-import { type AcceptedDrafts, type DocAddress, type DocPage, type DocShown, useAcceptCandidate, useAcceptDoc, useDocPage, usePublishTasks } from "@/api/docs"
+import { type AcceptedDrafts, type DocAddress, type DocPage, type DocShown, docPageRead, useAcceptCandidate, useAcceptDoc, useDocPage, usePublishTasks } from "@/api/docs"
+import { ChangeNotice } from "@/components/ChangeNotice"
 import { DocApprovals } from "@/components/document/DocApprovals"
 import { DocChanges } from "@/components/document/DocChanges"
 import { SectionList, Text } from "@/components/document/SectionList"
@@ -50,8 +51,13 @@ function DocumentAt({ address }: { address: DocAddress }) {
   const query = useDocPage(address, shown)
   return (
     <QueryPage query={query} noun="the document">
-      {/* A comment being written, and what came of an accept, belong to one document */}
-      {(page) => <DocumentPage key={page.id} page={page} />}
+      {(page) => (
+        <>
+          {/* A comment being written, and what came of an accept, belong to one document */}
+          <DocumentPage key={page.id} page={page} />
+          {query.isPlaceholderData ? null : <ChangeNotice key={`${page.id} ${shown}`} shown={query} watched={docPageRead(address, shown)} name={page.ref || page.title || ""} />}
+        </>
+      )}
     </QueryPage>
   )
 }
