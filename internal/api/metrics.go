@@ -406,6 +406,12 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 			strings.Join(deliverableReportOutcomes, ", ") +
 			"). These are claims, not observations: read them against worklode_probe_reports_total, which counts the states emitters and the prober report. Labels are bounded: the deliverable, the state and the reporter are deliberately not among them.",
 	}, []string{"source", "outcome"})
+	s.deliverableVersions = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "worklode_deliverable_versions_total",
+		Help: "Deliverable versions put up for sign-off (WL-REQ-124), by outcome (" +
+			strings.Join(deliverableVersionOutcomes, ", ") +
+			"). \"refused\" is the process saying not yet: something it is built on has no version or is not signed off, or the same version again.",
+	}, []string{"outcome"})
 	s.projectDocumentWrites = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_project_documents_writes_total",
 		Help: "Successful documents register writes (WL-REQ-1798), by op (" +
@@ -455,6 +461,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		s.overviewReads, s.deriveRuns,
 		s.morningBriefRenders, s.briefReviews,
 		s.githubCalls, s.mergeStatusPosts, s.probeReports, s.deliverableReports, s.projectActivityReads, s.deliveryLists, s.planBudgetChecks,
+		s.deliverableVersions,
 		s.projectDocumentWrites, s.ideaWrites, s.intakeFlow, s.jumpCompletions)
 
 	// Pre-initialise so alert expressions see 0, not no-data (as serve.go does
@@ -662,6 +669,9 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		for _, outcome := range deliverableReportOutcomes {
 			s.deliverableReports.WithLabelValues(source, outcome)
 		}
+	}
+	for _, outcome := range deliverableVersionOutcomes {
+		s.deliverableVersions.WithLabelValues(outcome)
 	}
 	// All three outcomes, so an instance where nobody has written a plan yet
 	// reads as a flat zero rather than as no-data.

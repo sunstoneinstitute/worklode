@@ -91,8 +91,16 @@ func ResolveByReview(tx *sql.Tx, now time.Time, r PRReview) (resolved, left int,
 	if err != nil {
 		return 0, 0, err
 	}
+	project, err := subjectProject(tx, approvalSubject("pr", entityID))
+	if err != nil {
+		return 0, 0, err
+	}
+	exact, err := isInvestigation(tx, project)
+	if err != nil {
+		return 0, 0, err
+	}
 	for _, a := range open {
-		if !reviewDecides(a, facts[a.ID], reviewer, r, now) {
+		if !reviewDecides(a, facts[a.ID], reviewer, r, exact, now) {
 			left++
 			continue
 		}
@@ -106,18 +114,19 @@ func ResolveByReview(tx *sql.Tx, now time.Time, r PRReview) (resolved, left int,
 
 // reviewDecides reports whether review r on GitHub decides approval a. The one
 // the ingest opens with a pull request asks for any review there: the reviewer
-// it names is only the one GitHub asked first. Where somebody asked by hand,
-// an approval counts only for the commit it was given on; changes that were
-// asked for stay asked for, as they do when a push comes after them. A sign-off
-// that somebody asked of a role or a person is decided as in Worklode
-// (CheckDecision), by an actor who holds the role or is that person and did not
-// write the pull request, and only by a review of its own commit.
-func reviewDecides(a *Approval, f DecisionFacts, reviewer *Actor, r PRReview, now time.Time) bool {
+// it names is only the one GitHub asked first. exact, for an investigation,
+// has an approval count only for the commit it was given on, as it always does
+// where somebody asked by hand; changes that were asked for stay asked for, as
+// they do when a push comes after them. A sign-off that somebody asked of a
+// role or a person is decided as in Worklode (CheckDecision), by an actor who
+// holds the role or is that person and did not write the pull request, and
+// only by a review of its own commit.
+func reviewDecides(a *Approval, f DecisionFacts, reviewer *Actor, r PRReview, exact bool, now time.Time) bool {
 	role := a.RequiredRole != nil && *a.RequiredRole != ""
 	person := a.RequiredActor != nil && a.CreatedBy != nil
 	itsCommit := strings.EqualFold(r.Commit, a.SubjectRevision)
 	if !role && !person {
-		return itsCommit || r.Commit == "" || r.State != "approved" || a.CreatedBy == nil
+		return itsCommit || r.Commit == "" || r.State != "approved" || !exact && a.CreatedBy == nil
 	}
 	switch {
 	case reviewer == nil,

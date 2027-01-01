@@ -3,6 +3,7 @@ package hooks_test
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -231,33 +232,45 @@ func TestPushMovesEveryOpenReview(t *testing.T) {
 
 // TestReviewOfAnotherCommit (WL-REQ-124): a pull request's own review that an
 // earlier push left behind is approved at the head when that is what was
-// reviewed. A review of any other commit goes on answering the review that is
-// open.
+// reviewed. In an investigation a review of any other commit approves nothing;
+// everywhere else it goes on answering the review that is open.
 func TestReviewOfAnotherCommit(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct{ name, verdict, commit, want string }{
-		{"the new head", "approved", syncHeadSHA, "own abc999 approved"},
-		{"a commit that is not the head", "approved", syncHeadSHA2, "own abc123 approved"},
-		{"changes on another commit", "changes_requested", syncHeadSHA2, "own abc123 changes_requested"},
-		{"no commit named", "approved", "", "own abc123 approved"},
+	for _, c := range []struct{ name, verdict, commit, want, investigation string }{
+		{"the new head", "approved", syncHeadSHA, "own abc999 approved", "own abc999 approved"},
+		{"a commit that is not the head", "approved", syncHeadSHA2, "own abc123 approved", "own abc123 awaiting"},
+		{"changes on another commit", "changes_requested", syncHeadSHA2, "own abc123 changes_requested", "own abc123 changes_requested"},
+		{"no commit named", "approved", "", "own abc123 approved", "own abc123 approved"},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			e := newEnv(t)
-			taskID := e.seedTask(t)
-			e.claimTask(t, taskID)
-			e.seedReviewer(t, "bob-actor", "bob")
-			deliverOK(t, e, "pull_request", "opened", "pull_request_opened.json")
-			if err := e.st.Tx(t.Context(), func(tx *sql.Tx) error {
-				_, err := tx.Exec(`UPDATE github_pull_requests SET head_sha = $1`, syncHeadSHA)
-				return err
-			}); err != nil {
-				t.Fatal(err)
-			}
-			reviewed(t, e, "review", "bob", c.verdict, c.commit)
-			if got := reviewRows(t, e); got != c.want {
-				t.Errorf("reviews = %q, want %q", got, c.want)
-			}
-		})
+		for _, stages := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, stages %v", c.name, stages), func(t *testing.T) {
+				t.Parallel()
+				e := newEnv(t)
+				taskID := e.seedTask(t)
+				e.claimTask(t, taskID)
+				e.seedReviewer(t, "bob-actor", "bob")
+				deliverOK(t, e, "pull_request", "opened", "pull_request_opened.json")
+				if err := e.st.Tx(t.Context(), func(tx *sql.Tx) error {
+					if stages {
+						if _, err := tx.Exec(`UPDATE projects SET approval_flow_name = 'story', approval_flow_rev = 'r1', approval_flow =
+							'{"flow": {"name": "story", "milestones": [{"title": "Report", "deliverables": [{"name": "Report", "stage": "report"}]}]}}'`); err != nil {
+							return err
+						}
+					}
+					_, err := tx.Exec(`UPDATE github_pull_requests SET head_sha = $1`, syncHeadSHA)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				reviewed(t, e, "review", "bob", c.verdict, c.commit)
+				want := c.want
+				if stages {
+					want = c.investigation
+				}
+				if got := reviewRows(t, e); got != want {
+					t.Errorf("reviews = %q, want %q", got, want)
+				}
+			})
+		}
 	}
 }

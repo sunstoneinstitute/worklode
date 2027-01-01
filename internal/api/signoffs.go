@@ -1,0 +1,106 @@
+// signoffs.go serves a deliverable's versions (WL-REQ-124).
+package api
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/store"
+)
+
+// listDeliverableVersions handles GET /api/v1/deliverables/{id}/versions.
+func (s *server) listDeliverableVersions(w http.ResponseWriter, r *http.Request) {
+	d, err := s.st.GetDeliverable(r.Context(), r.PathValue("id"))
+	var versions []model.DeliverableVersion
+	if err == nil {
+		versions, err = s.st.ListDeliverableVersions(r.Context(), d.ID)
+	}
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, model.DeliverableVersionListResponse{Versions: versions})
+}
+
+// submitDeliverableVersion handles POST /api/v1/deliverables/{id}/versions:
+// puts a new version up for sign-off (store.SubmitVersion). Submitting the
+// current version again is a 409, so a double submit records one version.
+func (s *server) submitDeliverableVersion(w http.ResponseWriter, r *http.Request) {
+	var req model.SubmitVersionInput
+	if err := readJSON(w, r, &req); err != nil {
+		s.observeDeliverableVersion("invalid")
+		writeBodyErr(w, err)
+		return
+	}
+	d, err := s.st.GetDeliverable(r.Context(), r.PathValue("id"))
+	var v *model.DeliverableVersion
+	if err == nil {
+		actor := actorIDFrom(r)
+		err = s.recordEvent(r.Context(), "cli", "deliverable.version_submitted", map[string]string{
+			"deliverable": d.ID, "name": d.Name, "project": d.Project, "ref": req.Ref, "url": req.URL,
+			"note": string(req.Note), "actor": actor,
+		}, func(tx *sql.Tx, eventID int64) (err error) {
+			v, err = store.SubmitVersion(tx, s.st.Now(), eventID, d.ID, actor, req)
+			return err
+		})
+	}
+	s.observeDeliverableVersion(versionOutcome(err))
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, v)
+}
+
+// deliverableVersionOutcomes bounds the outcome label of
+// worklode_deliverable_versions_total.
+var deliverableVersionOutcomes = []string{"submitted", "invalid", "forbidden", "refused", "closed", "not_found", "error"}
+
+// versionOutcome classifies a SubmitVersion error for the outcome label.
+// "refused" is the process saying not yet, or not this one again.
+func versionOutcome(err error) string {
+	switch {
+	case err == nil:
+		return "submitted"
+	case errors.Is(err, store.ErrInvalidInput):
+		return "invalid"
+	case errors.Is(err, store.ErrForbidden):
+		return "forbidden"
+	case errors.Is(err, store.ErrProcess):
+		return "refused"
+	case errors.Is(err, store.ErrProjectClosed):
+		return "closed"
+	case errors.Is(err, store.ErrNotFound):
+		return "not_found"
+	default:
+		return "error"
+	}
+}
+
+// observeDeliverableVersion records one attempted submission.
+// Nil-safe: tests build a *server directly without initMetrics.
+func (s *server) observeDeliverableVersion(outcome string) {
+	if s.deliverableVersions != nil {
+		s.deliverableVersions.WithLabelValues(outcome).Inc()
+	}
+}
+
+// signoffRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
+var signoffRouteDocs = map[string]routeDoc{
+	"GET /api/v1/deliverables/{id}/versions": {
+		summary:   "List a deliverable's versions, newest first",
+		responses: map[int]any{http.StatusOK: model.DeliverableVersionListResponse{}},
+	},
+	"POST /api/v1/deliverables/{id}/versions": {
+		summary: "Submit a new version for sign-off",
+		request: model.SubmitVersionInput{},
+		responses: map[int]any{
+			http.StatusCreated:             model.DeliverableVersion{},
+			http.StatusForbidden:           model.ErrorResponse{},
+			http.StatusConflict:            model.ErrorResponse{},
+			http.StatusUnprocessableEntity: model.ErrorResponse{},
+		},
+	},
+}

@@ -1017,3 +1017,19 @@ func TestApprovalDecisionRender(t *testing.T) {
 		t.Errorf("a decision that created a project = %q", b.String())
 	}
 }
+
+// TestDeliverableRenderVersion: the current version is shown once there is one.
+func TestDeliverableRenderVersion(t *testing.T) {
+	t.Parallel()
+	render := func(version string) string {
+		var b bytes.Buffer
+		DeliverableRender(&b, model.DeliverableDetail{Deliverable: model.Deliverable{ID: "WL-DEL-1", Version: version}})
+		return b.String()
+	}
+	if out := render(""); strings.Contains(out, "version:") {
+		t.Errorf("no versions = %q", out)
+	}
+	if out := render("v3"); !strings.Contains(out, "version:   v3") {
+		t.Errorf("the current version = %q", out)
+	}
+}

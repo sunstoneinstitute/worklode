@@ -25,18 +25,21 @@ type FlowMilestone struct {
 // FlowDeliverable is one deliverable a promoted project starts with.
 type FlowDeliverable struct {
 	Name string `json:"name"`
-	// Stage is the stage of the project the deliverable belongs to.
+	// Stage is the first stage in which a version may be submitted.
 	Stage string `json:"stage"`
-	// BuiltOn names the deliverables this one builds on.
+	// BuiltOn names the deliverables this one builds on. Each needs a
+	// version first, and a new version of one asks whether this one's
+	// approvals still hold.
 	BuiltOn []string `json:"built_on,omitempty"`
 }
 
 // ApprovalRequirement is one review lane a flow demands.
 type ApprovalRequirement struct {
-	Lane       string `json:"lane"`             // unique within the flow
-	EntityKind string `json:"entity_kind"`      // doc | deliverable | task
-	Target     string `json:"target,omitempty"` // exact entity name, case-insensitive; empty = every entity of the kind
-	Role       string `json:"role"`             // Keycloak group that may decide
+	Lane       string `json:"lane"`               // unique within the flow
+	EntityKind string `json:"entity_kind"`        // doc | deliverable | task
+	Target     string `json:"target,omitempty"`   // exact entity name, case-insensitive; empty = every entity of the kind
+	Role       string `json:"role"`               // Keycloak group that may decide
+	Revision   string `json:"revision,omitempty"` // "commit" when a version must be a full commit hash
 }
 
 // ApprovalFlowSnapshot is what projects.approval_flow stores: the flow the

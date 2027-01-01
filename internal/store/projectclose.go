@@ -3,6 +3,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -50,4 +51,14 @@ func subjectProject(tx *sql.Tx, s eventSubject) (string, error) {
 		return "", fmt.Errorf("project of %s %s: %w", s.kind, s.id, err)
 	}
 	return id.String, nil
+}
+
+// isInvestigation reports whether a project follows the editorial path
+// (HasStages); false for an id that names none.
+func isInvestigation(tx *sql.Tx, projectID string) (bool, error) {
+	f, err := lifecycleIdentity(context.Background(), tx, projectID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && f.HasStages(), err
 }

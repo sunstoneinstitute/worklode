@@ -63,6 +63,9 @@ var (
 	// ErrNotQualified means the decider does not hold the group the approval's
 	// required_role names (WL-REQ-124).
 	ErrNotQualified = errors.New("not qualified to decide this approval")
+	// ErrNotNamedReviewer is the ErrNotQualified of a sign-off the project's
+	// flow puts to one named person.
+	ErrNotNamedReviewer = fmt.Errorf("%w: it waits for the reviewer it names", ErrNotQualified)
 	// ErrNotPriorApprover means the decider never approved the entity an
 	// impact review asks about. WL-REQ-124 puts that question to "a qualified
 	// prior approver": only someone whose own approval is at stake may say

@@ -152,3 +152,29 @@ func TestDeliveryListsMetric(t *testing.T) {
 		}
 	}
 }
+
+// TestDeliveriesReadTheCurrentVersion: the review of a deliverable with
+// submitted versions is that of its current one.
+func TestDeliveriesReadTheCurrentVersion(t *testing.T) {
+	t.Parallel()
+	e := newSignoffEnv(t)
+	review := func(when, state string, approved, total int, waiting ...string) {
+		t.Helper()
+		list := deliveries(t, e.h, e.admin, "?project=heat")
+		i := slices.IndexFunc(list, func(d model.Delivery) bool { return d.ID == e.id[methodology] })
+		if r := list[i].Review; r.State != state || r.Approved != approved || r.Total != total || !slices.Equal(r.WaitingFor, waiting) {
+			t.Errorf("%s: review = %+v, want %s %d/%d waiting for %q", when, r, state, approved, total, waiting)
+		}
+	}
+	e.submit(dataset, "d1")
+	e.submit(analysis, commit(1))
+	e.signOff(analysis, "v1")
+	e.submit(methodology, "m1")
+	e.approve(methodology, "methodology/science-lead", "v1")
+	review("one of two", "awaiting", 1, 2, "domain-experts")
+	e.approve(methodology, "methodology/domain-expert", "v1")
+	review("signed off", "approved", 2, 2)
+
+	e.submit(methodology, "m2")
+	review("next version", "awaiting", 0, 2, "domain-experts", "science-leads")
+}

@@ -725,6 +725,9 @@ type server struct {
 	// error);
 	// see deliverables.go and observeDeliverableReport.
 	deliverableReports *prometheus.CounterVec
+	// deliverableVersions counts versions put up for sign-off, by outcome; see
+	// signoffs.go.
+	deliverableVersions *prometheus.CounterVec
 	// projectDocumentWrites counts documents register writes (WL-REQ-1798)
 	// by op; see projectdocuments.go.
 	projectDocumentWrites *prometheus.CounterVec
@@ -1136,6 +1139,8 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("PUT /api/v1/intake/{id}/proposal", s.putLaunchProposal)
 	r.api("POST /api/v1/intake/{id}/park", s.parkIntake)
 	r.api("POST /api/v1/intake/{id}/close", s.closeIntake)
+	r.api("GET /api/v1/deliverables/{id}/versions", s.listDeliverableVersions)
+	r.api("POST /api/v1/deliverables/{id}/versions", s.submitDeliverableVersion)
 	r.api("POST /api/v1/projects/{id}/participants", s.addCrewMember)
 	r.api("DELETE /api/v1/projects/{id}/participants/{actor}", s.removeCrewMember)
 	r.api("POST /api/v1/projects/{id}/lead-handoff", s.requestLeadHandoff)
