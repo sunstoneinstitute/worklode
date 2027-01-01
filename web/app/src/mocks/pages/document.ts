@@ -155,10 +155,10 @@ function seed(): DocPage[] {
 }
 
 /** Opens a candidate revision of the spec, which its page then shows as changes */
-export function openCandidate() {
+export function openCandidate({ onRequest }: { onRequest?: boolean } = {}) {
   Object.assign(docPages[0], {
     candidate: { created_by: "bob", created_at: at(3), accept: { allowed: true } },
-    compare: { from: 2, to: 3, candidate: true },
+    compare: { from: 2, to: 3, candidate: true, on_request: onRequest },
   })
 }
 
@@ -210,7 +210,7 @@ function hashed(page: DocPage): DocPage {
 function inView(stored: DocPage, asked: string | null): DocPage {
   const page = hashed(stored)
   const known = asked === "revision" ? page.compare : asked === "drafts" || asked === "changes" ? page.drafts : undefined
-  const view = asked ? (known ? asked : "published") : ((page.drafts ? opensOn : undefined) ?? (page.compare ? "revision" : "published"))
+  const view = asked ? (known ? asked : "published") : ((page.drafts ? opensOn : undefined) ?? (page.compare && !page.compare.on_request ? "revision" : "published"))
   if (view !== "drafts") return { ...page, view }
   const sections = page.text?.sections?.map((section) => {
     if (!page.drafts?.rules?.some(({ rule }) => rule === section.rule?.ref)) return section

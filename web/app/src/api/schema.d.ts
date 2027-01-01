@@ -13835,6 +13835,7 @@ export interface components {
         DocCompare: {
             candidate?: boolean;
             from?: number;
+            on_request?: boolean;
             to?: number;
         };
         DocDetail: {

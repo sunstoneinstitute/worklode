@@ -365,8 +365,8 @@ function BodyMode({ page }: { page: DocPage }) {
         </>
       ) : (
         <>
-          {compare ? mode("Changes", view === "revision", {}) : null}
-          {mode("With amendments", view === "published" && !source, compare ? { body: "text" } : {})}
+          {compare?.on_request ? mode("Candidate", view === "revision", { view: "revision" }) : compare ? mode("Changes", view === "revision", {}) : null}
+          {mode("With amendments", view === "published" && !source, compare && !compare.on_request ? { body: "text" } : {})}
         </>
       )}
       {mode("Stored source", view === "published" && source, { body: "source" })}

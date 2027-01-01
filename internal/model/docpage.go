@@ -129,6 +129,9 @@ type DocCompare struct {
 	From      int  `json:"from"`
 	To        int  `json:"to"`
 	Candidate bool `json:"candidate"`
+	// OnRequest says the page shows it only when asked to: the server does not
+	// open a spec on its candidate (LODE_SPEC_OPEN_CANDIDATE=never).
+	OnRequest bool `json:"on_request,omitempty"`
 }
 
 // DocText is a document's text cut at its headings, as blocks to show and

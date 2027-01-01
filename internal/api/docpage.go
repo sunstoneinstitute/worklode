@@ -168,7 +168,9 @@ func (s *server) docPage(r *http.Request, d *model.DocDetail, p model.DocPagePar
 	if d.Number != 0 && d.Tombstone == nil && d.Kind != "spec" {
 		page.EditPath = page.Path + "/edit"
 	}
-	page.Compare = docCompare(d)
+	if page.Compare = docCompare(d); page.Compare != nil {
+		page.Compare.OnRequest = page.Compare.Candidate && s.candidateOnRequest
+	}
 	page.Drafts = docDrafts(d, drafts, projects, actorIDFrom(r))
 	page.View = docView(p, page, actorIDFrom(r))
 	body := string(d.Doc.Body)
@@ -203,6 +205,19 @@ func (s *server) docPage(r *http.Request, d *model.DocDetail, p model.DocPagePar
 	}
 	s.docActs(ctx, page, d, draftsText, actorIDFrom(r))
 	return page, nil
+}
+
+// candidateOnRequest reads LODE_SPEC_OPEN_CANDIDATE: whether a spec's page shows
+// an open candidate revision only when asked to. It opens on it unless set to
+// never.
+func candidateOnRequest(cfg Config) (bool, error) {
+	switch cfg.SpecOpenCandidate {
+	case "", "always":
+		return false, nil
+	case "never":
+		return true, nil
+	}
+	return false, fmt.Errorf("LODE_SPEC_OPEN_CANDIDATE: want always or never, got %q", cfg.SpecOpenCandidate)
 }
 
 // docCompare is the comparison of d's unaccepted text, nil when its text is

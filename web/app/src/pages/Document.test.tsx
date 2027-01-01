@@ -158,6 +158,24 @@ test("a spec with an open candidate opens on what it changes", async () => {
   expect(router.state.location.href).toBe(SPEC)
 })
 
+test("a server can open a spec on the accepted text, one link away from the candidate", async () => {
+  openCandidate({ onRequest: true })
+  const { router } = await renderApp(SPEC)
+  expect(await screen.findByRole("group", { name: "Amended by WL-REQ-10" })).toBeInTheDocument()
+  const body = await part("Body")
+  expect(body.querySelector("ins")).toBeNull()
+  expect(await screen.findByText("A candidate revision is open")).toBeInTheDocument()
+  const which = within(screen.getByRole("navigation", { name: "Which text" }))
+  expect(which.getByText("With amendments")).toHaveAttribute("aria-current", "true")
+  await userEvent.click(which.getByRole("link", { name: "Candidate" }))
+  await waitFor(() => expect(body.querySelector("ins.bn-inserted")).toHaveTextContent("32"))
+  expect(body).toHaveTextContent("This shows what the candidate, version 3, changes in version 2, the last accepted one.")
+  expect(router.state.location.href).toBe(`${SPEC}?view=revision`)
+  await userEvent.click(which.getByRole("link", { name: "With amendments" }))
+  expect(await screen.findByRole("group", { name: "Amended by WL-REQ-10" })).toBeInTheDocument()
+  expect(router.state.location.href).toBe(SPEC)
+})
+
 test("a version nobody accepted is compared with the last accepted one", async () => {
   Object.assign(docPages[0], { status: "draft", compare: { from: 1, to: 2 } })
   await renderApp(SPEC)

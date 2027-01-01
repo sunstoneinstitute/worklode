@@ -683,6 +683,45 @@ func TestDocPageActsOnlyOnDraft(t *testing.T) {
 	}
 }
 
+// TestDocPageOpensOnTheCandidate: LODE_SPEC_OPEN_CANDIDATE decides what a spec
+// with an open candidate opens on, and an address that names a view shows it
+// whatever the setting.
+func TestDocPageOpensOnTheCandidate(t *testing.T) {
+	t.Parallel()
+	for setting, opens := range map[string]string{"": "revision", "always": "revision", "never": "published"} {
+		t.Run("set to "+setting, func(t *testing.T) {
+			t.Parallel()
+			st, h, token := newTestServerWithConfig(t, api.Config{WebOpen: true, SpecOpenCandidate: setting})
+			createProject(t, st, "proj")
+			d := acceptedSpec(t, h, token, "proj", "025-documents-in-the-backbone", 25)
+			if rr := doReq(t, h, "POST", docPath(d.ID, "/revise"), token, nil); rr.Code/100 != 2 {
+				t.Fatalf("open a candidate = %d, body %s", rr.Code, rr.Body)
+			}
+			const at = "/projects/proj/spec/25"
+			for asked, want := range map[string]string{"": opens, "?view=revision": "revision", "?view=published": "published"} {
+				page := readDocPage(t, h, token, at+asked)
+				if page.View != want {
+					t.Errorf("%q shows %s, want %s", asked, page.View, want)
+				}
+				if c := page.Compare; c == nil || !c.Candidate || c.OnRequest != (opens == "published") {
+					t.Errorf("%q compares %+v", asked, c)
+				}
+			}
+		})
+	}
+}
+
+// TestSpecOpenCandidateIsRefused: a value the server does not know stops it
+// from starting, and the message names the variable and what it takes.
+func TestSpecOpenCandidateIsRefused(t *testing.T) {
+	t.Parallel()
+	st := store.OpenTestStore(t)
+	_, _, err := api.NewServer(st, api.Config{SpecOpenCandidate: "sometimes"})
+	if err == nil || !strings.Contains(err.Error(), `LODE_SPEC_OPEN_CANDIDATE: want always or never, got "sometimes"`) {
+		t.Errorf("err = %v", err)
+	}
+}
+
 // TestDocPageCandidate: an open candidate revision names who opened it and
 // whether the reader may accept it, and leaves the accepted text in place
 // (WL-REQ-219).

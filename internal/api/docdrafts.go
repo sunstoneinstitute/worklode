@@ -43,8 +43,8 @@ func docDrafts(d *model.DocDetail, rules []model.DocDraft, projects map[string]s
 
 // docView is what the page shows: the view p names when page has it, and
 // otherwise the published text. With none named it opens on the drafts for
-// someone who wrote one of them, else on the comparison there is, if any
-// (WL-REQ-1924, WL-REQ-1926).
+// someone who wrote one of them, else on the comparison there is, if any, and if
+// the server opens a page on it (WL-REQ-1924, WL-REQ-1926).
 func docView(p model.DocPageParams, page *model.DocPage, viewer string) string {
 	switch p.View {
 	case "drafts", "changes":
@@ -61,7 +61,7 @@ func docView(p model.DocPageParams, page *model.DocPage, viewer string) string {
 		case p.Body != "":
 		case page.Drafts != nil && slices.ContainsFunc(page.Drafts.Rules, wrote):
 			return "drafts"
-		case page.Compare != nil:
+		case page.Compare != nil && !page.Compare.OnRequest:
 			return "revision"
 		}
 	}
