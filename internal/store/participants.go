@@ -482,6 +482,92 @@ func AddParticipant(tx *sql.Tx, now time.Time, projectID, actorID, role string, 
 	})
 }
 
+// RequireCrewAuthority refuses a Crew change on an investigation by somebody
+// who has no say in it (WL-REQ-1605): its Crew change its ordinary members, and
+// the lead or an administrator changes the deputy, who holds the lead's
+// authority. target is whose membership changes, "" for a person who cannot
+// sign in yet; deputy says the change makes them the deputy. Anyone may step
+// down themselves. Every other project keeps its open Crew.
+//
+// It takes the project's row lock, so a handoff cannot pass the check.
+func RequireCrewAuthority(tx *sql.Tx, projectID, target string, deputy bool, by string, admin bool) error {
+	f, err := lifecycleIdentity(context.Background(), tx, projectID)
+	if err != nil || !f.HasStages() || admin || by == "" {
+		return err
+	}
+	if err := requireOpenProject(tx, projectID); err != nil {
+		return err
+	}
+	var member, lead, targetDeputy bool
+	if err := tx.QueryRow(
+		`SELECT coalesce(bool_or(actor_id = $2), false), coalesce(bool_or(actor_id = $2 AND is_lead), false),
+		        coalesce(bool_or(actor_id = $3 AND is_deputy), false)
+		   FROM project_participants WHERE project_id = $1`, projectID, by, target).Scan(&member, &lead, &targetDeputy); err != nil {
+		return fmt.Errorf("read the standing of %s in project %s: %w", by, projectID, err)
+	}
+	switch {
+	case !member:
+		return plainly(ErrForbidden, "only somebody on this project's Crew can change it; ask one of them to add you")
+	case (deputy || targetDeputy && target != by) && !lead:
+		return plainly(ErrForbidden, "the deputy can do everything the lead can, so only the project lead or an administrator chooses who that is")
+	}
+	return nil
+}
+
+// RequirePlanAuthority refuses a change to an investigation's plan by somebody
+// outside its Crew: its milestones and deliverables, a state reported by hand,
+// and a sign-off asked for by hand (WL-REQ-1605). An administrator may make
+// one too. kind and id name what changes: "project" and its id, or the kind and
+// id an approval would carry. Every other project keeps its open plan, and an
+// id that names nothing is left to the writer.
+//
+// It takes the project's row lock, so leaving the Crew cannot pass the check.
+func RequirePlanAuthority(tx *sql.Tx, kind, id, by string, admin bool) error {
+	if admin || by == "" {
+		return nil
+	}
+	subject := eventSubject{"project", id}
+	if kind != "project" {
+		subject = approvalSubject(kind, id)
+	}
+	projectID, err := subjectProject(tx, subject)
+	if err != nil || projectID == "" {
+		return err
+	}
+	f, err := lifecycleIdentity(context.Background(), tx, projectID)
+	if err != nil || !f.HasStages() {
+		return err
+	}
+	if err := requireOpenProject(tx, projectID); err != nil {
+		return err
+	}
+	member, err := inCrew(tx, projectID, by)
+	if err != nil {
+		return err
+	}
+	return checkPlanAuthority(f, member, by, admin)
+}
+
+// checkPlanAuthority is the rule of RequirePlanAuthority on a project that is
+// open; member says whether by is in its Crew.
+func checkPlanAuthority(f *LifecycleFacts, member bool, by string, admin bool) error {
+	if admin || by == "" || member || !f.HasStages() {
+		return nil
+	}
+	return plainly(ErrForbidden, "only somebody on this project's Crew can change what it delivers and which sign-offs it needs; ask the project lead to add you")
+}
+
+// inCrew reports whether actorID is in the project's Crew.
+func inCrew(q queryer, projectID, actorID string) (bool, error) {
+	var member bool
+	if err := q.QueryRowContext(context.Background(),
+		`SELECT EXISTS (SELECT 1 FROM project_participants WHERE project_id = $1 AND actor_id = $2)`,
+		projectID, actorID).Scan(&member); err != nil {
+		return false, fmt.Errorf("crew of project %s: %w", projectID, err)
+	}
+	return member, nil
+}
+
 // NotOnCrew refuses to act on a Crew member the project does not have, which is
 // what a second person hears who removes somebody.
 func (s *Store) NotOnCrew(actorID string) error { return notOnCrew(s.db, actorID) }

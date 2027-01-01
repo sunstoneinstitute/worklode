@@ -312,11 +312,17 @@ func RenameRef(tx *sql.Tx, now time.Time, in model.RefRenameInput, eventID int64
 	if err != nil {
 		return res, err
 	}
-	if n.kind == "task" {
+	switch n.kind {
+	case "task":
 		// A dossier's revision and sign-offs name the task by its ref.
-		if err := refuseIntakeRename(tx, n.id); err != nil {
-			return res, err
-		}
+		err = refuseIntakeRename(tx, n.id)
+	case "milestone":
+		err = keepFlowPiece(tx, "milestones", n.id)
+	case "deliverable":
+		err = keepFlowPiece(tx, "deliverables", n.id)
+	}
+	if err != nil {
+		return res, err
 	}
 	if in.Kind != "" && in.Kind != n.kind {
 		return res, fmt.Errorf("%s is a %s, not a %s: %w", in.From, n.kind, in.Kind, ErrInvalidInput)
@@ -418,6 +424,9 @@ func checkMove(tx *sql.Tx, n renameNode, moving bool, project, key string) error
 			return fmt.Errorf("%s still holds %d tasks or deliverables; detach them before moving it: %w", n.ref, n1, ErrInvalidInput)
 		}
 	case "deliverable":
+		if err := keepFlowDeliverable(tx, n.id); err != nil {
+			return err
+		}
 		err = tx.QueryRow(`SELECT count(*) FROM deliverables WHERE id = $1 AND milestone_id IS NOT NULL`, n.id).Scan(&n1)
 		if err == nil && n1 > 0 {
 			return fmt.Errorf("%s is in a milestone; detach it before moving it: %w", n.ref, ErrInvalidInput)
