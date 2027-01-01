@@ -47,6 +47,8 @@ const (
 // The repository is a private one without branch rules, a merge queue or
 // required checks. In the middle of the agent's work the runner is killed, and
 // a new one goes on.
+//
+// The agents are plain processes. nightSandbox puts them into containers.
 func TestRunFromReadyToLanded(t *testing.T) {
 	t.Parallel()
 	n := newNightStory(t)
@@ -339,8 +341,9 @@ func (n *nightStory) run(merge bool) model.Run {
 func (n *nightStory) serve(run int64, more ...string) *exec.Cmd {
 	n.t.Helper()
 	args := []string{"run", "serve", "--github-repo", nightRepo, "--github-app", "5", "--github-url", n.hub.url, "--git-url", "file://" + n.hub.dir,
-		"--sandbox", "process", "--model", n.price.Model, "--author", "Night agents <agents@example.com>",
+		"--model", n.price.Model, "--author", "Night agents <agents@example.com>",
 		"--max-output-tokens", "200", "--state-dir", n.state, "--interval", "1s"}
+	args = append(args, nightSandbox()...)
 	if len(n.pays) > 0 {
 		args = append(args, n.pays...)
 	} else {
@@ -352,14 +355,32 @@ func (n *nightStory) serve(run int64, more ...string) *exec.Cmd {
 	cmd := exec.CommandContext(n.ctx, filepath.Join(n.bin, "lode"), append(args, more...)...)
 	cmd.Env = []string{
 		"PATH=" + n.bin + string(filepath.ListSeparator) + os.Getenv("PATH"), "HOME=" + n.t.TempDir(),
-		"LODE_SERVER=" + n.server, "CREDENTIALS_DIRECTORY=" + n.creds,
+		"LODE_SERVER=" + n.server, "CREDENTIALS_DIRECTORY=" + n.creds, "DOCKER_HOST=" + os.Getenv("DOCKER_HOST"),
 	}
 	cmd.Stdout, cmd.Stderr = n.out, n.out
 	n.must(cmd.Start())
 	return cmd
 }
 
-// killAgents ends what a failed test leaves running.
+// nightSandbox is what the agents run in: plain processes or, with
+// TEST_WORKER_IMAGE naming a build of .worklode/Dockerfile's `standin` target,
+// containers. With TEST_AGENTS_ACCOUNT their Docker is that account's, and
+// TEST_SOCKETS_DIR is then the directory for --sockets-dir. Run such tests with
+// -parallel 1: every story's first agent has the same number, and so the same
+// container.
+func nightSandbox() []string {
+	image := os.Getenv("TEST_WORKER_IMAGE")
+	if image == "" {
+		return []string{"--sandbox", "process"}
+	}
+	args := []string{"--image", image, "--sandbox-disk-gib", "4", "--sandbox-disk-free-gib", "1", "--sandbox-memory-gib", "1", "--sandbox-cpus", "1"}
+	if account := os.Getenv("TEST_AGENTS_ACCOUNT"); account != "" {
+		args = append(args, "--agents-account", account, "--sockets-dir", os.Getenv("TEST_SOCKETS_DIR"))
+	}
+	return args
+}
+
+// killAgents ends what a failed test leaves running, other than containers.
 func killAgents(state string) {
 	dirs, _ := filepath.Glob(filepath.Join(state, "runs", "*", "sandboxes"))
 	for _, dir := range dirs {

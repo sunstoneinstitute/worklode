@@ -378,12 +378,15 @@ The agents of an unattended run (WL-SPEC-86) work in containers on this machine,
 beside CI's. `internal/runner/sandbox` starts them, and its package comment says
 what they can reach. For the machine this matters:
 
-- **The daemon is the one `DOCKER_HOST` names.** A rootless daemon of a dedicated
-  user keeps the runner out of the `docker` group, which is root on hel01 by
-  another name. The runner then has to be that user. It needs cgroup v2 with
-  the memory and pids controllers, which systemd delegates by default. Without
-  them the runner starts no agent. For a CPU limit as well, add
-  `Delegate=cpu cpuset io memory pids` to `user@.service`.
+- **The daemon is the one `DOCKER_HOST` names.** Whoever gets out of a container
+  is the account that the daemon runs as. On hel01 that must be neither root nor
+  the runner, so a rootless daemon of a third account holds the containers. The
+  runner is told its name (`--agents-account`) and refuses any other. The runner
+  is in that account's group, which opens the daemon's socket, and shares one
+  directory with it, for the sockets it listens on (`--sockets-dir`).
+- **A rootless daemon needs cgroup v2** with the memory and pids controllers, which
+  systemd delegates by default. Without them the runner starts no agent. For a
+  CPU limit as well, add `Delegate=cpu cpuset io memory pids` to `user@.service`.
 - **Its containers carry labels, `worklode.role` first of all**, and it touches no
   others. `docker ps --all --filter label=worklode.role` lists them.
 - **One agent gets 8 CPUs, 16 GiB of memory, 4096 processes and 40 GiB of disk**

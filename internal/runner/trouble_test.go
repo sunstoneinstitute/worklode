@@ -119,6 +119,30 @@ func halves(runner.Spec) runnertest.Script {
 	}
 }
 
+// TestRefusedBundlesHaveAnEnd has so many refused bundles on the runner's disk
+// already that another one stays in its sandbox.
+func TestRefusedBundlesHaveAnEnd(t *testing.T) {
+	n := one(t, nil, halves)
+	kept := filepath.Join(n.dir, "runs", "99", "bundles", "1.refused.bundle")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(kept), 0o700), os.WriteFile(kept, nil, 0o600), os.Truncate(kept, 8*runner.MaxBundle)); err != nil {
+		t.Fatal(err)
+	}
+	n.cfg.Repo = &oddRepo{Repo: n.repo, save: func(context.Context, string) error {
+		return &runner.RefusedError{What: "take the work over", Err: errors.New("second.txt has 60 MiB")}
+	}}
+	n.play()
+	a := n.attempt("WL-1")
+	if a.State != model.AttemptParked || !strings.Contains(a.SavedAt, "the workspace of agent") || strings.Contains(a.SavedAt, ".refused.bundle") {
+		t.Errorf("the attempt is %s, and its work at %q", a.State, a.SavedAt)
+	}
+	if left, _ := filepath.Glob(filepath.Join(n.dir, "runs", "*", "bundles", "*")); len(left) != 1 {
+		t.Errorf("the runner's disk has %q", left)
+	}
+	if boxes, err := n.boxes.List(t.Context(), 1); err != nil || len(boxes) != 1 {
+		t.Errorf("the sandbox did not stay: %v, %v", boxes, err)
+	}
+}
+
 // TestHalfTheWorkIsNoChange has the last work of an agent refused. What was
 // saved while it worked is half of the task, whatever the agent said.
 func TestHalfTheWorkIsNoChange(t *testing.T) {
@@ -556,8 +580,17 @@ func TestMergedBeforeItsNumberIsKnown(t *testing.T) {
 }
 
 // TestMachineGoneForGood must not cost the work, nor the truth about the money.
+// Nor may the way to the workspace get lost, wherever that is.
 func TestMachineGoneForGood(t *testing.T) {
+	t.Run("in a folder", func(t *testing.T) { machineGoneForGood(t, nil) })
+	t.Run("in a container", func(t *testing.T) {
+		machineGoneForGood(t, func(id int64) string { return fmt.Sprintf("/workspace in the container box-%d", id) })
+	})
+}
+
+func machineGoneForGood(t *testing.T, at func(int64) string) {
 	n := one(t, nil, nil)
+	n.cfg.WorkspaceAt = at
 	n.minutes(12)
 	branch := "worklode/saved/" + runnertest.Branch("WL-1")
 	a := n.attempt("WL-1")
@@ -586,7 +619,11 @@ func TestMachineGoneForGood(t *testing.T) {
 	}
 	// Its last minutes are in no copy, so the place where they may still be is
 	// not forgotten.
-	if place := fmt.Sprintf("the workspace of agent %d ", a.Agents[0].ID); !strings.HasPrefix(a.SavedAt, place) {
+	place := fmt.Sprintf("the workspace of agent %d (", a.Agents[0].ID)
+	if at != nil {
+		place += at(a.Agents[0].ID) + ")"
+	}
+	if !strings.HasPrefix(a.SavedAt, place) {
 		t.Errorf("the server names %q, want %s", a.SavedAt, place)
 	}
 	// The run paid all of it, and the task what the lost meter let through.

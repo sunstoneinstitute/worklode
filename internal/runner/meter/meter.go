@@ -59,6 +59,9 @@ type Config struct {
 	// Sockets is the directory that holds one directory per agent. Only the
 	// runner's user can enter it. A socket's path must fit in about 100 bytes.
 	Sockets string
+	// SocketsGroup is a group that may pass through Sockets as well, for a Docker
+	// daemon that runs as another user. The runner has to be in it. Optional.
+	SocketsGroup int
 	// Listen is a TCP address to listen on as well, for sandboxes that cannot
 	// mount a socket. Optional. A caller is then known by its key alone, and
 	// a tunnel needs the key as the proxy's password.
@@ -197,7 +200,7 @@ func New(cfg Config) (*Meter, error) {
 	if err := os.MkdirAll(cfg.Sockets, 0o700); err != nil {
 		return nil, fmt.Errorf("make the directory of the meter's sockets: %w", err)
 	}
-	if err := os.Chmod(cfg.Sockets, 0o700); err != nil {
+	if err := closeSockets(cfg.Sockets, cfg.SocketsGroup); err != nil {
 		return nil, fmt.Errorf("close the directory of the meter's sockets to others: %w", err)
 	}
 	j, entries, err := openJournal(cfg.Dir)
@@ -223,6 +226,17 @@ func New(cfg Config) (*Meter, error) {
 	}
 	cfg.Metrics.watch(m)
 	return m, nil
+}
+
+// closeSockets lets nobody but the runner into dir, and one group pass it.
+func closeSockets(dir string, group int) error {
+	if group == 0 {
+		return os.Chmod(dir, 0o700)
+	}
+	if err := os.Chown(dir, -1, group); err != nil {
+		return err
+	}
+	return os.Chmod(dir, 0o710)
 }
 
 // checkModel looks at what the meter needs for model calls.

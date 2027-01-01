@@ -69,6 +69,7 @@ type serveOptions struct {
 	sandbox      string
 	image        string
 	limits       sandbox.Limits
+	account      accountOptions // of the agents' Docker
 	model        string
 	effort       string
 	outputTokens int
@@ -211,6 +212,20 @@ anybody reading along.
 A service manager that stops such a runner must signal the runner alone, which
 ends Claude Code itself: KillMode=mixed in systemd. By default systemd signals
 every process of the unit, and the agents would be cut off at once.
+
+An agent that finds a way out of its container is the account that Docker runs as.
+If that is the runner's own, it can read everything above. So let a rootless
+Docker of another account hold the containers, point DOCKER_HOST at its socket,
+and name the account with --agents-account. That account must be allowed to do
+nothing else on this machine. The runner has to be in its group, to reach the
+socket, and it must not be in the runner's. The runner then refuses any other
+Docker, its own account's above all. The two share no files: the work goes into a
+container and out of it through Docker. Only the sockets on which the runner
+listens for its agents are in a directory that both can get to:
+
+  install -d -o <runner> -g <agents' group> -m 0710 <--sockets-dir>
+
+Without the flag it says at the start whose Docker it uses, and goes on.
 
 The GitHub App needs these permissions on the repository:
 
@@ -356,6 +371,8 @@ next runner goes on with the same conversation.`,
 	f.StringVar(&o.deployFlow, "deploy-workflow", "", "instead of --environment: the file name of the workflow that deploys, like deploy.yml, whose success counts as the deploy")
 	f.StringVar(&o.sandbox, "sandbox", "docker", "what an agent runs in: docker, or process, which isolates nothing, takes claude and lode from PATH, and is for tests")
 	f.StringVar(&o.image, "image", "", "the worker image for --sandbox docker, as scripts/worker-image.sh prints it")
+	f.StringVar(&o.account.name, "agents-account", "", "the Unix account that the agents' Docker runs as; the runner refuses any other Docker, and starts nothing under its own account")
+	f.StringVar(&o.account.sockets, "sockets-dir", "", "with --agents-account: a directory that this account can pass and nobody else, for the sockets between the runner and its agents")
 	f.StringVar(&o.model, "model", "", "the model the agents use (required)")
 	f.StringVar(&o.effort, "effort", "", "the agents' reasoning effort (default: the model's own)")
 	f.IntVar(&o.outputTokens, "max-output-tokens", 32_000, "the longest answer an agent may ask the model for; each call holds back the money for it")
@@ -423,6 +440,9 @@ func runServe(cmd *cobra.Command, o serveOptions) error {
 		if left, _ := runner.Unfinished(o.stateDir, o.githubRepo); !slices.Contains(left, o.runID) {
 			return err
 		}
+	}
+	if err := o.whose(ctx, say); err != nil {
+		return err
 	}
 	s, err := newServed(ctx, o, creds, c, cfg, say)
 	if err != nil {
@@ -644,8 +664,12 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 	if err != nil {
 		return nil, err
 	}
+	sockets, group, err := o.socketsDir(runDir)
+	if err != nil {
+		return nil, err
+	}
 	mc := meter.Config{
-		Dir: meterDir, Sockets: filepath.Join(runDir, "sockets"),
+		Dir: meterDir, Sockets: sockets, SocketsGroup: group,
 		ProviderURL: o.providerURL, ProviderKey: creds[credProviderKey], Prices: s.prices, Plain: plain,
 		Hosts: allowedHosts(repo, cfg.ServerURL), AheadMicros: aheadMicros,
 		// The runner that knows the agents is made below, and starts none before.
@@ -691,8 +715,9 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 			}
 			return prompt.For(prompt.Input{Purpose: p, Task: a.Task, Branch: a.Branch, DefaultBranch: "origin/" + main, Check: check, Requests: want})
 		},
-		Env: agentEnv(o, agentServer, author),
-		Log: say, Metrics: o.metrics.runner, Parallel: o.parallel, Interval: o.interval,
+		Env:         agentEnv(o, agentServer, author),
+		WorkspaceAt: o.workspaceAt,
+		Log:         say, Metrics: o.metrics.runner, Parallel: o.parallel, Interval: o.interval,
 	})
 	if err != nil {
 		s.close()
@@ -702,17 +727,31 @@ func newServed(ctx context.Context, o serveOptions, creds map[string]string, c *
 }
 
 func newLauncher(o serveOptions, runDir string, sockets func(agentID int64) string) (runner.Launcher, error) {
-	logs := filepath.Join(runDir, "logs") // why an agent died is nowhere else
 	switch o.sandbox {
 	case "docker":
-		if o.image == "" {
-			return nil, errors.New("--sandbox docker needs a worker image (--image); scripts/worker-image.sh builds one and prints its name")
-		}
-		return sandbox.NewDocker(sandbox.DockerConfig{Image: o.image, Sockets: sockets, Logs: logs, Limits: o.limits})
+		return o.docker(runDir, sockets)
 	case "process":
-		return sandbox.NewProcess(sandbox.ProcessConfig{Dir: filepath.Join(runDir, "sandboxes"), Sockets: sockets, Logs: logs, Unsandboxed: true})
+		if _, err := o.agentsAccount(); err != nil {
+			return nil, err
+		}
+		return sandbox.NewProcess(sandbox.ProcessConfig{Dir: filepath.Join(runDir, "sandboxes"), Sockets: sockets, Logs: logsIn(runDir), Unsandboxed: true})
 	}
 	return nil, fmt.Errorf("--sandbox is docker or process, not %q", o.sandbox)
+}
+
+// logsIn is where the end of every agent's log is kept. Why an agent died is
+// nowhere else.
+func logsIn(runDir string) string { return filepath.Join(runDir, "logs") }
+
+func (o serveOptions) docker(runDir string, sockets func(agentID int64) string) (*sandbox.Docker, error) {
+	if o.image == "" {
+		return nil, errors.New("--sandbox docker needs a worker image (--image); scripts/worker-image.sh builds one and prints its name")
+	}
+	account, err := o.agentsAccount()
+	if err != nil {
+		return nil, err
+	}
+	return sandbox.NewDocker(sandbox.DockerConfig{Image: o.image, Sockets: sockets, Dir: runDir, Logs: logsIn(runDir), Limits: o.limits, Account: account})
 }
 
 func prText(a model.RunAttempt, r runner.Result) (title, body string) {

@@ -98,6 +98,9 @@ type Config struct {
 	Prompt func(p model.AgentPurpose, a model.RunAttempt, check *run.Check, want *run.Requests) (string, error)
 	// Env is Spec.Env for a launch with this task token and meter key.
 	Env func(taskToken, meterKey string) map[string]string
+	// WorkspaceAt says where a person finds the workspace of an agent. Optional:
+	// without it, or when it says nothing, that is Spec.Workspace.
+	WorkspaceAt func(agentID int64) string
 
 	// Log takes one plain line per thing that happened. Optional.
 	Log func(line string)

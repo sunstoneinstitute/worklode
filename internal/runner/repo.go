@@ -90,7 +90,7 @@ func NewRepo(cfg RepoConfig) (*GitRepo, error) {
 		return nil, errors.New("a repository needs a directory, a URL and an author")
 	}
 	if cfg.MaxBundle <= 0 {
-		cfg.MaxBundle = 512 << 20
+		cfg.MaxBundle = MaxBundle
 	}
 	if cfg.MaxFile <= 0 {
 		cfg.MaxFile = 50 << 20

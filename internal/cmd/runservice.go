@@ -60,6 +60,9 @@ func serveAll(ctx context.Context, cmd *cobra.Command, o serveOptions, getenv fu
 	if _, _, err := o.check(creds); err != nil {
 		return err
 	}
+	if err := o.whose(ctx, say); err != nil {
+		return err
+	}
 	if err := cmp.Or(o.signedIn(ctx, creds), s.permitted(ctx)); err != nil {
 		if left, _ := runner.Unfinished(o.stateDir, o.githubRepo); len(left) == 0 {
 			return err

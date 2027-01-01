@@ -1503,7 +1503,11 @@ func (r *Runner) saveDead(ctx context.Context, a model.RunAttempt, box Status) e
 }
 
 func (r *Runner) workspaceOf(agent int64) string {
-	return fmt.Sprintf("the workspace of agent %d (%s) on %s", agent, r.st.workspace(agent), hostname())
+	at := ""
+	if r.cfg.WorkspaceAt != nil {
+		at = r.cfg.WorkspaceAt(agent)
+	}
+	return fmt.Sprintf("the workspace of agent %d (%s) on %s", agent, cmp.Or(at, r.st.workspace(agent)), hostname())
 }
 
 // giveUpSaving leaves the last work of an agent where it is, for a person. What
@@ -1599,11 +1603,30 @@ func (r *Runner) save(ctx context.Context, a model.RunAttempt, box Status) error
 	return nil
 }
 
+// maxAside is how much disk the bundles take that the runner refused, those of
+// earlier runs among them. They stay until a person deletes them, and an agent can
+// make as many as it is started.
+const maxAside = 8 * MaxBundle
+
 // setAside keeps the bundle of a dead agent, under a name that says that nobody
-// should open it unawares, and returns the place.
+// should open it unawares, and returns the place. When there are too many already,
+// it deletes the bundle and fails, so that the work stays in the sandbox.
 func (r *Runner) setAside(agent int64) (string, error) {
-	held := strings.TrimSuffix(r.st.bundle(agent), ".bundle") + ".refused.bundle"
-	if err := os.Rename(r.st.bundle(agent), held); err != nil {
+	path := r.st.bundle(agent)
+	held := strings.TrimSuffix(path, ".bundle") + ".refused.bundle"
+	bundles := filepath.Join(r.st.root, "runs", "*", "bundles", "*.refused.bundle")
+	aside, _ := filepath.Glob(bundles) // it fails for a bad pattern alone
+	var size int64
+	for _, name := range append(aside, path) {
+		if info, err := os.Stat(name); err == nil && name != held {
+			size += info.Size()
+		}
+	}
+	if size > maxAside {
+		_ = os.Remove(path)
+		return "", fmt.Errorf("the refused bundles in %s take more than %d GiB, so delete some", bundles, int64(maxAside)>>30)
+	}
+	if err := os.Rename(path, held); err != nil {
 		return "", fmt.Errorf("keep the bundle of agent %d: %w", agent, err)
 	}
 	return "the bundle " + held + " on " + hostname(), nil

@@ -160,7 +160,14 @@ func newMeter(t *testing.T) *fakeMeter {
 	if err := os.Mkdir(m.dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(parent, 0o700); err != nil {
+	mode := os.FileMode(0o700)
+	if a := agentsAccount(); a != nil {
+		mode = 0o710
+		if err := os.Chown(parent, -1, a.GID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(parent, mode); err != nil {
 		t.Fatal(err)
 	}
 	ln, err := net.Listen("unix", filepath.Join(m.dir, SocketName))
@@ -239,7 +246,7 @@ func status(t *testing.T, l runner.Launcher, runID int64) runner.Status {
 }
 
 func agentLog(workspace string) string {
-	b, _ := os.ReadFile(filepath.Join(workspace, logFile))
+	b, _ := peek(workspace, logFile)
 	return string(b)
 }
 
@@ -284,6 +291,9 @@ func start(t *testing.T, l runner.Launcher, spec runner.Spec) {
 	})
 	if err := l.Start(t.Context(), spec); err != nil {
 		t.Fatalf("start: %v", err)
+	}
+	if _, ok := l.(*Docker); ok {
+		workspaces.Store(spec.Workspace, agentName(spec.Agent.ID))
 	}
 }
 
@@ -451,13 +461,12 @@ func (lt launcherTest) testKillMidEdit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	busy := filepath.Join(spec.Workspace, ".worktrees", testBranch, "busy.txt")
-	size := func() int64 {
-		info, err := os.Stat(busy)
+	size := func() int {
+		b, err := peek(spec.Workspace, ".worktrees/"+testBranch+"/busy.txt")
 		if err != nil {
 			t.Fatal(err)
 		}
-		return info.Size()
+		return len(b)
 	}
 	at := size()
 	time.Sleep(300 * time.Millisecond)
@@ -468,7 +477,10 @@ func (lt launcherTest) testKillMidEdit(t *testing.T) {
 	if s.Alive || s.Result != nil || s.ExitCode != 137 {
 		t.Errorf("after Kill: %+v", s)
 	}
-	index, _ := os.ReadFile(filepath.Join(spec.Workspace, ".git/worktrees", testBranch, "index"))
+	index, err := peek(spec.Workspace, ".git/worktrees/"+testBranch+"/index")
+	if err != nil {
+		t.Fatal(err)
+	}
 	got := p.export(t, l, spec.Agent.ID)
 	for name, want := range map[string]string{
 		"a.txt": "one\nedited\nthree", "new/deep.txt": "untracked", "staged.txt": "staged",
@@ -480,7 +492,7 @@ func (lt launcherTest) testKillMidEdit(t *testing.T) {
 	if files := got.files(savedSnapshot); strings.Contains(files, "noise.log") || strings.Contains(files, "b.txt") {
 		t.Errorf("the snapshot holds an ignored or a deleted file:\n%s", files)
 	}
-	if after, _ := os.ReadFile(filepath.Join(spec.Workspace, ".git/worktrees", testBranch, "index")); !bytes.Equal(index, after) {
+	if after, _ := peek(spec.Workspace, ".git/worktrees/"+testBranch+"/index"); !bytes.Equal(index, after) {
 		t.Error("Export touched the agent's index")
 	}
 }
@@ -633,7 +645,12 @@ func (lt launcherTest) testHostileWorkspace(t *testing.T) {
 		t.Error("something from the workspace ran on the host")
 	}
 	// The traps are real: git on the workspace walks into them.
-	_ = exec.Command("git", "-c", "safe.directory=*", "-C", spec.Workspace, "status").Run()
+	trap := spec.Workspace
+	if _, err := os.Stat(trap); err != nil {
+		trap = t.TempDir()
+		dockerOutput(t, "cp", agentName(spec.Agent.ID)+":"+workspacePath+"/.git", trap)
+	}
+	_ = exec.Command("git", "-c", "safe.directory=*", "-C", trap, "status").Run()
 	if _, err := os.Stat(ran); err != nil {
 		t.Error("the traps do not work, so this test proves nothing")
 	}
