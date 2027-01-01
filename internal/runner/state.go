@@ -248,7 +248,13 @@ func (st attemptState) doubt() string {
 // lost before that.
 func (st attemptState) mergedNote(number int64, head string) string {
 	out := st.Unseen
-	if s := st.Save; s != nil && s.Agent != 0 && (s.Changed && s.SHA != head && !slices.Contains(s.Was, head) || s.Snapshot != "" || s.Other > 0) {
+	s := st.Save
+	if s == nil || s.Agent == 0 {
+		return out
+	}
+	// An agent that added nothing leaves what the pull request had before it.
+	nothing := !s.Changed || s.SHA == head || slices.Contains(s.Was, head) || !s.Added && slices.Contains(st.Heads, s.SHA)
+	if !nothing || s.Snapshot != "" || s.Other > 0 {
 		out = sentence(out, fmt.Sprintf("#%d has merged, and not all that the last agent did is in it: the rest is on the machine that ran it, %s.", number, hostname()))
 	}
 	return out

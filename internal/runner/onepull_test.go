@@ -225,6 +225,24 @@ func TestMergedAtAnOlderCommitAndALostMachine(t *testing.T) {
 	}
 }
 
+// TestMergedWhileAnAgentHadDoneNothing: somebody pushes and merges, and the agent that
+// was at it had added nothing yet. Nobody has to look for more on the lost machine.
+func TestMergedWhileAnAgentHadDoneNothing(t *testing.T) {
+	n := leftBefore(t, "it adds a migration", commits)
+	n.hub.Say(1, "ann", "rename a.txt", true)
+	n.until(func() bool { return len(n.startedFor("WL-7")) == 1 })
+	n.minutes(2)
+	n.remote.PushAs(runnertest.Branch("WL-7"), runnertest.Commit{Msg: "Mine", Files: map[string]string{"mine.txt": "mine"}})
+	n.hub.Look() // GitHub shows it
+	n.hub.MergeAs(1)
+	n.until(func() bool { return n.said("WL-7: merged as") })
+	n.gone()
+	n.play()
+	if a := n.attempt("WL-7"); a.State != model.AttemptLanded || strings.Contains(a.Note, "the machine that ran it") {
+		t.Errorf("it says %q\n%s", a.Note, n.story())
+	}
+}
+
 // TestMergedWithoutTheRepairOfALostMachine has a person merge what the run
 // pushed before, while the repair is on one machine only, and loses that. It
 // may have told the server of the merge before.
