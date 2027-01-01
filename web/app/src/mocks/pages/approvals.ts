@@ -119,7 +119,7 @@ export const handlers = [
     if (decision_sha256 !== stands(found)) {
       const own = found.resolving_actor === db.me.id
       // Sent again after the answer got lost: it is done
-      if (own && found.state === state && (found.decision_note ?? "") === (note ?? "").trim()) return HttpResponse.json<Ok<"/api/v1/approvals/{id}/decide", "post">>({ ...found, note: found.note ?? undefined })
+      if (own && found.state === state && (found.decision_note ?? "") === (note ?? "").trim()) return HttpResponse.json<Ok<"/api/v1/approvals/{id}/decide", "post">>(found)
       const said = found.decision_note ? `: “${found.decision_note}”` : ""
       return refuseChanged("recorded", found.entity_ref!, `${own ? "you already" : found.resolving_actor_name} ${DID[found.state!]} ${found.entity_ref}${own ? "" : " after you read it"}${said}`)
     }
@@ -134,7 +134,7 @@ export const handlers = [
     found.resolving_actor_name = "Mona Reviewer"
     found.resolved_at = "2026-10-20T10:00:00Z"
     found.decision_source = "web"
-    const body: Ok<"/api/v1/approvals/{id}/decide", "post"> = { ...found, note: found.note ?? undefined }
+    const body: Ok<"/api/v1/approvals/{id}/decide", "post"> = found
     return HttpResponse.json(body)
   }),
 

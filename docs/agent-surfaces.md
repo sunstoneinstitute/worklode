@@ -222,10 +222,13 @@ refuses `request_changes` and `reject` without one (WL-REQ-1847). An editorial
 sign-off also needs `--revision`, the version the approver read;
 `lode approval list` prints it in the REVISION column. An impact review cannot
 be decided before its note is written, which only a browser session does.
-The MCP tool `approval_decide` takes the same `revision`. A token whose
+The answer names the project a decision created, `promoted_to` in `--json`. The
+MCP tool `approval_decide` takes the same `revision`. A token whose
 groups were synced more than 24 hours ago cannot decide a row that needs a
 group; the refusal says to run `lode login` or reconnect the MCP connector.
 A task-scoped token cannot decide at all.
+
+An unknown `--actor` on `lode approval add` is a 422.
 
 ## Reviewing a document or a change
 

@@ -51,6 +51,9 @@ func TestIntakeListSaysWhatTheDossierSays(t *testing.T) {
 	it.decided(parked, "sig", "science-lead", "request_changes", "Which years?")
 	act(parked, "sig", "/park", map[string]any{"reason": "The register opens in March."})
 	it.ok(parked.Task.ID, "rob", "POST", "/api/v1/ideas/"+parked.Idea.ID+"/litmus-tests", map[string]any{"date": "2026-10-03"})
+	promoted := it.editorial("DAMS")
+	it.decided(promoted, "edda", "editor", "approve", "")
+	it.decided(promoted, "sig", "science-lead", "approve", "")
 	sam := []string{"sam"}
 	running := []struct {
 		at    model.IntakeCandidate
@@ -71,6 +74,7 @@ func TestIntakeListSaysWhatTheDossierSays(t *testing.T) {
 	}
 	ended := map[string]string{
 		act(it.atGate2(it.adopted()), "sam", "/gate2", model.Gate2Input{Picked: "stop", Notes: "No data."}).Task.ID: model.IntakeKilled,
+		promoted.Task.ID: model.IntakePromoted,
 	}
 	gone := it.pitch()
 	if rr := it.do("ada", "DELETE", "/api/v1/ideas/"+gone.Idea.ID, nil); rr.Code/100 != 2 {
@@ -82,7 +86,7 @@ func TestIntakeListSaysWhatTheDossierSays(t *testing.T) {
 		c := it.get(row.Task.ID)
 		text := func(v any) string { b, _ := json.Marshal(v); return string(b) }
 		if row.Task.Assignee != c.Task.Assignee || row.Idea != (model.IntakeRowIdea{ID: c.Idea.ID, Title: c.Idea.Title, Author: c.Idea.Author, Shared: c.Idea.Shared}) ||
-			row.Phase != c.Phase || row.Step != c.Step || row.Round != c.Round ||
+			row.Phase != c.Phase || row.Step != c.Step || row.Round != c.Round || row.PromotedTo != c.PromotedTo ||
 			!row.ChangedAt.Equal(c.Facts[len(c.Facts)-1].At) || text(row.Ended) != text(c.Ended) || text(row.Refusal) != text(c.Refusal) {
 			t.Errorf("row %+v\nsays something else than\n%+v", row, c)
 		}

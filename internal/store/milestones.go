@@ -27,9 +27,8 @@ const milestoneSeqKind = refkind.MILE
 // no length on the field itself.
 const maxMilestoneTitle = 200
 
-// milestoneColumns is the milestones table's column list, in insert and scan
-// order.
-const milestoneColumns = `id, project_id, title, position, created_by, created_at, updated_at`
+// milestoneColumns is the list scanMilestone reads, in order.
+const milestoneColumns = `id, project_id, title, position, COALESCE(due_on::text, ''), created_by, created_at, updated_at`
 
 // CreateMilestone allocates the next <KEY>-MILE-<n> id from the project's
 // MILE counter and inserts the milestone inside the given transaction. Like
@@ -49,6 +48,9 @@ func CreateMilestone(tx *sql.Tx, now time.Time, projectID, title string, positio
 		return nil, fmt.Errorf("milestone position is negative: %w", ErrInvalidInput)
 	}
 
+	if err := requireOpenProject(tx, projectID); err != nil {
+		return nil, err
+	}
 	var key string
 	if err := tx.QueryRow(`SELECT key FROM projects WHERE id = $1`, projectID).Scan(&key); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -97,7 +99,8 @@ func CreateMilestone(tx *sql.Tx, now time.Time, projectID, title string, positio
 		UpdatedAt: ts,
 	}
 	if _, err := tx.Exec(
-		`INSERT INTO milestones (`+milestoneColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		`INSERT INTO milestones (id, project_id, title, position, created_by, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 		m.ID, m.Project, m.Title, m.Position, creator, m.CreatedAt, m.UpdatedAt,
 	); err != nil {
 		return nil, fmt.Errorf("insert milestone %s: %w", m.ID, err)
@@ -110,7 +113,7 @@ func CreateMilestone(tx *sql.Tx, now time.Time, projectID, title string, positio
 func scanMilestone(row rowScanner) (*model.Milestone, error) {
 	var m model.Milestone
 	var createdBy sql.NullString
-	if err := row.Scan(&m.ID, &m.Project, &m.Title, &m.Position,
+	if err := row.Scan(&m.ID, &m.Project, &m.Title, &m.Position, &m.DueOn,
 		&createdBy, &m.CreatedAt, &m.UpdatedAt); err != nil {
 		return nil, err
 	}
@@ -369,6 +372,17 @@ func DeleteMilestone(tx *sql.Tx, id string, cascade bool) (*model.MilestoneDelet
 	// No context in the signature, matching CreateMilestone: RecordEvent
 	// opened the transaction against the caller's context already.
 	ctx := context.Background()
+
+	// The project row is locked before the milestone, the order every writer
+	// of a project's plan takes. A closed project keeps its plan as it was.
+	var projectID string
+	err := tx.QueryRowContext(ctx, `SELECT project_id FROM milestones WHERE id = $1`, id).Scan(&projectID)
+	if err == nil {
+		err = requireOpenProject(tx, projectID)
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
 
 	m, err := scanMilestone(tx.QueryRowContext(ctx,
 		`SELECT `+milestoneColumns+` FROM milestones WHERE id = $1 FOR UPDATE`, id))

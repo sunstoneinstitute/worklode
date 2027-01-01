@@ -998,3 +998,22 @@ func TestBriefRenderReviewSection(t *testing.T) {
 		}
 	}
 }
+
+// TestApprovalDecisionRender: a decision shows its reason, and the project it
+// created only when it created one.
+func TestApprovalDecisionRender(t *testing.T) {
+	t.Parallel()
+	why := "Define wet-bulb."
+	d := model.DecideApprovalResponse{Approval: model.Approval{ID: 7, EntityKind: "task", EntityID: "ED-4", State: "approved", DecisionNote: &why}}
+	var b bytes.Buffer
+	ApprovalDecisionRender(&b, d)
+	if out := b.String(); !strings.Contains(out, "Define wet-bulb.") || strings.Contains(out, "created project") {
+		t.Errorf("a decision that created nothing = %q", out)
+	}
+	b.Reset()
+	d.PromotedTo = "heat-deaths"
+	ApprovalDecisionRender(&b, d)
+	if !strings.HasSuffix(b.String(), "created project heat-deaths\n") {
+		t.Errorf("a decision that created a project = %q", b.String())
+	}
+}

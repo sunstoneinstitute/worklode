@@ -141,7 +141,9 @@ func TestRefusedIdeaWaitsForTheRole(t *testing.T) {
 			it.refused(id, v.who, "POST", intake+"/"+act, map[string]any{"reason": "x"}, 409, "are deciding on this idea")
 		}
 		it.decided(c, "edda", "editor", "approve", "")
-		it.decided(c, "sig", "science-lead", "approve", "")
+		if out := it.decided(c, "sig", "science-lead", "approve", ""); out.PromotedTo != "rivers" {
+			t.Fatalf("round 2 promoted to %q", out.PromotedTo)
+		}
 	}
 }
 

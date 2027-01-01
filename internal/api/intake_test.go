@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,7 +16,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
-// These tests cover the path from a private pitch to two sign-offs (WL-REQ-1609,
+// These tests cover the path from a private pitch to a project (WL-REQ-1609,
 // WL-REQ-1610) the way people walk it: through the API, each with their own
 // token.
 
@@ -166,9 +167,9 @@ func (it *intakeTest) decide(c model.IntakeCandidate, who, lane, verdict, note s
 }
 
 // decided is a decide that has to succeed.
-func (it *intakeTest) decided(c model.IntakeCandidate, who, lane, verdict, note string) model.Approval {
+func (it *intakeTest) decided(c model.IntakeCandidate, who, lane, verdict, note string) model.DecideApprovalResponse {
 	it.Helper()
-	var out model.Approval
+	var out model.DecideApprovalResponse
 	decodeBody(it.T, it.decide(c, who, lane, verdict, note), http.StatusOK, &out)
 	return out
 }
@@ -178,8 +179,8 @@ func (it *intakeTest) getInto(path string, v any) {
 	decodeBody(it.T, it.do("rob", "GET", path, nil), http.StatusOK, v)
 }
 
-// TestIdeaIsSignedOff walks one idea all the way.
-func TestIdeaIsSignedOff(t *testing.T) {
+// TestIdeaBecomesAProject walks one idea all the way.
+func TestIdeaBecomesAProject(t *testing.T) {
 	t.Parallel()
 	it := newIntakeTest(t)
 
@@ -235,24 +236,115 @@ func TestIdeaIsSignedOff(t *testing.T) {
 		}
 	}
 
-	it.decided(c, "edda", "editor", "approve", "")
-	it.decided(c, "sig", "science-lead", "approve", "good")
+	if out := it.decided(c, "edda", "editor", "approve", ""); out.PromotedTo != "" {
+		t.Fatalf("one sign-off promoted to %q", out.PromotedTo)
+	}
+	it.at(it.get(id), model.IntakeEditorial, model.StepSignOff)
+	if out := it.decided(c, "sig", "science-lead", "approve", "good"); out.PromotedTo != "rivers" {
+		t.Fatalf("second sign-off promoted to %q, want rivers", out.PromotedTo)
+	}
+
 	revision := c.Revision
 	c = it.get(id)
-	it.at(c, model.IntakeEditorial, model.StepSignOff)
-	if c.Revision != revision || it.signOff(c, "editor").State != "approved" || it.signOff(c, "science-lead").State != "approved" {
-		t.Fatalf("signed off = %+v", c)
+	it.at(c, model.IntakePromoted, model.StepDone)
+	if c.PromotedTo != "rivers" || c.Revision != revision || c.Task.State != "merged" || !c.Task.Closed {
+		t.Fatalf("promoted = %+v", c)
 	}
-	if rr := it.decide(c, "edda", "editor", "reject", "n"); rr.Code != http.StatusConflict {
-		t.Errorf("deciding again = %d %s, want 409", rr.Code, rr.Body)
+	it.checkProject(id)
+
+	// The record stays, and nothing more is written to it.
+	const kept = "cannot change any more"
+	it.refused(id, "ada", "PATCH", idea, map[string]any{"title": "x"}, 409, kept)
+	it.refused(id, "ada", "DELETE", idea, nil, 409, kept)
+	it.refused(id, "sam", "DELETE", idea, nil, 409, kept)
+	it.refused(id, "sam", "POST", idea+"/litmus-tests", map[string]any{"date": "2026-10-01"}, 409, kept)
+	it.refused(id, "sam", "PUT", idea+"/pre-research", map[string]any{"date": "2026-10-01"}, 409, kept)
+	it.refused(id, "sam", "POST", idea+"/sources", map[string]any{"name": "n", "type": "link", "status": "draft"}, 409, kept)
+	it.refused(id, "sam", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "rob"}, 409, kept)
+	it.refused(id, "admin", "POST", "/api/v1/tasks/"+id+"/unassign", nil, 409, kept)
+	it.refused(id, "sam", "POST", "/api/v1/intake/"+id+"/selection", nil, 409, kept)
+	it.refused(id, "sam", "POST", "/api/v1/intake/"+id+"/gate1", map[string]any{"value": "yes"}, 409, kept)
+	it.refused(id, "sam", "PUT", "/api/v1/intake/"+id+"/proposal", proposal("OTHER"), 409, kept)
+	it.refused(id, "sam", "POST", "/api/v1/intake/"+id+"/close", map[string]any{"reason": "x"}, 409, kept)
+	if rr := it.do("sig", "POST", fmt.Sprintf("/api/v1/approvals/%d/decide", it.signOff(c, "editor").ID),
+		model.DecideApprovalInput{Verdict: "reject", Note: "n", Revision: revision}); rr.Code != http.StatusConflict {
+		t.Errorf("deciding after promotion = %d %s, want 409", rr.Code, rr.Body)
 	}
 
 	metrics := doReq(t, it.metrics, "GET", "/metrics", "", nil).Body.String()
 	for action, n := range map[string]int{"captured": 1, "adopted": 1, "selection_started": 1, "gate1_recorded": 2,
-		"gate2_recorded": 2, "proposal_changed": 0, "sent_back": 0, "killed": 0} {
+		"gate2_recorded": 2, "proposal_changed": 0, "sent_back": 0, "promoted": 1, "killed": 0} {
 		if want := fmt.Sprintf("worklode_intake_flow_total{action=%q} %d\n", action, n); !strings.Contains(metrics, want) {
 			t.Errorf("metrics missing %s", want)
 		}
+	}
+}
+
+// checkProject checks everything promotion has to create for proposal("rivers").
+func (it *intakeTest) checkProject(task string) {
+	it.Helper()
+	ctx := it.Context()
+	p, err := it.st.GetProject(ctx, "rivers")
+	if err != nil {
+		it.Fatalf("get project: %v", err)
+	}
+	if p.Key != "RIVERS" || p.Name != "Rivers" || p.Labels["kind"] != "sunstone-story" || p.Horizon != "bounded" {
+		it.Errorf("project = %+v", p)
+	}
+	var edges int
+	it.scan(&edges, `SELECT count(*) FROM entity_edges WHERE rel = 'seeded_by' AND from_kind = 'project'
+		AND from_id = 'rivers' AND to_kind = 'task' AND to_id = $1`, task)
+	if edges != 1 {
+		it.Errorf("seeded_by edges = %d, want 1", edges)
+	}
+	var flow string
+	it.scan(&flow, `SELECT approval_flow -> 'flow' ->> 'name' FROM projects WHERE id = 'rivers'`)
+	if flow != "story" {
+		it.Errorf("flow snapshot = %q, want story", flow)
+	}
+
+	ms, err := it.st.ListMilestones(ctx, "rivers")
+	if err != nil || len(ms) != 2 {
+		it.Fatalf("milestones = %+v, %v; want 2", ms, err)
+	}
+	if ms[0].Title != "Internal review" || ms[0].DueOn != "2027-02-01" ||
+		ms[1].Title != "Publication" || ms[1].DueOn != "2027-03-01" {
+		it.Errorf("milestones = %+v", ms)
+	}
+	var names, lanes string
+	it.scan(&names, `SELECT string_agg(name, ', ' ORDER BY name) FROM deliverables WHERE project_id = 'rivers'`)
+	if names != "Dataset / data product, Methodology, Reproducible analysis, Scientific report, Story + social" {
+		it.Errorf("deliverables = %s", names)
+	}
+	it.scan(&lanes, `SELECT string_agg(a.lane, ' ' ORDER BY a.lane) FROM approvals a JOIN deliverables d ON d.id = a.entity_id
+		WHERE a.entity_kind = 'deliverable' AND d.project_id = 'rivers' AND a.state = 'awaiting' AND a.subject_revision = ''`)
+	if len(strings.Fields(lanes)) != 10 {
+		it.Errorf("awaiting lanes = %s, want 10", lanes)
+	}
+
+	crew, err := it.st.ListParticipants(ctx, "rivers")
+	if err != nil {
+		it.Fatal(err)
+	}
+	var got []string
+	for _, m := range crew {
+		got = append(got, fmt.Sprintf("%s/%v/%v", m.ActorID, m.Roles, m.IsLead))
+	}
+	slices.Sort(got)
+	if want := []string{"ada/[reporter]/false", "sam/[science-lead]/true"}; !slices.Equal(got, want) {
+		it.Errorf("crew = %v, want %v", got, want)
+	}
+	if n := len(storeEventsOfType(it.T, it.st, "intake.promoted", 1)); n != 1 {
+		it.Errorf("intake.promoted events = %d, want 1", n)
+	}
+}
+
+func (it *intakeTest) scan(dst any, query string, args ...any) {
+	it.Helper()
+	if err := it.st.Tx(it.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRow(query, args...).Scan(dst)
+	}); err != nil {
+		it.Fatalf("%s: %v", query, err)
 	}
 }
 
@@ -612,7 +704,7 @@ func TestWhoCanStillSign(t *testing.T) {
 	}
 	it.decided(e, "sig", "science-lead", "approve", "")
 	if e = it.get(e.Task.ID); e.Signers == nil || len(e.Signers) != 0 {
-		t.Errorf("signers after both sign-offs = %+v, want none", e.Signers)
+		t.Errorf("signers of a promoted idea = %+v, want none", e.Signers)
 	}
 }
 
@@ -659,6 +751,13 @@ func TestEndedIdeaSaysWhy(t *testing.T) {
 	c = it.ok(c.Task.ID, "edda", "POST", "/api/v1/intake/"+c.Task.ID+"/close", map[string]any{"reason": "Nobody has time for a new round."})
 	if c.Ended == nil || c.Ended.By != "edda" || c.Ended.At.IsZero() || c.Ended.Reason != "Nobody has time for a new round." {
 		t.Errorf("ended by a close = %+v", c.Ended)
+	}
+
+	c = it.editorial("DAMS")
+	it.decided(c, "edda", "editor", "approve", "")
+	it.decided(c, "sig", "science-lead", "approve", "")
+	if c = it.get(c.Task.ID); c.Phase != model.IntakePromoted || c.Ended != nil {
+		t.Errorf("a promoted idea = %s, ended %+v", c.Phase, c.Ended)
 	}
 }
 
