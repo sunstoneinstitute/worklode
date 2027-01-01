@@ -14,12 +14,15 @@ import (
 // names no subject never matches, and neither does one Transition would refuse
 // to complete: a failing action would block the subscriber's stream.
 //
-//   - A document: no review approval on its current version is short of
-//     'approved', and it was approved or accepted after the task was minted.
-//     Both halves matter for a re-review, whose document is already accepted.
+//   - A document, accepted or approved: no review approval on its current
+//     version is short of 'approved', and it was approved or accepted after the
+//     task was minted. Both halves matter for a re-review, whose document is
+//     already accepted.
+//   - A document, rejected: an approval on its current version was rejected
+//     after the task was minted, whatever the other lanes still owe.
 //   - A rule version: every approval requested with the task, matched on the
-//     second both rows were minted in, was approved then or later in the same
-//     lane. The accepting actor's own lane does not count. The version itself
+//     second both rows were minted in, was approved or rejected then or later
+//     in the same lane. The accepting actor's own lane does not count. The version itself
 //     needs no check: the task is only minted by accepting it.
 //   - A change: the review opened with the task is closed.
 var settledReview = `t.kind = 'review' AND t.deleted_at IS NULL
@@ -30,7 +33,11 @@ var settledReview = `t.kind = 'review' AND t.deleted_at IS NULL
 	AND (t.about_doc IS NOT NULL OR t.about_rule IS NOT NULL OR EXISTS (
 	       SELECT 1 FROM task_edges e JOIN reviews rv ON rv.task_id = e.from_task
 	        WHERE e.to_task = t.id AND e.type IN ` + dependencyTypes + ` AND rv.opened_at = t.created_at))
-	AND (t.about_doc IS NULL OR (
+	AND (t.about_doc IS NULL OR EXISTS (
+	       SELECT 1 FROM approvals a JOIN docs d ON a.entity_id = 'doc:' || d.id
+	        WHERE d.id = t.about_doc AND a.entity_kind = 'doc' AND a.review_kind = 'review'
+	          AND a.subject_revision = d.version::text AND a.state = 'rejected'
+	          AND a.resolved_at >= t.created_at) OR (
 	       NOT EXISTS (SELECT 1 FROM approvals a JOIN docs d ON a.entity_id = 'doc:' || d.id
 	                    WHERE d.id = t.about_doc AND a.entity_kind = 'doc' AND a.review_kind = 'review'
 	                      AND a.subject_revision = d.version::text AND a.state <> 'approved')
@@ -51,7 +58,7 @@ var settledReview = `t.kind = 'review' AND t.deleted_at IS NULL
 	          AND NOT EXISTS (SELECT 1 FROM approvals b
 	                           WHERE b.entity_kind = a.entity_kind AND b.entity_id = a.entity_id
 	                             AND b.lane = a.lane AND b.review_kind = 'review'
-	                             AND b.id >= a.id AND b.state = 'approved')))
+	                             AND b.id >= a.id AND b.state IN ('approved', 'rejected'))))
 	AND NOT EXISTS (SELECT 1 FROM task_edges e JOIN reviews rv ON rv.task_id = e.from_task
 	                 WHERE e.to_task = t.id AND e.type IN ` + dependencyTypes + `
 	                   AND rv.opened_at = t.created_at AND rv.closed_at IS NULL)`
