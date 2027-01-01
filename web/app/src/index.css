@@ -277,11 +277,16 @@
 }
 
 /*
- * Radix dialogs lock page scroll with an injected stylesheet that holds the
- * measured scrollbar width, so the server's policy cannot allow it by hash.
+ * What Radix would put in the page as a <style> of its own, which the server's
+ * policy refuses (noSelectStyle and the alias in vite.config.ts): the scroll
+ * lock of an open dialog, menu or select, and a select's list without a scroll
+ * bar beside its arrows.
  */
 body[data-scroll-locked] {
   overflow: hidden;
+}
+[data-radix-select-viewport] {
+  scrollbar-width: none;
 }
 
 /*
@@ -594,6 +599,14 @@ body[data-scroll-locked] {
 /* Text keeps a readable line; tables, code and diagrams take the width */
 .bn-view .bn-block-content:not([data-content-type="table"], [data-content-type="codeBlock"], [data-content-type="source"]) {
   max-width: 75ch;
+}
+/* A table keeps its words whole, and scrolls in its own box when it is too wide */
+.bn-view :is([data-content-type="table"], .bn-html) table {
+  table-layout: auto;
+}
+.bn-view :is([data-content-type="table"], .bn-html) :is(th, td) {
+  word-break: normal;
+  overflow-wrap: normal;
 }
 .bn-view.bn-root .bn-block-content[data-content-type="codeBlock"] {
   background: var(--muted);

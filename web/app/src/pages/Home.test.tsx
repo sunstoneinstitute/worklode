@@ -119,7 +119,7 @@ describe("Morning Brief (WL-REQ-1768)", () => {
     await renderApp("/")
     fireEvent.click(await screen.findByRole("button", { name: "Reviewed through now" }))
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }))
-    expect(await screen.findByRole("alert")).toHaveTextContent("cutoff is beyond what has been recorded")
+    expect(await screen.findByRole("alert")).toHaveTextContent("Cutoff is beyond what has been recorded.")
     expect(screen.queryByText(/^Reviewed\. /)).not.toBeInTheDocument()
   })
 

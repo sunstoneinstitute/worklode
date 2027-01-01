@@ -30,7 +30,7 @@ export function useDeletedDocs(project: string) {
   })
 }
 
-/** Restores one task. After it the task is back in every task list. */
+/** Restores one task. After it the task is back in every task list. A refusal reads the lists again too: someone else may have restored it. */
 export function useRestoreTask() {
   const queryClient = useQueryClient()
   return useMutation({
@@ -38,7 +38,7 @@ export function useRestoreTask() {
       const { error, response } = await api.POST("/api/v1/tasks/{id}/undelete", { params: { path: { id } } })
       if (error) throw failure(error, response)
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["tasks"] }),
   })
 }
 
@@ -50,6 +50,6 @@ export function useRestoreDoc() {
       const { error, response } = await api.POST("/api/v1/docs/{id}/undelete", { params: { path: { id: String(id) } } })
       if (error) throw failure(error, response)
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["docs"] }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["docs"] }),
   })
 }
