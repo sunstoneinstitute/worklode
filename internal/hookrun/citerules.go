@@ -14,7 +14,7 @@ import (
 
 // citeRulesContext is the instruction session-start and subagent-start
 // inject in every checkout (WL-REQ-1791).
-const citeRulesContext = "Cite a rule by its ref (WL-REQ-<n>, WL-RULE-<n>) in code comments, " +
+const citeRulesContext = "Cite a rule by its ref (WL-REQ-<n>, WL-RULE-<n>, WL-US-<n>) in code comments, " +
 	"commit messages, pull request bodies and docs, never by a spec section number: section " +
 	"numbers change when a spec's arrangement does. Read a section's rule ref with " +
 	"`lode show <doc>#sec-N`. The commit-msg hook refuses a message that cites a section."

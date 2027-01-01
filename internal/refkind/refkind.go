@@ -20,8 +20,8 @@ const (
 // Targets lists every Target, for tests that must cover each one.
 var Targets = []Target{Doc, Rule, Milestone, Deliverable}
 
-// The infixes. Rules share one counter, so REQ and RULE both resolve a rule
-// by its number (WL-REQ-1642). The store keys a project's
+// The infixes. Rules share one counter, so REQ, RULE and US (user story) all
+// resolve a rule by its number (WL-REQ-1642). The store keys a project's
 // rule, milestone and deliverable counters by RULE, MILE and DEL.
 const (
 	SPEC = "SPEC"
@@ -29,6 +29,7 @@ const (
 	PLAN = "PLAN"
 	REQ  = "REQ"
 	RULE = "RULE"
+	US   = "US"
 	MILE = "MILE"
 	DEL  = "DEL"
 )
@@ -42,19 +43,18 @@ type Kind struct {
 // All is the registry.
 var All = []Kind{
 	{SPEC, Doc}, {ADR, Doc}, {PLAN, Doc},
-	{REQ, Rule}, {RULE, Rule},
+	{REQ, Rule}, {RULE, Rule}, {US, Rule},
 	{MILE, Milestone}, {DEL, Deliverable},
 }
 
-// ReservedKeys lists what a project may not use as its key (WL-REQ-1654): every
-// registered infix, and US, which WL-REQ-1654 names but All does not register.
-// projects_key_format refuses the same set.
+// ReservedKeys lists what a project may not use as its key: every registered
+// infix (WL-REQ-1654). projects_key_format refuses the same set.
 func ReservedKeys() []string {
-	out := make([]string, 0, len(All)+1)
+	out := make([]string, 0, len(All))
 	for _, k := range All {
 		out = append(out, k.Infix)
 	}
-	return append(out, "US")
+	return out
 }
 
 // KeyPattern is a project key's regexp (projects_key_format).

@@ -376,9 +376,10 @@ WL-REQ-306. No spec is a substitute for any of the three.
 
 Rule refs follow the same rule. A rule is a `requirement` or `catalogue` (a
 plan builds it), an `invariant` (it binds every task in its project), a
-`definition` (one term) or a `principle` (a stance other rules refine), and its
-ref prints with its kind's infix: `WL-REQ-<n>` for a requirement or catalogue,
-`WL-RULE-<n>` otherwise (WL-REQ-165). Agent-facing examples
+`definition` (one term), a `principle` (a stance other rules refine) or a
+`userstory` (what a persona can do, and why), and its ref prints with its kind's
+infix: `WL-REQ-<n>` for a requirement or catalogue, `WL-US-<n>` for a user
+story, `WL-RULE-<n>` otherwise (WL-REQ-1642). Agent-facing examples
 show `WL-REQ-<n>` where the rule is a requirement. Stored text keeps
 `WL-RULE-<n>`, which resolves by number. The kinds are
 explained in the `lode:writing-docs` skill.

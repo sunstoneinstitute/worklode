@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { http, HttpResponse } from "msw"
 import { afterEach, describe, expect, it } from "vitest"
 import type { components } from "@/api/schema"
+import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
 import { renderApp } from "@/test/render"
 
@@ -31,6 +32,14 @@ describe("/projects/$projectId/documents", () => {
     expect(screen.getByText("Launch copy is reviewed")).toBeInTheDocument()
     expect(screen.getByText("One icon font")).toBeInTheDocument()
     expect(screen.queryByText("DP-REQ-1")).not.toBeInTheDocument()
+  })
+
+  it("links a user story by its own ref and names its kind in words", async () => {
+    db.rules.push({ id: 14, ref: "WL-US-14", project: "p1", heading: "Sign in from a phone", kind: "userstory", status: "accepted" })
+    await renderApp("/projects/p1/documents?tab=rules")
+    const row = (await screen.findByRole("link", { name: "WL-US-14" })).closest("tr")!
+    expect(within(row).getByRole("link", { name: "WL-US-14" })).toHaveAttribute("href", "/WL-US-14")
+    expect(within(row).getByText("user story")).toBeInTheDocument()
   })
 
   it("says so for a project without plans", async () => {

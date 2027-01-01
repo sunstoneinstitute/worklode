@@ -8,6 +8,7 @@ import { Chip, StateChip } from "@/components/view/chip"
 import { People } from "@/components/view/names"
 import { usePersonName } from "@/hooks/use-person-name"
 import { listed } from "@/lib/sentence"
+import { ruleKindWords } from "@/lib/words"
 import type { Blocks } from "@/editor/BodyEditor"
 import { ONE_STOP } from "@/editor/BodyKeys"
 import { BodyView } from "@/editor/BodyView"
@@ -137,7 +138,7 @@ function RuleLine({ rule }: { rule: Rule }) {
   return (
     <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-13 text-text-primary/75">
       <RefLink refId={rule.ref ?? ""} href={rule.path} />
-      {rule.kind ? <span>{rule.kind}</span> : null}
+      {rule.kind ? <span>{ruleKindWords(rule.kind)}</span> : null}
       {rule.shows_draft ? (
         rule.authors?.length ? <span>draft by <People ids={rule.authors} /></span> : null
       ) : rule.status === "accepted" ? (

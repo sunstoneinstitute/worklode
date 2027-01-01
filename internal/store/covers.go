@@ -37,7 +37,7 @@ func coversRules(tx *sql.Tx, project, ref string) (rules []int64, named bool, er
 		}
 		if !designdoc.RuleKindCovered(kind) {
 			return nil, true, fmt.Errorf("covers %s: %s is a %s rule, and a plan covers only requirements and catalogues (WL-REQ-203): %w",
-				ref, designdoc.FormatRuleRef(r.Key, r.Number, kind), kind, ErrInvalidInput)
+				ref, designdoc.FormatRuleRef(r.Key, r.Number, kind), designdoc.RuleKindName(kind), ErrInvalidInput)
 		}
 		return []int64{id}, true, nil
 	}
@@ -257,11 +257,11 @@ func replaceExternalCover(tx *sql.Tx, edgeID, fromDoc int64, rules []int64) erro
 	return nil
 }
 
-// CapabilityCovered reports whether a capability rule is covered
+// UserStoryCovered reports whether a userstory rule is covered
 // (WL-REQ-1642): at least one live requirement or catalogue refines it,
 // directly or through other refiners, and every one of them is covered by an
-// accepted, superseded or executed plan. A capability nothing builds is not covered.
-func (s *Store) CapabilityCovered(ctx context.Context, ruleID int64) (bool, error) {
+// accepted, superseded or executed plan. A user story nothing builds is not covered.
+func (s *Store) UserStoryCovered(ctx context.Context, ruleID int64) (bool, error) {
 	var covered bool
 	err := s.db.QueryRowContext(ctx,
 		`WITH RECURSIVE refiner (rule_id) AS (
@@ -282,7 +282,7 @@ func (s *Store) CapabilityCovered(ctx context.Context, ruleID int64) (bool, erro
 		                           AND d.status IN ('accepted', 'superseded', 'executed')))`,
 		ruleID).Scan(&covered)
 	if err != nil {
-		return false, fmt.Errorf("coverage of capability %d: %w", ruleID, err)
+		return false, fmt.Errorf("coverage of user story %d: %w", ruleID, err)
 	}
 	return covered, nil
 }

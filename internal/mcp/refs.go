@@ -14,6 +14,8 @@ var kindFormat = map[string]string{
 	"rule":        "%s-RULE-%d",
 	"requirement": "%s-REQ-%d",
 	"req":         "%s-REQ-%d",
+	"us":          "%s-US-%d",
+	"userstory":   "%s-US-%d",
 }
 
 var numberWords = map[string]int{
@@ -65,6 +67,9 @@ func parseRef(spoken, projectKey string, projectKeys []string) string {
 	tokens := strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
 		return r == ' ' || r == '-' || r == '_' || r == '\t'
 	})
+	if len(tokens) > 1 && tokens[0] == "user" && tokens[1] == "story" {
+		tokens = append([]string{"userstory"}, tokens[2:]...)
+	}
 	if len(tokens) > 1 {
 		if f, ok := kindFormat[tokens[0]]; ok {
 			if n, ok := parseNumber(tokens[1:]); ok {

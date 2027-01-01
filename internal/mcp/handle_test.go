@@ -46,6 +46,7 @@ func TestFullRef(t *testing.T) {
 		{"WL-PLAN-158", "WL", true},
 		{"WL-REQ-1828", "WL", true},
 		{"WL-RULE-1826", "WL", true},
+		{"WL-US-1826", "WL", true},
 		{"DATA-7", "DATA", true},
 		{"rollout-2", "", false},
 		{"WL", "", false},
