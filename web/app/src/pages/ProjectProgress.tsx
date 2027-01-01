@@ -135,6 +135,7 @@ function ProgressBody({
                     touch={touches[row.doc ?? 0]}
                     touches={open.has(id) ? touches : undefined}
                     acts={acts}
+                    loading={ready !== by}
                     onToggle={toggle}
                     onGoToPlan={goToPlan}
                   />

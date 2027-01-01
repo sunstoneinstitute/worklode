@@ -249,6 +249,14 @@ func TestGroupAndNextAct(t *testing.T) {
 			wantText: "no requirements",
 		},
 		{
+			name: "sections but no rule yet: planning",
+			in: Input{
+				Specs: []Spec{{Doc: 7, Ref: "WL-SPEC-7", NoRuleSections: 3}},
+			},
+			wantGroup: "planning", wantKind: "unplanned",
+			wantText: "3 sections unplanned",
+		},
+		{
 			name: "no requirement but an open plan, for a catalogue: active, by the act",
 			in: Input{
 				Specs: []Spec{{Doc: 8, Ref: "WL-SPEC-8"}},

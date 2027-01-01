@@ -37,17 +37,11 @@ func DeriveSpec(in Input, doc int64, subject string) (model.SpecProgress, bool) 
 			tasks = append(tasks, p.Tasks...)
 		}
 	}
-	unplanned := 0
-	for _, sec := range ps.Sections {
-		if sec.State == "unplanned" {
-			unplanned++
-		}
-	}
 	return model.SpecProgress{
 		Doc: ps.Doc, Ref: ps.Ref, Title: ps.Title, Status: ps.Status, Next: ps.Next,
 		Sections: ps.Sections,
 		Plans:    blockedByOrder(ps.Plans),
-		Counts:   StallCounts(tasks, accept, unplanned),
+		Counts:   StallCounts(tasks, accept, UnplannedCount(ps)),
 	}, true
 }
 

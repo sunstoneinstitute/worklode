@@ -4,6 +4,8 @@ import { type ProgressActs, type ProgressOffer, type ProgressPlan, type Progress
 import { AppLink, RefLink, linkClass } from "@/components/view/app-link"
 import { Refusal } from "@/components/view/refusal"
 import { TwoStepButton } from "@/components/view/two-step-button"
+import { HttpError } from "@/api/queries"
+import { useAsRead } from "@/hooks/use-as-read"
 import { asSentence } from "@/lib/sentence"
 import { type Cell, CellStrip } from "./CellStrip"
 import { StateLabel } from "./StateLabel"
@@ -21,6 +23,7 @@ export const SpecRow = memo(function SpecRow({
   touch,
   touches,
   acts,
+  loading,
   onToggle,
   onGoToPlan,
 }: {
@@ -32,12 +35,15 @@ export const SpecRow = memo(function SpecRow({
   /** The same for the tasks, given to an open row only */
   touches?: Touches
   acts: ProgressActs
+  /** The page still shows an older copy than the one it is loading */
+  loading: boolean
   onToggle: (id: string) => void
   onGoToPlan: (spec: ProgressSpec, plan: string) => void
 }) {
   // What the last act came to, when the row itself does not show it
   const [note, setNote] = useState<ReactNode>()
   const { toggleButton, keepFocus } = useKeptFocus(spec)
+  const accept = useAccept(spec.acts, loading, (read) => acts.accept(spec.doc ?? 0, spec.doc ?? 0, read))
   const { doc = 0, ref = "", title = "", counts, sections, planning_task: planning } = spec
   const id = rowId(spec)
   const name = ref || title
@@ -73,7 +79,7 @@ export const SpecRow = memo(function SpecRow({
   })
 
   const buttons: Record<string, { label: string; confirm: string; send: () => Promise<unknown> }> = {
-    accept: { label: "Accept", confirm: `Accept ${ref}`, send: () => acts.accept(doc, doc) },
+    accept: { label: "Accept", confirm: `Accept ${ref}`, send: accept },
     plan: { label: "Plan", confirm: `Create a planning task for ${ref}`, send: () => acts.plan(doc) },
     rally: {
       label: "Rally",
@@ -145,11 +151,28 @@ export const SpecRow = memo(function SpecRow({
         <Note>{note}</Note>
       </div>
       <div id={detailId} hidden={!open} className="col-span-full flex min-w-0 flex-col gap-4 pt-1 pb-5 lg:pl-6">
-        {open ? <Detail projectId={projectId} spec={spec} touches={touches} acts={acts} keepFocus={keepFocus} /> : null}
+        {open ? <Detail projectId={projectId} spec={spec} touches={touches} acts={acts} loading={loading} keepFocus={keepFocus} /> : null}
       </div>
     </li>
   )
 })
+
+/**
+ * Accept on a document whose text is read on its own page. It sends what the
+ * row offered first (`useAsRead`), until a refusal has said what changed since.
+ */
+function useAccept(offers: ProgressOffer[] | null | undefined, loading: boolean, send: (read?: ProgressOffer) => Promise<unknown>) {
+  const offer = offers?.find(({ act }) => act === "accept")
+  const [read, takeNewest] = useAsRead(offer, loading || !offer)
+  return async () => {
+    try {
+      await send(read)
+    } catch (error) {
+      if (error instanceof HttpError && error.changed) takeNewest()
+      throw error
+    }
+  }
+}
 
 /**
  * An act that succeeds usually takes its own button away, and the keyboard's
@@ -266,7 +289,7 @@ function Offers({
   })
 }
 
-function Detail({ projectId, spec, touches, acts, keepFocus }: { projectId: string; spec: ProgressSpec; touches?: Touches; acts: ProgressActs; keepFocus: () => void }) {
+function Detail({ projectId, spec, touches, acts, loading, keepFocus }: { projectId: string; spec: ProgressSpec; touches?: Touches; acts: ProgressActs; loading: boolean; keepFocus: () => void }) {
   const { doc, plans, sections } = spec
   const name = spec.ref || spec.title
   return (
@@ -274,7 +297,7 @@ function Detail({ projectId, spec, touches, acts, keepFocus }: { projectId: stri
       {plans && plans.length > 0 ? (
         <ul aria-label={`Plans covering ${name}`} className="flex flex-col">
           {plans.map((plan) => (
-            <PlanLine key={plan.doc} projectId={projectId} spec={spec} plan={plan} touches={touches} acts={acts} keepFocus={keepFocus} />
+            <PlanLine key={plan.doc} projectId={projectId} spec={spec} plan={plan} touches={touches} acts={acts} loading={loading} keepFocus={keepFocus} />
           ))}
         </ul>
       ) : (
@@ -320,6 +343,7 @@ function PlanLine({
   plan,
   touches,
   acts,
+  loading,
   keepFocus,
 }: {
   projectId: string
@@ -327,11 +351,13 @@ function PlanLine({
   plan: ProgressPlan
   touches?: Touches
   acts: ProgressActs
+  loading: boolean
   keepFocus: () => void
 }) {
   const [note, setNote] = useState<ReactNode>()
   const { doc = 0, ref = "", requires } = plan
   const specDoc = spec.doc ?? 0
+  const accept = useAccept(plan.acts, loading, (read) => acts.accept(specDoc, doc, read))
   return (
     <li id={planLineId(rowId(spec), ref)} className="relative flex scroll-mt-40 flex-wrap items-center gap-x-3 gap-y-1.5 py-1.5">
       <DocLink refId={ref} href={plan.url} title={plan.title} />
@@ -354,7 +380,7 @@ function PlanLine({
           setNote={setNote}
           onSettled={keepFocus}
           buttons={{
-            accept: { label: "Accept", confirm: `Accept ${ref}`, send: () => acts.accept(specDoc, doc) },
+            accept: { label: "Accept", confirm: `Accept ${ref}`, send: accept },
             review: reviewButton(projectId, ref, setNote, () => acts.review(specDoc, doc)),
           }}
         />

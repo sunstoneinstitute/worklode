@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -392,6 +393,106 @@ func TestProgressPlanRefusesFullyCoveredSpec(t *testing.T) {
 	}
 	if n := testutil.ToFloat64(s.progressWrites.WithLabelValues("plan", "conflict")); n != 1 {
 		t.Fatalf("progressWrites{plan,conflict} = %v, want 1", n)
+	}
+}
+
+// TestProgressPlansASpecWithoutRules: a spec that arranges no rule yet says how
+// many sections it has to plan, offers Plan, and owes a plan to the rally.
+func TestProgressPlansASpecWithoutRules(t *testing.T) {
+	t.Parallel()
+	s, spec := newPlanServer(t)
+	if err := s.st.Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`DELETE FROM doc_rules WHERE doc_id = $1`, spec.ID)
+		return err
+	}); err != nil {
+		t.Fatalf("take the rule out: %v", err)
+	}
+	project, err := s.st.GetProject(t.Context(), "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.readProgress(t.Context(), project, Subject{ActorID: otherActor, Via: authSession}, nil)
+	if err != nil {
+		t.Fatalf("read progress: %v", err)
+	}
+	row, _ := progressDerivedSpec(p, spec.ID)
+	if row.Group != "planning" || row.Next.Text != "1 section unplanned" {
+		t.Errorf("the spec is in %q and says %q; want planning and 1 section unplanned", row.Group, row.Next.Text)
+	}
+	if !slices.ContainsFunc(row.Acts, func(o model.ProgressOffer) bool { return o.Act == "plan" && o.Reason == "" }) {
+		t.Errorf("acts = %+v; want plan among them", row.Acts)
+	}
+	if got := rallyAddPost(t, s, spec.ID); got.Added != 1 {
+		t.Errorf("rally add = %+v; want the planning task added", got)
+	}
+	if got := decodePlanReply(t, planPost(t, s, probeActor, spec.ID)); got.Task == "" || !got.Existing {
+		t.Errorf("plan after the rally = %+v; want the task the rally has", got)
+	}
+}
+
+// TestProgressAcceptRefusesAChangedText: what the row offers Accept on is what
+// Accept sends back, so a text that changed since is refused (WL-REQ-1925).
+func TestProgressAcceptRefusesAChangedText(t *testing.T) {
+	t.Parallel()
+	s, plan := newAcceptServer(t)
+	spec := seedProbeDoc(t, s, store.DocInput{
+		Project: "p", Kind: "spec", Slug: "probe-spec", Number: 66,
+		Body: strings.Replace(probePlanSpec, "status: accepted", "status: draft", 1), Owner: probeActor, CreatedBy: probeActor,
+	})
+	project, err := s.st.GetProject(t.Context(), "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	offered := func(actor string) model.ProgressOffer {
+		t.Helper()
+		p, err := s.readProgress(t.Context(), project, Subject{ActorID: actor, Via: authSession}, nil)
+		if err != nil {
+			t.Fatalf("read progress: %v", err)
+		}
+		row, _ := progressDerivedSpec(p, spec.ID)
+		if len(row.Acts) == 0 || row.Acts[0].Act != "accept" {
+			t.Fatalf("acts = %+v; want accept first", row.Acts)
+		}
+		return row.Acts[0]
+	}
+	post := func(doc int64, seen model.AcceptDocInput) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(model.ProgressAcceptInput{Doc: doc, AcceptDocInput: seen})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rallyPost(t, s, s.progressAccept, probeActor, string(body))
+	}
+	if o := offered(otherActor); o.SHA256 != "" || o.Version != 0 {
+		t.Errorf("a reader who may not accept is offered %+v", o)
+	}
+
+	read := offered(probeActor)
+	if read.Version != 1 || read.SHA256 == "" {
+		t.Fatalf("offer = %+v; want version 1 and a hash", read)
+	}
+	if _, err := s.st.EditRule(t.Context(), "PP", 1, model.EditRuleInput{Heading: "Scope", Body: "Another text."}, probeActor); err != nil {
+		t.Fatalf("edit the rule: %v", err)
+	}
+	rr := post(spec.ID, model.AcceptDocInput{Version: read.Version, SHA256: read.SHA256})
+	var refused model.ErrorResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &refused); err != nil || rr.Code != http.StatusConflict || refused.Changed != "PP-SPEC-66" {
+		t.Fatalf("accept of a changed text = %d %s; want 409 naming PP-SPEC-66", rr.Code, rr.Body)
+	}
+	if n := testutil.ToFloat64(s.progressWrites.WithLabelValues("accept", "conflict")); n != 1 {
+		t.Errorf("progressWrites{accept,conflict} = %v, want 1", n)
+	}
+	now := offered(probeActor)
+	if rr := post(spec.ID, model.AcceptDocInput{Version: now.Version, SHA256: now.SHA256}); rr.Code != http.StatusOK {
+		t.Errorf("accept of the text as it is = %d %s; want 200", rr.Code, rr.Body)
+	}
+
+	texts, err := s.st.AcceptTexts(t.Context(), []int64{plan.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rr := post(plan.ID, texts[plan.ID]); rr.Code != http.StatusOK {
+		t.Errorf("accept of a plan as it is = %d %s; want 200", rr.Code, rr.Body)
 	}
 }
 

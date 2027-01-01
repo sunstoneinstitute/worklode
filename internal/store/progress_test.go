@@ -747,6 +747,44 @@ func TestProjectProgressCountsRequirementsOnly(t *testing.T) {
 	}
 }
 
+// TestProjectProgressSpecWithoutRules: a spec that arranges no rule yet still
+// says how many sections it has, so that it can be planned. One with a rule of
+// any kind, or with no section, has none to say.
+func TestProjectProgressSpecWithoutRules(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	specID := mustCreateDoc(t, s, DocInput{
+		Project: "p1", Kind: "spec", Number: 66, Slug: "066-progress",
+		Body: progressSpecBody, CreatedBy: "stig",
+	}).ID
+	want := func(what string, n int) {
+		t.Helper()
+		in, err := s.ProjectProgress(t.Context(), "p1", "", []int64{specID})
+		if err != nil {
+			t.Fatalf("ProjectProgress: %v", err)
+		}
+		if got := in.Specs[0].NoRuleSections; got != n {
+			t.Errorf("%s: NoRuleSections = %d, want %d", what, got, n)
+		}
+	}
+	exec := func(query string) {
+		t.Helper()
+		if _, err := s.db.ExecContext(t.Context(), query, specID); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+	want("three requirements", 0)
+	for n := int64(1); n <= 3; n++ {
+		setRuleKind(t, s, n, designdoc.RuleKindDefinition)
+	}
+	want("three definitions", 0)
+	exec(`UPDATE doc_rules SET rule_id = NULL, rule_version = NULL, heading = 'Scope' WHERE doc_id = $1 AND position = 0`)
+	exec(`DELETE FROM doc_rules WHERE doc_id = $1 AND position > 0`)
+	want("one heading, and text with no rule", 3)
+	exec(`DELETE FROM doc_sections WHERE doc_id = $1`)
+	want("no section", 0)
+}
+
 // TestProjectProgressSkipsRetiredSpecs: a withdrawn or superseded spec is not read.
 func TestProjectProgressSkipsRetiredSpecs(t *testing.T) {
 	t.Parallel()

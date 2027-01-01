@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { type QueryClient, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "./client"
-import { HttpError, failure, isSignedOut, isUnanswered, lookAgain, queryKeys } from "./queries"
+import { HttpError, failure, isSignedOut, isUnanswered, lookAgain, queryKeys, readAgain } from "./queries"
 import { markStale } from "./query-client"
 import { pageSession } from "./session"
 import type { components } from "./schema"
@@ -326,6 +326,7 @@ export function useProgressActs(project: string, refresh: (doc?: number) => void
         return data as T
       } catch (error) {
         if (isUnanswered(error)) await lookAgain(queryClient, error as Error)
+        else if (error instanceof HttpError && error.changed) await readAgain(queryClient, error, [["projects", "progress", project]])
         throw error
       } finally {
         // A refusal means the page was out of date, so it is read again either way
@@ -335,7 +336,9 @@ export function useProgressActs(project: string, refresh: (doc?: number) => void
       }
     }
     return {
-      accept: (spec: number, doc: number) => sent(api.POST("/api/v1/projects/{id}/progress/accept", { params, body: { doc } }), spec),
+      /** `read` is the offer the reader saw, which says what they accept (WL-REQ-1925) */
+      accept: (spec: number, doc: number, read?: ProgressOffer) =>
+        sent(api.POST("/api/v1/projects/{id}/progress/accept", { params, body: { doc, version: read?.version, sha256: read?.sha256 } }), spec),
       plan: (doc: number) => sent(api.POST("/api/v1/projects/{id}/progress/plan", { params, body: { doc } }), doc),
       rally: (doc: number) => sent(api.POST("/api/v1/projects/{id}/progress/rally/add", { params, body: { doc } }), doc),
       review: (spec: number, doc: number) => sent(api.POST("/api/v1/reviews", { body: { doc } }), spec),

@@ -31,11 +31,47 @@ func textsWithDrafts(ctx context.Context, tx *sql.Tx, id int64) (string, []arran
 	} else if err != nil {
 		return "", nil, fmt.Errorf("read doc %d body: %w", id, err)
 	}
-	texts, err := arrangedTexts(ctx, tx,
-		`(SELECT x.doc_id, x.position, x.heading, x.rule_id, x.depth, x.slug,
-		         CASE WHEN `+hasNewerDraftSQL+` THEN r.version ELSE x.rule_version END AS rule_version
-		    FROM doc_rules x LEFT JOIN rules r ON r.id = x.rule_id)`, "x.doc_id = $1", id)
+	texts, err := arrangedTexts(ctx, tx, newestTextsSQL, "x.doc_id = $1", id)
 	return body, texts[id], err
+}
+
+// newestTextsSQL is doc_rules with each rule at its newest draft.
+const newestTextsSQL = `(SELECT x.doc_id, x.position, x.heading, x.rule_id, x.depth, x.slug,
+	         CASE WHEN ` + hasNewerDraftSQL + ` THEN r.version ELSE x.rule_version END AS rule_version
+	    FROM doc_rules x LEFT JOIN rules r ON r.id = x.rule_id)`
+
+// AcceptTexts is what CheckDocSeen compares an accept of each of docs with, by
+// document id: its version and the hash of the text the accept puts into force.
+func (s *Store) AcceptTexts(ctx context.Context, docs []int64) (map[int64]model.AcceptDocInput, error) {
+	out := make(map[int64]model.AcceptDocInput, len(docs))
+	if len(docs) == 0 {
+		return out, nil
+	}
+	err := s.snapshot(ctx, func(tx *sql.Tx) error {
+		texts, err := arrangedTexts(ctx, tx, newestTextsSQL, "x.doc_id = ANY($1)", docs)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT id, version, body FROM docs WHERE id = ANY($1)`, docs)
+		if err != nil {
+			return fmt.Errorf("texts of docs %v: %w", docs, err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id int64
+			var version int
+			var body string
+			if err := rows.Scan(&id, &version, &body); err != nil {
+				return fmt.Errorf("scan text of a doc: %w", err)
+			}
+			if arranged, ok := texts[id]; ok { // a plan arranges nothing
+				body = renderBody(body, arranged)
+			}
+			out[id] = model.AcceptDocInput{Version: version, SHA256: TextSHA256(body)}
+		}
+		return rows.Err()
+	})
+	return out, err
 }
 
 // DocDrafts is the rule drafts spec id arranges but does not show, in document

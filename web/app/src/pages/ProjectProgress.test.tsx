@@ -374,6 +374,28 @@ describe("the acts (WL-REQ-1337, WL-REQ-1783)", () => {
     expect(posted()).toEqual([{ path: `${base}/accept`, body: { doc: 5 } }])
   })
 
+  it.each([
+    { what: "spec", ref: "WL-SPEC-3", doc: 1, target: () => mockSpec(1), spec: 1 },
+    { what: "plan", ref: "WL-PLAN-5", doc: 5, target: () => mockSpec(2).plans![0], spec: 2 },
+  ])("refuses to accept a $what that changed after the page was loaded, and accepts it on the next try", async ({ ref, doc, target, spec }) => {
+    target().acts = [{ act: "accept", version: 1, sha256: "first" }]
+    await openPage()
+    if (ref === "WL-PLAN-5") fireEvent.click(chevron("WL-SPEC-4"))
+    const where = () => screen.getByRole("link", { name: ref }).closest("li")!
+    // The live feed brings the row up to date, but its reader has not read the new text
+    target().acts = [{ act: "accept", version: 1, sha256: "second" }, { act: "review" }]
+    elsewhere({ specs: [spec] })
+    await waitFor(() => expect(within(where()).getAllByRole("button", { name: "Review" }).length).toBeGreaterThan(0))
+    await press("Accept", `Accept ${ref}`, where())
+    expect(posted()).toEqual([{ path: `${base}/accept`, body: { doc, version: 1, sha256: "first" } }])
+    expect(await within(where()).findByRole("alert")).toHaveTextContent(`Nothing was accepted, because someone changed ${ref} after you read it. The page now has the newest version.`)
+
+    fireEvent.click(within(where()).getByRole("button", { name: "Accept" }))
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }))
+    await waitFor(() => expect(posted().at(-1)).toEqual({ path: `${base}/accept`, body: { doc, version: 1, sha256: "second" } }))
+    await waitFor(() => expect(within(where()).queryByRole("button", { name: "Accept" })).not.toBeInTheDocument())
+  })
+
   it("requests a review and links to it", async () => {
     server.use(http.post("/api/v1/reviews", () => HttpResponse.json({ id: 12 }, { status: 201 })))
     await openPage()

@@ -49,6 +49,9 @@ type Spec struct {
 	// derivation itself never reads it.
 	PlanningTask string
 	Sections     []Section
+	// NoRuleSections is how many sections a spec has that arranges no rule yet,
+	// 0 for any other spec. Plans cover rules, so all of them want a plan.
+	NoRuleSections int
 }
 
 // Section is a section of a spec that arranges a requirement: no body text, the
@@ -234,6 +237,10 @@ func Derive(in Input) model.ProjectProgress {
 		r := deriveRow(spec.Sections, plans,
 			func(s Section) string { return s.Anchor },
 			func(c Cover) (string, bool) { return c.Anchor, c.Spec == spec.Doc })
+		if spec.NoRuleSections > 0 {
+			r.group = "planning"
+			r.next = model.ProgressAct{Kind: "unplanned", Text: counted(spec.NoRuleSections, "section") + " unplanned"}
+		}
 		byGroup[r.group] = append(byGroup[r.group], model.ProgressSpec{
 			Doc: spec.Doc, Ref: spec.Ref, Title: spec.Title, Updated: spec.Updated,
 			Status:       spec.Status,
@@ -244,6 +251,8 @@ func Derive(in Input) model.ProjectProgress {
 			Sections:     r.sections,
 			Plans:        r.plans,
 			Counts:       r.counts,
+
+			UnplannedSections: spec.NoRuleSections,
 		})
 		cells = append(cells, r.sections...)
 	}
@@ -299,6 +308,18 @@ func DeriveByUserStory(in Input) model.ProjectProgress {
 		countGroup(&out.Counts, key, len(byGroup[key]))
 	}
 	return out
+}
+
+// UnplannedCount is how much of a spec no plan covers: its unplanned
+// requirements, or every section of one that arranges no rule yet.
+func UnplannedCount(spec model.ProgressSpec) int {
+	n := spec.UnplannedSections
+	for _, sec := range spec.Sections {
+		if sec.State == "unplanned" {
+			n++
+		}
+	}
+	return n
 }
 
 // countGroup puts n rows in the count of the group key names. NoRequirements and
