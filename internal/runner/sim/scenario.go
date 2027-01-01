@@ -213,7 +213,7 @@ var faultKinds = map[string]faultKind{
 	StopNight:        {},
 	PersonMerges:     {needsTask: true, optional: []string{"during", "then", "down_min"}},
 	MergesNow:        {needsTask: true, optional: []string{"during"}},
-	PersonAsks:       {needsTask: true},
+	PersonAsks:       {needsTask: true, optional: []string{"cause"}},
 	BaseChanged:      {needsTask: true},
 	PersonDrafts:     {needsTask: true, optional: []string{"during"}},
 	PersonReadies:    {needsTask: true, optional: []string{"during"}},
@@ -457,6 +457,8 @@ func (f *Fault) checkValues(jobs []string) error {
 		switch f.Kind {
 		case PersonOpens:
 			causes = []string{opensDraft, opensReady}
+		case PersonAsks:
+			causes = []string{asksNow, asksNoMore, asksDismissed, asksAsReader}
 		case ReviewSays:
 			causes = reviewActs
 		case ServerRestart:

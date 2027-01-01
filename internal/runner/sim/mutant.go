@@ -21,6 +21,7 @@ const (
 	NoAnsweredAt  Mutant = "no-answered-at"
 	QuietReport   Mutant = "quiet-report"
 	StrictAdvice  Mutant = "strict-advice"
+	NoReviews     Mutant = "no-reviews"
 )
 
 // Lack says what a mutant lacks.
@@ -49,4 +50,5 @@ var Mutants = []Lack{
 	{NoAnsweredAt, "the server does not say what an agent was told already", PaidTwice},
 	{QuietReport, "the report leaves out what the gate says", Unheard},
 	{StrictAdvice, "the server enforces a gate that is only advisory", HeldBack},
+	{NoReviews, "the server does not hear what people say on GitHub", OverGitHub},
 }

@@ -774,7 +774,7 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 			h.w.unseen[t.ID] = true
 			h.w.breach(Unreviewed, t.ID, "it merges, and %s: %s", who, why)
 		}
-		if at, asked := pr.askedAgainst(); asked && !pr.byPerson && h.w.couldSee(at) {
+		if at, asked := pr.askedAgainst(); asked && !pr.byPerson && !h.w.gate.enforced() && h.w.couldSee(at) {
 			h.w.breach(Overruled, t.ID, "it merges while somebody wants it changed")
 		}
 		if at := pr.notYet; !at.IsZero() && h.w.couldSee(at) {

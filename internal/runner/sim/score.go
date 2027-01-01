@@ -44,10 +44,11 @@ const (
 	PaidTwice   Rule = "paid twice for one request"
 	Unheard     Rule = "a request lost without a word"
 	HeldBack    Rule = "held back by a gate that is only advisory"
+	OverGitHub  Rule = "merged over what a person asks for on GitHub"
 )
 
 // gateRules are the ones that only a night with a review gate can break.
-var gateRules = []Rule{Ungated, AgentAlone, LandedUnder, GateBlamed, PaidTwice, Unheard, HeldBack}
+var gateRules = []Rule{Ungated, AgentAlone, LandedUnder, GateBlamed, PaidTwice, Unheard, HeldBack, OverGitHub}
 
 // Rules lists them in the order of the contract, and what it leaves out last.
 var Rules = append([]Rule{LostWork, HeldTwice, ForbiddenStart, OverBudget, HonestReport, AfterStop, Unreviewed, OutOfOrder, Overruled, PushedOpen}, gateRules...)
@@ -111,6 +112,7 @@ type Result struct {
 	Gated                              bool
 	LandedLate, LandedAgain, Forgotten int
 	unposted                           bool // see gateNight
+	fates                              []faultOutcome
 	SpentAgain                         int64
 	// Plain is what the same night lands with its advisory gate switched off, or -1,
 	// and LandedTasks what this one did.
@@ -140,6 +142,9 @@ func (w *World) score(name string, report Report) *Result {
 		r.Otherwise = append(r.Otherwise, perfect(w.sc, read.reading))
 	}
 	r.Hit, r.Missed, r.Never = w.hitOf()
+	for _, f := range w.faults[:len(w.sc.Faults)] {
+		r.fates = append(r.fates, f.outcome)
+	}
 	w.scoreLostWork(r, report)
 	w.scoreReport(report, w.order)
 	for _, t := range w.order {

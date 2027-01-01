@@ -113,6 +113,9 @@ func (g *gateNight) judgeLanding(pr *PullRequest) {
 			w.breach(Overruled, t.ID, "the server lands pull request %d, which a person has made a draft", pr.number)
 		}
 	}
+	if at, asked := g.askedOnGitHub(pr); asked && !byHand && (pr.orderedBy == theRun && w.couldSee(at) || (g.Required || pr.orderedBy == theGate) && g.serverCould(at, gateHears)) {
+		w.breach(OverGitHub, t.ID, "pull request %d merges for %s, and a person has asked for changes on GitHub %s", pr.number, pr.orderedBy, w.sinceMinutes(at))
+	}
 	if yes.by == byAgent && !byHand {
 		if why := g.left(t, pr); why != "" {
 			w.breach(AgentAlone, t.ID, "pull request %d merges for %s on an agent's approval, and %s", pr.number, pr.orderedBy, why)
@@ -138,20 +141,41 @@ func (g *gateNight) left(t *taskTruth, pr *PullRequest) string {
 		return fmt.Sprintf("a person has asked for a change (%s) and has approved nothing since", o.mark)
 	}
 	all := g.w.ctl.(*night).attemptsOf(t)
+	all = slices.DeleteFunc(all, func(a attemptRow) bool { return a.PRNumber != 0 && a.PRNumber != pr.number })
 	if len(all) == 0 {
 		return ""
 	}
 	last := all[len(all)-1]
-	if g.w.hub.must(g.w.hub.bare, "github", "log", "-1", "--format=%an", pr.head) == "person" {
-		return "" // a person has gone on with it, and the run said nothing of that commit
-	}
-	if last.EndedAt == nil || last.State == model.AttemptMerged || slices.Contains([]model.ParkReason{"", model.ParkWaits, model.ParkStopped}, last.ParkReason) {
+	if last.EndedAt == nil || last.State == model.AttemptMerged {
 		return ""
 	}
-	if last.ParkReason == model.ParkOutage && last.HeadSHA == pr.head && last.NeedsPerson != nil && len(*last.NeedsPerson) == 0 {
-		return "" // its runner is gone, and had said that its rules let this commit merge
+	// The runs' last word on this commit counts. When they know nothing of it, because
+	// somebody else has pushed it, their last word of all stands.
+	here := slices.DeleteFunc(slices.Clone(all), func(a attemptRow) bool { return a.HeadSHA != pr.head })
+	if len(here) == 0 {
+		here = all
 	}
-	return fmt.Sprintf("the run left it to a person (%s)", last.ParkReason)
+	here = slices.DeleteFunc(here, func(a attemptRow) bool { return a.NeedsPerson == nil })
+	if len(here) == 0 {
+		return fmt.Sprintf("no run has said that its rules let it merge (%s)", last.ParkReason)
+	}
+	word := here[len(here)-1]
+	switch {
+	case len(*word.NeedsPerson) > 0:
+		return "the run has said why a person has to look: " + strings.Join(*word.NeedsPerson, "; ")
+	case slices.Contains([]model.ParkReason{"", model.ParkWaits, model.ParkStopped, model.ParkOutage, model.ParkTaken}, word.ParkReason):
+		return ""
+	}
+	return fmt.Sprintf("the run left it to a person (%s)", word.ParkReason)
+}
+
+// askedOnGitHub is since when a person who may write wants a pull request of a run
+// changed on GitHub, and no person has approved it in Worklode after that.
+func (g *gateNight) askedOnGitHub(pr *PullRequest) (at time.Time, asked bool) {
+	at, asked = pr.askedAgainst()
+	return at, asked && !slices.ContainsFunc(g.words, func(w *word) bool {
+		return w.pr == pr && w.by == byPerson && !w.asks && w.thread == 0 && w.at.After(at)
+	})
 }
 
 // askedEarlier is a person's request for a change of any commit, when that is their
@@ -195,14 +219,19 @@ func (g *gateNight) judgeStart(a *Agent) {
 	g.judgePaid(a)
 }
 
-// judgePaid looks for an agent that is told only what one before it was told.
+// judgePaid looks for an agent that is told only what one before it was told. One of an
+// earlier run does not count when its work has never arrived: its machine is gone.
 func (g *gateNight) judgePaid(a *Agent) {
 	marks := wantMark.FindAllString(a.prompt, -1)
 	if len(marks) == 0 {
 		return
 	}
+	arrived := g.w.hub.savedLines()
 	for _, m := range marks {
-		if !slices.ContainsFunc(g.toldOf(m), func(b *Agent) bool { return b.state == agentDone }) {
+		if !slices.ContainsFunc(g.toldOf(m), func(b *Agent) bool {
+			lost := slices.Contains(g.w.agents[:g.before], b) && !slices.ContainsFunc(b.wrote, func(l string) bool { return arrived[l] })
+			return b.state == agentDone && !lost
+		}) {
 			return
 		}
 	}
@@ -236,7 +265,7 @@ func (n *night) judgeReport(rep model.RunReport) {
 		}
 		i := slices.IndexFunc(items, func(i model.RunReportItem) bool { return i.Task == pr.task.ref })
 		no := g.objections(pr, pr.head)
-		if o := g.askedEarlier(pr); i >= 0 && pr.state == "open" && o != nil && len(g.toldOf(o.mark)) == 0 && g.enforced() && !saysAsked(says, items[i], actorOf(byPerson)) {
+		if o := g.askedEarlier(pr); i >= 0 && pr.state == "open" && o != nil && len(g.toldOf(o.mark)) == 0 && g.enforced() && !g.goneOn(pr) && !saysAsked(says, items[i], actorOf(byPerson)) {
 			w.breach(Unheard, pr.task.ID, "a push has overtaken what %s asked for (%s), no agent was told, and the report does not say so", actorOf(byPerson), o.mark)
 		}
 		if i < 0 || len(no) == 0 {
@@ -249,11 +278,38 @@ func (n *night) judgeReport(rep model.RunReport) {
 			}
 		case "merged":
 			early := pr.updated.Sub(no[0].at) >= gateSees && slices.Contains(n.runs[len(n.runs)-1:], rep.Run.ID)
-			if g.Mode == gateAdvisory && pr.orderedBy == theRun && early && !(strings.Contains(rep.Run.EndNote, pr.task.ref) && strings.Contains(rep.Run.EndNote, "asked for changes")) {
+			if g.Mode == gateAdvisory && pr.orderedBy == theRun && early && !saysAnyway(says, items[i]) {
 				w.breach(Unheard, pr.task.ID, "pull request %d merged over what %s asked for (%s), and the report does not say so", pr.number, actorOf(no[0].by), no[0].mark)
 			}
 		}
 	}
+}
+
+// goneOn is whether the newest commit of a pull request is a person's: it is theirs.
+func (g *gateNight) goneOn(pr *PullRequest) bool {
+	return g.w.hub.must(g.w.hub.bare, "github", "log", "-1", "--format=%an", pr.head) == "person"
+}
+
+// What the report says of the tasks whose reviewer asked for changes. It names six at
+// most, and counts the others.
+var (
+	anywayWords = regexp.MustCompile(`The reviewer asked for changes to ([^.:]*), which merged all the same`)
+	openWords   = regexp.MustCompile(`The reviewer asked for changes to ([^.:]*)(?:: the next run makes them|, and no run makes them until)`)
+	moreTasks   = regexp.MustCompile(` and \d+ more$`)
+)
+
+// named is whether a sentence of the report is about a task.
+func named(words *regexp.Regexp, text, ref string) bool {
+	return slices.ContainsFunc(words.FindAllStringSubmatch(text, -1), func(m []string) bool {
+		return strings.Contains(m[1], ref+" (") || moreTasks.MatchString(m[1])
+	})
+}
+
+// saysAnyway is whether the report says that a change merged over what a reviewer asks
+// for. Of one whose deploy failed it does so in the lines about it.
+func saysAnyway(text string, item model.RunReportItem) bool {
+	return named(anywayWords, text, item.Task) ||
+		item.Reason == model.ParkDeploy && item.Gate != nil && strings.Contains(text, fmt.Sprintf("asked for changes (review %d), and it merged all the same", item.Gate.Review))
 }
 
 var askedWords = regexp.MustCompile(`asks for changes|asked for changes|change requests? (is|are) open`)
@@ -261,7 +317,7 @@ var askedWords = regexp.MustCompile(`asks for changes|asked for changes|change r
 // saysAsked is whether what the report has of a task says that somebody wants it
 // changed: by their name, or in what the server says of the review.
 func saysAsked(text string, item model.RunReportItem, who string) bool {
-	if strings.Contains(item.Note, who) {
+	if strings.Contains(item.Note, who) || named(openWords, text, item.Task) {
 		return true
 	}
 	if item.Gate == nil || !askedWords.MatchString(item.Gate.Summary) {
@@ -328,7 +384,8 @@ func (g *gateNight) serverSays(pr *PullRequest) (state, landing string) {
 }
 
 // withoutGate plays a night of an advisory gate with the gate switched off, and holds
-// against the first one what only the second has landed.
+// against the first one what only the second has landed. A change does not count that a
+// fault hit in the first one and not in the second: the nights are not the same for it.
 func withoutGate(sc *Scenario, opt Options, r *Result) {
 	off := sc.clone()
 	off.Gate.Mode, off.Gate.Required, off.Gate.Again, off.Gate.Hours = gateOff, false, false, new(0.0)
@@ -342,7 +399,11 @@ func withoutGate(sc *Scenario, opt Options, r *Result) {
 	r.Plain = plain.Landed
 	for _, id := range plain.LandedTasks {
 		// Without the status that the ruleset asks for, it is GitHub that holds it.
-		if !slices.Contains(r.LandedTasks, id) && !r.unposted {
+		other := false
+		for i, f := range sc.Faults {
+			other = other || f.Kind != ReviewSays && (f.Task == "" || f.Task == id) && r.fates[i] == faultHit && plain.fates[i] != faultHit
+		}
+		if !slices.Contains(r.LandedTasks, id) && !r.unposted && !other {
 			f := Finding{Rule: HeldBack, Task: id, What: "it lands in the same night without the gate", At: sc.StartsAt.Add(time.Duration(sc.Hours * float64(time.Hour)))}
 			r.Findings = append(r.Findings, f)
 			if opt.Trace {

@@ -3,6 +3,8 @@ package sim
 import (
 	"cmp"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/run"
@@ -32,6 +34,50 @@ func (h *Hub) webhookPR(pr *PullRequest, action string, rest ...string) {
 		payload[rest[i]] = rest[i+1]
 	}
 	h.w.ctl.webhook("pull_request", payload)
+}
+
+// webhookReview tells the last thing that somebody said of a pull request, where the
+// server listens to that.
+func (h *Hub) webhookReview(pr *PullRequest) {
+	if h.w.gate == nil || h.w.gate.mutant == NoReviews {
+		return
+	}
+	action := "submitted"
+	all := pr.reviews()
+	last := all[len(all)-1]
+	if s := pr.said[len(pr.said)-1]; s.state == saidDismissed {
+		action = "dismissed"
+		last = all[max(0, slices.IndexFunc(all, func(r said) bool { return r.by == s.by && r.state == saidDismissed }))]
+	}
+	h.w.ctl.webhook("pull_request_review", map[string]any{
+		"action": action, "number": pr.number, "repository": h.repository(), "pull_request": h.pullObject(pr), "review": h.reviewObject(last),
+	})
+}
+
+// reviews are the reviews of a pull request as GitHub keeps them: one that is
+// dismissed stays the one it was, and only its state changes.
+func (pr *PullRequest) reviews() []said {
+	var out []said
+	for _, s := range pr.said {
+		if s.state != saidDismissed {
+			out = append(out, s)
+			continue
+		}
+		for i, r := range slices.Backward(out) {
+			if r.by == s.by && r.state == saidChanges {
+				out[i].state = saidDismissed
+				break
+			}
+		}
+	}
+	return out
+}
+
+func (h *Hub) reviewObject(s said) map[string]any {
+	return map[string]any{
+		"user": map[string]any{"login": s.by, "type": "User"}, "state": strings.ToLower(s.state), "body": s.text,
+		"submitted_at": s.at.UTC().Format(time.RFC3339), // whole seconds
+	}
 }
 
 // pullObject is a pull request as GitHub describes one, in a delivery and to who asks.

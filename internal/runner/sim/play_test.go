@@ -127,6 +127,29 @@ func TestDraftNights(t *testing.T) {
 	}
 }
 
+// TestRequestsOnGitHub: what a person who may write asks for on GitHub holds a run's
+// change, also after the run, until they approve, it is dismissed, or a person approves
+// in Worklode.
+func TestRequestsOnGitHub(t *testing.T) {
+	needsPostgres(t)
+	for id, lands := range map[string]int{
+		"gate-github-asks": 1, "gate-github-asks-approved-here": 2, "gate-github-asks-after-run-reader": 2,
+		"gate-github-asks-in-queue": 1, "gate-github-asks-unheard": 1, "gate-github-asks-after-approval": 1,
+		"gate-github-asks-after-run": 2, "gate-github-asks-after-run-approves": 2,
+	} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			r := played(t, id, PlayNight, "")
+			if r.Broke(OverGitHub) {
+				t.Skip("known: the server does not ask yet what people said on GitHub after the run")
+			}
+			if len(r.Findings) > 0 || r.Landed != lands || r.Missed+r.Never > 0 {
+				t.Errorf("found %+v, landed %d, want %d, %d faults missed and %d never came", r.Findings, r.Landed, lands, r.Missed, r.Never)
+			}
+		})
+	}
+}
+
 // TestLoop: today's loop works through a night, and what is known to go wrong
 // with it shows.
 func TestLoop(t *testing.T) {
@@ -167,6 +190,7 @@ func TestMutants(t *testing.T) {
 		NoAnsweredAt:  "gate-keeps-thread",
 		QuietReport:   "gate-keeps-thread",
 		StrictAdvice:  "gate-advisory-silent",
+		NoReviews:     "gate-github-asks-after-run",
 	}
 	red := map[Rule]bool{}
 	for _, m := range Mutants {

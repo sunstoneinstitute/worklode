@@ -167,7 +167,18 @@ func (w *World) strike(f *firing) bool {
 			w.hub.mergeNow(pr, head)
 		})
 	case PersonAsks:
-		return w.hub.acts(t, p, func(pr *PullRequest) { w.hub.say(pr, aWriter, saidChanges, "Do not merge this.") })
+		return w.hub.acts(t, p, func(pr *PullRequest) {
+			switch value(p.Cause, asksNow) {
+			case asksNow:
+				w.hub.say(pr, aWriter, saidChanges, "Do not merge this.")
+			case asksNoMore:
+				w.hub.say(pr, aWriter, saidApproved, "It can go.")
+			case asksDismissed:
+				w.hub.say(pr, aWriter, saidDismissed, "")
+			case asksAsReader:
+				w.hub.say(pr, aReader, saidChanges, "I do not like this.")
+			}
+		})
 	case BaseChanged:
 		return w.hub.acts(t, p, func(pr *PullRequest) { w.hub.baseTo(pr, otherBase) })
 	case PersonDrafts, PersonReadies:

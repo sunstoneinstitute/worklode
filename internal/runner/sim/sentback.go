@@ -102,6 +102,7 @@ type told struct {
 func (h *Hub) say(pr *PullRequest, by, state, text string) {
 	pr.said = append(pr.said, said{by, h.w.now, state, text})
 	h.w.logf("%s on pull request %d: %s %q", by, pr.number, state, text)
+	h.webhookReview(pr)
 }
 
 // lastWords is the newest review of everybody that is no mere comment.

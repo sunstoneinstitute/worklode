@@ -18,7 +18,9 @@ const (
 	// MergesNow is a person who merges a task's pull request at once, whatever
 	// its checks say. Right after a push GitHub merges what it showed before.
 	MergesNow = "person_merges_now"
-	// PersonAsks is a person who may write and requests changes.
+	// PersonAsks is a person who may write and requests changes. Its other causes are
+	// that they approve later, that somebody dismisses the request, and that the person
+	// may only read.
 	PersonAsks = "person_asks"
 	// BaseChanged is a person who points the pull request at another branch.
 	BaseChanged = "base_changed"
@@ -64,6 +66,14 @@ const otherBase = "release"
 const otherTool = "other-tool[bot]"
 
 const opensDraft, opensReady = "draft", "ready"
+
+// The causes of PersonAsks.
+const (
+	asksNow       = "asks"
+	asksNoMore    = "approves"
+	asksDismissed = "dismissed"
+	asksAsReader  = "reader"
+)
 
 // madeReady is the moment when the run has made a task's pull request ready.
 // The contract does not have it, and taskEvents leaves it out, so that a seed's

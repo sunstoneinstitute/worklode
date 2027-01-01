@@ -120,6 +120,8 @@ func message(text string) object { return object{"message": text} }
 var (
 	onePull   = regexp.MustCompile(`^/pulls/(\d+)$`)
 	pullFiles = regexp.MustCompile(`^/pulls/(\d+)/files$`)
+	reviewsOf = regexp.MustCompile(`^/pulls/(\d+)/reviews$`)
+	mayDo     = regexp.MustCompile(`^/collaborators/([^/]+)/permission$`)
 	pullsAt   = regexp.MustCompile(`^/commits/([0-9a-f]+)/pulls$`)
 	statusOf  = regexp.MustCompile(`^/statuses/([0-9a-f]+)$`)
 	compared  = regexp.MustCompile(`^/compare/([0-9a-f]+)\.\.\.(.+)$`)
@@ -200,6 +202,26 @@ func (g *gateNight) answer(method string, u *url.URL, sent []byte) (int, any, er
 			}
 		}
 		return http.StatusOK, files, nil
+	}
+	if m := reviewsOf.FindStringSubmatch(path); m != nil {
+		all := []any{}
+		if pr := pull(m[1]); pr != nil && u.Query().Get("page") == "1" && g.mutant != NoReviews {
+			for _, s := range pr.reviews() {
+				r := h.reviewObject(s)
+				r["state"] = s.state // in capitals, other than in a delivery
+				all = append(all, r)
+			}
+		}
+		return http.StatusOK, all, nil
+	}
+	if m := mayDo.FindStringSubmatch(path); m != nil {
+		switch {
+		case mayWrite[m[1]]:
+			return http.StatusOK, object{"permission": "write"}, nil
+		case m[1] == aReader:
+			return http.StatusOK, object{"permission": "read"}, nil
+		}
+		return http.StatusNotFound, message("Not Found"), nil
 	}
 	if m := pullsAt.FindStringSubmatch(path); m != nil {
 		at := []any{}

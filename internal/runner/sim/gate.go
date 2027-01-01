@@ -179,6 +179,7 @@ type gateNight struct {
 	reading map[string]bool // who reads what
 	asks    map[string]int  // who and task: how often they have asked
 	quietly bool            // the run is over: nothing pays for agents any more
+	before  int             // the agents of an earlier run
 	late    int             // merged after the reports
 	forgot  int             // approved, and not merged by the end of it all
 }
@@ -321,6 +322,7 @@ func (g *gateNight) pass() {
 	if g.mutant == NoWaiting {
 		g.landAll()
 	}
+	g.loops.LostPushes(ctx)
 	g.loops.MergeStatus(ctx)
 	if g.loops.ReviewGate(ctx) {
 		g.passSoon(time.Second)
@@ -481,6 +483,7 @@ func (n *night) goOn(r *Result, first Report) error {
 			w.hub.mergeOther([]string{"README.md"})
 		}
 		agents := len(w.agents)
+		g.before = agents
 		if err := n.begin(nil); err != nil {
 			return err
 		}
