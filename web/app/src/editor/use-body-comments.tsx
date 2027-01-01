@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { type ThreadSubject, useMe, useThreads } from "@/api/queries"
 import type { Block } from "./bytes"
 import { CommentPanel } from "./CommentPanel"
@@ -19,17 +19,21 @@ export function useBodyComments(
   const threads = useThreads(subject)
   const [pending, setPending] = useState<SelectionAnchor | null>(null)
   const { kind, id } = subject
+  const box = useRef<HTMLElement>(null)
   const comments = useMemo<BodyComments>(
     () => ({
       source: blocks,
       body,
       highlights: openRanges(threads.data ?? [], { kind, id, ref: "" }, version),
       onSelect: readOnly ? undefined : setPending,
+      onEnter: () => box.current?.querySelector<HTMLElement>("#thread-body")?.focus(),
     }),
     [threads.data, blocks, body, kind, id, version, readOnly],
   )
   const panel = (
     <CommentPanel
+      ref={box}
+      reading
       subject={subject}
       version={version}
       threads={threads.data ?? []}
