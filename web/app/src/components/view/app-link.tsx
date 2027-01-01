@@ -1,6 +1,6 @@
 import type { ComponentProps, MouseEvent } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { Link, useRouter } from "@tanstack/react-router"
+import { createLink, useRouter } from "@tanstack/react-router"
 import { cn } from "cn"
 import { isAppPath } from "@/lib/app-paths"
 import { appPath, isPlainClick } from "@/lib/ref-path"
@@ -9,13 +9,22 @@ import { appPath, isPlainClick } from "@/lib/ref-path"
 export const linkClass = "underline decoration-from-font underline-offset-2 hover:text-primary dark:hover:text-highlight"
 
 /**
+ * The router's link without its own aria-current: the router marks every link
+ * to the open page, and only a navigation entry is one (WL-REQ-331). `current`
+ * is what the caller marked.
+ */
+const Link = createLink(({ "aria-current": _active, current, ...props }: ComponentProps<"a"> & { current?: ComponentProps<"a">["aria-current"] }) => (
+  <a {...props} aria-current={current} />
+))
+
+/**
  * A link whose target the server names. A path the SPA owns navigates inside
  * the app, and so does a ref whose page it owns (`/rules/WL-REQ-12`); anything
  * else is a full page load.
  */
-export function AppLink({ href, className, ...props }: { href: string } & Omit<ComponentProps<"a">, "href">) {
+export function AppLink({ href, className, "aria-current": current, ...props }: { href: string } & Omit<ComponentProps<"a">, "href">) {
   const merged = cn(linkClass, className)
-  if (!isAppPath(href)) return <ServerLink href={href} className={merged} {...props} />
+  if (!isAppPath(href)) return <ServerLink href={href} className={merged} aria-current={current} {...props} />
   const url = new URL(href, "http://app")
   return (
     <Link
@@ -23,8 +32,7 @@ export function AppLink({ href, className, ...props }: { href: string } & Omit<C
       to={url.pathname as never}
       search={Object.fromEntries(url.searchParams) as never}
       hash={url.hash.slice(1) || undefined}
-      // The router marks an active link aria-current="page"; only this exact page is
-      activeOptions={{ exact: true, includeSearch: false }}
+      current={current}
       className={merged}
       {...(props as object)}
     />

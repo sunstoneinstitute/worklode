@@ -28,6 +28,7 @@ func TestSPARoutesMatchRouter(t *testing.T) {
 
 func TestMuxPattern(t *testing.T) {
 	for route, want := range map[string]string{
+		"/":                          "/{$}",
 		"/projects":                  "/projects",
 		"/projects/$projectId/tasks": "/projects/{projectId}/tasks",
 	} {
