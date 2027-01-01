@@ -207,6 +207,7 @@ var activityLines = map[string]activityLine{
 	"crew.lead_changed":            {plain: "{to_actor} became the lead"},
 	"crew.invite_linked":           {plain: "{member} joined the crew on an invitation"},
 	"project.stage_entered":        {by: "moved the project to the stage {stage}", plain: "The project moved to the stage {stage}"},
+	"project.closed":               {by: "closed the project", plain: "The project was closed"},
 	"milestone.created":            {by: "added the milestone {milestone}", plain: "The milestone {milestone} was added"},
 	"milestone.deleted":            {by: "deleted the milestone {milestone}", plain: "The milestone {milestone} was deleted"},
 	"deliverable.created":          {by: "declared the deliverable {deliverable}", plain: "The deliverable {deliverable} was declared"},

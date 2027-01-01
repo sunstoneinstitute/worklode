@@ -70,6 +70,7 @@ type storeMetrics struct {
 	bodyLocksHeld          *prometheus.GaugeVec
 	bodyLockEvents         *prometheus.CounterVec
 	bodySaveConflicts      *prometheus.CounterVec
+	closedRefusals         *prometheus.CounterVec
 }
 
 func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
@@ -214,6 +215,14 @@ func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
 			Name: "worklode_body_save_conflicts_total",
 			Help: "Refused body saves by kind (doc|rule|task) and reason (moved|lock) (WL-REQ-1868).",
 		}, []string{"kind", "reason"}),
+		closedRefusals: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "worklode_closed_project_refusals_total",
+			Help: "Acts refused because their project is closed, by source (cli|web|watcher) (WL-REQ-1602).",
+		}, []string{"source"}),
+	}
+	reg.MustRegister(m.closedRefusals)
+	for source := range closedSources {
+		m.closedRefusals.WithLabelValues(source)
 	}
 	reg.MustRegister(m.ruleTermEdges, m.derivedDependencyEdges)
 	for _, typ := range []string{"buildDependsOn", "deployDependsOn"} {
@@ -244,6 +253,15 @@ func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
 	m.activityPurgeRuns.WithLabelValues("ok")
 	m.activityPurgeRuns.WithLabelValues("error")
 	return m
+}
+
+// closedRefusal records one act refused on a closed project. source is one of
+// closedSources.
+func (m *storeMetrics) closedRefusal(source string) {
+	if m == nil {
+		return
+	}
+	m.closedRefusals.WithLabelValues(source).Inc()
 }
 
 func (m *storeMetrics) claim(op, outcome string) {

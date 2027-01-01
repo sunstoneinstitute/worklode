@@ -106,7 +106,7 @@ func TaskBody(tx *sql.Tx, taskID string) (string, error) {
 // than blanking it -- and a row the body embedded carries ” until an attach
 // names it.
 func (s *Store) AttachBlob(ctx context.Context, taskID, hash, filename, actorID string) error {
-	_, err := s.db.ExecContext(ctx,
+	_, err := s.changeOpenRow(ctx, eventSubject{"ref", taskID},
 		`INSERT INTO task_blobs (task_id, hash, filename, attached, created_by, created_at)
 		 VALUES ($1, $2, $3, true, $4, $5)
 		 ON CONFLICT (task_id, hash)
@@ -136,7 +136,7 @@ func (s *Store) AttachBlob(ctx context.Context, taskID, hash, filename, actorID 
 // the row match neither -- the detach vanishes and the blob stays pinned
 // against GC. Locking the row first makes that edit wait its turn.
 func (s *Store) DetachBlob(ctx context.Context, taskID, hash string) error {
-	return s.Tx(ctx, func(tx *sql.Tx) error {
+	return s.changeOpen(ctx, eventSubject{"ref", taskID}, func(tx *sql.Tx) error {
 		var embedded bool
 		err := tx.QueryRowContext(ctx,
 			`SELECT embedded FROM task_blobs

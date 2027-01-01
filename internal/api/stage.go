@@ -1,6 +1,7 @@
-// stage.go serves a project's derived stage and its lead's act on it:
-// confirming the next stage (WL-REQ-1602). The rules are the store's
-// (stages.go); a refusal carries its own sentence for the person who reads it.
+// stage.go serves a project's derived stage and its lead's two acts on it:
+// confirming the next stage and closing the project (WL-REQ-1602). The rules
+// are the store's (stages.go, projectclose.go); a refusal carries its own
+// sentence for the person who reads it.
 package api
 
 import (
@@ -70,7 +71,32 @@ func (s *server) enterStage(w http.ResponseWriter, r *http.Request) {
 	s.writeStage(w, r, out)
 }
 
-// stageActOutcomes are every outcome label the counter below carries:
+// closeProject handles POST /api/v1/projects/{id}/close: the project lead or
+// their deputy closes the project and its Crew.
+func (s *server) closeProject(w http.ResponseWriter, r *http.Request) {
+	var req model.CloseProjectInput
+	if err := readJSON(w, r, &req); err != nil {
+		s.projectCloses.observe("invalid")
+		writeBodyErr(w, err)
+		return
+	}
+	projectID, actor, now := r.PathValue("id"), actorIDFrom(r), s.st.Now()
+	var out *model.ProjectStage
+	err := s.recordEvent(r.Context(), "cli", "project.closed", map[string]string{
+		"project": projectID, "by": actor, "reason": strings.TrimSpace(req.Notes),
+	}, func(tx *sql.Tx, eventID int64) (err error) {
+		out, err = store.CloseProject(tx, now, projectID, req.Notes, actor, eventID)
+		return err
+	})
+	s.projectCloses.observe(stageActOutcome(err))
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	s.writeStage(w, r, out)
+}
+
+// stageActOutcomes are every outcome label the two counters below carry:
 // recorded, refused because the actor is neither the lead nor the deputy, because a reason is
 // missing, because the process does not allow it yet, because the project is
 // closed, an invalid request, and a fault.
@@ -127,6 +153,11 @@ var stageRouteDocs = map[string]routeDoc{
 	"POST /api/v1/projects/{id}/stage": {
 		summary:   "Enter a stage (the project lead or their deputy)",
 		request:   model.EnterStageInput{},
+		responses: map[int]any{http.StatusOK: model.ProjectStage{}},
+	},
+	"POST /api/v1/projects/{id}/close": {
+		summary:   "Close the project and its Crew (the project lead or their deputy)",
+		request:   model.CloseProjectInput{},
 		responses: map[int]any{http.StatusOK: model.ProjectStage{}},
 	},
 }

@@ -89,7 +89,7 @@ func (s *Store) SetProjectSettings(ctx context.Context, projectID string, patch 
 	if err != nil {
 		return fmt.Errorf("marshal settings patch: %w", err)
 	}
-	res, err := s.db.ExecContext(ctx,
+	res, err := s.changeOpenRow(ctx, eventSubject{"project", projectID},
 		`UPDATE projects SET settings = jsonb_strip_nulls(settings || $2::jsonb) WHERE id = $1`,
 		projectID, raw)
 	if err != nil {

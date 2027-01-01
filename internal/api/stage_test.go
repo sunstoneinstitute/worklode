@@ -1,9 +1,7 @@
 package api_test
 
 import (
-	"bytes"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -187,7 +185,8 @@ func (v *investigation) signedOff(live bool, names ...string) {
 	}
 }
 
-// TestInvestigationWalk takes an approved launch through every stage, and asks at each step what the lead may do next.
+// TestInvestigationWalk takes an approved launch through every stage to its
+// close, and asks at each step what the lead may do next.
 func TestInvestigationWalk(t *testing.T) {
 	t.Parallel()
 	v := newInvestigation(t)
@@ -195,7 +194,7 @@ func TestInvestigationWalk(t *testing.T) {
 
 	at := v.stage()
 	if at.Stage != "" || at.Next != "research" || at.NextBlocked != "" || at.NeedsReason || at.SeededBy != "IN-1" ||
-		at.Lead != "lena" || at.Published || len(at.Deliverables) != 5 || len(at.History) != 0 {
+		at.Lead != "lena" || at.Published || len(at.Deliverables) != 5 || len(at.History) != 0 || at.CloseBlocked == "" {
 		t.Fatalf("approved launch = %+v", at)
 	}
 
@@ -219,10 +218,16 @@ func TestInvestigationWalk(t *testing.T) {
 	v.refused(http.StatusConflict, "POST", "/stage", lena,
 		model.EnterStageInput{Stage: "distribution"}, "Still missing: "+pieceStory)
 	v.signedOff(true, pieceStory)
+	v.refused(http.StatusConflict, "POST", "/close", lena, model.CloseProjectInput{}, "External Distribution")
 
 	at = v.enter(lena, "distribution", "")
-	if !at.Published || at.Next != "" || !at.RecommendClosure || len(at.History) != 4 {
+	if !at.Published || at.Next != "" || at.CloseBlocked != "" || !at.RecommendClosure || len(at.History) != 4 {
 		t.Fatalf("distribution = %+v", at)
+	}
+	v.want(http.StatusOK, "POST", "/close", lena, model.CloseProjectInput{})
+	at = v.stage()
+	if at.ClosedAt == nil || at.ClosedBy != "lena" || at.CloseBlocked == "" || at.RecommendClosure || !at.Published {
+		t.Fatalf("closed = %+v", at)
 	}
 	stages := make([]string, len(at.History))
 	for i, d := range at.History {
@@ -231,14 +236,18 @@ func TestInvestigationWalk(t *testing.T) {
 	if !slices.Equal(stages, model.Stages) {
 		t.Fatalf("history = %v", stages)
 	}
-	if got := countEvents(t, v.st, "project.stage_entered"); got != 4 {
-		t.Errorf("stage events = %d, want 4", got)
+	for _, typ := range []string{"project.stage_entered", "project.closed"} {
+		if got, want := countEvents(t, v.st, typ), map[string]int{"project.stage_entered": 4, "project.closed": 1}[typ]; got != want {
+			t.Errorf("%s events = %d, want %d", typ, got, want)
+		}
 	}
 	metrics := doReq(t, v.admin, "GET", "/metrics", "", nil).Body.String()
 	for _, want := range []string{
 		`worklode_stage_transitions_total{outcome="recorded"} 4`,
 		`worklode_stage_transitions_total{outcome="refused_process"} 2`,
 		`worklode_stage_transitions_total{outcome="refused_lead"} 0`,
+		`worklode_project_closes_total{outcome="recorded"} 1`,
+		`worklode_project_closes_total{outcome="refused_process"} 1`,
 	} {
 		if !strings.Contains(metrics, want) {
 			t.Errorf("metrics lack %s", want)
@@ -330,8 +339,8 @@ func (v *investigation) one(query string) string {
 	return got
 }
 
-// TestStageDeputy: the deputy has the lead's authority over the stage while
-// there is a lead, and the record names whoever acted.
+// TestStageDeputy: the deputy has the lead's authority over the stage and the
+// close while there is a lead, and the record names whoever acted.
 func TestStageDeputy(t *testing.T) {
 	t.Parallel()
 	v := newInvestigation(t)
@@ -360,6 +369,14 @@ func TestStageDeputy(t *testing.T) {
 	}
 	v.signedOff(true, pieceDataset, pieceAnalysis, pieceMethodology, pieceReport, pieceStory)
 	v.enter(dag, "distribution", "")
+	v.refused(http.StatusForbidden, "POST", "/close", v.tokens["mia"], model.CloseProjectInput{Notes: "done"}, "only the project lead or their deputy")
+	v.want(http.StatusOK, "POST", "/close", dag, model.CloseProjectInput{})
+	if at := v.stage(); at.ClosedBy != "dag" || at.Lead != "lena" {
+		t.Fatalf("closed by %q under lead %q, want dag under lena", at.ClosedBy, at.Lead)
+	}
+	if got := v.one(`SELECT payload->>'by' FROM events WHERE type = 'project.closed'`); got != "dag" {
+		t.Errorf("the close is recorded as %q, want dag", got)
+	}
 }
 
 // TestStageWithoutLead: a project without a lead is its deputy's to move, and
@@ -428,6 +445,90 @@ func TestTwoStageActsAtOnce(t *testing.T) {
 	}
 	if at := v.stage(); at.Stage != "report" || len(at.History) != 2 {
 		t.Fatalf("after the race = %+v", at)
+	}
+}
+
+// close takes the investigation to its close.
+func (v *investigation) close() {
+	v.t.Helper()
+	lena := v.tokens["lena"]
+	for _, s := range []string{"research", "report", "story"} {
+		v.enter(lena, s, "moving on")
+	}
+	v.signedOff(true, pieceDataset, pieceAnalysis, pieceMethodology, pieceReport, pieceStory)
+	v.enter(lena, "distribution", "moving on")
+	v.want(http.StatusOK, "POST", "/close", lena, model.CloseProjectInput{Notes: "done"})
+}
+
+// TestCloseRefusals covers the close's own refusals and what a closed project
+// refuses afterwards.
+func TestCloseRefusals(t *testing.T) {
+	t.Parallel()
+	v := newInvestigation(t)
+	lena, dag := v.tokens["lena"], v.tokens["dag"]
+	v.refused(http.StatusConflict, "POST", "/close", lena, model.CloseProjectInput{Notes: "x"}, "External Distribution")
+	for _, s := range []string{"research", "report", "story"} {
+		v.enter(lena, s, "moving on")
+	}
+	v.signedOff(true, pieceDataset, pieceAnalysis, pieceMethodology, pieceReport, pieceStory)
+	id := v.task("Send the newsletter")
+	v.enter(lena, "distribution", "the newsletter is late")
+	v.refused(http.StatusForbidden, "POST", "/close", dag, model.CloseProjectInput{Notes: "x"}, "only the project lead or their deputy can close", "the lead is lena")
+	v.refused(http.StatusUnprocessableEntity, "POST", "/close", lena, model.CloseProjectInput{}, id, "Send the newsletter")
+	if at := v.stage(); !at.NeedsReason || at.RecommendClosure || at.CloseBlocked != "" {
+		t.Fatalf("before the close = %+v", at)
+	}
+	// A new unpublished version takes the project out of reach again.
+	extra := createDeliverableNamed(t, v.h, v.alice, "proj", "Correction")
+	v.refused(http.StatusConflict, "POST", "/close", lena, model.CloseProjectInput{Notes: "x"}, "Correction")
+	v.pieces["Correction"] = extra
+	v.signedOff(true, "Correction")
+
+	v.want(http.StatusCreated, "POST", "/lead-handoff", lena, model.RequestLeadHandoffInput{To: "dag"})
+	v.want(http.StatusOK, "POST", "/close", lena, model.CloseProjectInput{Notes: "Outreach sends it."})
+
+	closed := "this project is closed"
+	v.refused(http.StatusConflict, "POST", "/close", lena, model.CloseProjectInput{Notes: "x"}, closed)
+	v.refused(http.StatusConflict, "POST", "/stage", lena, model.EnterStageInput{Stage: "report", Notes: "x"}, closed)
+	v.refused(http.StatusConflict, "POST", "/participants", v.alice, map[string]any{"actor": "alice"}, closed)
+	v.refused(http.StatusConflict, "DELETE", "/participants/mia", v.alice, nil, closed)
+	v.refused(http.StatusConflict, "POST", "/lead-handoff", lena, model.RequestLeadHandoffInput{To: "dag"}, closed)
+	v.refused(http.StatusConflict, "POST", "/approval-flow", v.alice, model.ApplyApprovalFlowInput{Name: "story"}, closed)
+	v.refused(http.StatusConflict, "POST", "/milestones", v.alice, model.CreateMilestoneInput{Title: "Epilogue"}, closed)
+
+	// The roster is kept and the open handoff is gone.
+	var crew model.ParticipantListResponse
+	decodeInto(t, v.do("GET", "/participants", v.alice, nil), &crew)
+	if len(crew.Participants) != 3 || crew.LeadHandoff != nil {
+		t.Fatalf("closed crew = %+v", crew)
+	}
+}
+
+// TestCloseRacesStageAct: a close and a step back at the same moment never
+// both succeed.
+func TestCloseRacesStageAct(t *testing.T) {
+	t.Parallel()
+	v := newInvestigation(t)
+	lena := v.tokens["lena"]
+	for _, s := range []string{"research", "report", "story"} {
+		v.enter(lena, s, "moving on")
+	}
+	v.signedOff(true, pieceDataset, pieceAnalysis, pieceMethodology, pieceReport, pieceStory)
+	v.enter(lena, "distribution", "")
+	var closeCode, backCode int
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		closeCode = v.do("POST", "/close", lena, model.CloseProjectInput{}).Code
+	}()
+	go func() {
+		defer wg.Done()
+		backCode = v.do("POST", "/stage", lena, model.EnterStageInput{Stage: "story", Notes: "one more thing"}).Code
+	}()
+	wg.Wait()
+	if (closeCode == http.StatusOK) == (backCode == http.StatusOK) {
+		t.Fatalf("close = %d, back = %d: want exactly one 200", closeCode, backCode)
 	}
 }
 
@@ -503,7 +604,7 @@ func TestStageSideDoors(t *testing.T) {
 
 	// The sign-offs, the labels and the horizon are the approval's.
 	v.refused(http.StatusConflict, "POST", "/approval-flow", v.alice, model.ApplyApprovalFlowInput{Name: "solo"}, "approved idea")
-	for _, body := range []map[string]any{{"labels": map[string]string{}}, {"horizon": "standing"}, {"approval_flow": nil}} {
+	for _, body := range []map[string]any{{"labels": map[string]string{}}, {"horizon": "standing"}, {"approval_flow": nil}, {"closed_at": nil}} {
 		if rr := doReq(t, v.h, "PATCH", "/api/v1/projects/proj", v.alice, body); rr.Code != http.StatusBadRequest {
 			t.Errorf("PATCH project %v = %d, want 400", body, rr.Code)
 		}
@@ -594,8 +695,10 @@ func TestProjectsWithoutStages(t *testing.T) {
 	if at.Stage != "" || at.Next != "" || at.SeededBy != "" || at.NeedsReason || !strings.Contains(at.NextBlocked, "no stages") {
 		t.Fatalf("stage = %+v", at)
 	}
-	if rr := doReq(t, h, "POST", "/api/v1/projects/proj/stage", alice, model.EnterStageInput{Stage: "research"}); rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "no stages") {
-		t.Errorf("enter a stage = %d: %s", rr.Code, rr.Body.String())
+	for path, body := range map[string]any{"stage": model.EnterStageInput{Stage: "research"}, "close": model.CloseProjectInput{}} {
+		if rr := doReq(t, h, "POST", "/api/v1/projects/proj/"+path, alice, body); rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "no stages") {
+			t.Errorf("%s = %d: %s", path, rr.Code, rr.Body.String())
+		}
 	}
 	rr = doReq(t, h, "GET", "/api/v1/projects/proj/cockpit", alice, nil)
 	if body := rr.Body.String(); strings.Contains(body, `"stage"`) || !strings.Contains(body, `"operations"`) ||
@@ -711,22 +814,4 @@ func TestOnlyTheCrewChangesThePlan(t *testing.T) {
 	if rr := send(olga, "POST", "/deliverables/"+id+"/report", model.ReportDeliverableInput{State: "published"}); rr.Code != http.StatusOK {
 		t.Errorf("report in an engineering project = %d: %s", rr.Code, rr.Body)
 	}
-}
-
-// webReq sends an API request the way the web app does: signed by a browser
-// session, with the headers a write needs (WL-REQ-1770).
-func webReq(t *testing.T, h http.Handler, session, method, path string, body any) *httptest.ResponseRecorder {
-	t.Helper()
-	raw, err := json.Marshal(body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req := httptest.NewRequest(method, path, bytes.NewReader(raw))
-	for k, v := range map[string]string{"Content-Type": "application/json", "X-Requested-With": "lode-web",
-		"Sec-Fetch-Site": "same-origin", "Cookie": "wl_session=" + session} {
-		req.Header.Set(k, v)
-	}
-	rr := httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	return rr
 }

@@ -343,7 +343,7 @@ func (s *Store) PinProjectFocus(ctx context.Context, projectID, note, pinnedBy s
 		byVal = nullText(pinnedBy)
 		atVal = nullIfZeroTime(pinnedAt)
 	}
-	res, err := s.db.ExecContext(ctx,
+	res, err := s.changeOpenRow(ctx, eventSubject{"project", projectID},
 		`UPDATE projects
 		    SET focus_note = $1, focus_pinned_by = $2, focus_pinned_at = $3
 		  WHERE id = $4`, noteVal, byVal, atVal, projectID)
@@ -368,7 +368,7 @@ func (s *Store) SetProjectNextDecision(ctx context.Context, projectID, title, ac
 		accVal = nullText(accountable)
 		readyVal = nullText(readiness)
 	}
-	res, err := s.db.ExecContext(ctx,
+	res, err := s.changeOpenRow(ctx, eventSubject{"project", projectID},
 		`UPDATE projects
 		    SET decision_title = $1, decision_accountable = $2, decision_readiness = $3
 		  WHERE id = $4`, titleVal, accVal, readyVal, projectID)
@@ -383,7 +383,7 @@ func (s *Store) SetProjectNextDecision(ctx context.Context, projectID, title, ac
 // most one project; adding a repo already mapped anywhere (including to the
 // same project) returns ErrRepoTaken.
 func (s *Store) AddRepo(ctx context.Context, projectID, repo string) error {
-	_, err := s.db.ExecContext(ctx,
+	_, err := s.changeOpenRow(ctx, eventSubject{"project", projectID},
 		`INSERT INTO project_repos (project_id, repo) VALUES ($1, $2)`, projectID, repo)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -403,7 +403,7 @@ func (s *Store) AddRepo(ctx context.Context, projectID, repo string) error {
 // 044 sense — nothing is tombstoned. Returns ErrNotFound if the repo is not
 // mapped to any project.
 func (s *Store) RemoveRepo(ctx context.Context, repo string) error {
-	res, err := s.db.ExecContext(ctx,
+	res, err := s.changeOpenRow(ctx, eventSubject{"repo", repo},
 		`DELETE FROM project_repos WHERE repo = $1`, repo)
 	if err != nil {
 		return fmt.Errorf("remove repo %s: %w", repo, err)
@@ -443,7 +443,7 @@ func (s *Store) SetRepoDoneState(ctx context.Context, repo, state string) error 
 	if !validDoneStates[state] {
 		return fmt.Errorf("done_state %q: %w", state, ErrInvalidInput)
 	}
-	res, err := s.db.ExecContext(ctx,
+	res, err := s.changeOpenRow(ctx, eventSubject{"repo", repo},
 		`UPDATE project_repos SET done_state = $1 WHERE repo = $2`, state, repo)
 	if err != nil {
 		return fmt.Errorf("set done_state for %s: %w", repo, err)
