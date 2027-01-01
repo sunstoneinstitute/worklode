@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/mdblocks"
 	"github.com/sunstoneinstitute/worklode/internal/mdrender"
@@ -149,5 +150,26 @@ func TestReadingBlocksRenderSource(t *testing.T) {
 				t.Errorf("%s: HTML %q lacks %q", name, p.HTML, want)
 			}
 		}
+	}
+}
+
+// TestElementsNobodyCloses: a body that opens elements and closes none is read
+// once, not once more for each of them.
+func TestElementsNobodyCloses(t *testing.T) {
+	body := strings.Repeat("<div>\n\n", 20000)
+	blocks, err := mdblocks.Parse([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c *mdrender.Cache
+	done := make(chan []model.EditorBlock, 1)
+	go func() { done <- c.ReadingBlocks(keys, body, blocks, false) }()
+	select {
+	case got := <-done:
+		if len(got) != len(blocks) {
+			t.Errorf("%d blocks, want the %d that nothing joins", len(got), len(blocks))
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("a body of %d bytes takes more than 20 seconds", len(body))
 	}
 }
