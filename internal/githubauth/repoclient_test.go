@@ -178,3 +178,53 @@ func TestRepoClientOpenPRs(t *testing.T) {
 		t.Errorf("QueueRefs = %+v, %v", refs, err)
 	}
 }
+
+// TestRepoClientReviews: every page of them, or an error.
+func TestRepoClientReviews(t *testing.T) {
+	one := `{"user": {"login": "ann", "type": "User"}, "state": "CHANGES_REQUESTED", "submitted_at": "2026-12-01T10:00:00Z"}`
+	app := newFakeGitHub(t, map[string]string{
+		"/repos/acme/app/pulls/12/reviews": "[" + one + "]",
+		"/repos/acme/app/pulls/13/reviews": "[" + strings.Repeat(one+",", 99) + one + "]", // each page is full
+	})
+	rc, err := app.NewRepoClient(t.Context(), "acme/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := rc.Reviews(t.Context(), 12)
+	if err != nil || len(got) != 1 || got[0].User.Login != "ann" || got[0].User.Type != "User" ||
+		got[0].State != "CHANGES_REQUESTED" || got[0].SubmittedAt.IsZero() {
+		t.Errorf("Reviews = %+v, %v", got, err)
+	}
+	for _, n := range []int64{13, 14} {
+		if got, err := rc.Reviews(t.Context(), n); err == nil {
+			t.Errorf("Reviews of #%d = %d, want an error", n, len(got))
+		}
+	}
+}
+
+// TestRepoClientMayWrite: who GitHub does not know there may not, and an answer
+// without the permission is an error.
+func TestRepoClientMayWrite(t *testing.T) {
+	routes := map[string]string{"odd": `{}`}
+	want := map[string]bool{"admin": true, "write": true, "read": false, "none": false}
+	for may := range want {
+		routes[may] = `{"permission": "` + may + `"}`
+	}
+	paths := map[string]string{}
+	for login, body := range routes {
+		paths["/repos/acme/app/collaborators/"+login+"/permission"] = body
+	}
+	rc, err := newFakeGitHub(t, paths).NewRepoClient(t.Context(), "acme/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want["nobody"] = false
+	for login, want := range want {
+		if got, err := rc.MayWrite(t.Context(), login); got != want || err != nil {
+			t.Errorf("MayWrite(%s) = %v, %v, want %v", login, got, err, want)
+		}
+	}
+	if got, err := rc.MayWrite(t.Context(), "odd"); got || err == nil {
+		t.Errorf("MayWrite(odd) = %v, %v, want an error", got, err)
+	}
+}
