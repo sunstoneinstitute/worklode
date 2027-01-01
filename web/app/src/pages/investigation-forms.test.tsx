@@ -109,4 +109,18 @@ describe("a page that is read again, first without success", () => {
     expect(failing(queryClient)).toBe(failed)
     keeps()
   })
+
+  it("/intake keeps its groups and the question that is open", async () => {
+    const { queryClient } = await renderApp("/intake")
+    await userEvent.click((await screen.findAllByRole("button", { name: "Adopt" }))[0])
+    const question = screen.getByRole("group", { name: "Adopt it and take it through Selection" })
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+    breakReads()
+    await readAgain(queryClient)
+    expect(question).toBeInTheDocument()
+    expect(screen.queryByText(/Couldn't load/)).not.toBeInTheDocument()
+    server.resetHandlers()
+    await readAgain(queryClient)
+    expect(question).toBeInTheDocument()
+  })
 })

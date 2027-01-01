@@ -149,7 +149,8 @@ SPA shell (WL-REQ-1303). What the paths do not say:
 
 - `/projects/$projectId` is the Overview, and `/projects/$projectId/progress`
   the Progress page (WL-REQ-1339).
-- `/ideas/$ideaId/intake` takes a shared idea to a project.
+- `/intake` lists the shared ideas and `/ideas/$ideaId/intake` takes one to a
+  project.
 - `/docs` holds every project's documents and `/deliveries` every project's
   deliverables (`GET /api/v1/deliverables`; no bar destination, `/projects`
   links it).
@@ -482,17 +483,19 @@ design's meetings band. Page code from the
 
 ### From an idea to a project
 
-`/ideas/$ideaId/intake` (`src/pages/IdeaIntake.tsx`) carries an idea to a project
-(WL-REQ-1609): it shows the idea's dossier. Its parts are in
-`src/components/investigation/`. It opens on `IntakeNext`, which says who acts
-next and holds the act itself.
+Two pages carry an idea to a project (WL-REQ-1609). Their shared parts are in
+`src/components/investigation/`.
 
-Its rules:
+- `/intake` (`src/pages/Intake.tsx`): every shared idea by where it stands.
+- `/ideas/$ideaId/intake` (`src/pages/IdeaIntake.tsx`): one idea's dossier. It
+  opens on `IntakeNext`, which says who acts next and holds the act itself.
+
+Rules they share:
 
 - An idea that an Editor or the Science Lead sends back stays where it is (step
   `refused`) until somebody who holds that role has it revised, parks it or
   closes it (`SentBackStep` in `IntakeNext`). Everybody else reads whose turn it
-  is.
+  is. `/intake` keeps these ideas in a group of their own.
 - A sign-off always sends the revision that was on screen: the server takes none
   without it. The parts of a dossier are read per version (`version` in their
   query keys), so none of them can be older than the version being decided on.

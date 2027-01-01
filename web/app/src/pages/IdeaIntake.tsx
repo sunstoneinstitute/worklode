@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { useNavigate, useParams } from "@tanstack/react-router"
+import { Link, useNavigate, useParams } from "@tanstack/react-router"
 import { perform, serverErrors, useAddIdeaSource, useCandidate, useChangeProposal } from "@/api/intake"
 import { useDeleteDocument, useDeleteIdea, useShareIdea, useUpdateDocument } from "@/api/mutations"
 import { HttpError, useIdea, useIdeaSources, useLitmusTests, useMe, usePreResearch, useProjects } from "@/api/queries"
@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { DataTable } from "@/components/ui/data-table"
 import { SidePanel, SidePanelTitle } from "@/components/ui/side-panel"
-import { RefLink } from "@/components/view/app-link"
+import { RefLink, linkClass } from "@/components/view/app-link"
 import { Chip } from "@/components/view/chip"
 import { Disclosure, Empty, Fact, Page, QueryPage, QueryPart, Section } from "@/components/view/page"
 import { TwoStepButton } from "@/components/view/two-step-button"
@@ -559,7 +559,7 @@ function DeleteIdea({ idea }: { idea: Idea }) {
         Delete this idea
       </TwoStepButton>
       <p className="text-13 text-text-primary/75">
-        Possible until Selection starts. After that, what was found is kept.
+        Possible until Selection starts. After that, what was found is kept. Back to <Link to="/intake" className={linkClass}>all shared ideas</Link>.
       </p>
     </div>
   )

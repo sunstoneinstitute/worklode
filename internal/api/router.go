@@ -97,6 +97,7 @@ var routeGuards = map[string]routeGuard{
 	"GET /ideas/{ideaId}/intake":                 guarded(permWebRead),
 	"GET /reviews":                               guarded(permWebRead),
 	"GET /approvals/{approvalId}":                guarded(permWebRead),
+	"GET /intake":                                guarded(permWebRead),
 	"GET /projects":                              guarded(permWebRead),
 	"GET /projects/{projectId}/tasks":            guarded(permWebRead),
 	"GET /tasks":                                 guarded(permWebRead),
@@ -119,7 +120,6 @@ var routeGuards = map[string]routeGuard{
 	// ready), permTaskWrite like PATCH /api/v1/tasks/{id}.
 	"POST /api/v1/projects/{id}/tasks/publish": sessionOnly(permTaskWrite),
 	"GET /deliveries":                          guarded(permWebRead),
-	"GET /intake":                              guarded(permWebRead),
 	"GET /knowledge":                           guarded(permWebRead),
 	"GET /projects/{id}/{section}":             guarded(permWebRead),
 	"GET /tasks/{id}":                          guarded(permWebRead),
