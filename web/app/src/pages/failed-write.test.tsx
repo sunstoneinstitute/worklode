@@ -238,7 +238,7 @@ describe("typed text when somebody else was first", () => {
 
   it.each([
     { page: "Reviews", path: "/reviews", text: "Launch plan", button: "Request changes", box: "What has to change?", send: "Request changes", route: "/api/v1/approvals/:id/decide", error: "this approval has already been decided", first: decided },
-    { page: "Decisions", path: "/projects/p1/decisions", text: "Which unit leads?", button: "Answer", box: "Your answer", send: "Record answer", route: "/api/v1/tasks/:id/decisions/:key/decide", error: "decision WL-3/unit is already answered", first: answered },
+    { page: "Decisions", path: "/projects/p1/decisions", text: "Which unit leads?", button: "Answer", box: "Your answer", send: "Record answer", route: "/api/v1/tasks/:id/decisions/:key/decide", error: "Ada Lovelace already answered this question, and an answer is final: “Grams”. To ask again, add a new question", first: answered },
   ])("$page keeps it with the reason, to copy, until the reader dismisses it", async ({ path, text, button, box, send, route, error, first }) => {
     const { row } = await write(path, text, button, box)
     server.use(
