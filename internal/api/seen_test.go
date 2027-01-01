@@ -555,3 +555,103 @@ func TestAnswerAndPublishWhatThePageShowed(t *testing.T) {
 	wantOK(t, "publish "+one+" and "+two, publish(now))
 	wantStale(t, "publish of tasks someone published", publish(now), "WL-PLAN-1", planChanged)
 }
+
+// decision is a decide body that says what its sender was shown of the row.
+func decision(verdict, note string, a model.Approval) model.DecideApprovalInput {
+	return model.DecideApprovalInput{Verdict: verdict, Note: note, Revision: a.SubjectRevision, DecisionSHA256: a.DecisionSHA256}
+}
+
+// sameAnswer checks that the answer to a decision sent again is the first one.
+func sameAnswer(t *testing.T, name string, again, first *httptest.ResponseRecorder) {
+	t.Helper()
+	wantOK(t, name, again)
+	var a, b model.Approval
+	decodeInto(t, first, &a)
+	decodeInto(t, again, &b)
+	for _, r := range []*model.Approval{&a, &b} {
+		if r.ResolvedAt != nil {
+			at := r.ResolvedAt.UTC().Truncate(time.Millisecond)
+			r.ResolvedAt = &at
+		}
+		r.CreatedAt = r.CreatedAt.UTC().Truncate(time.Millisecond)
+	}
+	if got, want := fmt.Sprintf("%+v", mustJSON(t, b)), fmt.Sprintf("%+v", mustJSON(t, a)); got != want {
+		t.Errorf("%s answers\n%s\nwant the first answer\n%s", name, got, want)
+	}
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// TestEditorialSignOffKnowsTheEarlierDecision: two Editors hold the role an
+// idea's sign-off asks for. The second one's decision never replaces the first
+// unseen, and an answer that got lost can be asked for again (WL-REQ-1925).
+func TestEditorialSignOffKnowsTheEarlierDecision(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	if err := it.st.UpsertHumanActor(t.Context(), "edda", "Edda Moe", false, "", "", []string{"editors"}); err != nil {
+		t.Fatal(err)
+	}
+	decide := func(who string, a model.Approval, verdict, note string) *httptest.ResponseRecorder {
+		t.Helper()
+		return it.do(who, "POST", decidePath(a.ID), decision(verdict, note, a))
+	}
+
+	c := it.editorial("RIVERS")
+	id, read := c.Task.ID, it.signOff(c, "editor")
+	if d := approvalPage(t, it.h, "", read.ID); read.DecisionSHA256 == "" || d.DecisionSHA256 != read.DecisionSHA256 {
+		t.Fatalf("the idea gives %q and the approval %q", read.DecisionSHA256, d.DecisionSHA256)
+	}
+	was := decide("edda", read, "request_changes", "Name the rivers.")
+	wantOK(t, "the first decision", was)
+	stands := it.get(id)
+	sameAnswer(t, "changes asked for again", decide("edda", read, "request_changes", "Name the rivers."), was)
+	for _, verdict := range []string{"approve", "request_changes", "reject"} {
+		wantStale(t, verdict+" by the other Editor", decide("both", read, verdict, "Mine."), id,
+			"nothing was recorded, because Edda Moe asked for changes to the idea “Rivers” after you read it: “Name the rivers.”")
+		wantStale(t, "another "+verdict+" by the same Editor", decide("edda", read, verdict, "Another one."), id,
+			"nothing was recorded, because you already asked for changes to the idea “Rivers”: “Name the rivers.”")
+	}
+	if now := it.get(id); mustJSON(t, now) != mustJSON(t, stands) {
+		t.Errorf("after the refusals the idea is\n%+v\nwant\n%+v", now, stands)
+	}
+
+	metrics := doReq(t, it.metrics, "GET", "/metrics", "", nil).Body.String()
+	for _, want := range []string{
+		`worklode_approval_decisions_total{decision="request_changes",outcome="repeated"} 1`,
+		`worklode_approval_decisions_total{decision="request_changes",outcome="resolved"} 1`,
+	} {
+		if !strings.Contains(metrics, want+"\n") {
+			t.Errorf("metrics lack %s", want)
+		}
+	}
+}
+
+// TestDecisionOnAnApprovalThatIsGone: a dossier that is sent back asks nobody
+// for the sign-offs it still waited for. Whoever still has one of them on their
+// page hears what happened, and not only that there is no such thing.
+func TestDecisionOnAnApprovalThatIsGone(t *testing.T) {
+	t.Parallel()
+	it := newIntakeTest(t)
+	if err := it.st.UpsertHumanActor(t.Context(), "edda", "Edda Moe", false, "", "", []string{"editors"}); err != nil {
+		t.Fatal(err)
+	}
+	c := it.editorial("RIVERS")
+	editor, lead := it.signOff(c, "editor"), it.signOff(c, "science-lead")
+	wantOK(t, "the Editor's decision", it.do("edda", "POST", decidePath(editor.ID), decision("request_changes", "Name the\nrivers.", editor)))
+	for _, verdict := range []string{"approve", "request_changes", "reject"} {
+		for _, in := range []model.DecideApprovalInput{decision(verdict, "Mine.", lead), {Verdict: verdict, Note: "Mine.", Revision: lead.SubjectRevision}} {
+			wantStale(t, verdict, it.do("sig", "POST", decidePath(lead.ID), in), c.Task.ID,
+				"nothing was recorded, because Edda Moe asked for changes to the idea “Rivers” after you read it, so this sign-off is no longer asked for: “Name the rivers.”")
+		}
+	}
+	if got := storeEventsOfType(t, it.st, "approval.decided", 1); len(got) != 1 {
+		t.Errorf("1 decision left %d events", len(got))
+	}
+}

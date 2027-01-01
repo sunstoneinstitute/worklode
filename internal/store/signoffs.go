@@ -1,5 +1,5 @@
 // signoffs.go holds what a sign-off rests on: the project is open. It also
-// checks a sign-off somebody asks for by hand.
+// checks an approval somebody files by hand.
 
 package store
 
@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // requireOpenProject locks the project row and refuses a closed project with
@@ -30,8 +31,12 @@ func requireOpenProject(tx *sql.Tx, projectID string) error {
 }
 
 // AdhocApprovalRevision is the revision an approval filed by hand binds to
-// (WL-REQ-124): the one asked for, or else DefaultSubjectRevision.
-func AdhocApprovalRevision(tx *sql.Tx, entityKind, entityID, asked string) (string, error) {
+// (WL-REQ-124), and the refusal of one that would stand in for an editorial
+// sign-off.
+func AdhocApprovalRevision(tx *sql.Tx, entityKind, entityID, lane, asked string) (string, error) {
+	if entityKind == "task" && strings.HasPrefix(lane, "editorial/") {
+		return "", fmt.Errorf("%w: editorial sign-offs open when an idea passes Gate 2, never by hand", ErrProcess)
+	}
 	revision, err := DefaultSubjectRevision(tx, entityKind, entityID)
 	if err != nil {
 		return "", err
@@ -47,14 +52,3 @@ func AdhocApprovalRevision(tx *sql.Tx, entityKind, entityID, asked string) (stri
 
 // isOpen reports whether a sign-off still waits for its final decision.
 func isOpen(a *Approval) bool { return a.State == "awaiting" || a.State == "changes_requested" }
-
-// lockRow takes a row lock on one entity of a fixed table. A row that does not
-// exist locks nothing: the caller's own reads decide what that means.
-func lockRow(tx *sql.Tx, table, id string) error {
-	var one int
-	err := tx.QueryRow(`SELECT 1 FROM `+table+` WHERE id = $1 FOR UPDATE`, id).Scan(&one)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("lock %s %s: %w", table, id, err)
-	}
-	return nil
-}

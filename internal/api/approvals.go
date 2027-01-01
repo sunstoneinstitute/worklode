@@ -96,6 +96,9 @@ func (s *server) setDocReviewers(w http.ResponseWriter, r *http.Request) {
 // the 'worklode' system actor: a human filed this policy, and only
 // rule-created rows belong to worklode (store.FlowActorID).
 //
+// An editorial lane is refused (store.AdhocApprovalRevision): filing one by
+// hand would stand in for the sign-off it demands.
+//
 // Re-filing is safe: migration 0064's key is (kind, id, revision, lane), so a
 // second call on the same key returns the existing row with 200 rather than a
 // conflict, and only an actual insert counts on
@@ -135,9 +138,12 @@ func (s *server) requireApproval(w http.ResponseWriter, r *http.Request) {
 		"required":    req.Actor,
 		"actor":       actor,
 	}, func(tx *sql.Tx, eventID int64) error {
+		if err := store.RefuseAdHocSignOff(tx, req.EntityKind, req.EntityID); err != nil {
+			return err
+		}
 		// The same call answers "does it exist" (ErrNotFound -> 404) and
 		// "what revision does the requirement bind to".
-		revision, err := store.AdhocApprovalRevision(tx, req.EntityKind, req.EntityID, req.Revision)
+		revision, err := store.AdhocApprovalRevision(tx, req.EntityKind, req.EntityID, req.Lane, req.Revision)
 		if err != nil {
 			return err
 		}
@@ -532,11 +538,17 @@ func (s *server) recordDecision(ctx context.Context, source string, sub Subject,
 		if decided, err = store.DecideApproval(tx, in); err != nil {
 			return err
 		}
-		return store.AttributeEventToApproval(tx, eventID, id)
+		if err := store.AttributeEventToApproval(tx, eventID, id); err != nil {
+			return err
+		}
+		return store.AfterGovernedDecision(tx, decided, in)
 	})
 	s.observeApprovalDecision(decision, approvalDecisionOutcome(err))
 	if again := (*store.AlreadyDecidedError)(nil); errors.As(err, &again) {
 		return again.Approval, nil
+	}
+	if err == nil {
+		s.observeEditorialDecision(decided)
 	}
 	return decided, err
 }
@@ -590,7 +602,7 @@ func approvalRefusal(err error) (status int, msg string) {
 		return http.StatusForbidden,
 			"only someone who approved this before can say whether that decision still holds"
 	case errors.Is(err, store.ErrForbidden):
-		// The store words these for the person who reads them
+		// The editorial path words its own refusals
 		return http.StatusForbidden, err.Error()
 	case errors.Is(err, store.ErrProcess), errors.Is(err, store.ErrProjectClosed):
 		return http.StatusConflict, err.Error()

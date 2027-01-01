@@ -4121,6 +4121,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/intake/{id}/proposal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change the proposed project during Editorial Evaluation */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["LaunchProposal"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IntakeCandidate"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/intake/{id}/selection": {
         parameters: {
             query?: never;
@@ -12285,7 +12336,7 @@ export interface components {
             /** Format: int64 */
             id?: number;
             lane?: string;
-            note?: null | string;
+            note?: string;
             required_actor?: null | string;
             required_role?: null | string;
             /** Format: date-time */
@@ -13520,6 +13571,11 @@ export interface components {
             range?: components["schemas"]["ByteRange"];
             type?: string;
         };
+        EditorialSigners: {
+            lane?: string;
+            people?: components["schemas"]["Person"][] | null;
+            role?: string;
+        };
         EndAgentSessionInput: {
             agent?: string;
             cost_amount?: null | string;
@@ -13677,6 +13733,7 @@ export interface components {
         Gate2Input: {
             notes?: string;
             picked?: string;
+            proposal?: components["schemas"]["LaunchProposal"];
         };
         GovernInput: {
             pin?: boolean;
@@ -13767,6 +13824,7 @@ export interface components {
             id?: string;
             intake?: components["schemas"]["IdeaIntake"];
             litmus_test_id?: string;
+            proposal?: components["schemas"]["LaunchProposal"];
             shared?: string;
             status?: string;
             story_type?: string;
@@ -13843,6 +13901,7 @@ export interface components {
             instructions?: components["schemas"]["Instruction"][] | null;
         };
         IntakeCandidate: {
+            approvals?: components["schemas"]["Approval"][] | null;
             ended?: components["schemas"]["IntakeEnd"];
             facts?: components["schemas"]["DossierFact"][] | null;
             gate1?: components["schemas"]["Decision"];
@@ -13850,8 +13909,10 @@ export interface components {
             gates?: components["schemas"]["Decision"][] | null;
             idea?: components["schemas"]["Idea"];
             phase?: string;
+            refusal?: components["schemas"]["IntakeRefusal"];
             revision?: string;
             round?: number;
+            signers?: components["schemas"]["EditorialSigners"][] | null;
             step?: string;
             task?: components["schemas"]["Task"];
         };
@@ -13860,6 +13921,14 @@ export interface components {
             at?: string;
             by?: string;
             reason?: string;
+        };
+        IntakeRefusal: {
+            /** Format: date-time */
+            at?: string;
+            by?: string;
+            lane?: string;
+            reason?: string;
+            role?: string;
         };
         InviteCrewInput: {
             display_name?: string;
@@ -13877,6 +13946,14 @@ export interface components {
         };
         LadderEventResult: {
             recorded?: boolean;
+        };
+        LaunchProposal: {
+            crew?: components["schemas"]["ProposedMember"][];
+            key?: string;
+            lead?: string;
+            name?: string;
+            publication_due?: string;
+            review_due?: string;
         };
         LeadHandoff: {
             accept?: components["schemas"]["LeadHandoffAct"];
@@ -14085,6 +14162,10 @@ export interface components {
             focus?: null | string[];
             focus_note?: null | string;
             focus_pinned_by?: null | string;
+        };
+        Person: {
+            actor?: string;
+            display_name?: string;
         };
         PinnedSkill: {
             content?: string;
@@ -14448,6 +14529,10 @@ export interface components {
         };
         ProjectionFailureListResponse: {
             failures?: components["schemas"]["ProjectionFailure"][] | null;
+        };
+        ProposedMember: {
+            actor?: string;
+            role?: string;
         };
         PutPreResearchInput: {
             date?: string;
@@ -15551,6 +15636,7 @@ export interface components {
         };
         WhoAmI: {
             admin?: boolean;
+            groups?: string[] | null;
             id?: string;
             kind?: string;
             name?: string;

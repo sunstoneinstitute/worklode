@@ -264,7 +264,7 @@ type DecideApprovalInput struct {
 	Verdict string `json:"verdict"`
 	Note    string `json:"note,omitempty"`
 	// Revision is the exact version the approver saw: the row's
-	// subject_revision as they read it.
+	// subject_revision as they read it. An editorial sign-off requires it.
 	Revision   string `json:"revision,omitempty"`
 	TextSHA256 string `json:"text_sha256,omitempty"`
 	// NoteSHA256 is read on an impact review only.

@@ -157,6 +157,7 @@ var activityLines = map[string]activityLine{
 		plain: "The sign-offs of {approval} still hold"},
 	"approval.decided:reopened": {by: "said that {approval} has to be signed off again",
 		plain: "{approval} has to be signed off again"},
+	"approval.withdrawn": {plain: "An approval of {it} is no longer asked for"},
 
 	"pull_request.opened":             {by: "opened {pr} for {it}"},
 	"pull_request.reopened":           {by: "reopened {pr} for {it}"},
@@ -219,6 +220,7 @@ var activityLines = map[string]activityLine{
 	"idea.finding_recorded":        {by: "recorded a finding on {it}", plain: "A finding on {it} was recorded"},
 	"intake.selection_started":     {by: "started Selection of {it}", plain: "Selection of {it} started"},
 	"intake.gate_answered":         {by: "answered {gate} for {it}", plain: "{gate} was answered for {it}"},
+	"intake.proposal_changed":      {by: "changed the project plan of {it}", plain: "The project plan of {it} was changed"},
 }
 
 // activityShowsChanges are the types whose sentence does not already say what
@@ -699,7 +701,7 @@ func (a *activityEvent) fill(name string) []model.SentencePart {
 		return quoted(a.str("name"), "without a name", page+"/deliverables")
 	case "approval":
 		link := ""
-		if id := a.num("approval_id"); id != "" {
+		if id := a.num("approval_id"); id != "" && a.event.Type != "approval.withdrawn" { // nothing is left there
 			link = "/approvals/" + id
 		}
 		switch a.str("entity_kind") {

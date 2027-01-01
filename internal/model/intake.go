@@ -7,7 +7,7 @@ import "time"
 const (
 	IntakeIdea      = "idea"      // shared, nobody has adopted it
 	IntakeSelection = "selection" // adopted; Gate 1, pre-research and Gate 2
-	IntakeEditorial = "editorial" // Gate 2 passed
+	IntakeEditorial = "editorial" // Gate 2 passed; Editor and Science Lead decide
 	IntakeKilled    = "killed"    // stopped; the trace is kept
 )
 
@@ -19,7 +19,8 @@ const (
 	StepGate1          = "gate1"           // accept and authorize pre-research
 	StepPreResearch    = "pre_research"    // record pre-research findings of this round
 	StepGate2          = "gate2"           // accept, narrow, park or stop
-	StepSignOff        = "sign_off"        // Gate 2 passed; the Editor and the Science Lead come next
+	StepSignOff        = "sign_off"        // Editor and Science Lead approve the exact dossier
+	StepRefused        = "refused"         // one of them refused
 	StepDone           = "done"            // killed
 )
 
@@ -37,17 +38,54 @@ type IntakeCandidate struct {
 	Gate2 *Decision `json:"gate2,omitempty"` // newest row of group gate2
 	// Gates is every gate row of every round, oldest first.
 	Gates []Decision `json:"gates"`
-	// Revision is the current dossier revision, ev<N>.
+	// Approvals is every editorial sign-off row, newest revision first. One
+	// whose subject_revision is not Revision covers an outdated dossier.
+	Approvals []Approval `json:"approvals"`
+	// Revision is the current dossier revision, ev<N>. Sending it with a
+	// decision proves which dossier the approver saw.
 	Revision string `json:"revision"`
 	// Facts are what the dossier is made of, oldest first.
 	Facts []DossierFact `json:"facts"`
+	// Signers is, for each editorial sign-off that is still to be given, who
+	// can give it. Empty once the idea has ended.
+	Signers []EditorialSigners `json:"signers"`
+	// Refusal is the sign-off that sent the idea back. Set at step refused only.
+	Refusal *IntakeRefusal `json:"refusal,omitempty"`
 	// Ended is who stopped a killed idea, and why.
 	Ended *IntakeEnd `json:"ended,omitempty"`
+	// Adopters is everybody who ever adopted the idea. None of them may sign it
+	// off; Signers already leaves them out, so the wire does not carry it.
+	Adopters []string `json:"-"`
+}
+
+// EditorialSigners is who can give one editorial sign-off as things stand:
+// their login holds the role, and they neither wrote the idea, nor ever
+// adopted it, nor gave the other sign-off.
+type EditorialSigners struct {
+	Lane   string   `json:"lane"`
+	Role   string   `json:"role"` // the login group the sign-off asks for
+	People []Person `json:"people"`
+}
+
+// Person is one actor by name.
+type Person struct {
+	Actor       string `json:"actor"`
+	DisplayName string `json:"display_name"`
 }
 
 // IntakeEnd is the act that ended an idea: a stop at Gate 2. Reason is "" when
 // nobody wrote one.
 type IntakeEnd struct {
+	By     string    `json:"by"`
+	At     time.Time `json:"at"`
+	Reason string    `json:"reason"`
+}
+
+// IntakeRefusal is a refused editorial sign-off (WL-REQ-1609). The idea now
+// belongs to whoever holds Role.
+type IntakeRefusal struct {
+	Lane   string    `json:"lane"`
+	Role   string    `json:"role"` // the login group the sign-off asked for
 	By     string    `json:"by"`
 	At     time.Time `json:"at"`
 	Reason string    `json:"reason"`
@@ -71,9 +109,30 @@ type Gate1Input struct {
 }
 
 // Gate2Input is the body of POST /api/v1/intake/{id}/gate2. Picked is accept,
-// narrow, park or stop. Narrow needs notes that state the narrowed question.
-// Park leaves the idea in Selection. Stop ends it.
+// narrow, park or stop. Accept and narrow need a proposal and open the two
+// editorial sign-offs; narrow also needs notes that state the narrowed
+// question. Park leaves the idea in Selection. Stop ends it.
 type Gate2Input struct {
-	Picked string `json:"picked"`
-	Notes  string `json:"notes,omitempty"`
+	Picked   string          `json:"picked"`
+	Notes    string          `json:"notes,omitempty"`
+	Proposal *LaunchProposal `json:"proposal,omitempty"`
+}
+
+// LaunchProposal is the project an approved idea becomes.
+type LaunchProposal struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+	Lead string `json:"lead"` // actor id
+	// Crew is the rest of the initial Crew; the lead may be named here with a
+	// role.
+	Crew []ProposedMember `json:"crew,omitempty"`
+	// ReviewDue and PublicationDue are the two milestones' dates, YYYY-MM-DD.
+	ReviewDue      string `json:"review_due"`
+	PublicationDue string `json:"publication_due"`
+}
+
+// ProposedMember is one initial Crew member with a Crew role.
+type ProposedMember struct {
+	Actor string `json:"actor"`
+	Role  string `json:"role"`
 }
