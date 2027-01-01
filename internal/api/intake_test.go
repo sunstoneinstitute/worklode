@@ -190,6 +190,11 @@ func TestIdeaIsSignedOff(t *testing.T) {
 		c.Facts[0].Actor != "ada" || c.Revision != c.Facts[0].Revision {
 		t.Fatalf("shared idea = %+v", c)
 	}
+	var list model.IntakeListResponse
+	it.getInto("/api/v1/intake", &list)
+	if len(list.Candidates) != 1 || list.Candidates[0].Task.ID != id {
+		t.Fatalf("list = %+v", list)
+	}
 
 	c = it.ok(id, "ada", "POST", "/api/v1/tasks/"+id+"/assign", map[string]any{"assignee": "sam"})
 	it.at(c, model.IntakeSelection, model.StepStartSelection)
