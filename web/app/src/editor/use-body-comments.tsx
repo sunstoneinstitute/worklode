@@ -8,12 +8,12 @@ import { type BodyComments, type SelectionAnchor, openRanges } from "./threads"
  * A read body's threads (WL-REQ-1317): `comments` goes to its BodyView, which
  * highlights the open ones and reports a selection, and `panel` lists them and
  * starts a new one from that selection. `blocks`, `body` and `version` are the
- * ones the BodyView shows. `comparing` says the page shows the body's changes
- * in place of the BodyView. `sections` is the body's headings by their anchor.
+ * ones the BodyView shows. `comparing` says the page shows the body's changes,
+ * or the body with drafts in place, instead of the stored text. `sections` is the body's headings by their anchor.
  */
 export function useBodyComments(
   subject: ThreadSubject,
-  { blocks, body, version, comparing, sections }: { blocks: Block[]; body: string; version: number; comparing?: boolean; sections?: Record<string, string> },
+  { blocks, body, version, comparing, sections }: { blocks: Block[]; body: string; version: number; comparing?: boolean | "drafts"; sections?: Record<string, string> },
 ) {
   const readOnly = !useMe().id
   const threads = useThreads(subject)
