@@ -262,7 +262,7 @@ func TestBumpWithoutTextChangeCarriesMarks(t *testing.T) {
 			if got := docVersions(t, s, id); got[0] != d.Version+1 {
 				t.Fatalf("version = %d, want %d", got[0], d.Version+1)
 			}
-			refs, err := s.ListInlineRefs(t.Context(), "doc", strconv.FormatInt(id, 10), "out")
+			refs, err := s.ListInlineRefs(t.Context(), "", "doc", strconv.FormatInt(id, 10), "out")
 			if err != nil {
 				t.Fatal(err)
 			}

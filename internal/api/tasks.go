@@ -325,7 +325,7 @@ func (s *server) taskDetail(ctx context.Context, sub Subject, t *model.Task, blo
 	if resp.Hierarchy.Progress, err = s.st.ChildProgress(ctx, id); err != nil {
 		return nil, err
 	}
-	if resp.InlineRefs, err = s.st.InlineRefsOf(ctx, "task", id); err != nil {
+	if resp.InlineRefs, err = s.st.InlineRefsOf(ctx, sub.ActorID, "task", id); err != nil {
 		return nil, err
 	}
 
