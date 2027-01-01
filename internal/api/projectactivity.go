@@ -206,6 +206,7 @@ var activityLines = map[string]activityLine{
 	"crew.lead_handoff_authorized": {by: "approved the handover of the lead to {to_actor}", plain: "The handover of the lead to {to_actor} was approved"},
 	"crew.lead_changed":            {plain: "{to_actor} became the lead"},
 	"crew.invite_linked":           {plain: "{member} joined the crew on an invitation"},
+	"project.stage_entered":        {by: "moved the project to the stage {stage}", plain: "The project moved to the stage {stage}"},
 	"milestone.created":            {by: "added the milestone {milestone}", plain: "The milestone {milestone} was added"},
 	"milestone.deleted":            {by: "deleted the milestone {milestone}", plain: "The milestone {milestone} was deleted"},
 	"deliverable.created":          {by: "declared the deliverable {deliverable}", plain: "The deliverable {deliverable} was declared"},
@@ -706,6 +707,8 @@ func (a *activityEvent) fill(name string) []model.SentencePart {
 		return quoted(a.str("name"), "without a name", page+"/documents?tab=files")
 	case "flow":
 		return quoted(a.str("flow"), "of the project", "")
+	case "stage":
+		return word(upperFirst(a.str("stage")), "after this one")
 	case "gate":
 		return word(strings.Replace(a.str("gate"), "gate", "Gate ", 1), "a gate")
 	case "milestone":

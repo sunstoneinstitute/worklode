@@ -30,6 +30,7 @@ func TestAskSomebodyElseByHand(t *testing.T) {
 	doc := createDocViaAPI(t, h, token, model.CreateDocInput{Project: "plain", Kind: "spec", Number: 1, Slug: "001-pump", Body: reviewSpecBody})
 	own := seedAwaitingPRApproval(t, st, "acme/site#7", "Ship it")
 	e := newSignoffEnvOn(t, st, h, token)
+	e.enter("research")
 	e.submit(dataset, "d1")
 
 	for _, on := range []model.RequireApprovalInput{
@@ -103,6 +104,7 @@ func deref(s *string) string {
 func TestSignOffsByHandHoldUpPublishing(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
+	e.enter("research")
 	e.submit(dataset, "d1")
 	// Stored the way such a row was once, and still is for whoever comes first.
 	seedEvent(t, e.st, "before-the-lanes", func(tx *sql.Tx, _ int64) error {
@@ -170,6 +172,7 @@ func TestSignOffsByHandHoldUpPublishing(t *testing.T) {
 func TestAskByHandRaces(t *testing.T) {
 	t.Parallel()
 	e := newSignoffEnv(t)
+	e.enter("research")
 	e.submit(dataset, "d1")
 	createProject(t, e.st, "plain")
 	doc := createDocViaAPI(t, e.h, e.admin, model.CreateDocInput{Project: "plain", Kind: "spec", Number: 1, Slug: "001-pump", Body: reviewSpecBody})

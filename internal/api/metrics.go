@@ -410,7 +410,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		Name: "worklode_deliverable_versions_total",
 		Help: "Deliverable versions put up for sign-off (WL-REQ-124), by outcome (" +
 			strings.Join(deliverableVersionOutcomes, ", ") +
-			"). \"refused\" is the process saying not yet: something it is built on has no version or is not signed off, or the same version again.",
+			"). \"refused\" is the process saying not yet: the wrong stage, something it is built on has no version or is not signed off, or the same version again.",
 	}, []string{"outcome"})
 	s.publishGates = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_publish_gate_total",
@@ -468,6 +468,8 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		s.githubCalls, s.mergeStatusPosts, s.probeReports, s.deliverableReports, s.projectActivityReads, s.deliveryLists, s.planBudgetChecks,
 		s.deliverableVersions, s.publishGates,
 		s.projectDocumentWrites, s.ideaWrites, s.intakeFlow, s.jumpCompletions)
+	s.stageTransitions = newOutcomeCounter(reg, "worklode_stage_transitions_total",
+		"Attempts to enter a stage of an investigation (WL-REQ-1602).", stageActOutcomes)
 
 	// Pre-initialise so alert expressions see 0, not no-data (as serve.go does
 	// for the sweeper). listExpansions is deliberately left out: an absent
