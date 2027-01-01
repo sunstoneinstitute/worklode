@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { HttpResponse, http } from "msw"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { components } from "@/api/schema"
+import { AIM } from "@/hooks/use-aimed"
 import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
 import { renderApp } from "@/test/render"
@@ -48,6 +49,12 @@ const file = (path: string) => {
   return within(header.closest<HTMLElement>(".diff-file")!)
 }
 const CHECK_HEADS = /if err := checkHeads/
+const THREADS = "/api/v1/reviews/:id/threads"
+const ROUNDS = "/api/v1/reviews/:id/rounds"
+/** What the page does when its reader comes back to the tab */
+const comeBack = () => act(() => void window.dispatchEvent(new Event("visibilitychange")))
+/** Another person's or an agent's act */
+const settle = (id: number) => Object.assign(change().threads!.find((t) => t.id === id)!, { status: "resolved", resolved_by: "actor-2", resolved_at: "2026-12-01T10:00:00Z" })
 
 beforeEach(() => localStorage.clear())
 afterEach(() => server.events.removeAllListeners())
@@ -154,7 +161,7 @@ describe("commenting on a line", () => {
     const sent = record<Thread>(/\/threads$/)
     let release = () => {}
     const held = new Promise<void>((resolve) => (release = resolve))
-    server.use(http.post("/api/v1/reviews/:id/threads", async () => void (await held)))
+    server.use(http.post(THREADS, async () => void (await held)))
     const { user } = await open()
     await user.click(screen.getByText(CHECK_HEADS))
     const text = () => screen.getByRole("textbox", { name: "Comment" })
@@ -197,12 +204,12 @@ describe("commenting on a line", () => {
   })
 
   it("keeps the text when the server refuses it, when the form is closed, and through a reload", async () => {
-    server.use(http.post("/api/v1/reviews/:id/threads", () => HttpResponse.json({ error: "you may not comment here" }, { status: 403 })))
+    server.use(http.post(THREADS, () => HttpResponse.json({ error: "you may not comment here" }, { status: 403 })))
     const { user, unmount } = await open()
     await user.click(screen.getByText(CHECK_HEADS))
     await user.type(screen.getByRole("textbox", { name: "Comment" }), "Kept")
     await user.click(screen.getByRole("button", { name: "Add a note" }))
-    expect(await screen.findByRole("alert")).toHaveTextContent("you may not comment here")
+    expect(await screen.findByRole("alert")).toHaveTextContent("You may not comment here.")
     expect(screen.getByRole("textbox", { name: "Comment" })).toHaveValue("Kept")
     await user.click(screen.getByRole("button", { name: "Close the comment form" }))
     expect(screen.queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument()
@@ -213,6 +220,79 @@ describe("commenting on a line", () => {
     await open()
     expect(screen.getByRole("textbox", { name: "Comment" })).toHaveValue("Kept")
     expect(screen.getByRole("textbox", { name: "Comment" })).not.toHaveFocus()
+  })
+
+  it("counts a comment as sent when only the answer was lost", async () => {
+    const sent = record<Thread>(/\/threads$/)
+    server.use(
+      http.post(THREADS, async ({ request }) => {
+        const { anchor, intent, body } = (await request.json()) as Thread
+        change().threads!.push({ id: 200, review: 3, anchor, intent, status: "open", author: db.me.id, created_at: new Date().toISOString(), messages: [{ id: 200, thread: 200, seq: 1, author: db.me.id, body }] })
+        return new HttpResponse("Bad Gateway", { status: 502 })
+      }),
+    )
+    const { user } = await open()
+    await user.click(screen.getByText(CHECK_HEADS))
+    await user.type(screen.getByRole("textbox", { name: "Comment" }), "Once")
+    await user.click(screen.getByRole("button", { name: "Add a note" }))
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument())
+    expect(file("internal/store/reviewrounds.go").getByText("Once")).toBeInTheDocument()
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(sent).toHaveLength(1)
+  })
+
+  it("says when nobody knows whether a comment was sent, and keeps it and the diff on screen", async () => {
+    server.use(http.post(THREADS, () => HttpResponse.error()))
+    const { user } = await open()
+    await user.click(screen.getByText(CHECK_HEADS))
+    await user.type(screen.getByRole("textbox", { name: "Comment" }), "Maybe")
+    // The page reads everything again, and by now GitHub has another diff
+    db.reviewDiffs[SERVER] = { head_sha: NEW_SHA, diff: "" }
+    await user.click(screen.getByRole("button", { name: "Add a note" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent("it is not known whether this was recorded. The page has been read again")
+    expect(screen.getByRole("textbox", { name: "Comment" })).toHaveValue("Maybe")
+    expect(screen.getByText(CHECK_HEADS)).toBeInTheDocument()
+    expect(bar().getByRole("button", { name: "Approve" })).toBeEnabled()
+  })
+
+  it("offers the way back in when the session has ended", async () => {
+    server.use(http.post(THREADS, () => HttpResponse.json({ error: "login required" }, { status: 401 })))
+    const { user } = await open()
+    await user.click(screen.getByText(CHECK_HEADS))
+    await user.type(screen.getByRole("textbox", { name: "Comment" }), "Still here")
+    await user.click(screen.getByRole("button", { name: "Add a note" }))
+    await waitFor(() => expect(screen.getByRole("form", { name: "New comment" })).toHaveTextContent("Your session has ended, so nothing was recorded. Sign in"))
+    expect(screen.getByRole("textbox", { name: "Comment" })).toHaveValue("Still here")
+  })
+
+  it("leaves the focus with a reader who went on to another field", async () => {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    server.use(http.post(THREADS, async () => void (await held)))
+    const { user } = await open()
+    await user.click(screen.getByText(CHECK_HEADS))
+    await user.type(screen.getByRole("textbox", { name: "Comment" }), "First")
+    await user.click(screen.getByRole("button", { name: "Add a note" }))
+    await user.click(findings().getAllByRole("button", { name: "Reply" })[0])
+    const reply = findings().getByRole("textbox", { name: "Your reply" })
+    release()
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument())
+    await act(() => new Promise((r) => requestAnimationFrame(r)))
+    expect(reply).toHaveFocus()
+  })
+
+  it("keeps a reply whose thread somebody else settled", async () => {
+    const { user, queryClient } = await open()
+    await user.click(findings().getAllByRole("button", { name: "Reply" })[0])
+    await user.type(findings().getByRole("textbox", { name: "Your reply" }), "Half a thought")
+    settle(32)
+    await act(() => queryClient.invalidateQueries({ queryKey: ["reviews"] }))
+    const left = within(await screen.findByRole("region", { name: "Not sent" }))
+    expect(left.getByText("Half a thought")).toBeInTheDocument()
+    expect(left.getByText("The comment was settled before you sent this.")).toBeInTheDocument()
+    expect(screen.getByRole("region", { name: "Not sent" })).toHaveFocus()
+    await user.click(left.getByRole("button", { name: "Discard it" }))
+    expect(screen.queryByText("Half a thought")).not.toBeInTheDocument()
   })
 
   it("replies to and resolves a thread under its line", async () => {
@@ -294,6 +374,55 @@ describe("the verdict", () => {
     expect(sent[1].overall_note).toBe("Kept through it")
   })
 
+  it("takes no second tap of the one that opened the sheet for an approval", async () => {
+    const sent = record<Round>(/\/rounds$/)
+    AIM.ms = 300
+    try {
+      const { user } = await open()
+      await user.click(bar().getByRole("button", { name: "Approve" }))
+      const approve = (await sheet()).getByRole("button", { name: "Settle 2 and approve" })
+      await user.click(approve)
+      await act(() => new Promise((r) => setTimeout(r, 350)))
+      expect(sent).toHaveLength(0)
+      await user.click(approve)
+      await waitFor(() => expect(sent).toHaveLength(1))
+      await decided("You approved this version.")
+    } finally {
+      AIM.ms = 0
+    }
+  })
+
+  it("says in the corner that a verdict was refused after its sheet was closed", async () => {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    server.use(
+      http.post(ROUNDS, async () => {
+        await held
+        return HttpResponse.json({ error: "you wrote this change" }, { status: 403 })
+      }),
+    )
+    const { user } = await open()
+    await user.click(bar().getByRole("button", { name: "Approve" }))
+    const dialog = await sheet()
+    await user.click(dialog.getByRole("button", { name: /and approve/ }))
+    await user.click(dialog.getByRole("button", { name: "Close" }))
+    release()
+    expect(await screen.findByText("“Approve this change” was refused")).toBeInTheDocument()
+    expect(screen.getByText("You wrote this change.")).toBeInTheDocument()
+  })
+
+  it("learns of new commits by itself, and keeps the diff that is being read", async () => {
+    const { user } = await open()
+    push()
+    comeBack()
+    expect(await bar().findByText(/This change has moved since you opened it/)).toBeInTheDocument()
+    expect(bar().queryByRole("button", { name: "Approve" })).not.toBeInTheDocument()
+    expect(screen.queryByText("abcabc1")).not.toBeInTheDocument()
+    await user.click(bar().getByRole("button", { name: "Load the new version" }))
+    expect((await screen.findAllByText("abcabc1")).length).toBeGreaterThan(0)
+    expect(await bar().findByRole("button", { name: "Approve" })).toBeInTheDocument()
+  })
+
   it("holds the verdict when a refetch finds new commits", async () => {
     const { user, queryClient } = await open()
     push()
@@ -318,12 +447,12 @@ describe("the verdict", () => {
   })
 
   it("says why the server refused, and lets the person try again", async () => {
-    server.use(http.post("/api/v1/reviews/:id/rounds", () => HttpResponse.json({ error: "self-approval: actor-1 holds the lease of task WL-61" }, { status: 403 }), { once: true }))
+    server.use(http.post(ROUNDS, () => HttpResponse.json({ error: "self-approval: actor-1 holds the lease of task WL-61" }, { status: 403 }), { once: true }))
     const { user } = await open()
     await user.click(bar().getByRole("button", { name: "Approve" }))
     const dialog = await sheet()
     await user.click(dialog.getByRole("button", { name: /and approve/ }))
-    expect(await dialog.findByRole("alert")).toHaveTextContent("self-approval")
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Self-approval: actor-1 holds the lease of task WL-61.")
     await user.click(dialog.getByRole("button", { name: /and approve/ }))
     expect(await decided("You approved this version.")).toBeInTheDocument()
   })
@@ -380,5 +509,24 @@ describe("what cannot be shown", () => {
     expect(screen.queryByText(/Why a person must approve/)).not.toBeInTheDocument()
     expect(await screen.findByText(CHECK_HEADS)).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /^(Approve|Request changes|Reply|Resolve)$/ })).not.toBeInTheDocument()
+  })
+
+  it("shows what was typed when the review closes before it was sent", async () => {
+    const { user, queryClient } = await open()
+    await user.click(screen.getByText(CHECK_HEADS))
+    await user.type(screen.getByRole("textbox", { name: "Comment" }), "A comment")
+    await user.click(bar().getByRole("button", { name: "Approve" }))
+    const dialog = await sheet()
+    await user.type(dialog.getByLabelText("Note (optional)"), "A note")
+    await user.click(dialog.getByRole("button", { name: "Close" }))
+    Object.assign(change(), { state: "closed", closed_at: "2026-12-01T10:00:00Z" })
+    await act(() => queryClient.invalidateQueries({ queryKey: ["reviews"] }))
+    const left = within(await screen.findByRole("region", { name: "Not sent" }))
+    expect(left.getByRole("heading", { name: "Not sent before the review closed" })).toBeInTheDocument()
+    expect(left.getByText("A comment")).toBeInTheDocument()
+    expect(left.getByText("A note")).toBeInTheDocument()
+    await user.click(left.getAllByRole("button", { name: "Discard it" })[0])
+    await user.click(left.getByRole("button", { name: "Discard it" }))
+    expect(screen.queryByRole("region", { name: "Not sent" })).not.toBeInTheDocument()
   })
 })

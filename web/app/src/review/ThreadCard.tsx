@@ -1,5 +1,4 @@
 import { useRef, useState } from "react"
-import { formatDistanceToNow } from "date-fns"
 import { cn } from "cn"
 import { useReplyChangeThread, useResolveChangeThread } from "@/api/changereview"
 import type { ReviewThread } from "@/api/queries"
@@ -8,6 +7,10 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { badgeStyle } from "@/components/ui/data-table/cells"
 import { Textarea } from "@/components/ui/textarea"
+import { Refusal } from "@/components/view/refusal"
+import { Time } from "@/components/view/time"
+import { useAimed } from "@/hooks/use-aimed"
+import { focusIsLost } from "@/lib/focus"
 import { useChangeReview } from "./context"
 import { Prose } from "./Prose"
 import { outlineButton, primaryButton, quietButton } from "./styles"
@@ -16,23 +19,6 @@ const INTENTS: Record<string, { label: string; colorVar?: string }> = {
   change_request: { label: "Must change", colorVar: "--color-accent-warn" },
   question: { label: "Question", colorVar: "--color-highlight" },
   note: { label: "Note" },
-}
-
-export function When({ at }: { at: string | null | undefined }) {
-  if (!at) return null
-  return (
-    <time dateTime={at} title={new Date(at).toLocaleString()}>
-      {formatDistanceToNow(new Date(at), { addSuffix: true })}
-    </time>
-  )
-}
-
-export function FormError({ error, what }: { error: Error | null; what: string }) {
-  return error ? (
-    <p role="alert" className="rounded-md bg-destructive/10 p-2 text-text-primary [overflow-wrap:anywhere]">
-      {what} {error.message}
-    </p>
-  ) : null
 }
 
 /**
@@ -62,10 +48,14 @@ export function ThreadCard({ thread, located = false, onJump, onResolved }: {
   const opened = useRef(false)
   const sendReply = useReplyChangeThread(reviewId)
   const resolve = useResolveChangeThread(reviewId)
+  // Reply and Send stand in the same place, and a settled card leaves the next one under the thumb
+  const aimed = useAimed(writing ? "reply" : "resolve")
   const open = thread.status === "open"
   const intent = INTENTS[thread.intent ?? ""] ?? { label: thread.intent }
   const a = thread.anchor ?? {}
   const where = `${a.path}:${a.line}`
+  // A reader who went on to another field meanwhile stays there
+  const refocus = () => requestAnimationFrame(() => focusIsLost() && replyButton.current?.focus())
 
   return (
     <article
@@ -80,7 +70,7 @@ export function ThreadCard({ thread, located = false, onJump, onResolved }: {
         <Badge {...badgeStyle({ value: "", label: intent.label ?? "", colorVar: intent.colorVar })}>{intent.label}</Badge>
         {open ? null : <Badge variant="outline">{thread.status === "resolved" ? "Resolved" : "Line is gone"}</Badge>}
         <span className="text-xs text-muted-foreground">
-          {nameOf(thread.author)} <When at={thread.created_at} />
+          {nameOf(thread.author)} <Time value={thread.created_at} age />
         </span>
       </header>
       {located ? null : onJump ? (
@@ -100,7 +90,7 @@ export function ThreadCard({ thread, located = false, onJump, onResolved }: {
         <div key={m.id} className={cn(i > 0 && "border-l-2 pl-3")}>
           {i > 0 ? (
             <p className="text-xs text-muted-foreground">
-              <span className="font-medium text-text-primary">{nameOf(m.author)}</span> <When at={m.created_at} />
+              <span className="font-medium text-text-primary">{nameOf(m.author)}</span> <Time value={m.created_at} age />
             </p>
           ) : null}
           <Prose text={m.body ?? ""} />
@@ -108,7 +98,7 @@ export function ThreadCard({ thread, located = false, onJump, onResolved }: {
       ))}
       {thread.status === "resolved" && thread.resolved_by ? (
         <p className="text-xs text-muted-foreground">
-          {nameOf(thread.resolved_by)} resolved it <When at={thread.resolved_at} />
+          {nameOf(thread.resolved_by)} resolved it <Time value={thread.resolved_at} age />
         </p>
       ) : null}
       {!open || !writable ? null : writing ? (
@@ -117,12 +107,14 @@ export function ThreadCard({ thread, located = false, onJump, onResolved }: {
           className="flex flex-col gap-2"
           onSubmit={(e) => {
             e.preventDefault()
-            void sendReply.send({ thread: id, body: reply ?? "" }).then((result) => {
+            if (!aimed()) return
+            const body = (reply ?? "").trim()
+            void sendReply.send(`Reply on ${where}`, { thread: id, body }).then((result) => {
               if (result !== "sent") return
               setReply(undefined)
               setWriting(false)
               announce("Reply sent")
-              requestAnimationFrame(() => replyButton.current?.focus())
+              refocus()
             })
           }}
         >
@@ -131,10 +123,12 @@ export function ThreadCard({ thread, located = false, onJump, onResolved }: {
               if (el && opened.current) el.focus()
               opened.current = false
             }}
-            aria-label="Your reply" value={reply ?? ""}
+            aria-label="Your reply"
+            value={reply ?? ""}
+            readOnly={sendReply.busy}
             onChange={(e) => setReply(e.target.value)}
           />
-          <FormError error={sendReply.error} what="Your reply was not sent:" />
+          {sendReply.failed ? <Refusal error={sendReply.failed} /> : null}
           <div className="flex gap-2">
             <Button type="submit" className={primaryButton} disabled={!reply?.trim() || sendReply.busy}>
               {sendReply.busy ? "Sending" : "Send reply"}
@@ -144,8 +138,9 @@ export function ThreadCard({ thread, located = false, onJump, onResolved }: {
               variant="ghost"
               className={quietButton}
               onClick={() => {
+                if (!sendReply.busy) sendReply.clear()
                 setWriting(false)
-                requestAnimationFrame(() => replyButton.current?.focus())
+                refocus()
               }}
             >
               Close
@@ -154,7 +149,7 @@ export function ThreadCard({ thread, located = false, onJump, onResolved }: {
         </form>
       ) : (
         <>
-          <FormError error={resolve.error} what="Not resolved:" />
+          {resolve.failed ? <Refusal error={resolve.failed} onDismiss={resolve.clear} /> : null}
           <div className="flex gap-2">
             <Button
               ref={replyButton}
@@ -171,13 +166,14 @@ export function ThreadCard({ thread, located = false, onJump, onResolved }: {
               variant="ghost"
               className={quietButton}
               disabled={resolve.busy}
-              onClick={() =>
-                void resolve.send(id).then((result) => {
+              onClick={() => {
+                if (!aimed()) return
+                void resolve.send(`Resolve the comment on ${where}`, id).then((result) => {
                   if (result !== "sent") return
                   announce("Resolved")
-                  requestAnimationFrame(onResolved)
+                  requestAnimationFrame(() => focusIsLost() && onResolved())
                 })
-              }
+              }}
             >
               <CheckIcon size={18} />
               Resolve

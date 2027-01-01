@@ -1,12 +1,14 @@
 import { type ComponentProps, type Dispatch, type SetStateAction, useCallback, useEffect, useMemo, useState } from "react"
-import { type Review, type ReviewThread, useCrew, useMe, useReviewGuide } from "@/api/queries"
-import { type ReviewPull, useOpenChangeThread, useReviewDiffs } from "@/api/changereview"
+import type { UseQueryResult } from "@tanstack/react-query"
+import { type Review, type ReviewThread, useMe, useReviewGuide } from "@/api/queries"
+import { type ReviewPull, changeRead, useOpenChangeThread, useReviewDiffs } from "@/api/changereview"
 import { AppLink } from "@/components/view/app-link"
 import { Main } from "@/components/view/main"
 import { useDraft } from "@/hooks/use-draft"
+import { useNewer } from "@/hooks/use-newer"
 import { usePageTitle } from "@/hooks/use-page-title"
+import { usePersonName } from "@/hooks/use-person-name"
 import { type LineTarget, type Place, covers, findRow, placeThreads, pullKey, pullName, rowLine } from "./change"
-import { UnsentComment } from "./Composer"
 import { ChangeReviewContext, type Drafts, NO_DRAFTS } from "./context"
 import { DecisionBar, type Freshness } from "./DecisionBar"
 import { type FileView, PAGE_ROWS, type PlacedThread } from "./FileDiff"
@@ -15,6 +17,7 @@ import { focusRow } from "./focus"
 import { Fold, GatePanel } from "./GatePanel"
 import { Guide } from "./Guide"
 import { PullDiff } from "./PullDiff"
+import { Unsent } from "./Unsent"
 import "./review.css"
 
 const NO_PULLS: ReviewPull[] = []
@@ -24,19 +27,20 @@ const NO_THREADS: ReviewThread[] = []
  * May this change merge? The gate and its reasons, the findings, the diff of
  * each pull request, and a verdict (WL-REQ-1775, WL-REQ-1777).
  *
- * A verdict names the commits on screen. `seen` pins them: a refetch that finds
- * newer ones changes nothing the reader is looking at, but closes the verdict
- * until the reader loads them.
+ * A verdict names the commits on screen. `seen` pins them: newer ones, which the
+ * page asks for every 30 seconds, change nothing the reader is looking at, but
+ * close the verdict until the reader loads them.
  */
-export function ChangeReview({ id, review, refetch }: {
+export function ChangeReview({ id, review, query }: {
   id: string
   review: Review
-  /** Reads the review again, or throws */
-  refetch: () => Promise<Review>
+  /** The read `review` came from */
+  query: UseQueryResult<Review>
 }) {
   const me = useMe().id
-  const crew = useCrew().data
-  const nameOf = useCallback((actor: string | undefined) => (actor === me ? "You" : crew?.find((m) => m.actor === actor)?.display_name || (actor ?? "")), [crew, me])
+  const personName = usePersonName()
+  const nameOf = (actor: string | undefined) => (actor === me ? "You" : personName(actor ?? ""))
+  const newer = useNewer(query, changeRead(id)).change !== undefined
   const guide = useReviewGuide(id, review.rounds?.at(-1)?.focused ?? false).data
   const { values: drafts, setValues: setDrafts } = useDraft<Drafts>({ actor: me ?? "", form: "change-review", recordId: id, initial: NO_DRAFTS })
   const [said, announce] = useState("")
@@ -57,23 +61,23 @@ export function ChangeReview({ id, review, refetch }: {
   const writable = review.state !== "closed"
 
   const [loading, setLoading] = useState(false)
-  const [failed, setFailed] = useState("")
+  const [failed, setFailed] = useState<Error | null>(null)
   const freshness: Freshness = {
-    stale: moved || conflict ? "This change has moved since you opened it." : ahead ? "GitHub has newer commits than this page knows of." : "",
+    stale: moved || conflict || newer ? "This change has moved since you opened it." : ahead ? "GitHub has newer commits than this page knows of." : "",
     loading,
     failed,
     load: async () => {
       setLoading(true)
-      setFailed("")
+      setFailed(null)
       try {
-        const fresh = (await refetch()).pulls ?? NO_PULLS
+        const fresh = (await query.refetch({ throwOnError: true })).data?.pulls ?? NO_PULLS
         // At the same commits only the diffs can be out of date
         if (covers(seen, fresh)) await diffs.reload()
         setSeen(fresh)
         setConflict(false)
         announce("The change was loaded again")
       } catch (e) {
-        setFailed((e as Error).message)
+        setFailed(e as Error)
       } finally {
         setLoading(false)
       }
@@ -160,7 +164,7 @@ export function ChangeReview({ id, review, refetch }: {
             ) : null}
           </div>
           <div className="flex min-w-0 flex-1 flex-col gap-8">
-            {drafts.comment.trim() && settled && !target && writable && pulls.length ? <UnsentComment target={drafts.target} /> : null}
+            {settled ? <Unsent threads={threads} placed={writable && !!target} deciding={writable && pulls.length > 0} /> : null}
             {pulls.map((pull, i) => (
               <Pull
                 key={pullKey(pull)}
@@ -180,7 +184,7 @@ export function ChangeReview({ id, review, refetch }: {
         <p role="status" className="sr-only">
           {said}
         </p>
-        {writable && pulls.length ? (
+        {writable && (pulls.length || newer) ? (
           <DecisionBar
             review={review}
             me={me}
@@ -190,7 +194,7 @@ export function ChangeReview({ id, review, refetch }: {
             freshness={freshness}
             onConflict={() => {
               setConflict(true)
-              void refetch().catch(() => {}) // the page already offers to load it
+              void query.refetch() // the page already offers to load it
             }}
           />
         ) : null}

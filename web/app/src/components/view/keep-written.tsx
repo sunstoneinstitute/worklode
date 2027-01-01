@@ -1,8 +1,8 @@
 import { type ReactNode, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
 import { useRouter } from "@tanstack/react-router"
-import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { type Written, WrittenPlace } from "@/hooks/use-written"
+import { copyWords } from "@/lib/copy-words"
 import { focusIsLost } from "@/lib/focus"
 import { focusMain } from "./main"
 
@@ -76,7 +76,7 @@ export function KeepWritten({ children, onKept }: { children: ReactNode; onKept?
                 </div>
               ))}
               <div className="flex flex-wrap gap-2.5">
-                <Button type="button" variant="outline" className="px-4" onClick={() => void copy(w)}>
+                <Button type="button" variant="outline" className="px-4" onClick={() => void copyWords(w.words)}>
                   Copy it
                 </Button>
                 <Button type="button" variant="outline" className="px-4" onClick={() => drop(w)}>
@@ -90,13 +90,4 @@ export function KeepWritten({ children, onKept }: { children: ReactNode; onKept?
       {children}
     </WrittenPlace>
   )
-}
-
-async function copy({ words }: Written) {
-  try {
-    await navigator.clipboard.writeText(words.map((w) => w.text).join("\n\n"))
-    toast.success("Copied")
-  } catch {
-    toast.error("It could not be copied. Select the text and copy it yourself.")
-  }
 }

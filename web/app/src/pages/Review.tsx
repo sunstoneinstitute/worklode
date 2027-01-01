@@ -31,7 +31,7 @@ export function Review() {
     <QueryPage query={review} noun="this review">
       {(data) =>
         data.task || data.pr_number ? (
-          <ChangeReview key={reviewId} id={reviewId} review={data} refetch={async () => (await review.refetch({ throwOnError: true })).data!} />
+          <ChangeReview key={reviewId} id={reviewId} review={data} query={review} />
         ) : (
           <ReviewBody review={data} id={reviewId} />
         )

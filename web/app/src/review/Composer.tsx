@@ -2,11 +2,12 @@ import { useEffect, useRef } from "react"
 import { ChevronRightIcon, CloseIcon } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
+import { Refusal } from "@/components/view/refusal"
+import { useAimed } from "@/hooks/use-aimed"
 import { cn } from "cn"
 import type { LineTarget } from "./change"
 import { useChangeReview } from "./context"
-import { outlineButton, primaryButton, quietButton } from "./styles"
-import { FormError } from "./ThreadCard"
+import { outlineButton, primaryButton } from "./styles"
 
 const SENT: Record<string, string> = { change_request: "Change requested", question: "Question sent", note: "Note added" }
 
@@ -30,6 +31,8 @@ export function Composer({ target, blob, onMove, focus, onClose }: {
 }) {
   const { drafts, setDrafts, opening, announce } = useChangeReview()
   const form = useRef<HTMLFormElement>(null)
+  // A tap on another line moves the whole page under the thumb
+  const aimed = useAimed("comment")
   useEffect(() => {
     if (!focus) return
     const arrow = form.current?.querySelector<HTMLElement>(`[data-way="${focus}"]:not(:disabled)`)
@@ -37,8 +40,9 @@ export function Composer({ target, blob, onMove, focus, onClose }: {
   }, [focus])
 
   const send = (intent: string) => {
+    if (!aimed()) return
     const body = drafts.comment.trim()
-    void opening.send({ anchor: { repo: target.repo, path: target.path, side: target.side, line: target.line, anchor_text: target.text }, blob, intent, body }).then((result) => {
+    void opening.send(`Comment on ${target.path}:${target.line}`, { anchor: { repo: target.repo, path: target.path, side: target.side, line: target.line, anchor_text: target.text }, blob, intent, body }).then((result) => {
       if (result !== "sent") return
       announce(SENT[intent])
       // Text typed since then is the next comment, and keeps its form
@@ -47,7 +51,7 @@ export function Composer({ target, blob, onMove, focus, onClose }: {
     })
   }
   const close = () => {
-    if (!opening.busy) opening.reset()
+    if (!opening.busy) opening.clear()
     onClose()
   }
   const blocked = !drafts.comment.trim() || opening.busy
@@ -85,7 +89,7 @@ export function Composer({ target, blob, onMove, focus, onClose }: {
         </Button>
       </div>
       <Textarea aria-label="Comment" className="min-h-24" value={drafts.comment} onChange={(e) => setDrafts((d) => ({ ...d, comment: e.target.value }))} />
-      <FormError error={opening.error} what="Your comment was not sent:" />
+      {opening.failed ? <Refusal error={opening.failed} /> : null}
       <div className="grid grid-cols-2 gap-2 sm:flex">
         <Button type="button" className={cn(primaryButton, "col-span-2")} disabled={blocked} onClick={() => send("change_request")}>
           Request a change
@@ -98,20 +102,5 @@ export function Composer({ target, blob, onMove, focus, onClose }: {
         </Button>
       </div>
     </form>
-  )
-}
-
-/** A comment with no line to sit on: it was closed, or a new version dropped its line */
-export function UnsentComment({ target }: { target: LineTarget | null }) {
-  const { drafts, setDrafts } = useChangeReview()
-  return (
-    <section aria-label="Unsent comment" className="flex flex-col gap-2 rounded-lg border bg-surface p-3 text-sm">
-      <h2 className="font-medium">Unsent comment</h2>
-      <p>{target ? `Line ${target.line} of ${target.path} is no longer in the diff. ` : ""}Tap a line to put your comment on it.</p>
-      <p className="border-l-2 pl-3 whitespace-pre-wrap [overflow-wrap:anywhere]">{drafts.comment}</p>
-      <Button variant="ghost" className={cn(quietButton, "self-start")} onClick={() => setDrafts((d) => ({ ...d, comment: "", target: null }))}>
-        Discard
-      </Button>
-    </section>
   )
 }

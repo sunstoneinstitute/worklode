@@ -1,5 +1,6 @@
 import { type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, memo, useState } from "react"
 import { cn } from "cn"
+import { focusIsLost } from "@/lib/focus"
 import type { ReviewThread } from "@/api/queries"
 import { ChevronRightIcon } from "@/components/icons"
 import { Badge } from "@/components/ui/badge"
@@ -51,11 +52,11 @@ export const FileDiff = memo(function FileDiff({ domId, file, view, threads, tar
 
   return (
     <div id={domId} className="diff-file border-y bg-surface lg:rounded-lg lg:border-x">
-      <h3 className="diff-file-header z-20 bg-surface text-sm lg:rounded-t-lg">
+      <h3 className="diff-file-header z-20 border-b bg-surface text-sm lg:rounded-t-lg">
         <button
           type="button"
           aria-expanded={open}
-          className="flex min-h-12 w-full cursor-pointer items-center gap-2 border-b bg-muted px-3 py-1.5 text-left lg:rounded-t-lg"
+          className="flex min-h-12 w-full cursor-pointer items-center gap-2 bg-muted px-3 py-1.5 text-left lg:rounded-t-lg"
           onClick={(e) => {
             // Folding from the middle of a file would leave the reader far below it
             const box = e.currentTarget.closest<HTMLElement>(".diff-file")
@@ -171,7 +172,8 @@ function FileBody({ domId, file, rows, view, threads, target, onView, onPick }: 
             focus={focus}
             onClose={() => {
               onPick(file.path, null)
-              requestAnimationFrame(() => focusRow(domId, target.row))
+              // Not when the reader went on to another field while the comment was sent
+              requestAnimationFrame(() => focusIsLost() && focusRow(domId, target.row))
             }}
           />
         </div>

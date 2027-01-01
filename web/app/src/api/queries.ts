@@ -500,17 +500,18 @@ export function useThreads(subject: ThreadSubject | undefined) {
 export type Review = components["schemas"]["Review"]
 export type ReviewGuide = components["schemas"]["ReviewGuide"]
 
+/** The read behind a review's page */
+export const reviewRead = (id: string) => ({
+  queryKey: ["reviews", "detail", id],
+  queryFn: async () => {
+    const { data, error, response } = await api.GET("/api/v1/reviews/{id}", { params: { path: { id } } })
+    if (error) throw failure(error, response)
+    return data
+  },
+})
+
 /** One review with its threads, rounds and verdicts (WL-REQ-1775) */
-export function useReview(id: string) {
-  return useQuery({
-    queryKey: ["reviews", "detail", id],
-    queryFn: async () => {
-      const { data, error, response } = await api.GET("/api/v1/reviews/{id}", { params: { path: { id } } })
-      if (error) throw failure(error, response)
-      return data
-    },
-  })
-}
+export const useReview = (id: string) => useQuery(reviewRead(id))
 
 /** The review's guide, with its skims only when `focused`; null when none was proposed (404) */
 export function useReviewGuide(id: string, focused: boolean) {

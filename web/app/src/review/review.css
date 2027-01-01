@@ -66,7 +66,7 @@
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   user-select: none;
-  outline: none;
+  outline-offset: -2px;
 }
 .diff-gutter::before,
 .diff-gutter::after {
@@ -128,14 +128,10 @@
     color: var(--color-button-text);
   }
 }
-.diff-gutter:focus-visible {
-  background: var(--color-button-bg);
-  color: var(--color-button-text);
-}
 /* The line a comment is being written on, and the one a finding jumped to */
 .diff-row[data-picked],
 .diff-row:has(.diff-gutter:focus-visible) {
-  outline: 2px solid var(--color-highlight);
+  outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
 

@@ -612,11 +612,15 @@ rules (which row a thread belongs on, whether a verdict covers the commits on
 screen). Both are pure and tested alone. Three rules hold the page together:
 
 - A verdict sends the commits on screen, never ones the reader has not seen.
-  `ChangeReview` pins them, and offers the new version when they move or when
-  the server answers 409.
+  `ChangeReview` pins them. It asks for newer ones with `useNewer`, as
+  `ChangeNotice` does, and offers the new version in place of the verdict when
+  they move or when the server answers 409. A diff on screen is never replaced by
+  another one while its commit stands.
 - Every write goes through `useReviewWrite` in `src/api/changereview.ts`, which
-  ignores a second tap while the first is on its way. Typed text lives in one
-  `useDraft` until the server has it.
+  ignores a second tap while the first is on its way, holds the refusal
+  (`useRefusal`), and reads the review when the answer is lost, to tell whether
+  the write was recorded. Typed text lives in one `useDraft` until the server has
+  it. `Unsent` shows what has no form on the page any more.
 - A file body is one delegated click handler over plain rows in chunks with
   `content-visibility: auto`, so a diff of 5,000 lines stays smooth. Keep state
   and components out of the rows.

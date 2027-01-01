@@ -1,15 +1,17 @@
 import { type ReactNode, useRef, useState } from "react"
-import { HttpError, type Review, type ReviewThread } from "@/api/queries"
+import type { Review, ReviewThread } from "@/api/queries"
 import { type ReviewPull, useSubmitRound } from "@/api/changereview"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { Textarea } from "@/components/ui/textarea"
+import { Refusal } from "@/components/view/refusal"
+import { useAimed } from "@/hooks/use-aimed"
+import { ClosedByReader } from "@/hooks/use-refusal"
 import { cn } from "cn"
 import { headsOf, pullKey, pullName, shortSha, sortThreads, verdictOf } from "./change"
 import { useChangeReview } from "./context"
 import { outlineButton, primaryButton, quietButton } from "./styles"
-import { FormError } from "./ThreadCard"
 
 type Verdict = "approved" | "changes_requested"
 
@@ -21,7 +23,7 @@ export type Freshness = {
   stale: string
   loading: boolean
   /** Why the last attempt to load the new version failed */
-  failed: string
+  failed: Error | null
   load: () => Promise<void>
 }
 
@@ -45,9 +47,16 @@ export function DecisionBar({ review, me, pulls, unreadable, waiting, freshness,
   const [deciding, setDeciding] = useState<Verdict | null>(null)
   const bar = useRef<HTMLDivElement>(null)
   const from = useRef<HTMLButtonElement | null>(null)
+  const closed = useRef(false)
+  const stood = useAimed(String(deciding))
+  const close = () => {
+    closed.current = true
+    setDeciding(null)
+  }
   const mine = verdictOf(review.rounds ?? [], me, pulls)
   const open = (verdict: Verdict) => (e: { currentTarget: HTMLButtonElement }) => {
     from.current = e.currentTarget
+    closed.current = false
     setDeciding(verdict)
   }
 
@@ -77,7 +86,7 @@ export function DecisionBar({ review, me, pulls, unreadable, waiting, freshness,
           </div>
         </div>
       )}
-      <Sheet open={deciding !== null} onOpenChange={(next) => !next && setDeciding(null)}>
+      <Sheet open={deciding !== null} onOpenChange={(next) => !next && close()}>
         <SheetContent
           side="bottom"
           showCloseButton={false}
@@ -86,6 +95,10 @@ export function DecisionBar({ review, me, pulls, unreadable, waiting, freshness,
             e.preventDefault()
             ;(e.currentTarget as HTMLElement).focus()
           }}
+          // The second half of a double click lands beside the sheet on a wide screen
+          onInteractOutside={(e) => {
+            if (!stood()) e.preventDefault()
+          }}
           onCloseAutoFocus={(e) => {
             e.preventDefault()
             ;(from.current?.isConnected ? from.current : bar.current)?.focus()
@@ -93,15 +106,9 @@ export function DecisionBar({ review, me, pulls, unreadable, waiting, freshness,
           className="mx-auto max-h-[90dvh] max-w-160 overflow-y-auto rounded-t-card px-5 pt-5 outline-none"
         >
           {deciding ? (
-            <DecisionForm
-              verdict={deciding}
-              review={review}
-              pulls={pulls}
-              unreadable={unreadable}
-              freshness={freshness}
-              onConflict={onConflict}
-              onClose={() => setDeciding(null)}
-            />
+            <ClosedByReader value={closed}>
+              <DecisionForm verdict={deciding} review={review} pulls={pulls} unreadable={unreadable} freshness={freshness} onConflict={onConflict} onClose={close} />
+            </ClosedByReader>
           ) : null}
         </SheetContent>
       </Sheet>
@@ -112,7 +119,7 @@ export function DecisionBar({ review, me, pulls, unreadable, waiting, freshness,
 function LoadNew({ freshness, onLoaded }: { freshness: Freshness; onLoaded?: () => void }) {
   return (
     <div className="flex flex-col gap-2">
-      {freshness.failed ? <p role="alert">Not loaded: {freshness.failed}</p> : null}
+      {freshness.failed ? <Refusal error={freshness.failed} /> : null}
       <Button type="button" className={primaryButton} disabled={freshness.loading} onClick={() => void freshness.load().then(onLoaded)}>
         {freshness.loading ? "Loading" : "Load the new version"}
       </Button>
@@ -139,25 +146,27 @@ function DecisionForm({ verdict, review, pulls, unreadable, freshness, onConflic
   const approving = verdict === "approved"
   const { blocking, questions } = sortThreads(review.threads ?? [])
   const settles = approving ? blocking : []
+  // The bar's button and this one stand in the same place, and an approval can merge the change
+  const aimed = useAimed(verdict, !freshness.stale)
 
-  const send = () =>
+  const send = () => {
+    if (freshness.stale || !aimed()) return
+    const note = drafts.note.trim()
     void submit
-      .send({
+      .send(approving ? "Approve this change" : "Request changes", {
         verdict,
-        overall_note: drafts.note.trim(),
+        overall_note: note,
         heads: headsOf(pulls),
         ...(settles.length ? { resolve: settles.map((t) => t.id ?? 0) } : {}),
       })
       .then((result) => {
-        if (result === "sent") {
-          setDrafts((d) => ({ ...d, note: "" }))
-          announce(GAVE[verdict])
-          onClose()
-        } else if (result instanceof HttpError && result.status === 409) {
-          submit.reset()
-          onConflict()
-        }
+        if (result === "moved") onConflict()
+        if (result !== "sent") return
+        setDrafts((d) => (d.note.trim() === note ? { ...d, note: "" } : d))
+        announce(GAVE[verdict])
+        onClose()
       })
+  }
 
   return (
     <form
@@ -165,7 +174,7 @@ function DecisionForm({ verdict, review, pulls, unreadable, freshness, onConflic
       className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault()
-        if (!freshness.stale) send()
+        send()
       }}
     >
       <div className="flex flex-col gap-1">
@@ -197,9 +206,9 @@ function DecisionForm({ verdict, review, pulls, unreadable, freshness, onConflic
           </p>
           <LoadNew freshness={freshness} onLoaded={onClose} />
         </div>
-      ) : (
-        <FormError error={submit.error} what="Your verdict was not recorded:" />
-      )}
+      ) : submit.failed ? (
+        <Refusal error={submit.failed} />
+      ) : null}
       <div className="sticky bottom-0 -mx-5 flex justify-end gap-2 bg-popover px-5 pt-3 pb-[max(--spacing(5),env(safe-area-inset-bottom))]">
         <Button type="button" variant="ghost" className={quietButton} onClick={onClose}>
           Close

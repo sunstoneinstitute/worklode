@@ -5,9 +5,9 @@ import type { Review } from "@/api/queries"
 import { CheckIcon, GroupIcon, HistoryIcon, ImportantIcon, PendingIcon } from "@/components/icons"
 import { Badge } from "@/components/ui/badge"
 import { badgeStyle } from "@/components/ui/data-table/cells"
+import { Time } from "@/components/view/time"
 import { covers, pullKey, pullName } from "./change"
 import { Prose } from "./Prose"
-import { When } from "./ThreadCard"
 
 /** The gate's states in plain words (WL-REQ-1777) */
 const STATES = {
@@ -51,7 +51,7 @@ export function GatePanel({ review, pulls, nameOf }: { review: Review; pulls: Re
     <section aria-label="Verdict" className="flex flex-col gap-3 rounded-card border bg-surface p-4 text-sm lg:p-5">
       {closed ? (
         <p className="text-base font-medium">
-          This review is closed{review.closed_at ? <> (<When at={review.closed_at} />)</> : null}.
+          This review is closed{review.closed_at ? <> (<Time value={review.closed_at} age />)</> : null}.
         </p>
       ) : null}
       {state ? (
@@ -93,7 +93,7 @@ export function GatePanel({ review, pulls, nameOf }: { review: Review; pulls: Re
         <ul className="flex flex-wrap gap-2">
           {pulls.map((p) => (
             <li key={pullKey(p)}>
-              <a href={p.url} target="_blank" rel="noreferrer" className="flex min-h-11 items-center gap-2 rounded-full border border-text-primary/60 px-4 font-medium [overflow-wrap:anywhere] hover:bg-muted">
+              <a href={p.url} target="_blank" rel="noreferrer" className="flex min-h-11 items-center gap-2 rounded-full border border-input px-4 font-medium [overflow-wrap:anywhere] hover:bg-muted">
                 {pullName(p)}
                 {p.draft ? <span className="font-normal text-muted-foreground">draft</span> : null}
                 <ExternalLinkIcon className="size-4 shrink-0" aria-hidden="true" />
@@ -137,7 +137,7 @@ function Verdict({ round, pulls, nameOf }: { round: ReviewRound; pulls: ReviewPu
         {round.self_review ? " (their own agent wrote it)" : ""}
         <span className="text-muted-foreground">
           {" "}
-          <When at={round.submitted_at} />
+          <Time value={round.submitted_at} age />
           {outdated ? ", on earlier commits" : ""}
         </span>
       </p>
