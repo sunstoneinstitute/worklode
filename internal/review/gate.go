@@ -59,10 +59,21 @@ type Change struct {
 	OpenIn       []int64
 	// Left is why the unattended runs leave the pull requests to a person.
 	Left []string
+	// OnGitHub is who asks for changes to a run's pull request on GitHub.
+	OnGitHub []GitHubRequest
 	// Agents are the configured reviewer agents. There is one unless the pull
 	// requests are in repositories of several projects, and then all of them
 	// must approve.
 	Agents []string
+}
+
+// GitHubRequest is a person's last review of pull request Number of Repo on GitHub,
+// which asks for changes. It stands there until they approve or it is dismissed.
+type GitHubRequest struct {
+	By     string // a GitHub login
+	At     time.Time
+	Repo   string
+	Number int64
 }
 
 // Covers reports whether a verdict on heads still stands: every open pull
@@ -102,11 +113,11 @@ func (c Change) counts(i int) bool {
 }
 
 // Voted reports whether actor has a verdict that counts, as a person or as an
-// agent.
+// agent. A person's approval from before a request on GitHub is not enough.
 func (c Change) Voted(actor string, person bool) bool {
 	for i, v := range c.Verdicts {
 		if v.Actor == actor && v.Person == person && c.counts(i) {
-			return true
+			return !person || !v.Approved || len(c.AskedOnGitHub()) == 0
 		}
 	}
 	return false
@@ -149,6 +160,22 @@ func (c Change) asked() []string {
 	var who []string
 	for _, r := range open {
 		who = append(who, r.Actor)
+	}
+	slices.Sort(who)
+	return slices.Compact(who)
+}
+
+// AskedOnGitHub returns who still wants changes there, sorted. A push settles none of
+// them, and the approval of any person here does when it is later.
+func (c Change) AskedOnGitHub() []string {
+	var who []string
+	for _, r := range c.OnGitHub {
+		if !slices.ContainsFunc(c.Verdicts, func(v Verdict) bool {
+			return v.Person && v.Approved && v.At.Truncate(time.Second).After(r.At) && // GitHub's times are whole seconds
+				slices.ContainsFunc(v.Heads, func(h model.ReviewHead) bool { return h.Repo == r.Repo && h.Number == r.Number })
+		}) {
+			who = append(who, r.By)
+		}
 	}
 	slices.Sort(who)
 	return slices.Compact(who)
@@ -223,7 +250,8 @@ func (c Change) Row() (agent string, times int) {
 // rejects it, an open change_request thread rejects it, a person's approval
 // approves it, and then the reviewer agent decides, except that a change that
 // needs a person waits for one. A change a person asked to change needs one, also
-// after a push.
+// after a push. What people ask for on GitHub rejects nothing: it needs a person who
+// approves after it.
 func (c Change) Gate() model.ReviewGate {
 	g := model.ReviewGate{Mode: StricterGate(c.Mode, GateOff)}
 	if len(c.Pulls) == 0 {
@@ -248,6 +276,10 @@ func (c Change) Gate() model.ReviewGate {
 			g.NeedsPerson = append(g.NeedsPerson, a+" asked for changes earlier")
 		}
 	}
+	onGitHub := c.AskedOnGitHub()
+	for _, a := range onGitHub {
+		g.NeedsPerson = append(g.NeedsPerson, a+" asked for changes on GitHub")
+	}
 	var approver string
 	for _, a := range order {
 		if !people[a].Approved {
@@ -268,6 +300,10 @@ func (c Change) Gate() model.ReviewGate {
 	}
 	if approver != "" && len(asked) > 0 { // on one of the pull requests, at the commit it is still at
 		g.State, g.Summary = "needs_person", "Approved by "+approver+", but not by "+strings.Join(asked, ", ")+", who asked for changes"
+		return g
+	}
+	if approver != "" && len(onGitHub) > 0 {
+		g.State, g.Summary = "needs_person", "Approved by "+approver+" before "+strings.Join(onGitHub, ", ")+" asked for changes on GitHub"
 		return g
 	}
 	if approver != "" {

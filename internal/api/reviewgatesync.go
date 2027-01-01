@@ -96,6 +96,9 @@ func (s *server) syncRepo(ctx context.Context, repo string) (repaired int, err e
 		s.observeGitHubCall("review_pull")
 		sync(rc.PR(ctx, n))
 	}
+	found, err := s.syncReviews(ctx, rc, repo)
+	repaired += found
+	errs = append(errs, err)
 
 	s.observeGitHubCall("review_queue")
 	refs, err := rc.QueueRefs(ctx)
@@ -133,6 +136,51 @@ func (s *server) syncPull(ctx context.Context, repo string, live *githubauth.PRF
 		return false, nil
 	}
 	return true, s.observeLost(ctx, repo, "pull_request", action, live.Raw)
+}
+
+// syncReviews stores what people said on GitHub of the runs' open pull requests of repo
+// and no delivery brought: it can hold them. It asks GitHub who of those that want
+// changes may write to the repository, which no delivery says.
+func (s *server) syncReviews(ctx context.Context, rc *githubauth.RepoClient, repo string) (repaired int, err error) {
+	numbers, err := s.st.RunPullNumbers(ctx, repo)
+	if err != nil {
+		return 0, err
+	}
+	var errs []error
+	for _, n := range numbers {
+		known, err := s.st.ReviewsForPR(ctx, repo, n)
+		if err != nil {
+			return repaired, err
+		}
+		s.observeGitHubCall("review_list")
+		live, err := rc.Reviews(ctx, n)
+		errs = append(errs, err)
+		for _, r := range live {
+			state, action := strings.ToLower(r.State), "submitted"
+			if state == "dismissed" {
+				action = state
+			}
+			if state == "commented" || state == "pending" || slices.ContainsFunc(known, func(k store.Review) bool {
+				return k.Reviewer == r.User.Login && k.SubmittedAt.Equal(r.SubmittedAt) && k.State == state
+			}) {
+				continue
+			}
+			repaired++
+			errs = append(errs, s.observeLost(ctx, repo, "pull_request_review", action,
+				map[string]any{"review": r, "pull_request": map[string]any{"number": n}}))
+		}
+		people, err := s.st.UnknownReviewers(ctx, repo, n)
+		errs = append(errs, err)
+		for _, login := range people {
+			s.observeGitHubCall("review_writer")
+			may, err := rc.MayWrite(ctx, login)
+			if err == nil {
+				err = s.st.SetReviewer(ctx, repo, login, may)
+			}
+			errs = append(errs, err)
+		}
+	}
+	return repaired, errors.Join(errs...)
 }
 
 // syncLanding is syncPull for what became of a landing: whether open pull request

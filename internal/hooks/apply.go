@@ -74,7 +74,7 @@ func (a *applier) applyFunc(event string, env envelope, body []byte, resolvedCom
 			return a.applyDeploymentStatus(tx, eventID, repo, body)
 		}
 	case "pull_request_review":
-		if env.Action != "submitted" {
+		if env.Action != "submitted" && env.Action != "dismissed" {
 			return nil
 		}
 		return func(tx *sql.Tx, _ int64) error {

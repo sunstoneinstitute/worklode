@@ -117,3 +117,5 @@ configMapGenerator:
       - migrations/NEW3-run-needs-person.down.sql
       - migrations/NEW4-lost-push-and-failed-deploy.up.sql
       - migrations/NEW4-lost-push-and-failed-deploy.down.sql
+      - migrations/NEW5-github-request-holds.up.sql
+      - migrations/NEW5-github-request-holds.down.sql

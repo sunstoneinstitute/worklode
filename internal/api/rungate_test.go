@@ -3,6 +3,8 @@ package api
 import (
 	"database/sql"
 	"fmt"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -207,4 +209,103 @@ func TestRunTakesUpWhatIsAboutToLand(t *testing.T) {
 	n.settle(a)
 	n.update(a, model.UpdateAttemptInput{State: new(model.AttemptParked), ParkReason: new(model.ParkStopped)})
 	n.pass("the run is done with it", "PUT merge")
+}
+
+// onGitHub is a review by login of pull request 1 on GitHub. Without a delivery
+// Worklode has to find it by itself.
+func (n *gateNight) onGitHub(login, state string, delivered bool) {
+	n.t.Helper()
+	n.now = n.now.Add(time.Minute)
+	r := map[string]any{"user": map[string]any{"login": login, "type": "User"}, "state": strings.ToUpper(state), "submitted_at": n.now}
+	action := "submitted"
+	n.mu.Lock()
+	if state == "dismissed" {
+		action, r = "dismissed", n.reviews[len(n.reviews)-1]
+		r["state"] = "DISMISSED"
+	} else {
+		n.reviews = append(n.reviews, r)
+	}
+	n.mu.Unlock()
+	if delivered {
+		n.deliver("pull_request_review", action, map[string]any{"review": r, "pull_request": map[string]any{"number": 1}})
+	}
+}
+
+// kimApproves does so in Worklode.
+func (n *gateNight) kimApproves() {
+	n.t.Helper()
+	n.now = n.now.Add(time.Minute)
+	r := n.review(1)
+	n.must(n.s.recordEvent(n.t.Context(), "cli", "review.round", map[string]any{}, func(tx *sql.Tx, eventID int64) error {
+		_, err := store.SubmitReviewerRound(tx, n.now, r.ID, model.ReviewRoundInput{Verdict: "approved", Client: "cli",
+			Heads: []model.ReviewHead{r.Pulls[0].ReviewHead}}, store.Reviewer{Actor: "kim", Person: true}, eventID)
+		return err
+	}))
+}
+
+// TestRequestOnGitHubTakesTheOrderBack: somebody asks for changes on GitHub after
+// Worklode has put a run's approved change in the merge queue. It comes out again,
+// whoever had approved it before, and goes in once a person settles that.
+func TestRequestOnGitHubTakesTheOrderBack(t *testing.T) {
+	n := newGateNight(t)
+	n.stop()
+	n.queue = true
+	n.kimApproves()
+	n.pass("the run is over", "a success", "enqueuePullRequest")
+	n.onGitHub("ann", "changes_requested", true)
+	n.pass("ann asks for changes", "a pending", "dequeuePullRequest")
+	n.onGitHub("ann", "commented", true)
+	n.pass("she says more")
+	n.kimApproves()
+	n.pass("kim has seen it", "a success", "enqueuePullRequest")
+	n.onGitHub("ann", "changes_requested", true)
+	n.pass("ann has not", "a pending", "dequeuePullRequest")
+	n.onGitHub("ann", "approved", true)
+	n.pass("now she has", "a success", "enqueuePullRequest")
+	n.onGitHub("ann", "changes_requested", true)
+	n.pass("once more", "a pending", "dequeuePullRequest")
+	n.onGitHub("ann", "dismissed", true)
+	n.pass("somebody dismissed it", "a success", "enqueuePullRequest")
+}
+
+// TestLostRequestOnGitHub: the search for lost deliveries finds what people said of
+// a run's pull request on GitHub, and who of them may write to the repository.
+func TestLostRequestOnGitHub(t *testing.T) {
+	n := newGateNight(t)
+	n.stop()
+	n.queue = true
+	n.pass("the run is over", "enqueuePullRequest")
+	sync := func(when string, repaired int) {
+		t.Helper()
+		if got, err := n.s.syncRepo(t.Context(), gateLoopRepo); err != nil || got != repaired {
+			t.Errorf("%s: sync = %d, %v, want %d", when, got, err, repaired)
+		}
+	}
+	n.onGitHub("ann", "changes_requested", false)
+	n.pass("nobody knows yet")
+	sync("a request", 1)
+	sync("the same", 0)
+	n.pass("ann asked for changes", "a pending", "dequeuePullRequest")
+	n.onGitHub("ann", "dismissed", false)
+	sync("dismissed", 1)
+	n.pass("no more", "a success", "enqueuePullRequest")
+
+	// Until GitHub has said who may write, everybody counts.
+	n.readers = []string{"guest"}
+	n.onGitHub("guest", "changes_requested", true)
+	n.pass("a guest asks for changes", "a pending", "dequeuePullRequest")
+	n.fail["GET permission"] = http.StatusBadGateway
+	if _, err := n.s.syncRepo(t.Context(), gateLoopRepo); err == nil {
+		t.Error("GitHub did not say who may write, and the search went well")
+	}
+	n.pass("GitHub does not say who may write")
+	clear(n.fail)
+	sync("a guest", 0)
+	n.pass("only a guest", "a success", "enqueuePullRequest")
+
+	// A pull request that no run opened is not looked at.
+	n.open(2, gateSHA("b"))
+	n.fail["GET reviews"] = http.StatusBadGateway
+	n.prs[1].closed = true
+	sync("the run's is closed", 1)
 }

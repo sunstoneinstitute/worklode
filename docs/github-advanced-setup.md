@@ -251,6 +251,9 @@ A person is needed as well when:
 - the runner died, so nobody knows what it pushed last;
 - the reviewer agent has asked for changes in a row more often than a run may repair one
   change. No run goes on with it then until a person asks for changes.
+- somebody who may write to the repository has requested changes on GitHub. That ends when
+  they approve there, when their review is dismissed, or when a person approves in
+  Worklode after it. A push does not end it. This holds only the pull requests of a run.
 
 Once the run has handed the change over, or is over, Worklode lands it like any
 other as soon as it is approved. A finished change that waits only for its review
@@ -270,8 +273,8 @@ owner approves the change after it is saved in the App's settings.
 | Merge queues: write | queueing, unqueueing, and the `Merge group` event |
 | Workflows: write | merging a pull request that changes `.github/workflows` |
 
-The events are `Pull request`, `Merge group` and `Push`. To see what the
-installation has:
+The events are `Pull request`, `Pull request review`, `Merge group` and `Push`. To see
+what the installation has:
 
 ```bash
 gh api orgs/<org>/installations --jq '.installations[] | {app_slug, permissions, events}'

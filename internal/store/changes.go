@@ -65,6 +65,9 @@ type Review struct {
 	Reviewer    string
 	State       string
 	SubmittedAt time.Time
+	// Writer is whether Reviewer is a person who may write to the repository, nil
+	// while nobody knows. Only UpsertReview takes it.
+	Writer *bool
 }
 
 // bodyTaskIDPattern matches a "Worklode-Task: <ID>" trailer line (after
@@ -678,14 +681,14 @@ func UpsertCIRun(tx *sql.Tx, r CIRun) error {
 //
 // It needs no non-regression guard (UpsertPR): submitted_at is already part
 // of the key, so a conflict means literally the same review submission, and
-// its state cannot differ between two deliveries of it.
+// its state changes once at most, when somebody dismisses it.
 func UpsertReview(tx *sql.Tx, rv Review) error {
 	_, err := tx.Exec(
-		`INSERT INTO github_reviews (repo, pr_number, reviewer, state, submitted_at)
-		 VALUES ($1, $2, $3, $4, $5)
+		`INSERT INTO github_reviews (repo, pr_number, reviewer, state, submitted_at, writer)
+		 VALUES ($1, $2, $3, $4, $5, $6)
 		 ON CONFLICT (repo, pr_number, reviewer, submitted_at) DO UPDATE SET
-		   state = excluded.state`,
-		rv.Repo, rv.PRNumber, rv.Reviewer, rv.State, rv.SubmittedAt.UTC(),
+		   state = CASE WHEN github_reviews.state = 'dismissed' THEN 'dismissed' ELSE excluded.state END`,
+		rv.Repo, rv.PRNumber, rv.Reviewer, rv.State, rv.SubmittedAt.UTC(), rv.Writer,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert review %s#%d by %s: %w", rv.Repo, rv.PRNumber, rv.Reviewer, err)

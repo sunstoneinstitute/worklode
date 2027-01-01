@@ -450,6 +450,93 @@ func TestReasonsOutliveAPush(t *testing.T) {
 	}
 }
 
+// onGitHub is a review on pull request 7 there, a minute later. writer is whether by
+// may write to the repository, nil while nobody knows.
+func (f *runFixture) onGitHub(by, state string, writer *bool) {
+	f.Helper()
+	*f.now = f.now.Add(time.Minute)
+	f.stored(Review{Reviewer: by, State: state, SubmittedAt: *f.now, Writer: writer})
+}
+
+func (f *runFixture) stored(r Review) {
+	f.Helper()
+	r.Repo, r.PRNumber = runRepo, 7
+	if err := f.s.Tx(f.Context(), func(tx *sql.Tx) error { return UpsertReview(tx, r) }); err != nil {
+		f.Fatal(err)
+	}
+}
+
+// TestRequestOnGitHubNeedsAPerson: who asks for changes to a run's pull request on
+// GitHub holds it, when that is a person who may write to the repository, as long as
+// the review stands there (WL-REQ-1777).
+func TestRequestOnGitHubNeedsAPerson(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		do  func(f *runFixture)
+		who []string
+	}{
+		"somebody asks":         {func(f *runFixture) { f.onGitHub("ann", "changes_requested", new(true)) }, []string{"ann"}},
+		"nobody knows who":      {func(f *runFixture) { f.onGitHub("ann", "changes_requested", nil) }, []string{"ann"}},
+		"who may not write":     {func(f *runFixture) { f.onGitHub("guest", "changes_requested", new(false)) }, nil},
+		"an agent":              {func(f *runFixture) { f.onGitHub("Agent-Login", "changes_requested", new(true)) }, nil},
+		"a person Worklode has": {func(f *runFixture) { f.onGitHub("Kim-Login", "changes_requested", new(true)) }, []string{"Kim-Login"}},
+		"and then a push": {func(f *runFixture) {
+			f.onGitHub("ann", "changes_requested", new(true))
+			putPR(f.T, f.s, openReviews(f.T, f.s)[0].Task, prHead(runRepo, 7, headB))
+			f.round("approved", headB, theBot())
+		}, []string{"ann"}},
+		"a comment after it": {func(f *runFixture) {
+			f.onGitHub("ann", "changes_requested", new(true))
+			f.onGitHub("ann", "commented", nil)
+		}, []string{"ann"}},
+		"somebody else approves there": {func(f *runFixture) {
+			f.onGitHub("ann", "changes_requested", new(true))
+			f.onGitHub("ben", "changes_requested", new(true))
+			f.onGitHub("ben", "approved", nil)
+		}, []string{"ann"}},
+		"dismissed, and told late of the request": {func(f *runFixture) {
+			f.onGitHub("ann", "dismissed", nil)
+			f.stored(Review{Reviewer: "ann", State: "changes_requested", SubmittedAt: *f.now})
+		}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRunGateFixture(t, "enforce")
+			for id, login := range map[string]string{"bot": "agent-login", "a": "kim-login"} {
+				if _, err := f.s.db.Exec(`UPDATE actors SET github_username = $2 WHERE id = $1`, id, login); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.task()
+			r := f.start(nil)
+			a := f.built(r, new([]string{}))
+			f.round("approved", headA, theBot())
+			f.park(r, a.ID, model.ParkWaits)
+			f.end(r)
+			tc.do(f)
+			want, state := []string{}, "approved"
+			for _, by := range tc.who {
+				want, state = append(want, by+" asked for changes on GitHub"), "needs_person"
+			}
+			g := openReviews(t, f.s)[0].Gate
+			if g.State != state || !slices.Equal(g.NeedsPerson, want) && len(want)+len(g.NeedsPerson) > 0 {
+				t.Errorf("gate = %+v, want %s for %q", g, state, want)
+			}
+		})
+	}
+	t.Run("no run's pull request", func(t *testing.T) {
+		t.Parallel()
+		f := newRunGateFixture(t, "enforce")
+		putPR(t, f.s, f.task().ID, prHead(runRepo, 7, headA))
+		gateReviews(t, f.s)
+		f.round("approved", headA, theBot())
+		f.onGitHub("ann", "changes_requested", new(true))
+		if g := openReviews(t, f.s)[0].Gate; g.State != "approved" {
+			t.Errorf("gate = %+v, want it as it is for everybody's", g)
+		}
+	})
+}
+
 // TestOrderOfADeadRunner: the merge that a run ordered before its runner died is
 // taken back once the change is not approved any more, and not before.
 func TestOrderOfADeadRunner(t *testing.T) {

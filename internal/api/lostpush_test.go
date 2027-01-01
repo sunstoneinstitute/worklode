@@ -1,15 +1,8 @@
 package api
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -47,21 +40,10 @@ func TestLandedWhileAway(t *testing.T) {
 	n.s.takeLostPushes(t.Context())
 	state("no push came", "merged")
 
-	handler := hooks.NewGitHubHandler(n.s.st, "secret", slog.Default(), nil, nil, nil, nil)
 	deployed := func(state string) {
 		t.Helper()
-		body := fmt.Sprintf(`{"action": "created", "repository": {"full_name": %q}, "deployment": {"environment": "dev", "sha": %q},
-			"deployment_status": {"state": %q, "created_at": %q}}`, gateLoopRepo, gateSHA("e"), state, n.now.Format(time.RFC3339))
-		mac := hmac.New(sha256.New, []byte("secret"))
-		mac.Write([]byte(body))
-		r := httptest.NewRequest("POST", "/hooks/github", strings.NewReader(body))
-		r.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
-		r.Header.Set("X-GitHub-Event", "deployment_status")
-		r.Header.Set("X-GitHub-Delivery", state)
-		w := httptest.NewRecorder()
-		if handler.ServeHTTP(w, r); w.Code != http.StatusOK {
-			t.Fatalf("deployment %s = %d %s", state, w.Code, w.Body.String())
-		}
+		n.deliver("deployment_status", "created", map[string]any{"deployment": map[string]any{"environment": "dev", "sha": gateSHA("e")},
+			"deployment_status": map[string]any{"state": state, "created_at": n.now}})
 	}
 	tells := func(when string, failed ...string) {
 		t.Helper()

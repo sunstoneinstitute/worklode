@@ -48,6 +48,7 @@ type hubPR struct {
 	merged, closed bool
 	files          []string
 	updated        time.Time
+	reviews        []map[string]any // what people said of it here, oldest first
 }
 
 func (p *hubPR) name() string { return fmt.Sprintf("%s#%d", p.repo, p.number) }
@@ -265,6 +266,18 @@ func (h *gateHub) settle() {
 	}
 }
 
+// reviewed is a review by login on p. Its delivery is lost unless told is true.
+func (h *gateHub) reviewed(p *hubPR, login, state string, told bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.touch(p)
+	r := map[string]any{"user": map[string]any{"login": login, "type": "User"}, "state": state, "submitted_at": p.updated}
+	p.reviews = append(p.reviews, r)
+	if told {
+		h.send("pull_request_review", p.repo, map[string]any{"action": "submitted", "review": r, "pull_request": h.object(p)})
+	}
+}
+
 func (h *gateHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -356,6 +369,10 @@ func (h *gateHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			files = append(files, map[string]any{"filename": f, "status": "modified"})
 		}
 		reply(200, files)
+	case at(0) == "pulls" && pr != nil && at(2) == "reviews":
+		reply(200, append([]map[string]any{}, pr.reviews...))
+	case at(0) == "collaborators" && at(2) == "permission":
+		reply(200, map[string]any{"permission": "write"})
 	case at(0) == "pulls" && pr != nil && at(2) == "merge":
 		var in struct{ SHA string }
 		json.Unmarshal(body, &in)

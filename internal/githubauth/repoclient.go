@@ -191,6 +191,53 @@ func (c *RepoClient) listPRs(ctx context.Context, path string) ([]*PRFacts, erro
 	return out, nil
 }
 
+// PRReview is one review of a pull request, as GitHub sends it.
+type PRReview struct {
+	User struct {
+		Login string `json:"login"`
+		Type  string `json:"type"`
+	} `json:"user"`
+	State       string    `json:"state"`
+	SubmittedAt time.Time `json:"submitted_at"`
+}
+
+// Reviews lists the reviews of one pull request, oldest first.
+func (c *RepoClient) Reviews(ctx context.Context, number int64) (out []PRReview, err error) {
+	for page := 1; page <= maxOpenPRPages; page++ {
+		var got []PRReview
+		code, err := githubJSON(ctx, http.MethodGet,
+			fmt.Sprintf("%s/repos/%s/pulls/%d/reviews?per_page=%d&page=%d", c.base, c.path, number, maxPerPage, page), c.auth, &got)
+		if err != nil {
+			return nil, err
+		}
+		if code != http.StatusOK {
+			return nil, fmt.Errorf("list reviews of %s#%d: status %d", c.path, number, code)
+		}
+		out = append(out, got...)
+		if len(got) < maxPerPage {
+			return out, nil
+		}
+	}
+	return nil, fmt.Errorf("list reviews of %s#%d: more than %d", c.path, number, maxPerPage*maxOpenPRPages)
+}
+
+// MayWrite reports whether login may write to the repo.
+func (c *RepoClient) MayWrite(ctx context.Context, login string) (bool, error) {
+	var got struct {
+		Permission string `json:"permission"` // maintain is write here
+	}
+	code, err := githubJSON(ctx, http.MethodGet, c.base+"/repos/"+c.path+"/collaborators/"+url.PathEscape(login)+"/permission", c.auth, &got)
+	switch {
+	case err != nil:
+		return false, err
+	case code == http.StatusNotFound:
+		return false, nil
+	case code != http.StatusOK || got.Permission == "":
+		return false, fmt.Errorf("read what %s may do in %s: status %d", login, c.path, code)
+	}
+	return got.Permission == "admin" || got.Permission == "write", nil
+}
+
 // DefaultBranch reads the repo's default branch name.
 func (c *RepoClient) DefaultBranch(ctx context.Context) (string, error) {
 	var repo struct {

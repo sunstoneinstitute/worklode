@@ -43,15 +43,19 @@ func lockPullTasks(ctx context.Context, tx *sql.Tx, repo string, number int64) e
 	return nil
 }
 
+// ofARun is true for an attempt ra that opened pull request pr. One that has ended
+// without a number can have opened the pull request of its branch, when it has pushed
+// something or its runner is gone (parkAbandoned).
+const ofARun = `ra.repo = pr.repo AND (ra.pr_number = pr.number OR (ra.pr_number = 0 AND ra.task_id = pr.task_id
+	AND ra.branch = pr.head_ref AND ra.ended_at IS NOT NULL AND (ra.head_sha <> '' OR ra.needs_person IS NOT NULL)))`
+
 // loadRunReasons fills in what the unattended runs leave to a person of the pull
 // requests of each change. Their last word on the commit it is at counts. When they
 // have not seen that one, because somebody else pushed it or its runner died before
 // it could say so, it is their word on the last commit that they knew. A run that has
 // not said anything leaves it to a person. So does one whose repairs a reviewer agent
-// has used up, over all runs: they would go on night after night.
-//
-// An attempt that has ended without a number can have opened the pull request of its
-// branch, when it has pushed something or its runner is gone (parkAbandoned).
+// has used up, over all runs: they would go on night after night. What people ask for
+// on GitHub comes with it.
 func loadRunReasons(ctx context.Context, db rowsQueryer, changes []*GateChange) error {
 	of := map[prKey]*GateChange{}
 	repos, numbers, heads, tasks, branches := []string{}, []int64{}, []string{}, []string{}, []string{}
@@ -68,19 +72,18 @@ func loadRunReasons(ctx context.Context, db rowsQueryer, changes []*GateChange) 
 		return nil
 	}
 	rows, err := db.QueryContext(ctx,
-		`SELECT DISTINCT ON (p.repo, p.number) p.repo, p.number, a.run_id, a.max_repairs, a.needs_person IS NOT NULL, coalesce(a.needs_person, '{}')::text
-		   FROM unnest($1::text[], $2::bigint[], $3::text[], $4::text[], $5::text[]) AS p(repo, number, head, task, branch)
+		`SELECT DISTINCT ON (pr.repo, pr.number) pr.repo, pr.number, a.run_id, a.max_repairs, a.needs_person IS NOT NULL, coalesce(a.needs_person, '{}')::text
+		   FROM unnest($1::text[], $2::bigint[], $3::text[], $4::text[], $5::text[]) AS pr(repo, number, head, task_id, head_ref)
 		   JOIN LATERAL (
 		     SELECT ra.*, ru.max_repairs, first_value(ra.head_sha) OVER (ORDER BY ra.id DESC) AS newest
-		       FROM run_attempts ra JOIN runs ru ON ru.id = ra.run_id
-		      WHERE ra.repo = p.repo AND (ra.pr_number = p.number OR (ra.pr_number = 0 AND ra.task_id = p.task
-		        AND ra.branch = p.branch AND ra.ended_at IS NOT NULL AND (ra.head_sha <> '' OR ra.needs_person IS NOT NULL)))
+		       FROM run_attempts ra JOIN runs ru ON ru.id = ra.run_id WHERE `+ofARun+`
 		   ) a ON true
-		  ORDER BY p.repo, p.number, a.head_sha = p.head DESC, a.head_sha = a.newest DESC, a.needs_person IS NOT NULL DESC, a.id DESC`, repos, numbers, heads, tasks, branches)
+		  ORDER BY pr.repo, pr.number, a.head_sha = pr.head DESC, a.head_sha = a.newest DESC, a.needs_person IS NOT NULL DESC, a.id DESC`, repos, numbers, heads, tasks, branches)
 	if err != nil {
 		return fmt.Errorf("read what runs leave to a person: %w", err)
 	}
-	_, err = collectRows(rows, "read what runs leave to a person", func(r rowScanner) (struct{}, error) {
+	repos, numbers = []string{}, []int64{}
+	if _, err = collectRows(rows, "read what runs leave to a person", func(r rowScanner) (struct{}, error) {
 		var k prKey
 		var run int64
 		var repairs int
@@ -91,6 +94,7 @@ func loadRunReasons(ctx context.Context, db rowsQueryer, changes []*GateChange) 
 		}
 		why, err := scanTextArray(said)
 		c := of[k]
+		repos, numbers = append(repos, k.repo), append(numbers, k.number)
 		if !judged {
 			c.Left = append(c.Left, fmt.Sprintf("unattended run %d has not said whether its rules leave it to a person", run))
 		}
@@ -101,8 +105,66 @@ func loadRunReasons(ctx context.Context, db rowsQueryer, changes []*GateChange) 
 			c.Left = append(c.Left, fmt.Sprintf("%s asked for changes %d times in a row", by, times))
 		}
 		return struct{}{}, err
+	}); err != nil {
+		return err
+	}
+	rows, err = db.QueryContext(ctx, askingOnGitHub, repos, numbers)
+	if err != nil {
+		return fmt.Errorf("read requests on GitHub: %w", err)
+	}
+	_, err = collectRows(rows, "read requests on GitHub", func(r rowScanner) (struct{}, error) {
+		var q review.GitHubRequest
+		err := r.Scan(&q.Repo, &q.Number, &q.By, &q.At)
+		c := of[prKey{q.Repo, q.Number}]
+		c.OnGitHub = append(c.OnGitHub, q)
+		return struct{}{}, err
 	})
 	return err
+}
+
+// askingOnGitHub reads the people whose last review on GitHub asks for changes to one
+// of the pull requests $1 and $2 (WL-REQ-1777). Apps and the accounts of agents do not
+// count, nor do people who may not write to the repository. While nobody knows that of
+// somebody they count: the search for lost deliveries asks GitHub. The run itself is
+// never one of them, because GitHub lets no author request changes.
+const askingOnGitHub = `SELECT repo, pr_number, reviewer, submitted_at FROM (
+	SELECT DISTINCT ON (rv.repo, rv.pr_number, rv.reviewer) rv.* FROM github_reviews rv
+	 WHERE (rv.repo, rv.pr_number) IN (SELECT * FROM unnest($1::text[], $2::bigint[])) AND rv.state <> 'commented'
+	 ORDER BY rv.repo, rv.pr_number, rv.reviewer, rv.submitted_at DESC) last
+	WHERE state = 'changes_requested' AND coalesce(writer, true)
+	  AND NOT EXISTS (SELECT 1 FROM actors a WHERE lower(a.github_username) = lower(reviewer) AND a.kind <> 'human')
+	ORDER BY submitted_at, reviewer`
+
+// RunPullNumbers lists the open pull requests of repo that a run opened.
+func (s *Store) RunPullNumbers(ctx context.Context, repo string) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT pr.number FROM github_pull_requests pr WHERE pr.repo = $1 AND pr.state = 'open'
+		    AND EXISTS (SELECT 1 FROM run_attempts ra WHERE `+ofARun+`) ORDER BY pr.number`, repo)
+	if err != nil {
+		return nil, fmt.Errorf("list the runs' pull requests of %s: %w", repo, err)
+	}
+	return collectRows(rows, "list the runs' pull requests of "+repo, func(r rowScanner) (n int64, err error) { return n, r.Scan(&n) })
+}
+
+// UnknownReviewers lists who asks for changes to a pull request number of repo, and
+// may or may not write there.
+func (s *Store) UnknownReviewers(ctx context.Context, repo string, number int64) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT reviewer FROM github_reviews
+		  WHERE repo = $1 AND pr_number = $2 AND state = 'changes_requested' AND writer IS NULL ORDER BY reviewer`, repo, number)
+	if err != nil {
+		return nil, fmt.Errorf("list unknown reviewers of %s#%d: %w", repo, number, err)
+	}
+	return collectRows(rows, "list unknown reviewers", scanString)
+}
+
+// SetReviewer stores whether reviewer may write to repo, for the reviews that nobody
+// knew it of.
+func (s *Store) SetReviewer(ctx context.Context, repo, reviewer string, writer bool) error {
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE github_reviews SET writer = $3 WHERE repo = $1 AND reviewer = $2 AND writer IS NULL`, repo, reviewer, writer); err != nil {
+		return fmt.Errorf("store whether %s may write to %s: %w", reviewer, repo, err)
+	}
+	return nil
 }
 
 // runReasons are the reasons of a run as they are stored: one line each, and no

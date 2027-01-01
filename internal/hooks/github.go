@@ -595,6 +595,7 @@ func (a *applier) applyReview(tx *sql.Tx, repo string, body []byte) error {
 		Review struct {
 			User struct {
 				Login string `json:"login"`
+				Type  string `json:"type"`
 			} `json:"user"`
 			State       string    `json:"state"`
 			SubmittedAt time.Time `json:"submitted_at"`
@@ -605,7 +606,7 @@ func (a *applier) applyReview(tx *sql.Tx, repo string, body []byte) error {
 	}
 	state := strings.ToLower(p.Review.State)
 	switch state {
-	case "approved", "changes_requested", "commented":
+	case "approved", "changes_requested", "commented", "dismissed":
 	default:
 		state = "commented"
 	}
@@ -613,12 +614,17 @@ func (a *applier) applyReview(tx *sql.Tx, repo string, body []byte) error {
 	if submittedAt.IsZero() {
 		submittedAt = a.st.Now()
 	}
+	var writer *bool // the delivery does not say who may write (api.syncReviews)
+	if t := p.Review.User.Type; t != "" && t != "User" {
+		writer = new(false) // an App
+	}
 	if err := store.UpsertReview(tx, store.Review{
 		Repo:        repo,
 		PRNumber:    p.PullRequest.Number,
 		Reviewer:    p.Review.User.Login,
 		State:       state,
 		SubmittedAt: submittedAt,
+		Writer:      writer,
 	}); err != nil {
 		return err
 	}

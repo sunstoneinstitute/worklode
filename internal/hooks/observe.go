@@ -11,12 +11,16 @@ import (
 
 // Observe applies something read from GitHub as the delivery that should have
 // brought it: event and action name that delivery, object is what it is about
-// (its pull_request or merge_group), and id is the unique id of this reading. The
-// event is recorded as Worklode's own, since GitHub sent none (WL-REQ-1777).
+// (its pull_request or merge_group, or the review and pull_request of a
+// pull_request_review), and id is the unique id of this reading. The event is
+// recorded as Worklode's own, since GitHub sent none (WL-REQ-1777).
 func Observe(ctx context.Context, st *store.Store, log *slog.Logger, m *Metrics, id, repo, event, action string, object any) error {
-	body, err := json.Marshal(map[string]any{
-		"action": action, event: object, "repository": map[string]any{"full_name": repo},
-	})
+	payload, ok := object.(map[string]any)
+	if event != "pull_request_review" || !ok {
+		payload = map[string]any{event: object}
+	}
+	payload["action"], payload["repository"] = action, map[string]any{"full_name": repo}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("encode observed %s: %w", event, err)
 	}

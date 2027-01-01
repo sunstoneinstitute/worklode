@@ -364,6 +364,23 @@ func (n *gateNight) play() {
 	n.refusedMerge(unread, "kim asked for changes earlier")
 	n.decide("kim", n.review(unread.pr), "approved")
 	n.merge(unread)
+
+	// Somebody asks for changes to another on GitHub, and no delivery says so. It needs
+	// a person then, until they approve it there.
+	there := n.build()
+	n.decide("bot", n.review(there.pr), "approved")
+	n.gate(there, "approved", "Approved by bot")
+	says := func(state string) {
+		t.Helper()
+		waitFor(t, "the review on GitHub", func() bool { return n.review(there.pr).Gate.State == state }, func() any { return n.review(there.pr).Gate })
+	}
+	hub.reviewed(there.pr, "ann", "CHANGES_REQUESTED", false)
+	says("needs_person")
+	n.gate(there, "needs_person", "ann asked for changes on GitHub")
+	n.refusedMerge(there, "ann asked for changes on GitHub")
+	hub.reviewed(there.pr, "ann", "APPROVED", true)
+	says("approved")
+	n.merge(there)
 	n.stop()
 
 	if hub.is(func() bool { return later.pr.merged }) {

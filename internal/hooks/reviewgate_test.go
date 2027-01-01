@@ -67,6 +67,31 @@ func TestPullRequestBaseAndDraft(t *testing.T) {
 	}
 }
 
+// TestReviewOnGitHub: a review says what it says until it is dismissed, also when the
+// delivery of it comes after that, and an App is nobody who may write.
+func TestReviewOnGitHub(t *testing.T) {
+	e := newEnv(t)
+	for i, tc := range []struct{ login, kind, action, state, want string }{
+		{"ann", "User", "submitted", "changes_requested", "changes_requested unknown"},
+		{"ann", "User", "dismissed", "dismissed", "dismissed unknown"},
+		{"ann", "User", "submitted", "changes_requested", "dismissed unknown"},
+		{"bot[bot]", "Bot", "submitted", "changes_requested", "changes_requested false"},
+	} {
+		body, err := json.Marshal(map[string]any{"action": tc.action, "repository": map[string]any{"full_name": demoRepo},
+			"pull_request": map[string]any{"number": 42}, "review": map[string]any{"state": tc.state,
+				"submitted_at": "2026-12-01T10:00:00Z", "user": map[string]any{"login": tc.login, "type": tc.kind}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rr := deliverBody(t, e.h, "pull_request_review", fmt.Sprint("d-", i), body); rr.Code/100 != 2 {
+			t.Fatalf("%s = %d %s", tc.action, rr.Code, rr.Body.String())
+		}
+		if got := e.rawQueryString(t, `SELECT state || ' ' || coalesce(writer::text, 'unknown') FROM github_reviews WHERE reviewer = $1`, tc.login); got != tc.want {
+			t.Errorf("%s by %s: %q, want %q", tc.action, tc.login, got, tc.want)
+		}
+	}
+}
+
 // TestMergeGroupHead: a merge queue entry keeps the head its pull request had when it
 // was queued, whatever is pushed later.
 func TestMergeGroupHead(t *testing.T) {

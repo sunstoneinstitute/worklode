@@ -2,7 +2,10 @@ package api
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -20,6 +23,7 @@ import (
 	dto "github.com/prometheus/client_model/go"
 
 	"github.com/sunstoneinstitute/worklode/internal/githubauth"
+	"github.com/sunstoneinstitute/worklode/internal/hooks"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/review"
 	"github.com/sunstoneinstitute/worklode/internal/store"
@@ -54,7 +58,11 @@ type gateLoopEnv struct {
 	silent        string
 	asked, answer chan struct{}
 	calls         []string // every write, in order
-	logs          bytes.Buffer
+	// reviews are those of every pull request, and readers may not write here.
+	reviews    []map[string]any
+	readers    []string
+	deliveries int
+	logs       bytes.Buffer
 }
 
 // Both are in proj. Pull request numbers and commits are never used twice, so the
@@ -198,6 +206,14 @@ func (e *gateLoopEnv) serve(w http.ResponseWriter, r *http.Request) {
 			e.prs[1].queued, e.prs[1].closed = false, true
 		}
 		reply = map[string]any{"data": map[string]any{"node": map[string]any{"isInMergeQueue": e.prs[1].queued}}}
+	case what == "GET reviews":
+		reply = append([]map[string]any{}, e.reviews...)
+	case what == "GET permission":
+		may := "write"
+		if slices.Contains(e.readers, path.Base(path.Dir(p))) {
+			may = "read"
+		}
+		reply = map[string]any{"permission": may}
 	case strings.HasPrefix(p, "/pulls/"):
 		reply = object(n, pr)
 	case strings.HasPrefix(p, "/statuses/"):
@@ -262,6 +278,27 @@ func (e *gateLoopEnv) decide(n int64, verdict string) {
 		return err
 	}); err != nil {
 		e.t.Fatal(err)
+	}
+}
+
+// deliver is a webhook of GitHub about gateLoopRepo.
+func (e *gateLoopEnv) deliver(event, action string, payload map[string]any) {
+	e.t.Helper()
+	payload["action"], payload["repository"] = action, map[string]any{"full_name": gateLoopRepo}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	mac := hmac.New(sha256.New, []byte("secret"))
+	mac.Write(body)
+	r := httptest.NewRequest("POST", "/hooks/github", bytes.NewReader(body))
+	r.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	r.Header.Set("X-GitHub-Event", event)
+	e.deliveries++
+	r.Header.Set("X-GitHub-Delivery", fmt.Sprint(e.deliveries))
+	w := httptest.NewRecorder()
+	if hooks.NewGitHubHandler(e.s.st, "secret", slog.Default(), nil, nil, nil, nil).ServeHTTP(w, r); w.Code != http.StatusOK {
+		e.t.Fatalf("%s.%s = %d %s", event, action, w.Code, w.Body.String())
 	}
 }
 

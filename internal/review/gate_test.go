@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -163,6 +164,45 @@ func TestGate(t *testing.T) {
 				t.Errorf("gate = %+v", g)
 			}
 		})
+	}
+}
+
+// TestAskedOnGitHub: what somebody asks for on GitHub at 10 o'clock needs a person,
+// also after a push, until one approves later. It does not reject the change, and an
+// approval of other pull requests says nothing about it.
+func TestAskedOnGitHub(t *testing.T) {
+	at := func(hour int) time.Time { return time.Date(2026, 12, 1, hour, 0, 0, 0, time.UTC) }
+	h, was := head("o/a", 1, "a1", "main"), head("o/a", 1, "a0", "main")
+	on := func(who string, approved bool, hour int, h model.ReviewHead) Verdict {
+		return Verdict{Actor: who, Approved: approved, Person: who != "bot", Judged: true, At: at(hour), Heads: []model.ReviewHead{h}}
+	}
+	justAfter := func(v Verdict) Verdict { v.At = v.At.Add(time.Millisecond); return v }
+	for name, tc := range map[string]struct {
+		verdicts []Verdict
+		state    string
+		summary  string
+		holds    bool
+	}{
+		"nobody decided":              {nil, "missing", "Waits for a review by bot", true},
+		"the agent approved":          {[]Verdict{on("bot", true, 11, h)}, "needs_person", "Approved by bot. A person must approve too: ann asked for changes on GitHub", true},
+		"the agent rejected":          {[]Verdict{on("bot", false, 11, h)}, "rejected", "bot asks for changes", true},
+		"a person approved before":    {[]Verdict{on("kim", true, 9, h)}, "needs_person", "Approved by kim before ann asked for changes on GitHub", true},
+		"in the same second":          {[]Verdict{justAfter(on("kim", true, 10, h))}, "needs_person", "Approved by kim before ann asked for changes on GitHub", true},
+		"a person approved since":     {[]Verdict{on("kim", true, 11, h)}, "approved", "Approved by kim", false},
+		"since, and then a push":      {[]Verdict{on("kim", true, 11, was), on("bot", true, 12, h)}, "approved", "Approved by bot", false},
+		"before, and then a push":     {[]Verdict{on("kim", true, 9, was), on("bot", true, 12, h)}, "needs_person", "Approved by bot. A person must approve too: ann asked for changes on GitHub", true},
+		"of another pull request":     {[]Verdict{on("kim", true, 11, head("o/b", 1, "a1", "main")), on("bot", true, 12, h)}, "needs_person", "Approved by bot. A person must approve too: ann asked for changes on GitHub", true},
+		"somebody rejects it as well": {[]Verdict{on("kim", false, 11, h)}, "rejected", "kim asks for changes", true},
+	} {
+		c := Change{Mode: GateEnforce, Pulls: []model.ReviewHead{h}, Agents: []string{"bot"}, Verdicts: tc.verdicts,
+			OnGitHub: []GitHubRequest{{By: "ann", At: at(10), Repo: "o/a", Number: 1}}}
+		g := c.Gate()
+		if g.State != tc.state || g.Summary != tc.summary || slices.Contains(g.NeedsPerson, "ann asked for changes on GitHub") != tc.holds {
+			t.Errorf("%s: gate = %+v, want %s (%s), and ann among the reasons: %v", name, g, tc.state, tc.summary, tc.holds)
+		}
+		if kim := tc.state == "approved" && len(tc.verdicts) == 1; len(tc.verdicts) == 1 && tc.verdicts[0].Approved && tc.verdicts[0].Person && c.Voted("kim", true) != kim {
+			t.Errorf("%s: kim has voted: %v, want %v", name, !kim, kim)
+		}
 	}
 }
 

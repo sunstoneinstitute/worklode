@@ -75,8 +75,9 @@ func (p *pass) needsPerson(a Attempt) string {
 
 // holds says what keeps a change from its merge that nobody looks at once the run has
 // left it, or nothing. Worklode merges what is approved after the run, and knows
-// neither how a deploy to dev went nor what people ask for on GitHub. The order of
-// deploys it knows.
+// neither how a deploy to dev went nor whose review GitHub still waits for. It hears
+// of changes that people ask for there, later than the runner. The order of deploys it
+// knows.
 func (p *pass) holds(a Attempt) (why string) {
 	defer func() {
 		if recover() != nil { // guarded has parked it for that
