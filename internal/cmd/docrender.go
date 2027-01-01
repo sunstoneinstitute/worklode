@@ -100,23 +100,24 @@ func runDocShow(cmd *cobra.Command, ref, section, expectedKind string, inline bo
 // 001-zero-trust-gateway` worked from a worklode checkout and `lode doc todo`
 // on the same string did not). It now falls through to the backbone's own
 // resolver — the endpoint `lode doc <verb>` already calls — so the four doc
-// surfaces accept one grammar over one corpus. Only a not-found falls
-// through: an ambiguity or a kind mismatch is an answer about this ref, and a
-// wider search would mask it rather than improve it.
+// surfaces accept one grammar over one corpus. A kind mismatch falls through
+// too: docs leaves out deleted documents, so a deleted spec's ref meets the
+// plan with its number, and the spec stays readable (WL-REQ-1650). The backbone
+// checks the kind itself, and its miss leaves the first answer standing. An
+// ambiguity does not fall through: it is an answer about this ref, and a wider
+// search would mask it rather than improve it.
 func resolveDocRefTiers(ctx context.Context, c *cli.Client, docs []model.Doc, projectKey, ref string) (model.Doc, string, error) {
 	doc, section, err := resolveDocRef(docs, projectKey, ref)
-	if err == nil {
-		return doc, section, nil
-	}
 	var unresolved *designdoc.UnresolvedError
 	if errors.As(err, &unresolved) {
 		// Tier 2 (WL-276): the caller already reached
 		// the backbone for docs, so ask it whose key this is.
-		return resolveForeignDocRef(ctx, c, unresolved.Key, ref)
+		doc, section, err = resolveForeignDocRef(ctx, c, unresolved.Key, ref)
 	}
 	var notFound *designdoc.NotFoundError
-	if !errors.As(err, &notFound) {
-		return model.Doc{}, "", err
+	var mismatch *designdoc.KindMismatchError
+	if !errors.As(err, &notFound) && !errors.As(err, &mismatch) {
+		return doc, section, err
 	}
 	base, section := designdoc.SplitFragment(ref)
 	if d, rerr := c.ResolveDoc(ctx, base); rerr == nil {
