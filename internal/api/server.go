@@ -1834,6 +1834,8 @@ func (s *server) mapStoreErr(w http.ResponseWriter, err error) {
 		errors.Is(err, store.ErrProjectExists),
 		errors.Is(err, store.ErrRuleCovered),
 		errors.Is(err, store.ErrNotShared),
+		errors.Is(err, store.ErrStaleRevision),
+		errors.Is(err, store.ErrProcess),
 		errors.Is(err, store.ErrReviewOpen),
 		errors.Is(err, store.ErrHeadsMoved),
 		errors.Is(err, store.ErrReviewerLocked):

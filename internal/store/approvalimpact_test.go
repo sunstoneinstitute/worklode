@@ -7,8 +7,12 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
 // mustApproved seeds an entity's approved review row at revision, with an
@@ -157,6 +161,14 @@ func impactFixture(t *testing.T, tx *sql.Tx, upID, depID, decider string) int64 
 	return rows[0].ID
 }
 
+// mustNote writes the note an impact review needs before it can be decided.
+func mustNote(t *testing.T, tx *sql.Tx, id int64) {
+	t.Helper()
+	if err := SetImpactNote(tx, id, "stig", "the change reaches one table"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestImpactDecideConfirmLeavesDependentUntouched: confirming that the prior
 // decision still holds resolves the impact row and touches nothing else.
 func TestImpactDecideConfirmLeavesDependentUntouched(t *testing.T) {
@@ -164,6 +176,7 @@ func TestImpactDecideConfirmLeavesDependentUntouched(t *testing.T) {
 	s := openTaskStore(t) // project "horndb", actor "stig"
 	tx := mustBegin(t, s)
 	id := impactFixture(t, tx, "acme/up#10", "acme/dep#10", "stig")
+	mustNote(t, tx, id)
 
 	got, err := DecideApproval(tx, DecideInput{
 		ApprovalID: id, Decision: "approve", ActorID: "stig", Now: taskTestNow,
@@ -196,9 +209,10 @@ func TestImpactDecideReopenMintsReviewRow(t *testing.T) {
 	s := openTaskStore(t)
 	tx := mustBegin(t, s)
 	id := impactFixture(t, tx, "acme/up#11", "acme/dep#11", "stig")
+	mustNote(t, tx, id)
 
 	if _, err := DecideApproval(tx, DecideInput{
-		ApprovalID: id, Decision: "request_changes", ActorID: "stig", Note: "no longer holds", Now: taskTestNow,
+		ApprovalID: id, Decision: "request_changes", ActorID: "stig", Note: "no longer holds", Now: taskTestNow, EventID: txEventID(t, tx),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -246,14 +260,14 @@ func TestSetImpactNote(t *testing.T) {
 	tx := mustBegin(t, s)
 	id := impactFixture(t, tx, "acme/up#13", "acme/dep#13", "stig")
 
-	if err := SetImpactNote(tx, id, ""); !errors.Is(err, ErrInvalidInput) {
+	if err := SetImpactNote(tx, id, "ada", ""); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("empty note: err = %v, want ErrInvalidInput", err)
 	}
 	reviewID := openApprovalID(t, tx, "pr", "acme/other#1", "sha1", "")
-	if err := SetImpactNote(tx, reviewID, "not an impact row"); !errors.Is(err, ErrInvalidInput) {
+	if err := SetImpactNote(tx, reviewID, "ada", "not an impact row"); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("review-kind row: err = %v, want ErrInvalidInput", err)
 	}
-	if err := SetImpactNote(tx, id, "the schema change does not reach us"); err != nil {
+	if err := SetImpactNote(tx, id, "ada", "the schema change does not reach us"); err != nil {
 		t.Fatal(err)
 	}
 	got := impactRows(t, tx, "pr", "acme/dep#13")
@@ -266,7 +280,212 @@ func TestSetImpactNote(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetImpactNote(tx, id, "too late"); !errors.Is(err, ErrApprovalResolved) {
+	if err := SetImpactNote(tx, id, "ada", "too late"); !errors.Is(err, ErrApprovalResolved) {
 		t.Errorf("decided row: err = %v, want ErrApprovalResolved", err)
+	}
+}
+
+// TestImpactNoteRace: of two people who write the note at once, both having
+// read the same one or none, the first is recorded and the other is told, and
+// may write theirs once they have read it (WL-REQ-1925).
+func TestImpactNoteRace(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	var id int64
+	if err := s.Tx(t.Context(), func(tx *sql.Tx) error { id = impactFixture(t, tx, "acme/up#14", "acme/dep#14", "stig"); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	write := func(in model.ApprovalNoteInput) error {
+		return s.Tx(t.Context(), func(tx *sql.Tx) error {
+			if err := CheckNoteSeen(tx, id, in); err != nil {
+				return err
+			}
+			return SetImpactNote(tx, id, "ada", string(in.Note))
+		})
+	}
+	for round := range 20 {
+		read, err := s.GetApproval(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := func(who string) model.ApprovalNoteInput {
+			return model.ApprovalNoteInput{Note: model.Markdown(fmt.Sprint(who, round)), Revision: read.SubjectRevision, NoteSHA256: NoteSHA256(read)}
+		}
+		errs, wrote := make(chan error, 2), make(chan string, 2)
+		for _, who := range []string{"one", "two"} {
+			go func() {
+				err := write(in(who))
+				if err == nil {
+					wrote <- string(in(who).Note)
+				}
+				errs <- err
+			}()
+		}
+		first, second := <-errs, <-errs
+		if first != nil {
+			first, second = second, first
+		}
+		var changed *ChangedError
+		if first != nil || !errors.As(second, &changed) || changed.What != "acme/dep#14" {
+			t.Fatalf("round %d: %v and %v, want one recorded and a ChangedError", round, first, second)
+		}
+		now, err := s.GetApproval(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if won := <-wrote; string(*now.Note) != won {
+			t.Fatalf("round %d: note = %q, want %q", round, *now.Note, won)
+		}
+	}
+}
+
+// TestImpactAnswerJudgesTheNoteRead: the answer to an impact question is about
+// the note its reader saw. When somebody changed it first, also in the moment
+// between, nothing is decided; when the answer came first, the note stays as it
+// was read (WL-REQ-1925).
+func TestImpactAnswerJudgesTheNoteRead(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	inTx := func(f func(tx *sql.Tx) error) error { return s.Tx(t.Context(), f) }
+	var id int64
+	if err := inTx(func(tx *sql.Tx) error {
+		id = impactFixture(t, tx, "acme/up#15", "acme/dep#15", "stig")
+		mustNote(t, tx, id)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := func() *Approval {
+		t.Helper()
+		a, err := s.GetApproval(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	note := func(text string) error {
+		return inTx(func(tx *sql.Tx) error { return SetImpactNote(tx, id, "ada", text) })
+	}
+	answer := func(sha string) error {
+		return inTx(func(tx *sql.Tx) error {
+			_, err := DecideApproval(tx, DecideInput{ApprovalID: id, Decision: "approve", ActorID: "stig", NoteSHA256: sha, Now: taskTestNow})
+			return err
+		})
+	}
+	refused := func(err error) {
+		t.Helper()
+		var changed *ChangedError
+		if !errors.As(err, &changed) || changed.Act != "decided" || changed.What != "acme/dep#15" || !strings.Contains(changed.Why, "changed the note") {
+			t.Fatalf("answer to a note that was not read: %v, want a ChangedError", err)
+		}
+		if a := now(); a.State != "awaiting" || a.ResolvingActor != nil {
+			t.Fatalf("the refused answer left %+v", a)
+		}
+	}
+
+	// The note is being changed as the answer comes in: the answer waits for it.
+	read := NoteSHA256(now())
+	tx := mustBegin(t, s)
+	if err := SetImpactNote(tx, id, "ada", "two tables"); err != nil {
+		t.Fatal(err)
+	}
+	answered := make(chan error, 1)
+	go func() { answered <- answer(read) }()
+	waitForLock(t, s)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	refused(<-answered)
+	refused(answer(TextSHA256("")))
+
+	for round := range 20 {
+		read, text := now(), fmt.Sprint("round ", round)
+		noted, answered := make(chan error, 1), make(chan error, 1)
+		go func() { noted <- note(text) }()
+		go func() { answered <- answer(NoteSHA256(read)) }()
+		noteErr, answerErr := <-noted, <-answered
+		a := now()
+		switch {
+		case noteErr == nil:
+			refused(answerErr)
+			if string(*a.Note) != text {
+				t.Fatalf("round %d: note = %q, want %q", round, *a.Note, text)
+			}
+		case errors.Is(noteErr, ErrApprovalResolved):
+			if answerErr != nil || a.State != "approved" || *a.Note != *read.Note {
+				t.Fatalf("round %d: answer %v on %+v, want it recorded on the note that was read", round, answerErr, a)
+			}
+		default:
+			t.Fatalf("round %d: note: %v", round, noteErr)
+		}
+		if _, err := s.db.Exec(`UPDATE approvals SET state = 'awaiting', resolving_actor = NULL, resolved_at = NULL WHERE id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := answer(strings.ToUpper(NoteSHA256(now()))); err != nil {
+		t.Errorf("answer to the note that was read: %v", err)
+	}
+}
+
+// TestImpactNoteOwners: on work no flow governs, whoever wrote it, the
+// project's lead and the deputy write the note, and the refusal names them.
+// Work with none of the three leaves it to anyone.
+func TestImpactNoteOwners(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t) // stig leads horndb
+	ctx := t.Context()
+	for id, kind := range map[string]string{"ann": "human", "dev": "human", "eve": "human", "bot": "agent"} {
+		if err := s.CreateActor(ctx, id, kind, strings.ToUpper(id[:1])+id[1:], false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.CreateProject(ctx, "loose", "Loose", "LOO"); err != nil {
+		t.Fatal(err)
+	}
+	doc := mustCreateDoc(t, s, DocInput{Project: "horndb", Kind: "spec", Number: 77, Slug: "note-owners",
+		Body: specBody, CreatedBy: "ann"})
+	task := func(project, by string) string {
+		in := defaultTaskInput()
+		in.ProjectID, in.CreatedBy = project, by
+		return createTask(t, s, taskTestNow, in).ID
+	}
+	entities := []struct{ kind, id string }{
+		{"doc", DocEntityID(doc.ID)}, {"task", task("horndb", "ann")}, {"task", task("horndb", "bot")},
+		{"task", task("loose", "bot")}, {"pr", PREntityID("acme/site", 9)},
+	}
+	tx := mustBegin(t, s)
+	var event int64
+	if err := tx.QueryRow(`INSERT INTO events (source, external_id, type, payload, received_at)
+		VALUES ('cli', 'note-owners', 'crew.member_added', '{}', $1) RETURNING id`, taskTestNow).Scan(&event); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddParticipant(tx, taskTestNow, "horndb", "dev", "member", false, true, "stig", event); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`UPDATE actors SET github_username = 'AnnLee' WHERE id = 'ann'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := UpsertPR(tx, PullRequest{Repo: "acme/site", Number: 9, Title: "t", State: "open",
+		HeadRef: entities[1].id + "-fix", HeadSHA: "sha1", OpenedAt: taskTestNow, Author: "annlee"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"Ann, Stig or Dev", "Ann, Stig or Dev", "Stig or Dev", "", "Ann, Stig or Dev"} {
+		var id int64
+		if err := tx.QueryRow(
+			`INSERT INTO approvals (entity_kind, entity_id, subject_revision, lane, state, review_kind, created_at)
+			 VALUES ($1, $2, 'r1', '', 'awaiting', 'impact', $3) RETURNING id`,
+			entities[i].kind, entities[i].id, taskTestNow).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		for actor, name := range map[string]string{"ann": "Ann", "stig": "Stig", "dev": "Dev", "eve": "Eve"} {
+			err := SetImpactNote(tx, id, actor, "by "+name)
+			if want == "" || strings.Contains(want, name) {
+				if err != nil {
+					t.Errorf("%s %s: %s's note: %v", entities[i].kind, entities[i].id, actor, err)
+				}
+			} else if !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "Only "+want+" can write") {
+				t.Errorf("%s %s: %s's note: %v, want a refusal naming %s", entities[i].kind, entities[i].id, actor, err, want)
+			}
+		}
 	}
 }

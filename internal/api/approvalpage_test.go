@@ -300,6 +300,75 @@ func TestApprovalPageNamesTheDecision(t *testing.T) {
 	}
 }
 
+// TestNoteSomebodyElseWrote (WL-REQ-1925): every read of an impact review gives
+// the hash of its note, also of none. A note that sends it back never replaces
+// one its writer has not read. A note without it is not checked.
+func TestNoteSomebodyElseWrote(t *testing.T) {
+	t.Parallel()
+	st, h, admin, iss := newOIDCServerWithAdmin(t)
+	session := map[string]string{}
+	for _, who := range []string{"dana", "erin"} {
+		session[who] = sessionFor(t, h, iss, map[string]any{"preferred_username": who, "name": who, "groups": []string{"user"}})
+	}
+	id, _ := seedImpactApproval(t, st, "dana")
+	hash := func() string {
+		t.Helper()
+		page := approvalPage(t, h, session["erin"], id)
+		if queue, _ := approvalQueue(t, h, session["erin"], ""); queue[id].NoteSHA256 != page.NoteSHA256 {
+			t.Errorf("the queue gives the hash %q, the approval %q", queue[id].NoteSHA256, page.NoteSHA256)
+		}
+		return page.NoteSHA256
+	}
+	write := func(who, text, seen string) *httptest.ResponseRecorder {
+		t.Helper()
+		return sessionAPI(t, h, session[who], "POST", fmt.Sprintf("/api/v1/approvals/%d/note", id),
+			model.ApprovalNoteInput{Note: model.Markdown(text), NoteSHA256: seen})
+	}
+	want := func(rr *httptest.ResponseRecorder, note string) {
+		t.Helper()
+		if rr.Code != http.StatusOK {
+			t.Errorf("note = %d %s, want 200", rr.Code, rr.Body)
+		}
+		if page := approvalPage(t, h, session["dana"], id); page.Note == nil || string(*page.Note) != note {
+			t.Errorf("note = %v, want %q", page.Note, note)
+		}
+	}
+	refused := func(rr *httptest.ResponseRecorder, note string) {
+		t.Helper()
+		var got model.ErrorResponse
+		if rr.Code != http.StatusConflict {
+			t.Errorf("note = %d %s, want 409", rr.Code, rr.Body)
+		} else if decodeInto(t, rr, &got); got.Changed == "" || got.Error != "nothing was recorded, because somebody wrote or changed this note after you read it" {
+			t.Errorf("refusal = %+v", got)
+		}
+		if page := approvalPage(t, h, session["dana"], id); page.Note == nil || string(*page.Note) != note {
+			t.Errorf("note = %v, want %q kept", page.Note, note)
+		}
+	}
+
+	none := hash()
+	if none != store.TextSHA256("") {
+		t.Errorf("hash without a note = %q, want that of the empty text", none)
+	}
+	want(write("dana", "Two tables change.", none), "Two tables change.")
+	refused(write("erin", "Nothing changes.", none), "Two tables change.")
+	// An answer that got lost is sent again, and there is nothing to lose.
+	want(write("dana", "Two tables change.", none), "Two tables change.")
+
+	read := hash()
+	want(write("erin", "Three tables change.", strings.ToUpper(read)), "Three tables change.")
+	refused(write("dana", "Two, really.", read), "Three tables change.")
+	want(write("dana", "Two, really.", hash()), "Two, really.")
+	want(write("erin", "As it was before.", ""), "As it was before.")
+
+	metrics := doReq(t, admin, "GET", "/metrics", "", nil).Body.String()
+	for _, want := range []string{`outcome="recorded"} 5`, `outcome="conflict"} 2`} {
+		if want = `worklode_approval_acts_total{act="note",` + want; !strings.Contains(metrics, want+"\n") {
+			t.Errorf("metrics lack %s", want)
+		}
+	}
+}
+
 // TestNoteApprovalAPI (WL-REQ-1771): the note on an open impact review is a
 // browser session's act, recorded once and attributed; a token, an open
 // instance, an empty note, an ordinary review and a decided row are refused.
@@ -329,7 +398,7 @@ func TestNoteApprovalAPI(t *testing.T) {
 	if rr := sessionAPI(t, h, session, "POST", fmt.Sprintf("/api/v1/approvals/%d/note", pr.ID), in); rr.Code != http.StatusUnprocessableEntity {
 		t.Errorf("note on an ordinary review = %d, want 422", rr.Code)
 	}
-	if d := approvalPage(t, h, session, id); d.Note != nil || !d.WriteNote.Allowed || !d.Decide.Allowed {
+	if d := approvalPage(t, h, session, id); d.Note != nil || !d.WriteNote.Allowed || d.Decide.Allowed {
 		t.Fatalf("before: note %v, write_note %+v, decide %+v", d.Note, d.WriteNote, d.Decide)
 	}
 

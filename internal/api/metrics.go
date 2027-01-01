@@ -1083,7 +1083,8 @@ func (s *server) observeAPISessionRequest(outcome string) {
 var (
 	approvalDecisionKinds    = []string{"approve", "request_changes", "reject", decisionInvalid}
 	approvalDecisionOutcomes = []string{"resolved", "repeated", "refused_self", "refused_role",
-		"refused_prior", "refused_stale", "no_revision", "conflict", "not_found", "invalid", "error"}
+		"refused_prior", "refused_stale", "forbidden", "refused_process",
+		"no_revision", "conflict", "not_found", "invalid", "error"}
 )
 
 // approvalActKinds and approvalActOutcomes are the bounded label values of
@@ -1113,9 +1114,10 @@ func approvalActOutcome(err error) string {
 		return "recorded"
 	case errors.Is(err, store.ErrNotFound):
 		return "not_found"
-	case errors.Is(err, store.ErrApprovalResolved):
+	case errors.Is(err, store.ErrApprovalResolved), errors.As(err, new(*store.ChangedError)):
 		return "conflict"
-	case errors.Is(err, store.ErrForbidden), errors.Is(err, store.ErrSelfApproval):
+	case errors.Is(err, store.ErrForbidden), errors.Is(err, store.ErrSelfApproval),
+		errors.Is(err, store.ErrProcess):
 		return "refused"
 	case errors.Is(err, store.ErrInvalidInput):
 		return decisionInvalid
@@ -1139,7 +1141,8 @@ func (s *server) observeApprovalDecision(decision, outcome string) {
 }
 
 // approvalDecisionOutcome classifies a DecideApproval error for the outcome
-// label, mirroring approvalActAPIErr's status mapping.
+// label, mirroring approvalActAPIErr's status mapping. "refused_process" is a
+// decision the process does not take now.
 func approvalDecisionOutcome(err error) string {
 	switch {
 	case err == nil:
@@ -1148,7 +1151,8 @@ func approvalDecisionOutcome(err error) string {
 		return "repeated"
 	case errors.Is(err, store.ErrNotFound):
 		return "not_found"
-	case errors.Is(err, store.ErrApprovalResolved), errors.As(err, new(*store.ChangedError)):
+	case errors.Is(err, store.ErrApprovalResolved), errors.Is(err, store.ErrStaleRevision),
+		errors.As(err, new(*store.ChangedError)):
 		return "conflict"
 	case errors.Is(err, store.ErrSelfApproval):
 		return "refused_self"
@@ -1158,6 +1162,10 @@ func approvalDecisionOutcome(err error) string {
 		return "refused_prior"
 	case errors.Is(err, store.ErrNoRevision):
 		return "no_revision"
+	case errors.Is(err, store.ErrProcess):
+		return "refused_process"
+	case errors.Is(err, store.ErrForbidden):
+		return "forbidden"
 	case errors.Is(err, store.ErrInvalidInput):
 		return decisionInvalid
 	default:
