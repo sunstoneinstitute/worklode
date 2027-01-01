@@ -211,18 +211,20 @@ func (s *server) createDeliverable(w http.ResponseWriter, r *http.Request) {
 
 // reportDeliverableState files user-reported evidence (WL-RULE-121) through
 // one recorded event, with the source naming the surface the person used. It
-// counts the attempt on worklode_deliverable_reports_total.
-func (s *server) reportDeliverableState(ctx context.Context, source, id, state, note string, sub Subject) error {
+// counts the attempt on worklode_deliverable_reports_total. version is the
+// version the report is about, "" for the newest.
+func (s *server) reportDeliverableState(ctx context.Context, source, id, state, version, note string, sub Subject) error {
 	err := s.recordEvent(ctx, source, "deliverable.reported", map[string]string{
 		"deliverable": id,
 		"state":       state,
+		"version":     version,
 		"actor":       sub.ActorID,
 		"note":        note,
 	}, func(tx *sql.Tx, eventID int64) error {
 		if err := requirePlanAuthority(tx, "deliverable", id, sub); err != nil {
 			return err
 		}
-		if err := store.ReportDeliverableState(tx, eventID, s.st.Now(), id, state, source, sub.ActorID, note); err != nil {
+		if err := store.ReportDeliverableState(tx, eventID, s.st.Now(), id, state, version, source, sub.ActorID, note); err != nil {
 			return err
 		}
 		return store.AttributeEventToDeliverable(tx, eventID, id)
@@ -245,7 +247,9 @@ func validReportState(state string) (bool, string) {
 // filing the state they see (WL-RULE-121). It writes evidence, never a column on
 // the deliverable, and the evidence is user_reported — so the read projection
 // keeps saying that a person claimed this rather than that anything observed
-// it.
+// it. Where the project's review flow governs the deliverable, published and
+// updated are refused with 409 and what is missing until the publish gate
+// allows that version (WL-REQ-1608).
 func (s *server) reportDeliverable(w http.ResponseWriter, r *http.Request) {
 	id, source := r.PathValue("id"), writeSource(r)
 	var req model.ReportDeliverableInput
@@ -259,7 +263,7 @@ func (s *server) reportDeliverable(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, msg)
 		return
 	}
-	err := s.reportDeliverableState(r.Context(), source, id, req.State,
+	err := s.reportDeliverableState(r.Context(), source, id, req.State, strings.TrimSpace(req.Version),
 		strings.TrimSpace(req.Note), subjectFrom(r))
 	switch {
 	case errors.Is(err, store.ErrNotFound):

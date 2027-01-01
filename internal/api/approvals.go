@@ -316,7 +316,7 @@ func (s *server) addQueueFacts(r *http.Request, rows []model.AwaitingApproval) e
 // names nobody, but store.ImpactWaitsOn knows whose turn it is.
 func waitingOn(sub Subject, a *model.Approval, f store.DecisionFacts) string {
 	if a.ReviewKind == "impact" {
-		switch theirs, anybodys := store.ImpactWaitsOn(a, f); {
+		switch theirs, anybodys := store.ImpactWaitsOn(a, f, sub.Groups); {
 		case theirs && sub.ActorID != "":
 			return "you"
 		case anybodys:
@@ -449,9 +449,12 @@ func (s *server) noteApprovalAPI(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a)
 }
 
-// roleGated reports whether a names a role its decider must hold.
+// roleGated reports whether deciding a depends on the decider's groups: it
+// names a role, or it is a deliverable's impact question, which needs the role
+// behind the approval at stake.
 func roleGated(a *model.Approval) bool {
-	return a.RequiredRole != nil && *a.RequiredRole != ""
+	return a.RequiredRole != nil && *a.RequiredRole != "" ||
+		a.EntityKind == "deliverable" && a.ReviewKind == "impact"
 }
 
 // errGroupsStale is the WL-REQ-1608 refusal: the answer says to log in again.
