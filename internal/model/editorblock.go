@@ -110,14 +110,24 @@ var editorBlockTypes = []string{
 	"table", "codeBlock", "quote", "callout", "image", "source",
 }
 
+// MaxBlockNesting is how many blocks a block may be nested in.
+const MaxBlockNesting = 32
+
+var errNesting = fmt.Errorf("editor blocks are nested more than %d deep", MaxBlockNesting)
+
 // Validate refuses a block, or a descendant, whose type is not in
-// WL-REQ-1871's list, naming the type.
-func (b EditorBlock) Validate() error {
+// WL-REQ-1871's list, naming the type, or that is nested too deep.
+func (b EditorBlock) Validate() error { return b.validate(0) }
+
+func (b EditorBlock) validate(depth int) error {
+	if depth > MaxBlockNesting {
+		return errNesting
+	}
 	if !slices.Contains(editorBlockTypes, b.Type) {
 		return fmt.Errorf("editor block type %q is not in Worklode Markdown (WL-REQ-1871)", b.Type)
 	}
 	for _, c := range b.Children {
-		if err := c.Validate(); err != nil {
+		if err := c.validate(depth + 1); err != nil {
 			return err
 		}
 	}
@@ -139,6 +149,11 @@ func (b EditorBlock) MarshalJSON() ([]byte, error) {
 // UnmarshalJSON reads `content` as a TableContent for a table block, and as
 // inline content for every other type.
 func (b *EditorBlock) UnmarshalJSON(data []byte) error {
+	// Each block reads its children's JSON again. A block takes two levels of
+	// it, and its content a few more.
+	if jsonNesting(data) > 3*MaxBlockNesting {
+		return errNesting
+	}
 	type plain EditorBlock
 	var raw struct {
 		plain
@@ -156,4 +171,23 @@ func (b *EditorBlock) UnmarshalJSON(data []byte) error {
 		return json.Unmarshal(raw.Content, b.TableContent)
 	}
 	return json.Unmarshal(raw.Content, &b.Content)
+}
+
+// jsonNesting is how deep the arrays and objects of valid JSON nest.
+func jsonNesting(data []byte) int {
+	depth, deepest, quoted := 0, 0, false
+	for i := 0; i < len(data); i++ {
+		switch c := data[i]; {
+		case c == '"':
+			quoted = !quoted
+		case quoted && c == '\\':
+			i++
+		case !quoted && (c == '{' || c == '['):
+			depth++
+			deepest = max(deepest, depth)
+		case !quoted && (c == '}' || c == ']'):
+			depth--
+		}
+	}
+	return deepest
 }

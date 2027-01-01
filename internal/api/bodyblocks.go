@@ -41,7 +41,8 @@ func bodyBlocks(subject string, body model.Markdown) (model.BlocksBody, error) {
 
 // blocksMarkdown converts a blocks write to the Markdown the write path
 // takes. hasBody says the request also carried body, which is refused. On a
-// refusal it writes 422 and returns ok=false.
+// refusal it writes 422, or 413 for blocks too long as Markdown, and returns
+// ok=false.
 func blocksMarkdown(w http.ResponseWriter, hasBody bool, blocks []model.EditorBlock) (model.Markdown, bool) {
 	if hasBody {
 		writeErr(w, http.StatusUnprocessableEntity, "send body or blocks, not both (WL-REQ-1867)")
@@ -56,6 +57,10 @@ func blocksMarkdown(w http.ResponseWriter, hasBody bool, blocks []model.EditorBl
 	md, err := mdblocks.Write(blocks)
 	if err != nil {
 		writeErr(w, http.StatusUnprocessableEntity, err.Error())
+		return "", false
+	}
+	if len(md) > maxAPIBody { // as for the same body sent as Markdown
+		writeErr(w, http.StatusRequestEntityTooLarge, "the blocks' Markdown is too large")
 		return "", false
 	}
 	return model.Markdown(md), true

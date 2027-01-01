@@ -45,7 +45,7 @@ func TestSaveKeepsMeaning(t *testing.T) {
 		{"alert", "> [!NOTE]\n> text\n", "", "source"},
 		{"list from 0", "0. a\n1. b\n", "", "source"},
 		{"list after a list", "1. a\n2. b\n\n1) c\n", "", "source"},
-		{"bold around a link", "**[a](b) c** d\n", "", "source"},
+		{"bold around a link", "**[a](b) c** d\n", "", "paragraph"},
 		{"bold link", "**[a](b)**\n", "[**a**](b)\n", "paragraph"},
 		{"styles nested the other way", "~~**a**~~\n", "**~~a~~**\n", "paragraph"},
 		{"reference link", "* [a][r]\n\n|b|\n|-:|\n| [c][r] |\n\n[r]: /u\n", "- [a](/u)\n\n|b|\n|-:|\n| [c][r] |\n\n[r]: /u\n", "bulletListItem source source"},
@@ -58,6 +58,10 @@ func TestSaveKeepsMeaning(t *testing.T) {
 		{"brace in a code language", "```c{1,3}\nx\n```\n", "", "codeBlock"},
 		{"braces around a code language", "```{.go}\nx\n```\n", "```go\nx\n```\n", "codeBlock"},
 		{"two braces around a code language", "```{{go}}\nx\n```\n", "", "source"},
+		{"two code attributes", "```{a}{b}\nx\n```\n", "", "source"},
+		{"two code attributes in a list", "- a\n\n  ```{a}{b}\n  x\n  ```\n", "", "bulletListItem"},
+		{"diagram source as code", "```{.mermaid}\ngraph TD\n```\n", "", "source"},
+		{"diagram", "```mermaid\ngraph TD\n```\n", "```{mermaid}\ngraph TD\n```\n", "codeBlock"},
 		{"open comment and blank lines at the end", "* a\n\n<!-- b\n\n", "- a\n\n<!-- b\n", "bulletListItem source"},
 		{"blank", "\n\n", "", ""},
 		{"numbered checkbox", "1. [ ] a\n", "", "source"},
@@ -187,6 +191,12 @@ func TestLongBodiesStayCheap(t *testing.T) {
 		"fences in code in a callout":    func(n int) string { return "::: {.callout-note}\n```\n" + numbered(n, "%d\n:::\n") + "```\n:::\n" },
 		"callouts with open code":        func(n int) string { return numbered(n, "::: {.callout-note}\n```go%d\n:::\n") },
 		"many bad blocks":                func(n int) string { return numbered(n, "|a%d|\n|-:|\n\n") },
+		"brackets":                       func(n int) string { return strings.Repeat("[", 4*n) + "\n" },
+		"brackets in a nested list":      func(n int) string { return "> - ::: {.callout-note}\n>   " + strings.Repeat("[", 4*n) + "\n" },
+		"brackets by an aligned table":   func(n int) string { return strings.Repeat("[", 4*n) + "\n\n|a|\n|-:|\n" },
+		"brackets in a cell":             func(n int) string { return "|a|\n|-:|\n|" + strings.Repeat("[", 4*n) + "|\n" },
+		"escapes":                        func(n int) string { return strings.Repeat("\\*", 4*n) + "\n" },
+		"soft breaks":                    func(n int) string { return strings.Repeat("text\n", 4*n) },
 	} {
 		if short, long := work(body(250)), work(body(2000)); long > 20*short {
 			t.Errorf("%s: %d bytes allocated for 250, %d for 2000, want about 8 times as many", name, short, long)

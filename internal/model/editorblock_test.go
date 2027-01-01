@@ -92,3 +92,23 @@ func TestEditorBlockParagraphRoundTrip(t *testing.T) {
 		t.Fatalf("round trip: got %+v", out)
 	}
 }
+
+// TestEditorBlockNesting: blocks nested up to MaxBlockNesting deep are read and
+// accepted, and deeper ones refused.
+func TestEditorBlockNesting(t *testing.T) {
+	nested := func(depth int) []byte {
+		cell := `{"type":"table","content":{"type":"tableContent","columnWidths":[],"rows":[{"cells":[[{"type":"link","href":"u","content":[{"type":"text","text":"{[","styles":{"bold":true}}]}]]}]}}`
+		return []byte(strings.Repeat(`{"type":"callout","children":[`, depth) + cell + strings.Repeat("]}", depth))
+	}
+	for _, c := range []struct {
+		depth         int
+		reads, passes bool
+	}{{model.MaxBlockNesting, true, true}, {model.MaxBlockNesting + 1, true, false}, {4 * model.MaxBlockNesting, false, false}} {
+		var b model.EditorBlock
+		if err := json.Unmarshal(nested(c.depth), &b); (err == nil) != c.reads {
+			t.Errorf("read %d deep: %v", c.depth, err)
+		} else if err == nil && (b.Validate() == nil) != c.passes {
+			t.Errorf("validate %d deep: %v", c.depth, b.Validate())
+		}
+	}
+}

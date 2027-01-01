@@ -183,11 +183,11 @@ func (k ProjectKeys) has(key string) bool {
 // to hold it.
 var projectKeysKey = parser.NewContextKey()
 
-// withProjectKeys is the parse option render passes on every Convert.
-func withProjectKeys(keys ProjectKeys) parser.ParseOption {
+// withProjectKeys is the parse context render passes on every Convert.
+func withProjectKeys(keys ProjectKeys) parser.Context {
 	pc := parser.NewContext()
 	pc.Set(projectKeysKey, keys)
-	return parser.WithContext(pc)
+	return pc
 }
 
 // docRefLinker is the AST transformer; withDocRefLinks installs it on both
@@ -288,20 +288,20 @@ func hyphenAdjacent(value []byte, start, end int) bool {
 // own section links to the rule, since an in-page link would point at itself.
 func findRefs(value []byte, keys ProjectKeys, self string) []refMatch {
 	var out []refMatch
-	taken := func(s, e int) bool {
-		for _, m := range out {
-			if s < m.end && e > m.start {
-				return true
-			}
+	inRef := make([]bool, len(value))
+	taken := func(s, e int) bool { return slices.Contains(inRef[s:e], true) }
+	add := func(m refMatch) {
+		out = append(out, m)
+		for i := m.start; i < m.end; i++ {
+			inRef[i] = true
 		}
-		return false
 	}
 	for _, loc := range shorthandRef.FindAllIndex(value, -1) {
 		if taken(loc[0], loc[1]) {
 			continue
 		}
 		end := trimDot(value, loc[1])
-		out = append(out, refMatch{loc[0], end, "/" + string(value[loc[0]:end])})
+		add(refMatch{loc[0], end, "/" + string(value[loc[0]:end])})
 	}
 	for _, loc := range ruleRefRe.FindAllIndex(value, -1) {
 		if taken(loc[0], loc[1]) {
@@ -312,13 +312,13 @@ func findRefs(value []byte, keys ProjectKeys, self string) []refMatch {
 		if anchor, ok := keys.inPage[ref]; ok && anchor != self {
 			href = "#" + anchor
 		}
-		out = append(out, refMatch{loc[0], loc[1], href})
+		add(refMatch{loc[0], loc[1], href})
 	}
 	for _, loc := range entityRef.FindAllIndex(value, -1) {
 		if taken(loc[0], loc[1]) {
 			continue
 		}
-		out = append(out, refMatch{loc[0], loc[1], "/" + string(value[loc[0]:loc[1]])})
+		add(refMatch{loc[0], loc[1], "/" + string(value[loc[0]:loc[1]])})
 	}
 	// A bare number names a spec on the home project's sequence (WL-723), so
 	// "spec 042" links to /<HOME>-SPEC-42, its section riding as the fragment.
@@ -338,13 +338,13 @@ func findRefs(value []byte, keys ProjectKeys, self string) []refMatch {
 		if keys.home == "" || taken(loc[0], loc[1]) {
 			continue
 		}
-		out = append(out, section(loc, loc[2], loc[3], loc[4], loc[5]))
+		add(section(loc, loc[2], loc[3], loc[4], loc[5]))
 	}
 	for _, loc := range bareRef.FindAllSubmatchIndex(value, -1) {
 		if keys.home == "" || taken(loc[0], loc[1]) {
 			continue
 		}
-		out = append(out, section(loc, loc[2], loc[3], loc[4], loc[5]))
+		add(section(loc, loc[2], loc[3], loc[4], loc[5]))
 	}
 	// Task ids last: a document shorthand (WL-SPEC-74) contains a token this
 	// pattern also matches, and running last lets the shorthand win.
@@ -355,13 +355,9 @@ func findRefs(value []byte, keys ProjectKeys, self string) []refMatch {
 		if taken(loc[0], loc[1]) {
 			continue
 		}
-		out = append(out, refMatch{loc[0], loc[1], taskRefPrefix + string(value[loc[0]:loc[1]])})
+		add(refMatch{loc[0], loc[1], taskRefPrefix + string(value[loc[0]:loc[1]])})
 	}
-	for i := 1; i < len(out); i++ {
-		for j := i; j > 0 && out[j].start < out[j-1].start; j-- {
-			out[j], out[j-1] = out[j-1], out[j]
-		}
-	}
+	slices.SortFunc(out, func(a, b refMatch) int { return a.start - b.start })
 	return out
 }
 

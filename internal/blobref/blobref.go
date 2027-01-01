@@ -13,7 +13,10 @@ import (
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
+
+	"github.com/sunstoneinstitute/worklode/internal/mdrender"
 )
 
 // blobPath matches a canonical blob destination. Lowercase hex only: the
@@ -31,13 +34,20 @@ var blobPath = regexp.MustCompile(`^/blob/([0-9a-f]{64})$`)
 // the safe direction to be wrong in.
 var blobHTMLRef = regexp.MustCompile(`/blob/([0-9a-f]{64})\b`)
 
-var md = goldmark.New()
+var md = goldmark.New(goldmark.WithExtensions(mdrender.Limits))
+
+// parse is src's document, and whether src is within mdrender.Limits. The
+// cockpit shows a body over them as plain text.
+func parse(src []byte) (ast.Node, bool) {
+	pc := parser.NewContext()
+	doc := md.Parser().Parse(text.NewReader(src), parser.WithContext(pc))
+	_, ok := mdrender.Work(pc)
+	return doc, ok
+}
 
 // walkImages calls fn for every image destination in body, in document
 // order.
-func walkImages(body string, fn func(dest string)) {
-	src := []byte(body)
-	doc := md.Parser().Parse(text.NewReader(src))
+func walkImages(doc ast.Node, fn func(dest string)) {
 	ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
@@ -55,9 +65,7 @@ func walkImages(body string, fn func(dest string)) {
 // Neither node type is reachable by walking for ast.Image: goldmark leaves
 // raw HTML unparsed, which is exactly what plan 3's sanitiser then passes
 // through, so a /blob/ reference inside one is live.
-func walkRawHTML(body string, fn func(raw string)) {
-	src := []byte(body)
-	doc := md.Parser().Parse(text.NewReader(src))
+func walkRawHTML(doc ast.Node, src []byte, fn func(raw string)) {
 	ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
@@ -94,19 +102,25 @@ func walkRawHTML(body string, fn func(raw string)) {
 // Extract still walks the AST to find those nodes rather than regexp-
 // scanning the whole body, so a hash sitting in a fenced code block or an
 // inline code span -- never turned into ast.RawHTML/ast.HTMLBlock -- is not
-// scanned and does not count.
+// scanned and does not count. In a body over the limits every hash counts.
 func Extract(body string) []string {
 	seen := map[string]bool{}
-	walkImages(body, func(dest string) {
+	scan := func(raw string) {
+		for _, m := range blobHTMLRef.FindAllStringSubmatch(raw, -1) {
+			seen[m[1]] = true
+		}
+	}
+	src := []byte(body)
+	doc, ok := parse(src)
+	if !ok {
+		scan(body)
+	}
+	walkImages(doc, func(dest string) {
 		if m := blobPath.FindStringSubmatch(dest); m != nil {
 			seen[m[1]] = true
 		}
 	})
-	walkRawHTML(body, func(raw string) {
-		for _, m := range blobHTMLRef.FindAllStringSubmatch(raw, -1) {
-			seen[m[1]] = true
-		}
-	})
+	walkRawHTML(doc, src, scan)
 	if len(seen) == 0 {
 		return nil
 	}
@@ -124,7 +138,8 @@ func Extract(body string) []string {
 func LocalImages(body string) []string {
 	var out []string
 	seen := map[string]bool{}
-	walkImages(body, func(dest string) {
+	doc, _ := parse([]byte(body))
+	walkImages(doc, func(dest string) {
 		if dest == "" || seen[dest] {
 			return
 		}
@@ -153,7 +168,7 @@ func LocalImages(body string) []string {
 func EmptyAltImages(body string) []string {
 	var out []string
 	src := []byte(body)
-	doc := md.Parser().Parse(text.NewReader(src))
+	doc, _ := parse(src)
 	ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
@@ -237,8 +252,7 @@ func ReplaceDestination(body string, mapping map[string]string) (string, error) 
 		return body, nil
 	}
 	src := []byte(body)
-	doc := md.Parser().Parse(text.NewReader(src))
-
+	doc, _ := parse(src)
 	type edit struct {
 		start, stop int
 		to          string

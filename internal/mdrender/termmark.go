@@ -15,7 +15,7 @@ import (
 
 // markParser reads a body as the cockpit does, without linking anything.
 var markParser = goldmark.New(
-	goldmark.WithExtensions(extension.GFM, CalloutFence),
+	goldmark.WithExtensions(extension.GFM, CalloutFence, Limits),
 	goldmark.WithParserOptions(parser.WithAttribute()),
 ).Parser()
 
@@ -28,7 +28,11 @@ func TermMarks(body string) []designdoc.TermMark {
 		return nil
 	}
 	source := []byte(body)
-	doc := markParser.Parse(text.NewReader(source))
+	pc := parser.NewContext()
+	doc := markParser.Parse(text.NewReader(source), parser.WithContext(pc))
+	if _, ok := Work(pc); !ok {
+		return nil // the cockpit shows the body as plain text
+	}
 	var out []designdoc.TermMark
 	add := func(start, stop int) {
 		for _, m := range designdoc.FindTermMarks(body[start:stop]) {

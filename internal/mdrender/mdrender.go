@@ -121,7 +121,7 @@ var Emoji = emoji.New(emoji.WithRenderingMethod(emoji.Unicode))
 var mermaidExt = &mermaid.Extender{RenderMode: mermaid.RenderModeClient, NoScript: true}
 
 var md = goldmark.New(
-	goldmark.WithExtensions(extension.GFM, Emoji, mermaidExt, calloutExt, CalloutFence, braceMermaidExt, highlightExt),
+	goldmark.WithExtensions(extension.GFM, Emoji, mermaidExt, calloutExt, CalloutFence, braceMermaidExt, highlightExt, Limits),
 	// Unsafe here means "let raw HTML through to the sanitiser", not "trust
 	// it". The bluemonday policy below is the actual boundary.
 	goldmark.WithRendererOptions(mdhtml.WithUnsafe()),
@@ -137,7 +137,7 @@ var md = goldmark.New(
 // WithAttribute lets an author write any attribute, not just id — the
 // allowlist, not the parser, is what keeps that harmless.
 var mdDoc = goldmark.New(
-	goldmark.WithExtensions(extension.GFM, Emoji, mermaidExt, calloutExt, CalloutFence, braceMermaidExt, highlightExt, ruleAnchorExt),
+	goldmark.WithExtensions(extension.GFM, Emoji, mermaidExt, calloutExt, CalloutFence, braceMermaidExt, highlightExt, ruleAnchorExt, Limits),
 	goldmark.WithParserOptions(parser.WithAttribute(), withDocRefLinks),
 	goldmark.WithRendererOptions(mdhtml.WithUnsafe()),
 )
@@ -403,13 +403,9 @@ func balance(fragment []byte) ([]byte, error) {
 
 // maxBody is the largest body Body will parse.
 //
-// goldmark's inline parser is quadratic on some shapes — "[x](" repeated costs
-// seconds of CPU well before the input gets large — and nothing caches the
-// result, so this cap is the only thing bounding one page view. 64 KiB is
-// GitHub's own issue-body limit; the API's 1 MiB request cap sizes a request,
-// not a body a human wrote. The cap does not make a hostile 64 KiB body cheap, it
-// only stops the cost from growing; Cache is what stops it from being paid
-// again on every view.
+// 64 KiB is GitHub's own issue-body limit; the API's 1 MiB request cap sizes a
+// request, not a body a human wrote. Limits bounds the parse of a body under the
+// cap, and Cache is what stops it from being paid again on every view.
 const maxBody = 64 << 10
 
 // maxDocBody is the doc flavour's ceiling (WL-356). A design-document body
@@ -466,9 +462,13 @@ func render(f flavour, keys ProjectKeys, body string) (template.HTML, string) {
 	// A fresh parse context per Convert: the two goldmark values are
 	// package-level and shared by concurrent renders, so the key set cannot
 	// ride the parser.
-	if err := f.md.Convert([]byte(body), &buf, withProjectKeys(keys)); err != nil {
+	pc := withProjectKeys(keys)
+	if err := f.md.Convert([]byte(body), &buf, parser.WithContext(pc)); err != nil {
 		// Defensive: goldmark cannot fail writing into a bytes.Buffer. Kept so
 		// that a future sink which can fail does not lose the body.
+		return template.HTML(template.HTMLEscapeString(body)), outcomeFallback
+	}
+	if _, ok := Work(pc); !ok {
 		return template.HTML(template.HTMLEscapeString(body)), outcomeFallback
 	}
 	out, err := balance(f.policy.SanitizeBytes(escapePlaceholders(buf.Bytes())))

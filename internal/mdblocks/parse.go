@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -28,7 +29,7 @@ import (
 // blocks. The footnote transformer is left out: it drops unreferenced
 // definitions. mdrender.CalloutFence reads Quarto's callout fence.
 func newParser(opts ...gparser.Option) gparser.Parser {
-	p := goldmark.New(
+	md := goldmark.New(
 		goldmark.WithExtensions(
 			extension.Table, extension.Strikethrough, extension.Linkify, extension.TaskList,
 			extension.DefinitionList, mdrender.Emoji, mdrender.CalloutFence,
@@ -37,8 +38,10 @@ func newParser(opts ...gparser.Option) gparser.Parser {
 			gparser.WithBlockParsers(util.Prioritized(footnoteInPlace{extension.NewFootnoteBlockParser()}, 999)),
 			gparser.WithInlineParsers(util.Prioritized(extension.NewFootnoteParser(), 101)),
 		)...),
-	).Parser()
+	)
+	p := md.Parser()
 	p.AddOptions(fixPositions{}) // last, so it reaches the extensions' parsers
+	mdrender.Limits.Extend(md)
 	return p
 }
 
@@ -117,6 +120,9 @@ type config struct{ subject string }
 // no subject is given, `{#id}` stays heading text.
 func Subject(s string) Option { return func(c *config) { c.subject = s } }
 
+// errLimits is the error of a body that mdrender.Limits stops the parse of.
+var errLimits = errors.New("mdblocks: body over the parser's limits")
+
 // parse returns md's top-level blocks, before Parse checks what a save keeps.
 func parse(md []byte, opts ...Option) ([]model.EditorBlock, error) {
 	var c config
@@ -127,7 +133,11 @@ func parse(md []byte, opts ...Option) ([]model.EditorBlock, error) {
 	if c.subject == "doc" || c.subject == "rule" {
 		p = attrParser
 	}
-	doc := p.Parse(text.NewReader(md))
+	pc := gparser.NewContext()
+	doc := p.Parse(text.NewReader(md), gparser.WithContext(pc))
+	if _, ok := mdrender.Work(pc); !ok {
+		return nil, errLimits
+	}
 	return blocks(md, doc.FirstChild()), nil
 }
 
@@ -254,8 +264,14 @@ func block(src []byte, n ast.Node) model.EditorBlock {
 		if n.Info != nil && !bytes.Equal(bytes.TrimSpace(n.Info.Segment.Value(src)), n.Language(src)) {
 			break
 		}
+		// Without its braces, `{.mermaid}` would be a diagram, and `{a}{b}` broken.
+		word := string(n.Language(src))
+		lang := codeLang(word)
+		if word == "{.mermaid}" || lang != word && strings.ContainsAny(lang, "{}") {
+			break
+		}
 		b := model.EditorBlock{Type: "codeBlock", Range: r}
-		if lang := codeLang(string(n.Language(src))); lang != "" {
+		if lang != "" {
 			b.Props = props(struct {
 				Language string `json:"language"`
 			}{lang})
@@ -554,17 +570,15 @@ func last(src []byte, n ast.Node) int {
 	if m < 0 {
 		return m
 	}
-	next := lineEnd(src, m) + 1
-	if next >= len(src) {
-		return m
-	}
+	under := false // whether the line after is n's too
 	switch n := n.(type) {
 	case *ast.Heading:
-		if !isATX(n) {
-			return next
-		}
+		under = !isATX(n)
 	case *east.Table:
-		if n.ChildCount() == 1 { // no body row: the delimiter row is last
+		under = n.ChildCount() == 1 // no body row: the delimiter row is last
+	}
+	if under {
+		if next := lineEnd(src, m) + 1; next < len(src) {
 			return next
 		}
 	}

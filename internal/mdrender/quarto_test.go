@@ -1,6 +1,7 @@
 package mdrender
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -99,5 +100,27 @@ func TestCalloutFenceInOpenCode(t *testing.T) {
 		if code != tc.code || !strings.Contains(got, "<p>after</p>") || strings.Count(inside, "<aside") != strings.Count(inside, "</aside>") {
 			t.Errorf("%s: %q rendered as %q", tc.name, tc.md, got)
 		}
+	}
+}
+
+// TestLongCodeFenceInCallout: looking for the end of a long code fence takes
+// work in proportion to the body, counted in bytes allocated.
+func TestLongCodeFenceInCallout(t *testing.T) {
+	body := func(n int) string {
+		fence := strings.Repeat("`", 8*n)
+		return "::: {.callout-tip}\n" + fence + "\n" + strings.Repeat(":::\n", n) + fence + "\n:::\n\nafter\n"
+	}
+	work := func(n int) uint64 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		got := string(DocBody(ProjectKeys{}, body(n)))
+		runtime.ReadMemStats(&after)
+		if strings.Count(got, ":::\n") != n || !strings.HasSuffix(got, "</aside>\n<p>after</p>\n") {
+			t.Errorf("%d lines: the code is not whole", n)
+		}
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	if short, long := work(400), work(3200); long > 20*short {
+		t.Errorf("%d bytes allocated for 400 lines, %d for 3200, want about 8 times as many", short, long)
 	}
 }

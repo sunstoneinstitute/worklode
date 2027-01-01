@@ -47,18 +47,19 @@ type part struct {
 
 // guard is Parse, and the saved form of the blocks it returns. It runs on every
 // read of a body as blocks, so its cost is bounded: repair has a budget of
-// rendered bytes, 32 times the body's length and at most maxRepair.
+// rendered bytes, 32 times the body's length and at most maxRepair. A body that
+// is over mdrender.Limits is source as a whole.
 func guard(md []byte, opts ...Option) (blocks []model.EditorBlock, saved []byte, err error) {
 	stored := md
 	md = md[:textEnd(md)] // source leaves out blank lines at the end
-	parsed, err := parse(md, opts...)
-	if err != nil {
-		return nil, nil, err
-	}
 	asSource := func() ([]model.EditorBlock, []byte, error) {
 		blocks := []model.EditorBlock{source(md, model.ByteRange{End: len(md)})}
 		saved, err := Write(blocks)
 		return blocks, saved, err
+	}
+	parsed, err := parse(md, opts...)
+	if err != nil {
+		return asSource()
 	}
 	// A body in its stored form, the usual one, needs no rendering.
 	if saved, err = Write(parsed); err != nil || bytes.Equal(saved, stored) {
@@ -71,7 +72,15 @@ func guard(md []byte, opts ...Option) (blocks []model.EditorBlock, saved []byte,
 	}
 	body := gparser.NewContext()
 	want := meaning(md, body)
-	keeps := func() bool { return meaning(saved, gparser.NewContext()) == want }
+	if _, ok := mdrender.Work(body); !ok {
+		return asSource()
+	}
+	keeps := func() bool {
+		pc := gparser.NewContext()
+		is := meaning(saved, pc)
+		_, ok := mdrender.Work(pc)
+		return ok && is == want
+	}
 	if keeps() {
 		return parsed, saved, nil
 	}
@@ -79,6 +88,13 @@ func guard(md []byte, opts ...Option) (blocks []model.EditorBlock, saved []byte,
 		return asSource()
 	}
 
+	read := func(md []byte) (string, bool) {
+		pc := partContext{gparser.NewContext(), body}
+		is := meaning(md, pc)
+		work, ok := mdrender.Work(pc)
+		left -= work / 8 // a byte of work is cheaper than one rendered
+		return is, ok
+	}
 	same := func(p part) bool {
 		if left < 0 {
 			return true // to stop repair
@@ -86,7 +102,12 @@ func guard(md []byte, opts ...Option) (blocks []model.EditorBlock, saved []byte,
 		in := md[p.r.Start:p.r.End]
 		out, err := Write(p.blocks)
 		left -= len(in) + len(out) + 512 // for the set-up, most of a short part's cost
-		return err == nil && meaning(out, partContext{gparser.NewContext(), body}) == meaning(in, partContext{gparser.NewContext(), body})
+		if err != nil {
+			return false
+		}
+		was, _ := read(in)
+		is, ok := read(out)
+		return ok && is == was
 	}
 	if fixed := repair(md, parts(md, parsed), same); left >= 0 {
 		blocks = join(fixed).blocks
@@ -160,7 +181,7 @@ func (c partContext) Reference(label string) (gparser.Reference, bool) {
 // toHTML reads a body as the cockpit does. It leaves out what only decorates
 // the page: syntax colours, diagrams and the links on task refs.
 var toHTML = goldmark.New(
-	goldmark.WithExtensions(extension.GFM, mdrender.Emoji, mdrender.Callout, mdrender.CalloutFence),
+	goldmark.WithExtensions(extension.GFM, mdrender.Emoji, mdrender.Callout, mdrender.CalloutFence, mdrender.Limits),
 	goldmark.WithRendererOptions(html.WithUnsafe(), renderer.WithNodeRenderers(util.Prioritized(allText{}, 1))))
 
 // allText renders the text of a tight list as that of a loose one, since the
