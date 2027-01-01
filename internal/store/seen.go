@@ -13,8 +13,8 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-// seen.go keeps an accept, a decision or an answer on the text its caller was
-// shown (WL-REQ-1925, WL-REQ-124). The caller names the version and the hash of
+// seen.go keeps an accept, a decision, an answer or a publish (PublishTasks) on
+// the text its caller was shown (WL-REQ-1925, WL-REQ-124). The caller names the version and the hash of
 // that text. The write's own transaction compares them with what it is about to
 // act on, after it has locked the rows it writes. A hash is needed beside the
 // version because a draft is rewritten in place. A caller who names neither is
@@ -23,7 +23,7 @@ import (
 // ChangedError refuses an act because someone changed what its caller was shown.
 // Nothing was written.
 type ChangedError struct {
-	Act  string // what did not happen: "accepted", "decided"
+	Act  string // what did not happen: "accepted", "decided", "published"
 	What string // what changed, as people cite it: "WL-REQ-12"
 	Why  string // the change, as a clause
 }
@@ -120,13 +120,22 @@ func CheckRevisionSeen(ctx context.Context, tx *sql.Tx, id int64, in model.Accep
 }
 
 func docChanged(tx *sql.Tx, act string, id int64) error {
-	var ref string
+	ref, err := docRefByID(tx, id)
+	if err != nil {
+		return err
+	}
+	return changed(act, ref)
+}
+
+// docRefByID is what people call document id: its ref, or its slug while it has
+// no number.
+func docRefByID(tx *sql.Tx, id int64) (ref string, err error) {
 	if err := tx.QueryRow(
 		`SELECT coalesce(`+docRefSQL("p", "d")+`, d.slug) FROM docs d JOIN projects p ON p.id = d.project_id WHERE d.id = $1`,
 		id).Scan(&ref); err != nil {
-		return fmt.Errorf("name doc %d: %w", id, err)
+		return "", fmt.Errorf("name doc %d: %w", id, err)
 	}
-	return changed(act, ref)
+	return ref, nil
 }
 
 // RuleTextSHA256 is the hash of a rule's text, its heading and its body, as its

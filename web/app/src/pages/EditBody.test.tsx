@@ -44,8 +44,9 @@ test("a moved body shows both texts and re-saves against the new hash", async ()
   const view = await screen.findByRole("region", { name: "Newer stored text" })
   expect(view).toHaveTextContent("agent wrote this")
   await userEvent.click(screen.getByRole("button", { name: "Keep mine" }))
-  await waitFor(() => expect(rule().body).toContain("mine"))
-  expect(screen.queryByRole("region", { name: "Newer stored text" })).not.toBeInTheDocument()
+  // The server has the text before the page has its answer
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Newer stored text" })).not.toBeInTheDocument())
+  expect(rule().body).toContain("mine")
 })
 
 test("Save sends blocks, the loaded hash and the lock session; the next save uses the saved hash", async () => {

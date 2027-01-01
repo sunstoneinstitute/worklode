@@ -238,9 +238,9 @@ What a person types stays on its page until the server has it:
 - A form sends with `useSend` (`src/hooks/use-send.ts`), so that two clicks send
   once, and empties itself only when `send` says that the write went through.
 
-An act by which someone agrees to what they read, such as an accept, an approval
-or an answer, sends back what the page showed: the version, and the hash the
-server gave with the text (WL-REQ-1925). The server refuses it with a 409 that
+An act by which someone agrees to what they read, such as an accept, an
+approval, an answer or a publish, sends back what the page showed: the version,
+and the hash the server gave with the text (WL-REQ-1925). The server refuses it with a 409 that
 names what changed. The mutation reads the page again before it settles
 (`readAgain`), the refusal says whether the page has the newest version since,
 and `HttpError.changed` marks it. An accept of a spec takes the newest draft of
