@@ -238,6 +238,19 @@ What a person types stays on its page until the server has it:
 - A form sends with `useSend` (`src/hooks/use-send.ts`), so that two clicks send
   once, and empties itself only when `send` says that the write went through.
 
+An act by which someone agrees to what they read, such as an accept, an approval
+or an answer, sends back what the page showed: the version, and the hash the
+server gave with the text (WL-REQ-1925). The server refuses it with a 409 that
+names what changed. The mutation reads the page again before it settles
+(`readAgain`), the refusal says whether the page has the newest version since,
+and `HttpError.changed` marks it. An accept of a spec takes the newest draft of
+each of its rules along (WL-REQ-1296): its hash is of the text with those drafts,
+and the page names them where it asks. A page that shows the text sets
+`refetchOnWindowFocus: false` on its query, so the text a reader accepts is the
+one they read. A row about a text that is read elsewhere sends what it first
+showed, which `src/hooks/use-as-read.ts` keeps. The mocks refuse an act that
+does not say what it is about (`src/mocks/as-read.ts`).
+
 Show a missing fact as missing. A panel with no data is left out or says so in
 one line ("None."), and a page never makes up a count, a state or a record that
 the server did not send.
@@ -268,10 +281,8 @@ While rules of a spec have drafts, the page has three views, `?view=published`,
 server picks the one that opens and builds its text: `page.view` says which it
 is, `page.drafts` lists the drafts and whether the reader may accept some.
 `SpecDrafts.tsx` holds the notice and the accept (WL-REQ-1925), which sends each
-draft's version and hash as read; a 409 names the rules that changed since. The
-page is not read again when its window gets the focus, so the text a reader
-accepts is the text they read. Comments count into the stored text, so the views
-with other text take none.
+draft's version and hash as read; a 409 names the rules that changed since.
+Comments count into the stored text, so the views with other text take none.
 
 A page that shows what changed between two versions uses
 `src/components/view/BodyChanges.tsx` (WL-REQ-1912):

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "./client"
-import { failure } from "./queries"
+import { failure, readAgain } from "./queries"
 import type { components, paths } from "./schema"
 
 export type Approval = components["schemas"]["AwaitingApproval"]
@@ -33,15 +33,15 @@ export function useApproval(id: string) {
   })
 }
 
-/** What a decision sends: the verdict, and why. A field the server adds about the version on screen goes here. */
-function decideBody(_approval: Approval, verdict: Verdict, note: string): components["schemas"]["DecideApprovalInput"] {
-  return { verdict, note: note.trim() || undefined }
+/** What a decision sends: the verdict, why, and the version and the text it is about */
+function decideBody(approval: Approval, verdict: Verdict, note: string): components["schemas"]["DecideApprovalInput"] {
+  return { verdict, note: note.trim() || undefined, revision: approval.subject_revision, text_sha256: approval.text_sha256 }
 }
 
 /**
- * Decides one approval. A decision moves documents, tasks, the brief and the
- * inbox as well, so everything on screen is read again, after a refusal too:
- * a 409 means the approval changed under the viewer.
+ * Decides one approval, as it stands in `approval`. A decision moves documents,
+ * tasks, the brief and the inbox as well, so everything on screen is read again,
+ * after a refusal too: a 409 means the approval changed under the viewer.
  */
 export function useDecideApproval() {
   const queryClient = useQueryClient()
@@ -54,7 +54,7 @@ export function useDecideApproval() {
       if (error) throw failure(error, response)
       return data
     },
-    onSettled: () => queryClient.invalidateQueries(),
+    onSettled: (_, error) => readAgain(queryClient, error),
   })
 }
 

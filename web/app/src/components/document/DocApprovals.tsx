@@ -29,7 +29,7 @@ export function DocApprovals({ approvals }: { approvals: Approval[] }) {
               <Time value={approval.created_at} age />
             </Fact>
           </p>
-          <ApprovalDecision approval={approval} />
+          <ApprovalDecision approval={approval} follow />
         </li>
       ))}
     </ul>
