@@ -200,7 +200,7 @@ function Contents({ page }: { page: DocPage }) {
           {contents.map((section, i) => (
             <TableRow key={section.anchor || i}>
               <TableCell className="min-w-48 whitespace-normal" style={{ paddingInlineStart: `${Math.max((section.depth ?? 2) - 2, 0) + 0.5}rem` }}>
-                <AppLink href={`#${section.anchor}`}>{[section.number, section.heading].filter(Boolean).join(" ")}</AppLink>
+                <AppLink href={`#${section.anchor}`}>{sectionName(section)}</AppLink>
               </TableCell>
               <TableCell className="font-mono text-13">#{section.anchor}</TableCell>
               <TableCell>version {section.last_revised_in}</TableCell>
@@ -213,17 +213,22 @@ function Contents({ page }: { page: DocPage }) {
   )
 }
 
+/** A section by its number and heading */
+const sectionName = ({ number, heading }: { number?: string; heading?: string }) => [number, heading].filter(Boolean).join(" ")
+
 const NO_BLOCKS: Block[] = []
 
 function Body({ page }: { page: DocPage }) {
   const text = page.text ?? {}
   const subject = { kind: "doc" as const, id: page.id ?? 0, ref: page.ref ?? "", openOn: page.id }
   const compare = useSearch({ strict: false, select: (search: { body?: string }) => (search.body ? undefined : page.compare) })
+  const headings = useMemo(() => Object.fromEntries((page.contents ?? []).map((s) => [s.anchor, sectionName(s)])), [page.contents])
   const { comments, panel } = useBodyComments(subject, {
     blocks: NO_BLOCKS,
     body: page.body ?? "",
     version: page.version ?? 0,
     comparing: compare !== undefined,
+    sections: headings,
   })
   const threads = useThreads(subject).data
   // On a narrow screen the panel is below the whole text, out of sight of a selection

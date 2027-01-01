@@ -1,23 +1,28 @@
 import { type ReactNode, useEffect, useState } from "react"
 import { useNavigate, useSearch } from "@tanstack/react-router"
 import { cn } from "cn"
+import { Button } from "@/components/ui/button"
 import { LoadingBlock } from "@/components/ui/load-state"
+import { linkClass } from "@/components/view/app-link"
 import { BodyCanvas, BodyView, type ViewEditor, useLinkedTerms } from "@/editor/BodyView"
 import type { Blocks } from "@/editor/BodyEditor"
+import type { SectionChange } from "@/editor/body-diff"
 
-type Changes = { editor: ViewEditor; same: boolean } | "failed"
+type Changes = { editor: ViewEditor; same: boolean; sections: SectionChange[] } | "failed"
 
 /**
  * What turned `before` into `after`, as one read-only body: added text green
  * and underlined, removed text red and struck through (WL-REQ-1912). Load both
- * with `?as=blocks&reading=true`. `before` is null when the old text could not
- * be loaded: the new text then shows alone and says so. Reads its props once:
- * remount it (a new key) to compare other versions.
+ * with `?as=blocks&reading=true`. A text with several headings starts with the
+ * list of those whose section changed. `before` is null when the old text could
+ * not be loaded: the new text then shows alone and says so. Reads its props
+ * once: remount it (a new key) to compare other versions.
  */
 export function BodyChanges({ before, after }: { before: Blocks | null; after: Blocks }) {
   const linkedBefore = useLinkedTerms(before ?? NONE)
   const linkedAfter = useLinkedTerms(after)
   const [changes, setChanges] = useState<Changes | undefined>(before ? undefined : "failed")
+  const [only, setOnly] = useState(false)
   useEffect(() => {
     if (changes) return
     let live = true
@@ -45,8 +50,69 @@ export function BodyChanges({ before, after }: { before: Blocks | null; after: B
     )
   return (
     <div className="flex flex-col gap-4">
-      {changes.same ? <p role="status">The text did not change.</p> : null}
-      <BodyCanvas editor={changes.editor} className="bn-changes" />
+      {changes.same ? <p role="status">The text did not change.</p> : changes.sections.filter((section) => section.id).length > 1 ? <ChangedSections sections={changes.sections} only={only} onOnly={setOnly} /> : null}
+      <div id={TOP}>
+        <BodyCanvas editor={changes.editor} className={cn("bn-changes", only && "bn-only-changed")} />
+      </div>
+    </div>
+  )
+}
+
+/** The id of the compared text, for a link to what stands above its first heading */
+const TOP = "changes-start"
+/** Links shown before the reader asks for the rest */
+const FEW = 8
+
+const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`
+
+/** Where the changes are: how many sections, a link to each, and the way to show them alone */
+function ChangedSections({ sections, only, onOnly }: { sections: SectionChange[]; only: boolean; onOnly: (only: boolean) => void }) {
+  const [all, setAll] = useState(false)
+  const parts = sections.filter((section) => section.id)
+  const changed = sections.filter(({ change }) => change && change !== "number")
+  const inParts = changed.filter((section) => section.id).length
+  const renumbered = sections.filter(({ change }) => change === "number").length
+  const start = changed.length > inParts
+  return (
+    <div className="flex flex-col items-start gap-2 rounded-card bg-surface p-4">
+      <p role="status">
+        {inParts || !start ? (
+          <>
+            <strong className="font-medium">
+              {inParts || "None"} of {plural(parts.length, "section")} changed
+            </strong>
+            {start ? ", and the text above them" : null}.
+          </>
+        ) : (
+          <strong className="font-medium">Only the text above the sections changed.</strong>
+        )}
+        {renumbered ? ` ${plural(renumbered, inParts || start ? "other section" : "section")} only got a new number.` : null}
+      </p>
+      {changed.length > 0 ? (
+        <ul aria-label="Changed sections" className="flex flex-col gap-1.5">
+          {(all ? changed : changed.slice(0, FEW)).map(({ id, heading, change }) => (
+            <li key={id}>
+              {/* The browser's own jump: it works again after the reader scrolled away, and moves the keyboard along */}
+              <a href={`#${id || TOP}`} className={cn(linkClass, "wrap-anywhere")}>
+                {id ? heading : "Above the first section"}
+              </a>
+              {change === "changed" ? null : <span className="text-text-primary/75"> ({change})</span>}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div className="flex flex-wrap gap-2 empty:hidden">
+        {changed.length > FEW && !all ? (
+          <Button type="button" size="sm" variant="outline" onClick={() => setAll(true)}>
+            List all {changed.length}
+          </Button>
+        ) : null}
+        {changed.length > 0 && changed.length < sections.length ? (
+          <Button type="button" size="sm" variant="outline" onClick={() => onOnly(!only)}>
+            {only ? "Show the whole text" : "Show only the changed sections"}
+          </Button>
+        ) : null}
+      </div>
     </div>
   )
 }
