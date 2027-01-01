@@ -727,6 +727,10 @@ body[data-scroll-locked] {
   max-width: 100%;
   height: auto;
 }
+/* Mermaid gives a label at the end of a line less height than its letters need */
+.bn-view :is(.bn-drawing, pre.mermaid) foreignObject {
+  overflow: visible;
+}
 /* Markdown the editor has no block for, as the server rendered it */
 .bn-html {
   display: flow-root;

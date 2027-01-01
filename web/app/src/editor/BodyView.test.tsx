@@ -5,11 +5,22 @@ import { renderWithRouter } from "@/test/render"
 import type { Blocks } from "./BodyEditor"
 import { BodyView } from "./BodyView"
 
+const measured = vi.hoisted(() => [] as { sheets: number; styles: number; stroke: string }[])
 const mermaid = vi.hoisted(() => ({
   initialize: vi.fn(),
-  render: vi.fn(async (id: string, code: string) => {
+  // As mermaid does: its <style> and its style attributes are there while it measures
+  render: vi.fn(async (id: string, code: string, stage: Element) => {
+    const svg = stage.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "svg"))
+    svg.id = id
+    const style = document.createElement("style")
+    style.textContent = `#${id} rect { fill: red }`
+    svg.insertBefore(style, svg.firstChild)
+    const rect = svg.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "rect"))
+    rect.setAttribute("style", "stroke: blue")
+    measured.push({ sheets: document.adoptedStyleSheets.length, styles: svg.querySelectorAll("style").length, stroke: rect.style.stroke })
     if (code.includes("mistake")) throw new Error("Parse error")
-    return { svg: `<svg id="${id}"><style>#${id} rect { fill: red }</style><rect style="stroke: blue"></rect><text>${code.trim()}</text></svg>` }
+    svg.append(code.trim())
+    return { svg: stage.innerHTML }
   }),
 }))
 vi.mock("mermaid", () => ({ default: mermaid }))
@@ -74,11 +85,18 @@ test("a link to a page of the app opens there, and any other is left to the brow
   expect(fireEvent.click(screen.getByRole("link", { name: "WL-MILE-1" }))).toBe(true)
 })
 
-test("a mermaid block is drawn, with the styles the page's policy would refuse", async () => {
+test("a mermaid block is measured and drawn with the styles the page's policy would refuse", async () => {
+  const { setAttribute } = Element.prototype
+  const { insertBefore } = Node.prototype
   const { unmount } = await show([{ type: "codeBlock", props: { language: "mermaid" }, content: text("flowchart LR\n") }])
   await waitFor(() => expect(document.querySelector('.bn-drawing[data-state="drawn"] svg')).toHaveTextContent("flowchart LR"))
   expect(mermaid.initialize).toHaveBeenLastCalledWith(expect.objectContaining({ securityLevel: "strict" }))
+  expect(measured.at(-1)).toEqual({ sheets: 1, styles: 0, stroke: "blue" })
+  expect(document.querySelector(".bn-drawing style")).not.toBeInTheDocument()
   expect(document.adoptedStyleSheets).toHaveLength(1)
+  // The page's own functions are back
+  expect(Element.prototype.setAttribute).toBe(setAttribute)
+  expect(Node.prototype.insertBefore).toBe(insertBefore)
   unmount()
   expect(document.adoptedStyleSheets).toHaveLength(0)
 })
@@ -93,4 +111,6 @@ test("a diagram that cannot be drawn shows its source and says why", async () =>
   expect(screen.getByText("mistake")).toBeInTheDocument()
   await waitFor(() => expect(document.querySelector(".bn-html pre.mermaid svg")).toHaveTextContent("flowchart TD"))
   expect(screen.getByText("mistake = 1")).toBeInTheDocument()
+  // The one that failed left no styles behind
+  expect(document.adoptedStyleSheets).toHaveLength(1)
 })

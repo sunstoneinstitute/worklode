@@ -174,7 +174,7 @@ func TestBrowser(t *testing.T) {
 		Project: "long", Kind: "plan", Number: 1, Slug: "shapes", Owner: "long",
 		Body: model.Markdown("# Shapes\n\n> Quoted " + code + "\n\n::: {.callout-note}\nNoted " + code + "\n:::\n\n" +
 			"- [ ] Plain task\n- [x] Task <kbd>T</kbd>\n\n1. Plain\n2. Key <kbd>K</kbd>\n3. Last\n\n" +
-			"```\n" + long("line", 200) + "\n```\n\n| A | B |\n|---|---|\n| " + code + " | b |\n\n| A | B |\n|---|---|\n| " + code + " <kbd>K</kbd> | b |\n"),
+			"```\n" + long("line", 200) + "\n```\n\n| A | B |\n|---|---|\n| " + code + " | b |\n\n| A | B |\n|---|---|\n| " + code + " <kbd>K</kbd> | b |\n\n```mermaid\nflowchart LR\n  A[A box with a label of several words] -->|and a line with one| B{Is it held?}\n```\n"),
 	}); err != nil {
 		t.Fatalf("create plan: %v", err)
 	}
@@ -235,6 +235,12 @@ func TestBrowser(t *testing.T) {
 			while (texts.nextNode()) if (texts.currentNode.data.trim() === text) { range.selectNode(texts.currentNode); break }
 			return Math.round(range.getBoundingClientRect().left)
 		})).size`,
+		// Measured with the styles they are drawn with, labels fit their shapes
+		// (WL-REQ-1304). noErrors reports a style the policy blocks.
+		"true": `[...document.querySelectorAll(".bn-drawing .node")].every((node) => {
+			const [shape, label] = [".label-container", "foreignObject > *"].map((part) => node.querySelector(part).getBoundingClientRect())
+			return Math.abs(shape.left + shape.right - label.left - label.right) < 2 && Math.abs(shape.top + shape.bottom - label.top - label.bottom) < 2
+		}) && document.querySelectorAll(".bn-drawing .node").length === 2`,
 		"Code, Table, Table": `[...document.querySelectorAll(".bn-view [tabindex='0'][role=group]")].map((box) => box.ariaLabel).join(", ")`,
 	} {
 		p.until("the plan shows "+want, func() bool { return p.eval(script) == want })
