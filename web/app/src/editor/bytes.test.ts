@@ -1,5 +1,5 @@
 import { expect, test } from "vitest"
-import { bytesToSelection, selectionToBytes, type Block } from "./bytes"
+import { bytesToSelection, pastEntity, selectionToBytes, type Block } from "./bytes"
 
 test("selection inside a bold run maps to bytes after the marker", () => {
   const blocks: Block[] = [{ id: "1", type: "paragraph", props: {}, children: [], range: { start: 0, end: 9 },
@@ -41,4 +41,13 @@ test("bytes inside Markdown markers snap to the nearest text", () => {
 test("out of range maps to null", () => {
   expect(selectionToBytes(doc, { from: 0, to: 99 })).toBeNull()
   expect(bytesToSelection(doc, { start: 0, end: 99 })).toBeNull()
+})
+
+test("a selection that ends in an entity takes all of it", () => {
+  const end = (text: string) => pastEntity(new TextEncoder().encode(text.replace("|", "")), new TextEncoder().encode(text.split("|")[0]).length)
+  expect(end("é &|lt; b")).toBe(7)
+  expect(end("a &md|ash; b")).toBe(9)
+  expect(end("a &lt;| b")).toBe(6)
+  expect(end("a| &lt; b")).toBe(1)
+  expect(end("a &| b;")).toBe(3)
 })
