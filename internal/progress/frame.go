@@ -14,9 +14,9 @@ import "strings"
 // rather than be silently dropped.
 //
 // A family absent here touches nothing this page shows: crew, project,
-// milestone, approval, approval_flow, deliverable, runtime, catalog, inbox,
-// merge, secrets_materialized, and the GitHub issues, pull_request_review,
-// release and registry_package deliveries.
+// milestone, approval_flow, deliverable, runtime, catalog, inbox,
+// secrets_materialized, and the GitHub issues, pull_request_review, release
+// and registry_package deliveries.
 var touchKinds = map[string]string{
 	// internal/api: lifecycle, assign, tasks, hierarchy, checklist,
 	// softdelete, deleted, progress, docwatch; internal/store: instructions,
@@ -34,6 +34,12 @@ var touchKinds = map[string]string{
 	"doc":                  "doc",
 	"wl:DocumentSubmitted": "doc",
 	"wl:DocumentAccepted":  "doc",
+	// internal/api/rules.go; internal/store: rules, rulestandalone. A rule's
+	// kind decides whether its section owes a plan.
+	"rule": "rule",
+	// internal/api/approvals.go, docwatch.go. Who an approval waits for is part
+	// of where its task stands.
+	"approval": "approval",
 	// internal/api/progress.go.
 	"rally": "rally",
 	// internal/hooks: the GitHub and Flux deliveries the page reacts to.
@@ -45,6 +51,8 @@ var touchKinds = map[string]string{
 	"push":              "deploy",
 	"deployment_status": "deploy",
 	"flux":              "deploy",
+	// internal/api/merges.go: the same facts as a push, from somebody's clone.
+	"merge": "deploy",
 }
 
 // FrameKind returns the kind of thing a frame about an event of this type is,
