@@ -505,7 +505,13 @@ func DocVersionsTable(w io.Writer, versions []model.DocVersionSummary) {
 		column{header: "ACCEPTED"},
 	)
 	for _, v := range versions {
-		tbl.add(strconv.Itoa(v.Version), v.Title, dash(v.Issued), LocalTime(v.CreatedAt), dash(v.Change), yesNo(v.Accepted))
+		// Nothing recorded which versions from before WL-REQ-1909 were accepted,
+		// so the others are not said to be unaccepted.
+		accepted := ""
+		if v.Accepted {
+			accepted = "yes"
+		}
+		tbl.add(strconv.Itoa(v.Version), v.Title, dash(v.Issued), LocalTime(v.CreatedAt), dash(v.Change), dash(accepted))
 	}
 	tbl.flush(w)
 }

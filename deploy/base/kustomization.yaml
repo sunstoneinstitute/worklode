@@ -121,3 +121,5 @@ configMapGenerator:
       - migrations/0150_userstory-rule-kind.down.sql
       - migrations/0151_editorial-path.up.sql
       - migrations/0151_editorial-path.down.sql
+      - migrations/NEW-retired-rule-accepts.up.sql
+      - migrations/NEW-retired-rule-accepts.down.sql

@@ -91,6 +91,14 @@ test.each(["withdrawn", "superseded"])("a %s rule shows its own text, not what a
   expect(screen.queryByRole("group", { name: "Show" })).not.toBeInTheDocument()
 })
 
+test("a version says whether it was accepted, or that nothing recorded it", async () => {
+  Object.assign(rulePages.older[11][0], { accepted: false, accepted_unrecorded: true })
+  await renderApp(RULE)
+  const versions = within(await part("Versions")).getAllByRole("row")
+  expect(versions[1]).toHaveTextContent("2One icon font2026-10-05 10:30no")
+  expect(versions[2]).toHaveTextContent("1One icon set2026-09-01 09:00not recorded")
+})
+
 test("any two versions compare, the older one first", async () => {
   rulePages.details[11].version = 3
   rulePages.older[11].unshift({ version: 2, heading: "One icon set", body: "Every icon comes from one shared set.\n", created_at: "2026-09-02T09:00:00Z", accepted: false })

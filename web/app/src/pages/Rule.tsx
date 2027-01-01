@@ -366,7 +366,7 @@ function Versions({ list, shown, path }: { list: RuleVersion[]; shown?: number; 
               <TableCell>
                 <Time value={v.created_at} />
               </TableCell>
-              <TableCell>{v.accepted ? "yes" : "no"}</TableCell>
+              <TableCell>{v.accepted ? "yes" : v.accepted_unrecorded ? "not recorded" : "no"}</TableCell>
               <TableCell>
                 {v.version === shown || !v.version || !shown ? null : (
                   <CompareLink path={path} from={Math.min(v.version, shown)} to={Math.max(v.version, shown)} />

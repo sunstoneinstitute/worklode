@@ -777,7 +777,7 @@ func (s *Store) ruleArrangements(ctx context.Context, ids []int64) (map[int64][]
 // ListRuleVersions is a rule's version history, newest first.
 func (s *Store) ListRuleVersions(ctx context.Context, projectKey string, number int64) ([]model.RuleVersion, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT cv.version, cv.heading, cv.created_at, cv.accepted, cv.authors
+		`SELECT cv.version, cv.heading, cv.created_at, cv.accepted, cv.accepted_unrecorded, cv.authors
 		   FROM rule_versions cv
 		   JOIN rules c ON c.id = cv.rule_id
 		   JOIN projects p ON p.id = c.project_id
@@ -791,7 +791,7 @@ func (s *Store) ListRuleVersions(ctx context.Context, projectKey string, number 
 	for rows.Next() {
 		var v model.RuleVersion
 		var authors string
-		if err := rows.Scan(&v.Version, &v.Heading, &v.CreatedAt, &v.Accepted, &authors); err != nil {
+		if err := rows.Scan(&v.Version, &v.Heading, &v.CreatedAt, &v.Accepted, &v.AcceptedUnrecorded, &authors); err != nil {
 			return nil, fmt.Errorf("scan version of rule %s: %w", designdoc.FormatRuleRef(projectKey, number, ""), err)
 		}
 		if v.Authors, err = scanTextArray(authors); err != nil {
@@ -821,8 +821,8 @@ func (s *Store) GetRuleVersion(ctx context.Context, projectKey string, number in
 	}
 	c := &model.RuleVersionDetail{Rule: *rule}
 	err = s.db.QueryRowContext(ctx,
-		`SELECT heading, body, change, accepted FROM rule_versions WHERE rule_id = $1 AND version = $2`,
-		c.ID, version).Scan(&c.Heading, &c.Body, &c.Change, &c.Accepted)
+		`SELECT heading, body, change, accepted, accepted_unrecorded FROM rule_versions WHERE rule_id = $1 AND version = $2`,
+		c.ID, version).Scan(&c.Heading, &c.Body, &c.Change, &c.Accepted, &c.AcceptedUnrecorded)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("rule %s v%d: %w", c.Ref, version, ErrNotFound)
 	}

@@ -11,7 +11,7 @@ import type { Ok } from "../typed"
 const LATENCY_MS = import.meta.env.MODE === "test" ? 0 : 150
 
 type Detail = Ok<"/api/v1/rules/{id}", "get">
-type Version = { version: number; heading: string; body: string; created_at: string; accepted: boolean }
+type Version = { version: number; heading: string; body: string; created_at: string; accepted: boolean; accepted_unrecorded?: boolean }
 
 function seed() {
   return {
@@ -80,7 +80,7 @@ export const handlers = [
     const rule = detail(String(params.id))
     if (!rule) return notFound()
     const newest = { version: rule.version, heading: rule.heading, created_at: rule.created_at, accepted: isAccepted(rule) }
-    const older = (rulePages.older[rule.id ?? 0] ?? []).map(({ version, heading, created_at, accepted }) => ({ version, heading, created_at, accepted }))
+    const older = (rulePages.older[rule.id ?? 0] ?? []).map(({ body: _, ...version }) => version)
     const body: Ok<"/api/v1/rules/{id}/versions", "get"> = [newest, ...older]
     return HttpResponse.json(body)
   }),
