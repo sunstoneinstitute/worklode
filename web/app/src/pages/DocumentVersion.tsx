@@ -1,6 +1,7 @@
 import { Link, useParams, useSearch } from "@tanstack/react-router"
 import { type DocAddress, type DocVersionPage, useDocVersionPage } from "@/api/docs"
 import { DocChanges } from "@/components/document/DocChanges"
+import { DocTitle } from "@/components/document/InlineText"
 import { SectionList } from "@/components/document/SectionList"
 import { NUMBER, useDocAddress, versionsPath } from "@/components/document/use-doc-address"
 import { AppLink, linkClass } from "@/components/view/app-link"
@@ -50,7 +51,7 @@ function VersionPage({ page }: { page: DocVersionPage }) {
   const comparing = from !== undefined && from !== page.version
   return (
     <Page
-      title={page.title ?? ""}
+      title={<DocTitle runs={page.text?.title} title={page.title} />}
       tabTitle={`${ref} version ${page.version} ${page.title}`}
       chips={
         <>

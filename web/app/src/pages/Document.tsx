@@ -5,6 +5,7 @@ import { type AcceptedDrafts, type DocAddress, type DocPage, type DocShown, docP
 import { ChangeNotice } from "@/components/ChangeNotice"
 import { DocApprovals } from "@/components/document/DocApprovals"
 import { DocChanges } from "@/components/document/DocChanges"
+import { DocTitle } from "@/components/document/InlineText"
 import { SectionList, Text } from "@/components/document/SectionList"
 import { AcceptDrafts, AlsoAccepts, DraftsNotice, DraftsOutcome, andDrafts } from "@/components/document/SpecDrafts"
 import { NUMBER, ruleAnchor, useDocAddress, versionsPath } from "@/components/document/use-doc-address"
@@ -66,7 +67,7 @@ function DocumentPage({ page }: { page: DocPage }) {
   const { tombstone } = page
   return (
     <Page
-      title={page.title ?? ""}
+      title={<DocTitle runs={page.text?.title} title={page.title} />}
       tabTitle={[page.ref, page.title].filter(Boolean).join(" ")}
       chips={
         <>

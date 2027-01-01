@@ -224,7 +224,7 @@ func docCompare(d *model.DocDetail) *model.DocCompare {
 // that cannot be read) leaves the stored text, which is still worth reading,
 // and says so.
 func (s *server) docPageText(ctx context.Context, d *model.DocDetail, body string, rules map[string]model.DocTextRule, source bool, keys mdrender.ProjectKeys) (model.DocText, error) {
-	parts := docTextParts{keys: keys, rules: rules}
+	parts := docTextParts{keys: keys, title: string(d.Title), stored: source, rules: rules}
 	if source {
 		// The text as it is stored, so nothing is added to it.
 		for anchor, rule := range parts.rules {
@@ -233,7 +233,6 @@ func (s *server) docPageText(ctx context.Context, d *model.DocDetail, body strin
 		}
 		return s.docText(ctx, body, parts)
 	}
-	parts.title = string(d.Title)
 	var foldErr error
 	if parts.folds, foldErr = s.docFolds(ctx, d); foldErr != nil {
 		s.log.Warn("document page from its stored text: amendments unreadable", "doc", d.ID, "err", foldErr)

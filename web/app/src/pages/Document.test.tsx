@@ -71,6 +71,16 @@ test("an accepted spec shows its facts, its relations and its versions", async (
   expect(within(rows[2]).getByRole("link", { name: "1 to 2: what changed" })).toHaveAttribute("href", `${SPEC}/2?from=1`)
 })
 
+test("references in a title are links, and the tab has the plain title", async () => {
+  const link = (ref: string) => ({ type: "link", href: `/${ref}`, offset: 0, content: [{ type: "text", text: ref, offset: 0 }] })
+  docPages[0].title = "Carry out WL-SPEC-9 with `lode`"
+  docPages[0].text!.title = [{ type: "text", text: "Carry out ", offset: 0 }, link("WL-SPEC-9"), { type: "text", text: " with ", offset: 0 }, { type: "text", text: "lode", styles: { code: true }, offset: 0 }]
+  await renderApp(SPEC)
+  const heading = await title("Carry out WL-SPEC-9 with lode")
+  expect(within(heading).getByRole("link", { name: "WL-SPEC-9" })).toHaveAttribute("href", "/WL-SPEC-9")
+  expect(document.title).toBe("WL-SPEC-4 Carry out WL-SPEC-9 with `lode` · Worklode")
+})
+
 test("each section shows its rule, the amendments in force and what is still a draft", async () => {
   await renderApp(SPEC)
   const section = (await screen.findByRole("heading", { name: "2. One font" })).parentElement!

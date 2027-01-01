@@ -14053,6 +14053,7 @@ export interface components {
             folded?: boolean;
             preamble?: components["schemas"]["EditorBlock"][];
             sections?: components["schemas"]["DocTextSection"][];
+            title?: components["schemas"]["InlineContent"][];
         };
         DocTextAmender: {
             arranged_at?: string;
