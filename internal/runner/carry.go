@@ -1214,9 +1214,9 @@ func (r *Runner) tellWorkspace(ctx context.Context, s *seen, agent int64) error 
 	if e := s.Earlier; place == "" && e != nil && (s.HeadSHA == "" || s.HeadSHA == e.HeadSHA) {
 		place = e.SavedAt // it goes on from there
 	}
-	if place = r.withWorkspace(place, agent); place == s.SavedAt {
-		return nil
-	}
+	// Also when the server seems to say so already: an answer in this pass can have
+	// been lost.
+	place = r.withWorkspace(place, agent)
 	return r.patch(ctx, s, model.UpdateAttemptInput{SavedAt: &place})
 }
 

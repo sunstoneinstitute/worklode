@@ -484,6 +484,40 @@ func TestPlaceOnceTheWorkspaceIsGone(t *testing.T) {
 	}
 }
 
+// TestPlaceIsNamedAgain: a start is given up because its pull request seems closed, the
+// server takes its workspace back, and that answer is lost. Then the pull request is
+// open after all, and the agent starts in the same pass.
+func TestPlaceIsNamedAgain(t *testing.T) {
+	n := repaired(t, "more.txt", false, nil)
+	open := func(yes bool) { n.hub.Edit(1, func(p *run.PullRequest) { p.Open = yes }) }
+	step, named, failed := 0, "", time.Time{}
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		a := n.server.Record().Attempts
+		switch {
+		case step == 0 && name == "meter.Open" && len(a[0].Agents) == 2:
+			step, failed = 1, n.clock.Now()
+			return runnertest.LoseReply
+		case step == 1 && name == "server.RunnerBeat" && n.clock.Now().Before(failed.Add(6*time.Minute)):
+			return runnertest.Fail // no second try before the next look at GitHub
+		case step == 1 && name == "github.PullRequest":
+			step++
+			open(false)
+		case step == 2 && name == "server.UpdateAttempt":
+			step++
+			open(true)
+			return runnertest.LoseReply
+		case step == 3 && name == "launcher.Start":
+			step++
+			named = a[0].SavedAt
+		}
+		return runnertest.None
+	}
+	n.until(func() bool { return step == 4 })
+	if !strings.HasPrefix(named, "the workspace of agent ") {
+		t.Errorf("as the agent starts, the server names %q\n%s", named, n.story())
+	}
+}
+
 // TestPlaceOfAnEarlierRun stays named while the first agent has saved nothing.
 func TestPlaceOfAnEarlierRun(t *testing.T) {
 	n := one(t, nil, good)
