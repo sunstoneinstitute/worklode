@@ -211,7 +211,7 @@ test("the panel lists every thread with quote, intent, replies and resolution; o
   expect(open).toHaveTextContent("on it")
   expect(obsolete).toHaveTextContent("gone")
   expect(obsolete).toHaveClass("line-through")
-  expect(resolved).toHaveTextContent("Resolved by stig")
+  await waitFor(() => expect(resolved).toHaveTextContent("Resolved by Stig Bakken"))
 
   await userEvent.type(within(open).getByRole("textbox", { name: "Reply" }), "thanks")
   await userEvent.click(within(open).getByRole("button", { name: "Reply" }))

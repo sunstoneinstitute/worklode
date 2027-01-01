@@ -18,6 +18,15 @@ describe("/projects", () => {
     expect(table.getByText("sunstoneinstitute/worklode, sunstoneinstitute/worklode-design")).toBeInTheDocument()
   })
 
+  it("says that no project matches, and that there are none", async () => {
+    const { unmount } = await renderApp("/projects?q=nothing-like-it")
+    expect(await screen.findByText("No projects match.")).toBeInTheDocument()
+    unmount()
+    server.use(http.get("/api/v1/projects", () => HttpResponse.json({ projects: [] })))
+    await renderApp("/projects")
+    expect(await screen.findByText("No projects yet.")).toBeInTheDocument()
+  })
+
   it("sends a 401 from whoami to the login page, coming back here", async () => {
     const assign = vi.spyOn(browser, "assign").mockImplementation(() => {})
     server.use(http.get("/api/v1/whoami", () => HttpResponse.json({ error: "unauthorized" }, { status: 401 })))
