@@ -861,11 +861,9 @@ func (s *server) registerCockpit(r *router) {
 	r.web("GET /approvals/{id}", s.navWrap("reviews", s.approvalPage))
 	r.web("GET /deliveries", s.navWrap("deliveries", s.globalPlaceholder("", "Deliveries",
 		"Publication, deployment, and operational delivery evidence arrive with WL-RULE-112 and WL-RULE-121.")))
-	// Knowledge is the document corpus: WL-REQ-331 defines the destination
-	// as "documents and graph-backed expert views", and /docs is the half of
-	// it that exists. /knowledge stays as a redirect so the spec's own
-	// spelling of the URL resolves; it renders no page, so it records no
-	// navigation.
+	// Knowledge is the document index at /docs, which the SPA serves
+	// (WL-REQ-331). /knowledge stays as a redirect so the rule's own spelling
+	// of the URL resolves; it renders no page, so it records no navigation.
 	r.web("GET /knowledge", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/docs", http.StatusFound)
 	})
@@ -874,10 +872,6 @@ func (s *server) registerCockpit(r *router) {
 	// so they are not navWrapped.
 	r.web("GET /tasks/{id}", s.taskPage)
 	r.web("GET /tasks/{id}/activity/events", s.taskActivityEvents)
-	// The document corpus (WL-REQ-164) is read-only in the cockpit: writing
-	// a document is an authoring act performed through the API and the CLI,
-	// where the body — the artifact itself — comes from a file.
-	r.web("GET /docs", s.navWrap("knowledge", s.docsPage))
 	r.web("GET /docs/{id}", s.docPage)
 	// /docs/versions/{id}/{n}, not /docs/{id}/versions/{n}: see routeGuards'
 	// comment on this route in router.go.
@@ -898,10 +892,6 @@ func (s *server) registerCockpit(r *router) {
 	r.web("GET /projects/{proj}/{kind}/{n}/{ver}", s.projectEntityPage)
 	r.web("GET /rules/{ref}", s.ruleRefRedirect)
 	r.web("GET /{ref}", s.refShortcut)
-	// The drift board (WL-SPEC-82) is the graph-backed half of Knowledge, so it
-	// marks that destination current rather than taking an eighth nav entry
-	// (see primaryNav's doc comment). Read-only: it renders no act.
-	r.web("GET /drift", s.navWrap("drift", s.driftPage))
 	// The cockpit's decide form is session-only: an open instance has no
 	// identity to attribute a decision to. Token subjects decide through
 	// POST /api/v1/approvals/{id}/decide, which checks group freshness
@@ -1205,6 +1195,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	// 503 without one. The derive POST is admin-only — it replaces org-wide
 	// named graphs.
 	r.api("GET /api/v1/drift", s.getDrift)
+	r.api("GET /api/v1/drift/board", s.getDriftBoard)
 	r.api("GET /api/v1/gaps", s.getGaps)
 	r.api("GET /api/v1/critical-path", s.getCriticalPath)
 	r.api("POST /api/v1/derive", s.postDerive)
