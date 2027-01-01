@@ -113,6 +113,53 @@ type DossierFact struct {
 	Reason   string    `json:"reason,omitempty"` // why, for the act that parked or closed the idea
 }
 
+// IntakeListParams are the query parameters of GET /api/v1/intake.
+type IntakeListParams struct {
+	// Ended lists the ideas that were stopped, in place of those that still wait
+	// for something.
+	Ended bool `query:"ended,omitempty"`
+}
+
+// IntakeListResponse is the response body of GET /api/v1/intake.
+type IntakeListResponse struct {
+	Candidates []IntakeRow `json:"candidates"`
+}
+
+// IntakeRow is one shared idea on the intake list: where it stands and whom it
+// waits for. What it has in common with IntakeCandidate, the whole dossier,
+// carries the same name.
+type IntakeRow struct {
+	Task  IntakeRowTask `json:"task"`
+	Idea  IntakeRowIdea `json:"idea"`
+	Phase string        `json:"phase"` // one of the Intake* phases
+	Step  string        `json:"step"`  // one of the Step* values
+	Round int           `json:"round"`
+	// WaitsFor is the login groups the idea waits for: those of the open
+	// sign-offs, or the one that sent it back. Empty while it waits for the
+	// person who adopts it.
+	WaitsFor []string `json:"waits_for"`
+	// YourTurn says that the caller is one of the people who take the next step.
+	YourTurn  bool           `json:"your_turn"`
+	ChangedAt time.Time      `json:"changed_at"`        // the newest fact in the dossier
+	Refusal   *IntakeRefusal `json:"refusal,omitempty"` // at step refused only
+	Ended     *IntakeEnd     `json:"ended,omitempty"`
+}
+
+// IntakeRowTask is the intake task of a row. Assignee is who adopted the idea,
+// "" while nobody has.
+type IntakeRowTask struct {
+	ID       string `json:"id"`
+	Assignee string `json:"assignee"`
+}
+
+// IntakeRowIdea is the idea of a row.
+type IntakeRowIdea struct {
+	ID     string   `json:"id"`
+	Title  Markdown `json:"title"`
+	Author string   `json:"author"`
+	Shared string   `json:"shared"` // YYYY-MM-DD
+}
+
 // Gate1Input is the body of POST /api/v1/intake/{id}/gate1. Value is yes, no
 // or unsure. Yes accepts the idea and authorizes time-boxed pre-research; no
 // and unsure leave it in Selection, where Gate 1 can be asked again.
