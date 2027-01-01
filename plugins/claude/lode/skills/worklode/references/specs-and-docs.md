@@ -241,6 +241,7 @@ lode doc list --needs-execution    # accepted plans whose minted task set still 
 lode doc list --bare-superseded    # withdrawn rules no rule supersedes
 lode doc todo <ref> --deps        # one spec's remaining work, recursively through its dependencies
 lode doc progress                  # the whole project at a glance: each spec's state and next act
+lode doc progress --by userstory   # the same by user story, the requirements outside every one of them last
 lode doc progress <spec>           # one spec for you: plans, tasks and why each open task is not landed
 ```
 

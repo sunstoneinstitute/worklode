@@ -207,6 +207,80 @@ describe("/projects/$projectId/progress: what it shows (WL-REQ-1334, WL-REQ-1336
   })
 })
 
+describe("by user story (WL-REQ-1844)", () => {
+  const story = (name: string) => chevron(name).closest("li")!
+
+  it("lists each user story in its group, and the requirements outside every one of them last", async () => {
+    await openPage("?by=userstory")
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)
+    expect(headings.slice(-3)).toEqual(["Active 1", "Needs planning 1", "No user story "])
+    const active = within(group("Active"))
+    expect(active.getByRole("link", { name: "WL-US-21" })).toHaveAttribute("href", "/projects/p1/rule/21")
+    expect(active.getByText("Tell icons apart at a glance")).toBeInTheDocument()
+    expect(within(group("Needs planning")).getByText("No requirement builds it.")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Rally" })).not.toBeInTheDocument()
+
+    const rest = story("Requirements outside every user story")
+    expect(group("No user story")).toContainElement(rest)
+    fireEvent.click(within(rest).getByRole("button", { name: "Plans and requirements of Requirements outside every user story" }))
+    expect(within(rest).getByRole("link", { name: "WL-REQ-14" })).toHaveAttribute("href", "/projects/p1/rule/14")
+    fireEvent.click(chevron("WL-US-22"))
+    expect(within(story("WL-US-22")).getByText("No requirement builds this user story.")).toBeInTheDocument()
+  })
+
+  it("switches between the two views in the address, and keeps what was open in each", async () => {
+    const { router } = await openPage()
+    const rows = within(screen.getByRole("navigation", { name: "Rows" }))
+    expect(rows.getByRole("link", { name: "By spec" })).toHaveAttribute("aria-current", "true")
+    fireEvent.click(chevron("WL-SPEC-4"))
+    fireEvent.click(rows.getByRole("link", { name: "By user story" }))
+    expect(await screen.findByRole("link", { name: "WL-US-21" })).toBeInTheDocument()
+    expect(router.state.location.searchStr).toBe("?by=userstory")
+    expect(rows.getByRole("link", { name: "By user story" })).toHaveAttribute("aria-current", "true")
+    expect(rows.getByRole("link", { name: "By spec" })).not.toHaveAttribute("aria-current")
+    expect(screen.queryByRole("link", { name: "WL-SPEC-4" })).not.toBeInTheDocument()
+    fireEvent.click(rows.getByRole("link", { name: "By spec" }))
+    expect(await screen.findByRole("link", { name: "WL-SPEC-4" })).toBeInTheDocument()
+    expect(chevron("WL-SPEC-4")).toHaveAttribute("aria-expanded", "true")
+    expect(router.state.location.searchStr).toBe("")
+  })
+
+  it("follows the events of the view it shows, and reads that view again for each", async () => {
+    await openPage()
+    fireEvent.click(screen.getByRole("link", { name: "By user story" }))
+    await screen.findByRole("link", { name: "WL-US-21" })
+    await waitFor(() => expect(FakeEventSource.opened).toHaveLength(2))
+    expect(FakeEventSource.opened[0].closed).toBe(true)
+    expect(FakeEventSource.last.url).toBe(`${base}/events?after=40`)
+    const before = reads(base)
+    mockSpec(2).next = { kind: "in_progress", text: "1 open task in WL-PLAN-5" }
+    elsewhere({ specs: [2] })
+    expect(await screen.findByText("1 open task in WL-PLAN-5.")).toBeInTheDocument()
+    expect(reads(base)).toBe(before + 1)
+    expect(reads(`${base}/spec/2`)).toBe(0)
+  })
+
+  it("accepts a plan from a user story, and keeps the view in the link to a plan", async () => {
+    mockSpec(2).plans![1].acts = [{ act: "accept" }]
+    const { router } = await openPage("?by=userstory")
+    fireEvent.click(screen.getByRole("button", { name: /Sizes · In progress/ }))
+    const tip = await screen.findByRole("dialog", { name: /Sizes · In progress/ })
+    fireEvent.click(within(tip).getByRole("link", { name: "Go to WL-PLAN-8" }))
+    await waitFor(() => expect(router.state.location.href).toBe("/projects/p1/progress?by=userstory#p-WL-US-21-WL-PLAN-8"))
+    expect(chevron("WL-US-21")).toHaveAttribute("aria-expanded", "true")
+    const line = document.getElementById("p-WL-US-21-WL-PLAN-8")!
+    await press("Accept", "Accept WL-PLAN-8", line)
+    expect(posted()).toEqual([{ path: `${base}/accept`, body: { doc: 8 } }])
+    await waitFor(() => expect(within(line).queryByRole("button", { name: "Accept" })).not.toBeInTheDocument())
+  })
+
+  it("says so when the project has no accepted user story", async () => {
+    server.use(http.get(base, () => HttpResponse.json({ project: "p1", event_cursor: 0, counts: {}, bar: [], groups: [] })))
+    await openPage("?by=userstory")
+    expect(screen.getByText("No user story in this project is accepted.")).toBeInTheDocument()
+  })
+})
+
 describe("cells (WL-REQ-1782)", () => {
   it("shows a cell's text on hover after a moment, and never takes the pointer", async () => {
     await openPage()
