@@ -5,9 +5,11 @@
 // Work items, owner/delegate, evidence, blockers, repositories, and
 // cost are all mapped directly from store.ListProjectWorkFacts (Task 3),
 // (*store.Store).GetActor, ListRepos, and ProjectCost — no board adapter, no
-// invented state. Pinned focus and the next governed decision are the curated
-// v0 cards backed by the project row (migration 0013); each stays nil until a
-// lead sets it via PinProjectFocus / SetProjectNextDecision.
+// invented state. The active rally and the running agent sessions come from
+// ActiveRally and OpenAgentSessionsForProject. Pinned focus and the next
+// governed decision are the curated v0 cards backed by the project row
+// (migration 0013); each stays nil until a lead sets it via PinProjectFocus /
+// SetProjectNextDecision.
 package api
 
 import (
@@ -222,6 +224,18 @@ func (s *server) assembleProjectCockpit(ctx context.Context, id string) (*model.
 	if err != nil {
 		return nil, err
 	}
+	decision, err := buildNextDecision(p, resolveActor)
+	if err != nil {
+		return nil, err
+	}
+	rally, err := s.cockpitRally(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	sessions, err := s.cockpitAgentSessions(ctx, p.ID, resolveActor)
+	if err != nil {
+		return nil, err
+	}
 
 	return &model.CockpitProjection{
 		CanonicalURL: "/projects/" + p.ID,
@@ -230,25 +244,101 @@ func (s *server) assembleProjectCockpit(ctx context.Context, id string) (*model.
 			Name:  string(selectMode(modeFactsForProject(*p))),
 			Basis: operationsModeBasis,
 		},
+		Rally:             rally,
 		PinnedFocus:       pinnedFocus,
 		RankingFocus:      focus,
-		NextDecision:      buildNextDecision(p),
+		NextDecision:      decision,
 		Work:              work,
+		AgentSessions:     sessions,
 		SecondaryConcerns: secondary,
 		Repositories:      toCockpitRepositories(repos),
 		Cost:              toCostReportJSON(cost),
 	}, nil
 }
 
+// cockpitRally reads projectID's active rally (WL-REQ-99), nil when it has
+// none: a draft rally steers nothing and is not shown.
+func (s *server) cockpitRally(ctx context.Context, projectID string) (*model.CockpitRally, error) {
+	rally, err := s.st.ActiveRally(ctx, projectID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	total, err := s.st.RallyMemberCount(ctx, rally.ID)
+	if err != nil {
+		return nil, err
+	}
+	tree, err := s.st.BlockerTree(ctx, rally.ID)
+	if err != nil {
+		return nil, err
+	}
+	return buildCockpitRally(rally, total, tree), nil
+}
+
+// buildCockpitRally maps a rally, its direct member count and its open-blocker
+// tree. The tree's depth-1 nodes are those same members still open, so Done is
+// what is left of the count. A member joined to the rally by two kinds of
+// dependency has a node per edge and is one member. The subtraction stays
+// non-negative because a rally carries no plan_doc, so no plan's task enters
+// the tree, and because both readers skip deleted tasks.
+func buildCockpitRally(rally *model.Task, total int, tree model.BlockerTree) *model.CockpitRally {
+	open := []model.CockpitRallyMember{}
+	seen := map[string]bool{}
+	for _, b := range tree.Blockers {
+		if b.Depth != 1 || seen[b.ID] {
+			continue
+		}
+		seen[b.ID] = true
+		open = append(open, model.CockpitRallyMember{ID: b.ID, Title: b.Title, URL: "/tasks/" + b.ID})
+	}
+	return &model.CockpitRally{
+		ID:    rally.ID,
+		Title: string(rally.Title),
+		URL:   "/tasks/" + rally.ID,
+		Done:  total - len(open),
+		Total: total,
+		Open:  open,
+	}
+}
+
+// cockpitAgentSessions reads the agent sessions running on projectID's tasks,
+// most recently seen first.
+func (s *server) cockpitAgentSessions(ctx context.Context, projectID string, resolveActor func(string) (*store.Actor, error)) ([]model.CockpitAgentSession, error) {
+	rows, err := s.st.OpenAgentSessionsForProject(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.CockpitAgentSession, 0, len(rows))
+	for _, r := range rows {
+		actor, err := resolveActorSummary(r.ActorID, resolveActor)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, model.CockpitAgentSession{
+			Task:         r.TaskID,
+			TaskTitle:    r.TaskTitle,
+			TaskURL:      "/tasks/" + r.TaskID,
+			Actor:        actor,
+			Agent:        r.Agent,
+			AgentVersion: r.AgentVersion,
+			StartedAt:    r.StartedAt,
+			LastSeenAt:   r.LastSeenAt,
+		})
+	}
+	return out, nil
+}
+
 // buildPinnedFocus maps the project's curated "Pinned focus" card (migration
 // 0013): nil when no note is set, otherwise the note plus the resolved pinner.
 // Only a real actor-lookup error propagates — an unknown pinner falls back to
-// its raw string and never fails the whole cockpit (see pinnedBySummary).
+// its raw string and never fails the whole cockpit (see curatedActorSummary).
 func buildPinnedFocus(p *store.Project, resolveActor func(string) (*store.Actor, error)) (*model.Focus, error) {
 	if p.FocusNote == "" {
 		return nil, nil
 	}
-	by, err := pinnedBySummary(p.FocusPinnedBy, resolveActor)
+	by, err := curatedActorSummary(p.FocusPinnedBy, resolveActor)
 	if err != nil {
 		return nil, err
 	}
@@ -259,26 +349,27 @@ func buildPinnedFocus(p *store.Project, resolveActor func(string) (*store.Actor,
 	}, nil
 }
 
-// pinnedBySummary resolves a pinned-focus "pinned by" value, which may be an
-// actor id or a plain display name seeded before the pinner had an actor row.
+// curatedActorSummary resolves the person a curated card names (who pinned the
+// focus, who is accountable for the next decision), which may be an actor id
+// or a plain display name seeded before that person had an actor row.
 // A resolved actor yields its id and display name; a non-empty value that
 // resolves to no actor falls back to the raw value as the name (so a seeded
 // name still shows); an empty value yields nil. store.ErrNotFound is the "no
 // such actor" signal and takes the fallback path — only some other lookup
-// error propagates, so an unknown pinner never fails the whole cockpit.
-func pinnedBySummary(pinnedBy string, resolveActor func(string) (*store.Actor, error)) (*model.ActorSummary, error) {
-	if pinnedBy == "" {
+// error propagates, so an unknown person never fails the whole cockpit.
+func curatedActorSummary(person string, resolveActor func(string) (*store.Actor, error)) (*model.ActorSummary, error) {
+	if person == "" {
 		return nil, nil
 	}
-	a, err := resolveActor(pinnedBy)
+	a, err := resolveActor(person)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return &model.ActorSummary{Name: pinnedBy}, nil
+			return &model.ActorSummary{Name: person}, nil
 		}
 		return nil, err
 	}
 	if a == nil {
-		return &model.ActorSummary{Name: pinnedBy}, nil
+		return &model.ActorSummary{Name: person}, nil
 	}
 	return &model.ActorSummary{ID: a.ID, Name: displayNameOrID(a)}, nil
 }
@@ -287,15 +378,20 @@ func pinnedBySummary(pinnedBy string, resolveActor func(string) (*store.Actor, e
 // 0013): nil when no title is set, otherwise the title, who is accountable,
 // and the readiness note. Subject/Actions/Evidence stay at their zero values —
 // the curated v0 card carries none.
-func buildNextDecision(p *store.Project) *model.CockpitDecision {
+func buildNextDecision(p *store.Project, resolveActor func(string) (*store.Actor, error)) (*model.CockpitDecision, error) {
 	if p.DecisionTitle == "" {
-		return nil
+		return nil, nil
+	}
+	accountable, err := curatedActorSummary(p.DecisionAccountable, resolveActor)
+	if err != nil {
+		return nil, err
 	}
 	return &model.CockpitDecision{
-		Title:       p.DecisionTitle,
-		Accountable: p.DecisionAccountable,
-		Readiness:   p.DecisionReadiness,
-	}
+		Title:            p.DecisionTitle,
+		Accountable:      p.DecisionAccountable,
+		AccountableActor: accountable,
+		Readiness:        p.DecisionReadiness,
+	}, nil
 }
 
 // mapWorkItem builds one cockpit work item from a project work fact. blocked
