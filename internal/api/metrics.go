@@ -162,10 +162,6 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		Help: "Task-scoped token mints (POST /tasks/{id}/tokens, WL-REQ-48), by outcome (" +
 			strings.Join(taskTokenOutcomes, ", ") + ").",
 	}, []string{"outcome"})
-	s.formSubmissions = prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "worklode_web_form_submissions_total",
-		Help: "Web UI write-form submissions, by form (deliverable, milestone_reference) and outcome (created, invalid, forbidden, not_found, error); \"created\" is an accepted submission.",
-	}, []string{"form", "outcome"})
 	s.progressWrites = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_progress_writes_total",
 		Help: "Cockpit writes issued by a page script through the WL-REQ-1338 gate (the Progress page, and the document and task pages' Accept and Publish), by route (" +
@@ -435,7 +431,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	// built here rather than in NewServer: this is where the registerer is.
 	s.mdcache = mdrender.NewCache(reg)
 	reg.MustRegister(s.requests, s.durations, s.syncRuns, s.syncDuration, s.syncItems, s.assignments,
-		s.cockpitProjections, s.cockpitRootCauseCalls, s.navigations, s.homeRenders, s.spaRequests, s.inboxRenders, s.formSubmissions, s.progressWrites, s.progressFragmentRenders, s.taskTokens, s.authzDecisions, s.apiSessionRequests, s.refsDerived, s.refsNormalized, s.refRenames,
+		s.cockpitProjections, s.cockpitRootCauseCalls, s.navigations, s.homeRenders, s.spaRequests, s.inboxRenders, s.progressWrites, s.progressFragmentRenders, s.taskTokens, s.authzDecisions, s.apiSessionRequests, s.refsDerived, s.refsNormalized, s.refRenames,
 		s.approvalDecisions, s.approvalActs, s.approvalRequirements, s.approvalFlowApplies,
 		s.crewChanges,
 		s.milestoneChanges,
@@ -531,11 +527,6 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	// on them reads as a flat zero rather than as no-data.
 	for _, outcome := range inboxRenderOutcomes {
 		s.inboxRenders.WithLabelValues(outcome)
-	}
-	for _, form := range []string{"deliverable", formMilestoneRef} {
-		for _, outcome := range []string{"created", "invalid", "forbidden", "not_found", "error"} {
-			s.formSubmissions.WithLabelValues(form, outcome)
-		}
 	}
 	// Every route/outcome pair, so a route nobody has exercised reads as a
 	// flat zero rather than as no-data — the difference that matters for
@@ -1063,23 +1054,6 @@ func (s *server) observeInboxRender(outcome string) {
 	s.inboxRenders.WithLabelValues(outcome).Inc()
 }
 
-// formOutcome classifies a creation-form error for the
-// worklode_web_form_submissions_total outcome label. Rejected input and a
-// refused cross-origin POST are recorded by their handlers as "invalid" and
-// "forbidden" — neither is an error here.
-func formOutcome(err error) string {
-	if err == nil {
-		return "created"
-	}
-	if errors.Is(err, store.ErrNotFound) {
-		return "not_found"
-	}
-	if errors.Is(err, store.ErrInvalidInput) {
-		return "invalid"
-	}
-	return "error"
-}
-
 // observeAuthz records one authorization decision, called exactly once per
 // guarded request from apiGuard (API) and webGuard (web). permPublic never
 // reaches an enforcement point, so it never appears as a label value.
@@ -1236,16 +1210,6 @@ func (s *server) observeApprovalFlowApply(outcome string) {
 		return
 	}
 	s.approvalFlowApplies.WithLabelValues(outcome).Inc()
-}
-
-// observeFormSubmission records one web creation-form submission, called
-// exactly once per POST from webform.go.
-// Nil-safe: tests build a *server directly without initMetrics.
-func (s *server) observeFormSubmission(form, outcome string) {
-	if s.formSubmissions == nil {
-		return
-	}
-	s.formSubmissions.WithLabelValues(form, outcome).Inc()
 }
 
 // progressWriteRoutes and progressWriteOutcomes bound

@@ -520,12 +520,6 @@ type server struct {
 	// observeInboxRender.
 	inboxRenders *prometheus.CounterVec
 
-	// formSubmissions counts the web UI's form POSTs, by form (deliverable,
-	// milestone_reference) and outcome; see webform.go and
-	// observeFormSubmission.
-	// These are the cockpit's form writes; the Progress page's script writes
-	// are counted by progressWrites.
-	formSubmissions *prometheus.CounterVec
 	// progressWrites counts the Progress page's script writes (WL-REQ-1338), by
 	// route and outcome; see webform.go and observeProgressWrite.
 	progressWrites *prometheus.CounterVec
@@ -832,19 +826,9 @@ func (s *server) registerCockpit(r *router) {
 	// The literal-segment patterns win over the {section} wildcard below for
 	// the destinations that are built; everything else still lands on the
 	// honest placeholder.
-	r.web("GET /projects/{id}/milestones", s.navWrap("milestones", s.milestonesPage))
-	r.web("POST /projects/{id}/milestones/{mid}/references", s.navWrap("milestones", s.addMilestoneReferenceFromForm))
 	// Not navWrapped: the page script fetches it and reads JSON back, so it
-	// is never a navigated page (WL-REQ-1338 rule 4), like /preview.
+	// is never a navigated page (WL-REQ-1338 rule 4).
 	r.web("POST /projects/{id}/tasks/publish", s.publishTasksFromPage)
-	r.web("GET /projects/{id}/deliverables", s.navWrap("deliverables", s.deliverablesPage))
-	r.web("GET /projects/{id}/deliverables/new", s.navWrap("deliverable_new", s.newDeliverablePage))
-	r.web("POST /projects/{id}/deliverables", s.navWrap("deliverable_new", s.createDeliverableFromForm))
-	r.web("POST /deliverables/{id}/report", s.navWrap("deliverables", s.reportDeliverableFromForm))
-	// The MarkdownInput component's fragment endpoint (WL-299): not
-	// navWrapped — it answers a fragment to the component's fetch, never a
-	// navigated page.
-	r.web("POST /preview", s.previewMarkdown)
 	r.web("GET /projects/{id}/{section}", s.navWrap("project_section", s.projectSectionPage))
 	// Knowledge is the document index at /docs, which the SPA serves
 	// (WL-REQ-331). /knowledge stays as a redirect so the rule's own spelling
@@ -1815,7 +1799,17 @@ func readQuery(r *http.Request, v any) error {
 // ErrUnknownBlob → 422, anything else → 500 with a generic body (the detail
 // is logged, not leaked).
 func (s *server) mapStoreErr(w http.ResponseWriter, err error) {
+	var fe *store.FieldError
 	switch {
+	case errors.As(err, &fe):
+		status := http.StatusUnprocessableEntity
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			status = http.StatusNotFound
+		case errors.Is(err, store.ErrReferenceExists):
+			status = http.StatusConflict
+		}
+		writeJSON(w, status, model.ErrorResponse{Error: fe.Error(), Fields: map[string]string{fe.Field: fe.Msg}})
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, http.StatusNotFound, "not found")
 	// A refusal about this row, not about the endpoint: the document accept

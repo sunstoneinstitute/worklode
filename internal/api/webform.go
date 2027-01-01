@@ -1,29 +1,17 @@
-// webform.go makes the cockpit writable: the two creation forms (a new task,
-// a declared deliverable) and the POST handlers behind them. Everything else
-// in the web UI is a projection; these are the only routes that write.
+// webform.go holds what the cockpit's remaining server-rendered writes share:
+// the same-origin guard, the form reader, the page renderer, the approval
+// acts, and the gate for page-script and web-app writes.
 //
-// Three properties hold for every handler here:
+// A form write goes through the same store code the JSON API uses, under the
+// event source "web", and answers with a redirect so a reload never writes
+// twice. It accepts only same-origin submissions (see sameOriginForm). The
+// session cookie is already SameSite=Lax; the header check is the second lock,
+// and the one that still holds in a deployment with no login provider, where
+// there is no cookie to withhold.
 //
-//   - They write through the same code the JSON API writes through
-//     (store.CreateTask via RecordEvent, recordDeliverable), so a task typed
-//     into a browser and one posted by the CLI are indistinguishable
-//     afterwards except for the event source, which is "web" precisely so
-//     that "who typed this" stays answerable.
-//   - They are POST-redirect-GET. A rejected submit re-renders the form with
-//     the message and everything the person typed; a successful one 303s to
-//     the created object, so a reload never creates a second one.
-//   - They accept only same-origin submissions (see sameOriginForm). The
-//     session cookie is already SameSite=Lax, which keeps a cross-site POST
-//     from carrying it; the header check is the second lock, and the one that
-//     still holds in a deployment with no login provider configured, where the
-//     subject is the anonymous authOpen one and there is no cookie to withhold.
-//
-// The creation forms carry permWebWrite and the decide route carries
-// permApprovalDecide (routeGuards), so reaching any of them is a policy
-// decision made in authz.go, not something these handlers re-check. The
-// decide route carries one gate more — requireSession, applied at
-// registration — because WL-REQ-124 makes deciding an approval a web-session
-// act rather than something a long-lived bearer token can do.
+// The decide route carries requireSession on top of its permission, because
+// WL-REQ-124 makes deciding an approval a web-session act rather than
+// something a long-lived bearer token can do.
 package api
 
 import (
@@ -49,16 +37,6 @@ import (
 // typed by a person, small enough that an unauthenticated open deployment
 // cannot be made to buffer megabytes per request.
 const maxWebForm = 256 << 10
-
-// deliverableFormValues are the deliverable form's fields as submitted.
-type deliverableFormValues struct {
-	Name        string
-	Description string
-	URL         string
-	Artifact    string
-	Label       bool
-	Milestone   string
-}
 
 // sameOriginForm reports whether a state-changing form submission came from
 // this application's own pages. Sec-Fetch-Site is authoritative where the
@@ -125,28 +103,6 @@ func parseWebForm(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// beginFormPost runs the three gates every creation-form POST shares —
-// same origin, a resolvable project, a readable body — counting the refusal
-// under the named form. A false ok means the response is already written.
-func (s *server) beginFormPost(w http.ResponseWriter, r *http.Request, form string) (ui.CockpitProject, bool) {
-	if !s.sameOriginForm(r) {
-		s.observeFormSubmission(form, "forbidden")
-		webErr(w, http.StatusForbidden, "cross-origin form submissions are not accepted")
-		return ui.CockpitProject{}, false
-	}
-	project, err := s.projectHeader(r.Context(), r.PathValue("id"))
-	if err != nil {
-		s.observeFormSubmission(form, formOutcome(err))
-		s.webStoreErr(w, err)
-		return ui.CockpitProject{}, false
-	}
-	if !parseWebForm(w, r) {
-		s.observeFormSubmission(form, "invalid")
-		return ui.CockpitProject{}, false
-	}
-	return project, true
-}
-
 // renderWeb writes one rendered page with the given status. Form pages use it
 // for the 422 re-render; the plain GET pages go through it too, so the
 // content type and the Content-Security-Policy are set in one place — every
@@ -178,141 +134,6 @@ func (s *server) renderWeb(w http.ResponseWriter, r *http.Request, status int, p
 	if err := c.Render(ctx, w); err != nil {
 		s.log.Error("render "+page, "err", err)
 	}
-}
-
-// --- deliverables -----------------------------------------------------------
-
-// deliverablesPage handles GET /projects/{id}/deliverables: the project's
-// declared deliverables and the affordance to declare another. It replaces
-// the honest placeholder this destination used to render.
-func (s *server) deliverablesPage(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	project, err := s.projectHeader(ctx, r.PathValue("id"))
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	items, err := s.st.ListDeliverables(ctx, project.ID)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	milestones, err := s.st.ListMilestones(ctx, project.ID)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	s.renderWeb(w, r, http.StatusOK, "deliverables page", ui.Deliverables(deliverablesView(project, items, milestones)))
-}
-
-// newDeliverablePage handles GET /projects/{id}/deliverables/new.
-func (s *server) newDeliverablePage(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	project, err := s.projectHeader(ctx, r.PathValue("id"))
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	milestones, err := s.st.ListMilestones(ctx, project.ID)
-	if err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	s.renderWeb(w, r, http.StatusOK, "new deliverable page",
-		ui.NewDeliverable(newDeliverableView(project, deliverableFormValues{}, milestones, "")))
-}
-
-// createDeliverableFromForm handles POST /projects/{id}/deliverables: declare
-// the deliverable and 303 back to the list, or re-render at 422.
-func (s *server) createDeliverableFromForm(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	project, ok := s.beginFormPost(w, r, "deliverable")
-	if !ok {
-		return
-	}
-
-	values := deliverableFormValues{
-		Name:        strings.TrimSpace(r.PostFormValue("name")),
-		Description: strings.TrimSpace(r.PostFormValue("description")),
-		URL:         strings.TrimSpace(r.PostFormValue("url")),
-		Artifact:    strings.TrimSpace(r.PostFormValue("artifact")),
-		Label:       r.PostFormValue("label") != "",
-		Milestone:   strings.TrimSpace(r.PostFormValue("milestone")),
-	}
-	in, msg := validateDeliverable(project.ID, values.Name, values.Description, values.URL, values.Artifact, values.Label, values.Milestone, actorIDFrom(r))
-	if msg != "" {
-		s.observeFormSubmission("deliverable", "invalid")
-		milestones, err := s.st.ListMilestones(ctx, project.ID)
-		if err != nil {
-			s.webStoreErr(w, err)
-			return
-		}
-		s.renderWeb(w, r, http.StatusUnprocessableEntity, "new deliverable page",
-			ui.NewDeliverable(newDeliverableView(project, values, milestones, formMessage(msg))))
-		return
-	}
-
-	if _, err := s.recordDeliverable(ctx, "web", in); err != nil {
-		s.observeFormSubmission("deliverable", formOutcome(err))
-		s.webStoreErr(w, err)
-		return
-	}
-	s.observeFormSubmission("deliverable", "created")
-	http.Redirect(w, r, "/projects/"+project.ID+"/deliverables", http.StatusSeeOther)
-}
-
-// reportDeliverableFromForm handles POST /deliverables/{id}/report: the
-// Report control on a deliverable row (WL-RULE-121). Deliverable ids are globally
-// unique, so the route needs no project segment; the redirect back to the
-// project's deliverables page reads the project off the deliverable instead.
-//
-// It is not beginFormPost's shape — that one resolves a project from the path
-// this route does not carry — so the two shared gates are applied here: same
-// origin, and a readable form body.
-func (s *server) reportDeliverableFromForm(w http.ResponseWriter, r *http.Request) {
-	if !s.sameOriginForm(r) {
-		s.observeDeliverableReport("web", "invalid")
-		webErr(w, http.StatusForbidden, "cross-origin form submissions are not accepted")
-		return
-	}
-	if !parseWebForm(w, r) {
-		s.observeDeliverableReport("web", "invalid")
-		return
-	}
-	id := r.PathValue("id")
-	d, err := s.st.GetDeliverable(r.Context(), id)
-	if err != nil {
-		s.observeDeliverableReport("web", deliverableReportOutcome(err))
-		s.webStoreErr(w, err)
-		return
-	}
-	// The menu offers only the five, so anything else is a hand-built request
-	// and gets the terse refusal rather than a re-rendered page.
-	state := r.PostFormValue("state")
-	if ok, msg := validReportState(state); !ok {
-		s.observeDeliverableReport("web", "invalid")
-		webErr(w, http.StatusUnprocessableEntity, msg)
-		return
-	}
-	if err := s.reportDeliverableState(r.Context(), "web", id, state,
-		actorIDFrom(r), strings.TrimSpace(r.PostFormValue("note"))); err != nil {
-		s.webStoreErr(w, err)
-		return
-	}
-	http.Redirect(w, r, "/projects/"+d.Project+"/deliverables", http.StatusSeeOther)
-}
-
-// formMessage turns a JSON-API validation message ("name is required") into
-// the sentence the form shows. The API's wording is terse by convention; a
-// person reading a form is owed a sentence.
-func formMessage(msg string) string {
-	switch msg {
-	case "name is required":
-		return "A name is required."
-	case "url must be an absolute http or https address":
-		return "The URL must be an absolute http:// or https:// address."
-	}
-	return strings.ToUpper(msg[:1]) + msg[1:] + "."
 }
 
 // --- approvals (WL-REQ-124) ----------------------------------------------

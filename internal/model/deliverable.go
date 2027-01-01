@@ -50,6 +50,9 @@ type Deliverable struct {
 // /api/v1/projects/{id}/deliverables.
 type DeliverableListResponse struct {
 	Deliverables []Deliverable `json:"deliverables"`
+	// ReportStates are the states a person may report, in the order a menu
+	// offers them (ArtifactStates).
+	ReportStates []string `json:"report_states"`
 }
 
 // CreateDeliverableInput is the request body for declaring a deliverable
