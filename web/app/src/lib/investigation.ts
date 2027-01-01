@@ -18,20 +18,24 @@ export const SUNSTONE_WAY = [
 
 export type WayStage = (typeof SUNSTONE_WAY)[number]["value"]
 
-/** Sign-off roles are Keycloak groups */
-const SIGN_OFF_ROLES: Record<string, string> = {
-  editors: "Editor",
-  "science-leads": "Science Lead",
-  "analysis-reviewers": "Analysis reviewer",
-  "domain-experts": "Domain Expert",
-  "report-buddies": "Report buddy",
-  journalists: "Journalist",
-  "data-scientists": "Data Scientist",
-  publishers: "Publisher",
+/** Sign-off roles are Keycloak groups; `one` completes "waiting for …" */
+const SIGN_OFF_ROLES: Record<string, { label: string; one: string }> = {
+  editors: { label: "Editor", one: "an Editor" },
+  "science-leads": { label: "Science Lead", one: "the Science Lead" },
+  "analysis-reviewers": { label: "Analysis reviewer", one: "an Analysis reviewer" },
+  "domain-experts": { label: "Domain Expert", one: "a Domain Expert" },
+  "report-buddies": { label: "Report buddy", one: "a Report buddy" },
+  journalists: { label: "Journalist", one: "a Journalist" },
+  "data-scientists": { label: "Data Scientist", one: "a Data Scientist" },
+  publishers: { label: "Publisher", one: "a Publisher" },
 }
 
 export function roleLabel(role: string) {
-  return SIGN_OFF_ROLES[role] ?? humanize(role)
+  return SIGN_OFF_ROLES[role]?.label ?? humanize(role)
+}
+
+export function oneOfRole(role: string) {
+  return SIGN_OFF_ROLES[role]?.one ?? `someone in the ${humanize(role)} role`
 }
 
 /** The roles a person can have on a project's Crew */
