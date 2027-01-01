@@ -957,12 +957,17 @@ func TestApprovalTableNamesWhoItAwaits(t *testing.T) {
 		{Approval: model.Approval{ID: 4, EntityKind: "deliverable", EntityID: "WL-DEL-2", Lane: "report/buddy",
 			SubjectRevision: "v1+WL-DEL-1@v2", State: "awaiting", CreatedAt: at},
 			Title: "Report", Project: "worklode"},
+		// It names nobody, so it waits on the document's owner.
+		{Approval: model.Approval{ID: 5, EntityKind: "doc", EntityID: "doc:12",
+			SubjectRevision: "1", State: "awaiting", CreatedAt: at},
+			Title: "Submitted without reviewers", Project: "worklode",
+			Doc: &model.ApprovalDoc{Kind: "plan", Status: "draft", Owner: &model.ActorSummary{ID: "dana", Name: "Dana Owner"}}},
 	})
 	out := buf.String()
 	// A decision names the revision exactly, so the table never cuts it.
 	for _, want := range []string{"LANE", "REVISION", "report/buddy", "v1+WL-DEL-1@v2", "0123456789abcdef0123456789abcdef01234567",
 		"ID", "KIND", "AWAITING", "PROJECT", "REQUESTED", "TITLE",
-		"doc", "pr", "Bob Reviewer", "carol", "reviewers", "worklode",
+		"doc", "pr", "Bob Reviewer", "carol", "reviewers", "Dana Owner", "worklode",
 		"Approvals for documents", "Fix the thing"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("ApprovalTable output missing %q:\n%s", want, out)

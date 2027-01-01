@@ -9,6 +9,9 @@ import "time"
 type HomeResponse struct {
 	Mode  string     `json:"mode"`
 	Cards []HomeCard `json:"cards"`
+	// WaitingDocuments wait for the caller's decision (WL-REQ-1998), absent when
+	// none does. The brief does not repeat them.
+	WaitingDocuments []WaitingDocument `json:"waiting_documents,omitempty"`
 	// Brief is the Morning Brief (WL-REQ-1768), absent when there is nothing
 	// to report and outside mode "actor".
 	Brief *MorningBrief `json:"brief,omitempty"`

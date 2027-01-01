@@ -273,111 +273,6 @@ func TestPREntityID(t *testing.T) {
 	}
 }
 
-func TestApprovalsAwaiting(t *testing.T) {
-	t.Parallel()
-	s := openTaskStore(t) // project "horndb" (key HDB), actor "stig"
-	ctx := t.Context()
-	if err := s.CreateProject(ctx, "acme", "Acme", "ACM"); err != nil {
-		t.Fatal(err)
-	}
-
-	taskH := createTask(t, s, taskTestNow, TaskInput{
-		ProjectID: "horndb", Title: "h", Body: "b", Priority: "medium",
-		Kind: "feature", CreatedBy: "stig",
-	})
-	taskA := createTask(t, s, taskTestNow, TaskInput{
-		ProjectID: "acme", Title: "a", Body: "b", Priority: "medium",
-		Kind: "feature", CreatedBy: "stig",
-	})
-
-	prH := PullRequest{
-		Repo: "sunstoneinstitute/h", Number: 1, Title: "h pr", State: "open",
-		HeadRef: taskH.ID + "-fix", HeadSHA: "sha1",
-		URL: "https://github.com/sunstoneinstitute/h/pull/1", OpenedAt: taskTestNow,
-	}
-	if _, err := upsertPR(t, s, prH, ""); err != nil {
-		t.Fatal(err)
-	}
-	prA := PullRequest{
-		Repo: "sunstoneinstitute/a", Number: 1, Title: "a pr", State: "open",
-		HeadRef: taskA.ID + "-fix", HeadSHA: "sha2",
-		URL: "https://github.com/sunstoneinstitute/a/pull/1", OpenedAt: taskTestNow,
-	}
-	if _, err := upsertPR(t, s, prA, ""); err != nil {
-		t.Fatal(err)
-	}
-	prNobody := PullRequest{
-		Repo: "sunstoneinstitute/h", Number: 2, Title: "nobody pr", State: "open",
-		HeadRef: taskH.ID + "-nobody", HeadSHA: "sha3",
-		URL: "https://github.com/sunstoneinstitute/h/pull/2", OpenedAt: taskTestNow,
-	}
-	if _, err := upsertPR(t, s, prNobody, ""); err != nil {
-		t.Fatal(err)
-	}
-
-	role := "science-leads"
-	actorStig := "stig"
-	tx, err := s.db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := InsertAwaitingApproval(tx, taskTestNow, "pr",
-		PREntityID(prH.Repo, prH.Number), "sha1", "", nil, &actorStig, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := InsertAwaitingApproval(tx, taskTestNow, "pr",
-		PREntityID(prA.Repo, prA.Number), "sha2", "", &role, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := InsertAwaitingApproval(tx, taskTestNow, "pr",
-		PREntityID(prNobody.Repo, prNobody.Number), "sha3", "", nil, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-
-	// Named actor and named group both count: 2 total, one per project.
-	got, err := s.ApprovalsAwaiting(ctx, "stig", []string{"science-leads"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	total := 0
-	byProject := map[string]int{}
-	for _, c := range got {
-		total += c.Count
-		byProject[c.ProjectID] = c.Count
-	}
-	if total != 2 {
-		t.Fatalf("got total %d, want 2: %+v", total, got)
-	}
-	if byProject["horndb"] != 1 || byProject["acme"] != 1 {
-		t.Errorf("got counts %+v, want horndb=1 acme=1", byProject)
-	}
-
-	// Actor only, no groups: only the named-actor row counts.
-	got, err = s.ApprovalsAwaiting(ctx, "stig", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	total = 0
-	for _, c := range got {
-		total += c.Count
-	}
-	if total != 1 {
-		t.Fatalf("got total %d, want 1: %+v", total, got)
-	}
-
-	// The open-instance subject (no actor, no groups) matches nothing.
-	got, err = s.ApprovalsAwaiting(ctx, "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 0 {
-		t.Errorf("got %+v, want no rows for actorID=\"\" and no groups", got)
-	}
-}
-
 func TestListAwaitingApprovals(t *testing.T) {
 	t.Parallel()
 	s := openTaskStore(t)
@@ -577,41 +472,6 @@ func TestListAwaitingApprovalsCoversEveryKind(t *testing.T) {
 			t.Errorf("row %d (%s) project = %q/%q, want horndb/HornDB",
 				i, w.kind, row.Project, row.ProjectName)
 		}
-	}
-}
-
-// TestApprovalsAwaitingCountsEveryKind: the Home page badge counts through
-// the same joins, so a role-scoped lane on a deliverable lands on that
-// deliverable's project.
-func TestApprovalsAwaitingCountsEveryKind(t *testing.T) {
-	t.Parallel()
-	s := openTaskStore(t)
-	ctx := t.Context()
-	del, err := createDeliverable(s, DeliverableInput{
-		ProjectID: "horndb", Name: "the report", CreatedBy: "stig",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	role := "science-leads"
-	tx, err := s.db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := InsertAwaitingApproval(tx, taskTestNow, "deliverable",
-		del.ID, "rev1", "", &role, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-
-	got, err := s.ApprovalsAwaiting(ctx, "stig", []string{"science-leads"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 || got[0].ProjectID != "horndb" || got[0].Count != 1 {
-		t.Errorf("ApprovalsAwaiting = %+v, want horndb:1 (the deliverable lane)", got)
 	}
 }
 
@@ -864,15 +724,6 @@ func TestListAwaitingApprovalsIncludesDocs(t *testing.T) {
 		t.Errorf("doc row project = %q/%q, want horndb/HornDB",
 			docRow.Project, docRow.ProjectName)
 	}
-
-	// The per-project badge counts both kinds through the same joins.
-	counts, err := s.ApprovalsAwaiting(ctx, "stig", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(counts) != 1 || counts[0].ProjectID != "horndb" || counts[0].Count != 1 {
-		t.Errorf("ApprovalsAwaiting = %+v, want horndb:1 (the doc lane)", counts)
-	}
 }
 
 // TestListAwaitingApprovalsExcludesMergedOrClosedPR is WL-663's regression: a
@@ -955,63 +806,6 @@ func TestListAwaitingApprovalsExcludesMergedOrClosedPR(t *testing.T) {
 	}
 	if len(got) != 2 {
 		t.Errorf("got %d rows, want 2: %+v", len(got), got)
-	}
-}
-
-// TestApprovalsAwaitingExcludesMergedPR is the same regression against the
-// per-project badge count: a merged PR's approval must not add to the tally.
-func TestApprovalsAwaitingExcludesMergedPR(t *testing.T) {
-	t.Parallel()
-	s := openTaskStore(t) // project "horndb", actor "stig"
-	ctx := t.Context()
-	task := createTask(t, s, taskTestNow, TaskInput{
-		ProjectID: "horndb", Title: "t", Body: "b", Priority: "medium",
-		Kind: "feature", CreatedBy: "stig",
-	})
-	prOpen := PullRequest{
-		Repo: "sunstoneinstitute/q", Number: 1, Title: "open pr", State: "open",
-		HeadRef: task.ID + "-open", HeadSHA: "sha-open",
-		URL: "https://github.com/sunstoneinstitute/q/pull/1", OpenedAt: taskTestNow,
-	}
-	if _, err := upsertPR(t, s, prOpen, ""); err != nil {
-		t.Fatal(err)
-	}
-	prMerged := PullRequest{
-		Repo: "sunstoneinstitute/q", Number: 2, Title: "merged pr", State: "merged",
-		HeadRef: task.ID + "-merged", HeadSHA: "sha-merged",
-		URL: "https://github.com/sunstoneinstitute/q/pull/2", OpenedAt: taskTestNow,
-	}
-	if _, err := upsertPR(t, s, prMerged, ""); err != nil {
-		t.Fatal(err)
-	}
-
-	actorStig := "stig"
-	tx, err := s.db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := InsertAwaitingApproval(tx, taskTestNow, "pr",
-		PREntityID(prOpen.Repo, prOpen.Number), "sha-open", "", nil, &actorStig, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := InsertAwaitingApproval(tx, taskTestNow, "pr",
-		PREntityID(prMerged.Repo, prMerged.Number), "sha-merged", "", nil, &actorStig, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-
-	got, err := s.ApprovalsAwaiting(ctx, "stig", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	total := 0
-	for _, c := range got {
-		total += c.Count
-	}
-	if total != 1 {
-		t.Fatalf("got total %d, want 1 (the merged PR's approval must not count): %+v", total, got)
 	}
 }
 

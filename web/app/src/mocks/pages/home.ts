@@ -23,6 +23,19 @@ function seed(): Home {
       },
       { project: "p2", name: "Data platform", key: "DP", role: "Member", signal: "You are on this project", in_progress: 0, in_review: 0, blocked: 0, crew: [], crew_more: 0 },
     ],
+    waiting_documents: [
+      {
+        ref: "WL-SPEC-3",
+        title: "Launch plan",
+        kind: "spec",
+        url: "/projects/p1/spec/3#review",
+        project: "p1",
+        project_name: "Worklode",
+        submitted_by: { id: "ada", name: "Ada Lovelace" },
+        submitted_at: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+        needs_reviewer: false,
+      },
+    ],
     brief: {
       cutoff: 412,
       can_review: true,

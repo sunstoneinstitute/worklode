@@ -166,6 +166,8 @@ function Review({ page }: { page: DocPage }) {
   return (
     <Section
       title="Review"
+      id="review"
+      className="scroll-mt-(--fragment-offset)"
       actions={
         page.accept || page.publish ? (
           <div className="flex flex-wrap items-center gap-2.5">

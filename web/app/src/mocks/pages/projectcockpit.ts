@@ -106,6 +106,19 @@ export function fullCockpit(): Cockpit {
         holds: [{ id: "WL-7", title: "Shoot the cover", url: "/tasks/WL-7", priority: "low" }],
       },
     ],
+    waiting_documents: [
+      {
+        ref: "WL-SPEC-3",
+        title: "Launch plan",
+        kind: "spec",
+        url: "/projects/p1/spec/3#review",
+        project: "p1",
+        project_name: "Worklode",
+        submitted_by: { id: "ada", name: "Ada Lovelace" },
+        submitted_at: minutesAgo(3 * 24 * 60),
+        needs_reviewer: false,
+      },
+    ],
     cost: {
       days: [],
       totals: [{ currency: "USD", cost_amount: "41.237000", unpriced_tokens: 1_640_000, overhead: { cost_amount: "3.500000", unpriced_tokens: 0 } }],

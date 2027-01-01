@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
 	"github.com/sunstoneinstitute/worklode/internal/cli"
@@ -711,5 +712,98 @@ func TestWebAppReviewPage(t *testing.T) {
 	}
 	if len(got.Rounds) != 1 || got.Rounds[0].Verdict != "approved" || got.Rounds[0].Actor != "a" {
 		t.Errorf("review rounds = %+v, want one approved round by a", got.Rounds)
+	}
+}
+
+// TestWebAppWaitingDocument submits a plan that has no reviewers and finds it
+// where its owner starts: in what Home and the project's Overview list first
+// (WL-REQ-1998), and nowhere for anybody else.
+func TestWebAppWaitingDocument(t *testing.T) {
+	ctx := context.Background()
+	st := store.OpenTestStore(t)
+	iss := oidctest.NewIssuer(t)
+	// The doc-lifecycle loop opens the approval. It stops before the store closes.
+	loopCtx, stopLoop := context.WithCancel(ctx)
+	t.Cleanup(stopLoop)
+	handler, _, err := api.NewServer(st, api.Config{
+		BootstrapToken: bootstrapToken,
+		BackgroundCtx:  loopCtx,
+		EventPoll:      50 * time.Millisecond,
+		OIDCIssuer:     iss.URL(),
+		OIDCClientID:   iss.ClientID,
+		PublicURL:      "http://localhost:8080",
+		SessionSecret:  "e2e-session-secret",
+	})
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	admin := cli.NewClient(cli.Config{ServerURL: srv.URL, Token: bootstrapToken})
+	if _, _, err := admin.CreateProject(ctx, model.CreateProjectInput{ID: "web", Name: "Web Project", Key: "WEB"}); err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	sessions := map[string]string{"alice": webSession(t, srv.URL, iss, "alice"), "bob": webSession(t, srv.URL, iss, "bob")}
+	tok, _, err := admin.CreateToken(ctx, "alice", "e2e waiting document", nil)
+	if err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+	alice := cli.NewClient(cli.Config{ServerURL: srv.URL, Token: tok.Token})
+	plan, _, err := alice.CreateDoc(ctx, model.CreateDocInput{
+		Project: "web", Kind: "plan", Number: 1, Slug: "lamps", Body: "# Hang the lamps\n\n## 1. Goal {#sec-1}\n\nLight.\n",
+	})
+	if err != nil {
+		t.Fatalf("create plan: %v", err)
+	}
+	if _, _, err := alice.SubmitDoc(ctx, plan.ID); err != nil {
+		t.Fatalf("submit plan: %v", err)
+	}
+
+	// read is what path lists for who, once the page there is the app.
+	read := func(who, page, path string) []model.WaitingDocument {
+		t.Helper()
+		get := func(path string) string {
+			req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+			if err != nil {
+				t.Fatalf("build GET %s: %v", path, err)
+			}
+			req.Header.Set("Cookie", "wl_session="+sessions[who])
+			resp, err := noRedirect.Do(req)
+			if err != nil {
+				t.Fatalf("GET %s: %v", path, err)
+			}
+			defer resp.Body.Close()
+			body, _ := io.ReadAll(resp.Body)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("GET %s as %s = %d (body %s)", path, who, resp.StatusCode, body)
+			}
+			return string(body)
+		}
+		if body := get(page); !isAppShell(body) {
+			t.Fatalf("%s is not the SPA shell: %.200s", page, body)
+		}
+		var got struct {
+			Waiting []model.WaitingDocument `json:"waiting_documents"`
+		}
+		if err := json.Unmarshal([]byte(get(path)), &got); err != nil {
+			t.Fatalf("decode %s: %v", path, err)
+		}
+		return got.Waiting
+	}
+	for deadline := time.Now().Add(20 * time.Second); len(read("alice", "/", "/api/v1/home")) == 0; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the submitted plan never came to wait for its owner")
+		}
+	}
+	for page, path := range map[string]string{"/": "/api/v1/home", "/projects/web": "/api/v1/projects/web/cockpit"} {
+		got := read("alice", page, path)
+		if len(got) != 1 || got[0].Ref != "WEB-PLAN-1" || got[0].URL != "/projects/web/plan/1#review" ||
+			got[0].NeedsReviewer || got[0].SubmittedBy == nil || got[0].SubmittedBy.ID != "alice" {
+			t.Errorf("%s lists %+v for the owner, want WEB-PLAN-1, submitted by her", page, got)
+		}
+		if got := read("bob", page, path); len(got) != 0 {
+			t.Errorf("%s lists %+v for somebody else, want nothing", page, got)
+		}
 	}
 }

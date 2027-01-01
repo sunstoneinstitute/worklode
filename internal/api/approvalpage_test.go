@@ -112,7 +112,7 @@ func TestApprovalQueueSaysWhoseAndWhy(t *testing.T) {
 	})
 	erin, dana, held, notHeld := "erin", "dana", "crew-backbone", "crew-science"
 	erins := reviewsDocRow(t, st, "other", 1, "Erin owes this", "erin", nil, &erin)
-	nobodys := reviewsDocRow(t, st, "other", 2, "Nobody owes this", "erin", nil, nil)
+	owners := reviewsDocRow(t, st, "other", 2, "Its owner owes this", "erin", nil, nil)
 	crews := reviewsDocRow(t, st, "other", 3, "Crew owes this", "erin", &held, nil)
 	otherCrews := reviewsDocRow(t, st, "other", 4, "Science owes this", "erin", &notHeld, nil)
 	danas := reviewsDocRow(t, st, "other", 5, "Dana owes this", "erin", nil, &dana)
@@ -124,7 +124,7 @@ func TestApprovalQueueSaysWhoseAndWhy(t *testing.T) {
 		"preferred_username": "dana", "name": "Dana", "groups": []string{"user", "crew-backbone"},
 	})
 	rows, order := approvalQueue(t, h, session, "")
-	if fmt.Sprint(order) != fmt.Sprint([]int64{erins, nobodys, crews, otherCrews, danas, ownNoFlow, ownSolo, unready}) {
+	if fmt.Sprint(order) != fmt.Sprint([]int64{erins, owners, crews, otherCrews, danas, ownNoFlow, ownSolo, unready}) {
 		t.Errorf("order = %v, want oldest first with nothing left out", order)
 	}
 	for _, c := range []struct {
@@ -134,12 +134,12 @@ func TestApprovalQueueSaysWhoseAndWhy(t *testing.T) {
 		want      model.ApprovalAct
 	}{
 		{"names somebody else", erins, "someone_else", model.ApprovalAct{Allowed: true}},
-		{"names nobody", nobodys, "nobody", model.ApprovalAct{Allowed: true}},
+		{"names nobody, erin's document", owners, "someone_else", model.ApprovalAct{Allowed: true}},
 		{"names my role", crews, "you", model.ApprovalAct{Allowed: true}},
 		{"names a role I lack", otherCrews, "someone_else",
 			model.ApprovalAct{Reason: "deciding this approval needs a role you do not hold"}},
 		{"names me", danas, "you", model.ApprovalAct{Allowed: true}},
-		{"mine, no flow", ownNoFlow, "nobody",
+		{"mine, no flow", ownNoFlow, "you",
 			model.ApprovalAct{Reason: "you authored this change, so you cannot decide it"}},
 		{"mine under a self-review flow", ownSolo, "you", model.ApprovalAct{Allowed: true, SelfReview: true}},
 		{"no revision", unready, "nobody",

@@ -504,9 +504,16 @@ func toCockpitRepositories(repos []model.RepoMapping) []model.Repository {
 // --- HTTP handler ------------------------------------------------------
 
 // projectCockpit handles GET /api/v1/projects/{id}/cockpit: the project
-// cockpit projection (see assembleProjectCockpit).
+// cockpit projection (see assembleProjectCockpit) and the documents in it that
+// wait for the caller (WL-REQ-1998).
 func (s *server) projectCockpit(w http.ResponseWriter, r *http.Request) {
 	proj, err := s.assembleProjectCockpit(r.Context(), r.PathValue("id"))
+	if err == nil {
+		var rows []model.AwaitingApproval
+		if rows, err = s.waitingOnCaller(r, model.ApprovalListParams{Project: proj.Project.ID, EntityKind: "doc"}); err == nil {
+			proj.WaitingDocuments, err = s.waitingDocuments(r.Context(), rows)
+		}
+	}
 	s.observeCockpitProjection(err)
 	if err != nil {
 		s.mapStoreErr(w, err)

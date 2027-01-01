@@ -114,8 +114,8 @@ func FlowRolesRender(w io.Writer, a model.Approval, roles []string) {
 // The title comes last and is the wrapping column, as in DocTable: it is the
 // widest value and the one a reader scans for. Who it awaits falls back to
 // the actor id when the actor has no display name, and to the required role
-// when the lane names a group rather than a person — a lane naming neither
-// (an unqualified PR lane) renders "-".
+// when the lane names a group rather than a person. A document's lane naming
+// neither waits on its owner; any other (an unqualified PR lane) renders "-".
 //
 // Decided rows add a NOTE column with why (WL-REQ-1847), when any has one.
 func ApprovalTable(w io.Writer, rows []model.AwaitingApproval) {
@@ -150,10 +150,14 @@ func ApprovalTable(w io.Writer, rows []model.AwaitingApproval) {
 }
 
 // approvalAwaits renders who a lane is waiting on, preferring a display name
-// over the raw actor id and falling back to the required role.
+// over the raw actor id and falling back to the required role. A document's
+// approval that names nobody waits on the document's owner.
 func approvalAwaits(a model.AwaitingApproval) string {
 	if a.RequiredActorName != nil && *a.RequiredActorName != "" {
 		return *a.RequiredActorName
+	}
+	if owner := a.WaitingOwner(); owner != nil {
+		return owner.Name
 	}
 	return awaits(a.RequiredActor, a.RequiredRole)
 }
