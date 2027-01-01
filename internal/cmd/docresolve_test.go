@@ -460,3 +460,51 @@ func TestResolveDocRefTiersFallsBackToBackbone(t *testing.T) {
 		t.Fatalf("ambiguous number: err = %v, want *AmbiguousRefError", err)
 	}
 }
+
+// WL-1902: the document list leaves out deleted documents, so a deleted spec's
+// ref meets a live plan with its number. The backbone knows both, and the spec
+// stays readable at its own number (WL-REQ-1650).
+func TestResolveDocRefTiersReadsDeletedSpecBehindPlan(t *testing.T) {
+	plan := model.Doc{ID: 9, Project: "worklode", ProjectKey: "WL", Kind: "plan", Number: 29, Slug: "task-hierarchy"}
+	other := model.Doc{ID: 10, Project: "cms", ProjectKey: "CMS", Kind: "plan", Number: 4, Slug: "other"}
+	deleted := map[string]int64{"WL-SPEC-29": 49, "CMS-SPEC-4": 50}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/docs/resolve", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := deleted[r.URL.Query().Get("ref")]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		writeTestJSON(t, w, model.Doc{ID: id, Kind: "spec"})
+	})
+	mux.HandleFunc("GET /api/v1/projects", func(w http.ResponseWriter, _ *http.Request) {
+		writeTestJSON(t, w, map[string]any{"projects": []model.Project{{ID: "cms", Key: "CMS"}}})
+	})
+	mux.HandleFunc("GET /api/v1/docs", func(w http.ResponseWriter, _ *http.Request) {
+		writeTestJSON(t, w, map[string]any{"docs": []model.Doc{other}})
+	})
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("LODE_SERVER", ts.URL)
+	t.Setenv("LODE_TOKEN", "test-token")
+	c, _, err := newAPIClientWithConfig(nil)
+	if err != nil {
+		t.Fatalf("client: %v", err)
+	}
+
+	for ref, want := range deleted {
+		got, section, err := resolveDocRefTiers(t.Context(), c, []model.Doc{plan}, "WL", ref+"#sec-2")
+		if err != nil || got.ID != want || section != "sec-2" {
+			t.Errorf("%s: got id %d section %q, err %v; want %d sec-2", ref, got.ID, section, err, want)
+		}
+	}
+
+	// A plan's number that no spec ever had keeps its own answer (WL-REQ-199)
+	plan.Number = 30
+	var mismatch *designdoc.KindMismatchError
+	if _, _, err := resolveDocRefTiers(t.Context(), c, []model.Doc{plan}, "WL", "WL-SPEC-30"); !errors.As(err, &mismatch) {
+		t.Errorf("WL-SPEC-30: err = %v, want *KindMismatchError", err)
+	}
+}
