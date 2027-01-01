@@ -84,6 +84,9 @@ with optional agent (default claude-code), ran_at and run. outcome is pass,
 different (right behaviour under other names, counted as passed), wrong or
 capped (stopped at the trial's limit). Other fields are ignored.
 
+Record only tasks that had no part in picking the setups. A setup picked because
+it did well on some tasks looks better on those tasks than it is on others.
+
 A run is keyed by batch, task, setup and run number, so sending a file again
 changes nothing and sending corrected outcomes corrects them.`,
 		Args: cobra.ExactArgs(1),
