@@ -158,11 +158,13 @@ Flags: --server
 - `lode project add` — Create a project
   Flags: --key, --name
 - `lode project crew` — List, or manage, a project's Crew
-- `lode project crew add` — Add an actor to a project's Crew
-  Flags: --deputy, --lead, --role
+- `lode project crew add` — Add an actor to a project's Crew, or invite somebody without one
+  Flags: --deputy, --email, --invite, --lead, --role
+- `lode project crew link` — Link an invitation to the actor who was invited
 - `lode project crew remove` — Remove an actor from a project's Crew
 - `lode project crew transfer` — Request, or cancel, a handoff of a project's lead
   Flags: --cancel
+- `lode project crew withdraw` — Withdraw an invitation nobody has used yet
 - `lode project focus` — Show a project's ranking focus (ordered list of concerns)
 - `lode project list` — List projects
 - `lode project rally` — Show a project's active rally and its transitive open blockers

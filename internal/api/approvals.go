@@ -592,7 +592,7 @@ func approvalRefusal(err error) (status int, msg string) {
 	case errors.Is(err, store.ErrForbidden):
 		// The store words these for the person who reads them
 		return http.StatusForbidden, err.Error()
-	case errors.Is(err, store.ErrProcess):
+	case errors.Is(err, store.ErrProcess), errors.Is(err, store.ErrProjectClosed):
 		return http.StatusConflict, err.Error()
 	}
 	return 0, ""

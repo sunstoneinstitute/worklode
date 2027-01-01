@@ -20,8 +20,7 @@ import (
 )
 
 // sessionOnlyTestPattern is the one route this file injects into a copy of
-// routeGuards to exercise sessionOnly (WL-REQ-1771): no production route
-// uses the flag yet.
+// routeGuards to exercise sessionOnly (WL-REQ-1771) on a read.
 const sessionOnlyTestPattern = "GET /api/v1/__test/sessiononly"
 
 // newAPIGuardTestServer builds a *server plus a mux carrying every /api/v1

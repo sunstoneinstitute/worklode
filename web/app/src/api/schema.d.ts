@@ -4871,6 +4871,100 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/contributors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List everyone ever given a task in a project */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ContributorListResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/crew-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tell the changes to a project's Crew, newest first */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CrewHistoryResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/decisions": {
         parameters: {
             query?: never;
@@ -5138,6 +5232,155 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Invite a person to a project's Crew before they can sign in */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["InviteCrewInput"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CrewInvitation"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/invitations/{inv}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Withdraw an invitation nobody has used yet */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    inv: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description No Content */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/invitations/{inv}/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Put an invited person on the Crew as the actor they sign in as */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    inv: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["LinkInvitationInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CrewMember"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/lead-handoff": {
         parameters: {
             query?: never;
@@ -5147,7 +5390,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Request a lead handoff; acceptance happens in the cockpit */
+        /** Request a lead handoff; the lead moves once both leads have accepted */
         post: {
             parameters: {
                 query?: never;
@@ -5213,6 +5456,126 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/lead-handoff/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept the pending lead handoff as its outgoing or incoming lead */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["LeadHandoffStepInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LeadHandoff"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/lead-handoff/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stand in for an outgoing lead who cannot accept, as editor or science lead */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["LeadHandoffStepInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LeadHandoff"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -12155,6 +12518,14 @@ export interface components {
         CompleteTaskInput: {
             message?: string;
         };
+        Contributor: {
+            actor?: string;
+            display_name?: string;
+            tasks?: number;
+        };
+        ContributorListResponse: {
+            contributors?: components["schemas"]["Contributor"][] | null;
+        };
         CostDay: {
             /** Format: int64 */
             cache_read_tokens?: number;
@@ -12300,6 +12671,30 @@ export interface components {
             description?: string;
             expires_at?: null | string;
         };
+        CrewHistoryEntry: {
+            /** Format: date-time */
+            at?: string;
+            by?: string;
+            /** Format: int64 */
+            event?: number;
+            text?: string;
+        };
+        CrewHistoryResponse: {
+            history?: components["schemas"]["CrewHistoryEntry"][] | null;
+        };
+        CrewInvitation: {
+            display_name?: string;
+            email?: string;
+            /** Format: int64 */
+            id?: number;
+            /** Format: date-time */
+            invited_at?: string;
+            invited_by?: string;
+            linked_actor?: string;
+            /** Format: date-time */
+            linked_at?: null | string;
+            role?: string;
+        };
         CrewListResponse: {
             crew?: components["schemas"]["CrewMember"][] | null;
         };
@@ -12307,6 +12702,7 @@ export interface components {
             actor?: string;
             /** Format: date-time */
             added_at?: string;
+            deputy?: boolean;
             display_name?: string;
             lead?: boolean;
             roles?: string[] | null;
@@ -13286,6 +13682,11 @@ export interface components {
         InstructionsResponse: {
             instructions?: components["schemas"]["Instruction"][] | null;
         };
+        InviteCrewInput: {
+            display_name?: string;
+            email?: string;
+            role?: string;
+        };
         JumpEntry: {
             fill?: string;
             ref?: string;
@@ -13299,6 +13700,8 @@ export interface components {
             recorded?: boolean;
         };
         LeadHandoff: {
+            accept?: components["schemas"]["LeadHandoffAct"];
+            authorize?: components["schemas"]["LeadHandoffAct"];
             editor_authorized_by?: string;
             from?: string;
             /** Format: int64 */
@@ -13315,6 +13718,14 @@ export interface components {
             state?: string;
             to?: string;
         };
+        LeadHandoffAct: {
+            allowed?: boolean;
+            reason?: string;
+        };
+        LeadHandoffStepInput: {
+            /** Format: int64 */
+            handoff?: number;
+        };
         Lease: {
             /** Format: date-time */
             acquired_at?: string;
@@ -13325,6 +13736,9 @@ export interface components {
             renewed_at?: string;
             task_id?: string;
             worktree?: string;
+        };
+        LinkInvitationInput: {
+            actor?: string;
         };
         LitmusTest: {
             date?: string;
@@ -13453,6 +13867,7 @@ export interface components {
             raised_by_task?: string;
         };
         ParticipantListResponse: {
+            invitations?: components["schemas"]["CrewInvitation"][];
             lead_handoff?: components["schemas"]["LeadHandoff"];
             participants?: components["schemas"]["CrewMember"][] | null;
         };
