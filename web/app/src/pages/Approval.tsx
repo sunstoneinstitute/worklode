@@ -179,10 +179,19 @@ function Decision({ detail, loading, ownNote }: { detail: ApprovalDetail; loadin
 
 /**
  * What the viewer can do here: decide an impact review, or their own work
- * where that is allowed. Any other decision is made in the Reviews queue.
+ * where that is allowed. Any other decision is made in the Reviews queue, which
+ * lists no pull request that is merged or closed.
  */
 function Acts({ detail, loading, ownNote }: { detail: ApprovalDetail; loading: boolean; ownNote?: string }) {
-  if (detail.review_kind === "impact" || detail.decide?.self_review || !detail.subject_revision) return <ApprovalDecision approval={detail} follow={loading} ownNote={ownNote} />
+  const over = detail.pr_state ? <p>The pull request is already {detail.pr_state}, so this approval is no longer in the Reviews queue.</p> : null
+  if (detail.review_kind === "impact" || detail.decide?.self_review || !detail.subject_revision)
+    return (
+      <>
+        {over}
+        <ApprovalDecision approval={detail} follow={loading} ownNote={ownNote} />
+      </>
+    )
+  if (over) return over
   if (detail.decide?.allowed === false) return <p>{asSentence(detail.decide.reason ?? "you cannot decide this approval")}</p>
   if (detail.state !== "awaiting") return null
   return (

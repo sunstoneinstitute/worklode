@@ -12949,6 +12949,7 @@ export interface components {
             lane?: string;
             note?: null | string;
             note_sha256?: string;
+            pr_state?: string;
             project?: string;
             project_name?: string;
             required_actor?: null | string;
