@@ -127,8 +127,17 @@ describe("/projects/$projectId/progress: what it shows (WL-REQ-1334, WL-REQ-1336
     const headings = within(screen.getByRole("main")).getAllByRole("heading", { level: 2 })
     expect(headings.at(-1)).toHaveTextContent("No requirements 1")
     expect(group("No requirements")).toContainElement(row("WL-SPEC-12"))
-    expect(group("No requirements")).toHaveTextContent("Nothing in them to build, so the figures above leave them out.")
+    expect(group("No requirements")).toHaveTextContent("The figures above count requirements, so they leave these out.")
     expect(screen.getAllByRole("term").map((term) => term.nextElementSibling?.textContent)).toEqual(["1", "1", "1", "0"])
+  })
+
+  it("offers Plan on a spec that has sections and no rule yet", async () => {
+    const outline: ProgressSpec = { doc: 13, ref: "WL-SPEC-13", title: "Outline", group: "no_requirements", next: { kind: "unplanned", text: "3 sections unplanned" }, unplanned_sections: 3, sections: [], plans: [], acts: [{ act: "plan" }, { act: "rally" }] }
+    progressDb.progress.groups!.at(-1)!.specs = [outline]
+    await openPage()
+    expect(group("No requirements")).toContainElement(row("WL-SPEC-13"))
+    expect(row("WL-SPEC-13")).toHaveTextContent("3 sections unplanned")
+    expect(within(row("WL-SPEC-13")).getByRole("button", { name: "Plan" })).toBeEnabled()
   })
 
   it("shows a spec's link, title, cells, next act, open work and planning task", async () => {
@@ -372,6 +381,28 @@ describe("the acts (WL-REQ-1337, WL-REQ-1783)", () => {
     expect(screen.getByTitle("WL-PLAN-8 is owned by ada")).toBeInTheDocument()
     await press("Accept", "Accept WL-PLAN-5", document.getElementById("p-WL-SPEC-4-WL-PLAN-5")!)
     expect(posted()).toEqual([{ path: `${base}/accept`, body: { doc: 5 } }])
+  })
+
+  it.each([
+    { what: "spec", ref: "WL-SPEC-3", doc: 1, target: () => mockSpec(1), spec: 1 },
+    { what: "plan", ref: "WL-PLAN-5", doc: 5, target: () => mockSpec(2).plans![0], spec: 2 },
+  ])("refuses to accept a $what that changed after the page was loaded, and accepts it on the next try", async ({ ref, doc, target, spec }) => {
+    target().acts = [{ act: "accept", version: 1, sha256: "first" }]
+    await openPage()
+    if (ref === "WL-PLAN-5") fireEvent.click(chevron("WL-SPEC-4"))
+    const where = () => screen.getByRole("link", { name: ref }).closest("li")!
+    // The live feed brings the row up to date, but its reader has not read the new text
+    target().acts = [{ act: "accept", version: 1, sha256: "second" }, { act: "review" }]
+    elsewhere({ specs: [spec] })
+    await waitFor(() => expect(within(where()).getAllByRole("button", { name: "Review" }).length).toBeGreaterThan(0))
+    await press("Accept", `Accept ${ref}`, where())
+    expect(posted()).toEqual([{ path: `${base}/accept`, body: { doc, version: 1, sha256: "first" } }])
+    expect(await within(where()).findByRole("alert")).toHaveTextContent(`Nothing was accepted, because someone changed ${ref} after you read it. The page now has the newest version.`)
+
+    fireEvent.click(within(where()).getByRole("button", { name: "Accept" }))
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }))
+    await waitFor(() => expect(posted().at(-1)).toEqual({ path: `${base}/accept`, body: { doc, version: 1, sha256: "second" } }))
+    await waitFor(() => expect(within(where()).queryByRole("button", { name: "Accept" })).not.toBeInTheDocument())
   })
 
   it("requests a review and links to it", async () => {

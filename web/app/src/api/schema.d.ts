@@ -6829,7 +6829,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create the planning task for a spec with an unplanned requirement */
+        /** Create the planning task for a spec that has something unplanned */
         post: {
             parameters: {
                 query?: never;
@@ -14910,6 +14910,8 @@ export interface components {
         ProgressAcceptInput: {
             /** Format: int64 */
             doc?: number;
+            sha256?: string;
+            version?: number;
         };
         ProgressAcceptResponse: {
             /** Format: int64 */
@@ -14963,6 +14965,8 @@ export interface components {
             act?: string;
             link?: components["schemas"]["SentencePart"];
             reason?: string;
+            sha256?: string;
+            version?: number;
         };
         ProgressPR: {
             /** Format: int64 */
@@ -15038,6 +15042,7 @@ export interface components {
             sections?: components["schemas"]["ProgressSection"][] | null;
             status?: string;
             title?: string;
+            unplanned_sections?: number;
             /** Format: date-time */
             updated_at?: string;
             url?: string;
