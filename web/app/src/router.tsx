@@ -34,6 +34,7 @@ import { Review } from "@/pages/Review"
 import { Rule } from "@/pages/Rule"
 import { Projects } from "@/pages/Projects"
 import { Tasks } from "@/pages/Tasks"
+import { Term } from "@/pages/Term"
 
 // Shown instead of TanStack Router's default "Something went wrong!" page
 // when the root loader (fetching whoami, below) fails. Retrying re-runs
@@ -186,6 +187,13 @@ const ruleVersionRoute = createRoute({
   component: Rule,
 })
 
+// A definition's page, by the slug of the term it defines (WL-REQ-1368)
+const termRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "term/$slug",
+  component: Term,
+})
+
 // The body editors, on the canonical URLs (WL-RULE-1306). The literal "rule"
 // wins over $kind, as it does on the server.
 const editBodyRoute = createRoute({
@@ -226,6 +234,7 @@ export const routeTree = rootRoute.addChildren([
     projectTasksRoute,
     ruleRoute,
     ruleVersionRoute,
+    termRoute,
     editBodyRoute,
     editRuleRoute,
     reviewRoute,

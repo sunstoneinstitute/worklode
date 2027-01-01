@@ -793,14 +793,3 @@ func prCIState(runs []store.CIRun) string {
 	}
 	return "passed"
 }
-
-// termView maps a resolved term to its page. The rule link uses the rule's
-// own project, which is the glossary project for an instance term.
-func termView(md *mdrender.Cache, keys mdrender.ProjectKeys, t *model.Term, projectID string) ui.TermView {
-	return ui.TermView{
-		Page:     ui.PageProps{Title: string("worklode: " + t.Rule.Heading), ActiveGlobal: "knowledge"},
-		Term:     *t,
-		BodyHTML: md.Body(keys, string(t.Rule.Body)),
-		RuleURL:  fmt.Sprintf("/projects/%s/rule/%d", t.Rule.Project, t.Rule.Number),
-	}
-}

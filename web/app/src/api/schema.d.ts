@@ -6081,6 +6081,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/terms/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resolve a term in a project, with the rules that need it; ?as=blocks adds its definition as editor blocks */
+        get: {
+            parameters: {
+                query?: {
+                    as?: string;
+                    reading?: boolean;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                    slug: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TermDetail"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/reconcile": {
         parameters: {
             query?: never;
@@ -13484,6 +13535,14 @@ export interface components {
             token?: string;
         };
         Term: {
+            instance?: boolean;
+            needed_by?: components["schemas"]["RuleEdge"][] | null;
+            rule?: components["schemas"]["Rule"];
+            slug?: string;
+        };
+        TermDetail: {
+            blocks?: components["schemas"]["EditorBlock"][];
+            body_sha256?: string;
             instance?: boolean;
             needed_by?: components["schemas"]["RuleEdge"][] | null;
             rule?: components["schemas"]["Rule"];
