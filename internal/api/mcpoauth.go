@@ -263,6 +263,10 @@ const (
 	consentPath       = "/oauth/consent"
 )
 
+// maxOAuthForm caps a consent or token request's body. An unauthenticated
+// caller reaches both.
+const maxOAuthForm = 256 << 10
+
 // oauthConsent handles POST /oauth/consent (WL-REQ-1838): a same-origin form
 // post from the signed-in user, carrying the consent id its cookie also
 // carries. Allow is the only place an MCP authorization code is minted
@@ -276,7 +280,7 @@ func (s *server) oauthConsent(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusForbidden, "this form was sent from another site")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxWebForm)
+	r.Body = http.MaxBytesReader(w, r.Body, maxOAuthForm)
 	if err := r.ParseForm(); err != nil {
 		refuse(http.StatusBadRequest, "bad form")
 		return
@@ -335,7 +339,7 @@ func (s *server) oauthToken(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, status, model.OAuthError{Error: code, ErrorDescription: desc})
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxWebForm)
+	r.Body = http.MaxBytesReader(w, r.Body, maxOAuthForm)
 	if err := r.ParseForm(); err != nil {
 		fail(http.StatusBadRequest, "invalid_request", "bad form")
 		return

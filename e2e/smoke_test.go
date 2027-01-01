@@ -516,35 +516,16 @@ func assertTimeline(t *testing.T, ctx context.Context, agent *cli.Client, taskID
 	}
 }
 
-// primaryNavRegion returns the Primary nav landmark's markup, so destination
-// assertions don't false-positive on a project page's separate Project-nav
-// landmark (internal/ui/layout.templ's primaryNav vs. localNav).
-func primaryNavRegion(t *testing.T, body string) string {
-	t.Helper()
-	i := strings.Index(body, `<nav aria-label="Primary"`)
-	if i < 0 {
-		t.Fatalf("body has no Primary nav landmark:\n%s", body)
-	}
-	rest := body[i:]
-	j := strings.Index(rest, "</nav>")
-	if j < 0 {
-		t.Fatalf("Primary nav not closed:\n%s", body)
-	}
-	return rest[:j]
-}
-
 // assertWebPages checks the web UI on an instance with nobody signed in. Home
 // and the inbox are the SPA shell over /api/v1 reads: Home lists every project
 // and claims no relationship and no Morning Brief (WL-REQ-346), the act that
 // would move a brief's boundary is refused, and the inbox is empty
-// (WL-REQ-347). The templ shell the remaining pages share still carries the
-// inbox link and exactly WL-REQ-331's five destinations, and the task page
-// loads.
+// (WL-REQ-347). The Deliveries and task pages load.
 func assertWebPages(t *testing.T, baseURL, taskID string) {
 	t.Helper()
 	for _, path := range []string{"/", "/inbox"} {
 		code, body := getPage(t, baseURL+path)
-		if code != http.StatusOK || strings.Contains(body, `<nav aria-label="Primary"`) {
+		if code != http.StatusOK || !isAppShell(body) {
 			t.Fatalf("GET %s = %d, want the SPA shell:\n%s", path, code, body)
 		}
 	}
@@ -590,30 +571,6 @@ func assertWebPages(t *testing.T, baseURL, taskID string) {
 	for path, want := range map[string]string{"/api/v1/inbox": `{"buckets":[]}`, "/api/v1/inbox/indicator": `{"has_items":false}`} {
 		if code, body := getPage(t, baseURL+path); code != http.StatusOK || strings.TrimSpace(body) != want {
 			t.Fatalf("GET %s with nobody signed in = %d %s, want %s", path, code, body, want)
-		}
-	}
-
-	code, body := getPage(t, baseURL+"/intake")
-	if code != http.StatusOK {
-		t.Fatalf("GET /intake: status = %d, want 200", code)
-	}
-	for _, want := range []string{
-		`<main id="main-content"`, `href="/assets/app.css?v=`, // shared shell
-		`href="/inbox" class="iconbtn" aria-label="Inbox"`, // the top bar's inbox indicator (WL-REQ-333)
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("templ shell missing %q:\n%s", want, body)
-		}
-	}
-	nav := primaryNavRegion(t, body)
-	for _, want := range []string{">Ideas<", ">Intake<", ">Projects<", ">Tasks<", ">Knowledge<"} {
-		if !strings.Contains(nav, want) {
-			t.Fatalf("primary nav missing destination %q:\n%s", want, nav)
-		}
-	}
-	for _, absent := range []string{">Home<", ">Reviews<", ">Deliveries<"} {
-		if strings.Contains(nav, absent) {
-			t.Fatalf("primary nav still lists retired destination %q:\n%s", absent, nav)
 		}
 	}
 

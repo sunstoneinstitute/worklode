@@ -66,8 +66,8 @@ func TestWebAppRulePage(t *testing.T) {
 		if resp.StatusCode != want {
 			t.Fatalf("%s %s = %d, want %d (body %.300s)", method, path, resp.StatusCode, want, b)
 		}
-		if strings.Contains(string(b), `<nav aria-label="Primary"`) {
-			t.Fatalf("%s %s rendered the templ cockpit", method, path)
+		if resp.StatusCode == http.StatusOK && !strings.HasPrefix(path, "/api/") && !isAppShell(string(b)) {
+			t.Fatalf("%s is not the web app's shell: %.300s", path, b)
 		}
 		if into != nil {
 			if err := json.Unmarshal(b, into); err != nil {

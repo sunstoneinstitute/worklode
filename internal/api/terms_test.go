@@ -29,10 +29,7 @@ func TestTermPageAndList(t *testing.T) {
 	}
 
 	page := "/projects/" + projID + "/term/"
-	rr := doReq(t, h, http.MethodGet, page+"one", "", nil)
-	if rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), `<nav aria-label="Primary"`) {
-		t.Errorf("term page = %d, want the web app\n%.300s", rr.Code, rr.Body)
-	}
+	assertAppShell(t, h, page+"one")
 	if rr := doReq(t, h, http.MethodGet, "/projects/WL/term/one", "", nil); rr.Code != http.StatusFound || rr.Header().Get("Location") != page+"one" {
 		t.Errorf("term page by project key = %d %q", rr.Code, rr.Header().Get("Location"))
 	}
@@ -64,7 +61,7 @@ func TestTermPageAndList(t *testing.T) {
 		t.Errorf("/WL-RULE-1 = %d %q", rr.Code, rr.Header().Get("Location"))
 	}
 
-	rr = doReq(t, h, http.MethodGet, "/api/v1/projects/"+projID+"/terms", token, nil)
+	rr := doReq(t, h, http.MethodGet, "/api/v1/projects/"+projID+"/terms", token, nil)
 	var terms []model.Term
 	if rr.Code != http.StatusOK {
 		t.Fatalf("list terms = %d %s", rr.Code, rr.Body)

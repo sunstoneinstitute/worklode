@@ -437,11 +437,7 @@ const (
 // in the body are task ids worth linking; the zero ProjectKeys links none.
 // See autolink.go for why the caller supplies it.
 //
-// Callers pass the result to templ.Raw, which takes a string, so the
-// template.HTML type is erased at that boundary: the safety contract is this
-// function, not the return type.
-//
-// Body renders on every call. A cockpit serving the same body to many readers
+// Body renders on every call. A server showing the same body to many readers
 // wants (*Cache).Body instead — see cache.go for why paying this per view is
 // not affordable.
 func Body(keys ProjectKeys, body string) template.HTML {
