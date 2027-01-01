@@ -7,6 +7,14 @@ name: Promote to prod
 # hzprod has no cluster yet, so nothing consumes last-deploy/prod until one is
 # provisioned and Flux is wired to watch it — this workflow just keeps the
 # branch and image ready for when that happens.
+#
+# Nothing is promoted before someone approved the commit on dev in Worklode
+# (WL-REQ-124). Ask for that approval on the record named below, for example:
+#   lode approval add deliverable WL-DEL-3 --lane prod --role publishers --revision <commit>
+# Each kind of record needs the role that the first step names for it, and
+# whoever asks for the approval cannot be the one who gives it. The job reads it
+# with the prod environment's secret WORKLODE_API_TOKEN and stops when the
+# approval is missing or Worklode does not answer.
 
 on:
   workflow_dispatch:
@@ -19,6 +27,19 @@ on:
           - patch
           - minor
           - major
+      approval-kind:
+        description: What carries the approval in Worklode
+        type: choice
+        default: deliverable
+        options:
+          - deliverable
+          - task
+          - doc
+          - pr
+      approval-id:
+        description: Its id, for example WL-DEL-3
+        type: string
+        required: true
 
 permissions:
   contents: write
@@ -46,12 +67,61 @@ jobs:
           fetch-depth: 0
           lfs: true
 
+      # The dev image is tagged with the short hash of the commit it was built
+      # from, so the approval must be of that commit. An older one says nothing
+      # about what would go to prod now.
+      - name: Require the approval of what runs on dev
+        id: approval
+        run: |
+          set -euo pipefail
+          tag="$(git show origin/last-deploy/dev:deploy/overlays/hzdev/kustomization.yaml \
+            | sed -n 's/^ *newTag: *"\{0,1\}\([^" ]*\)"\{0,1\} *$/\1/p' | sort -u)"
+          if ! commit="$(git rev-parse --verify --quiet "${tag}^{commit}")"; then
+            echo "::error::The image tag on dev is '${tag}', which is not one commit, so nobody can have approved it."
+            exit 1
+          fi
+          # The roles are the review flow's (internal/api/approvalflows). They
+          # stand here and are no input, so that whoever starts this workflow
+          # cannot choose who has to agree.
+          case "$APPROVAL_KIND" in
+            deliverable) role=publishers ;;
+            task) role=editors ;;
+            doc) role=science-leads ;;
+            pr) role=analysis-reviewers ;;
+            *)
+              echo "::error::No role is set for approving a ${APPROVAL_KIND}, so it cannot carry this approval."
+              exit 1
+              ;;
+          esac
+          scripts/require-approval.sh "$APPROVAL_KIND" "$APPROVAL_ID" "$commit" "$role"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+        env:
+          APPROVAL_KIND: ${{ inputs.approval-kind }}
+          APPROVAL_ID: ${{ inputs.approval-id }}
+          WORKLODE_URL: ${{ vars.WORKLODE_URL || 'https://worklode.dev.sunstoneinstitute.ai' }}
+          WORKLODE_TOKEN: ${{ secrets.WORKLODE_API_TOKEN }}
+
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      # promote-images reads the tag on dev itself. Ask again what runs there
+      # right before it does, while stopping still costs nothing.
+      - name: Check that dev still runs what was approved
+        run: |
+          set -euo pipefail
+          git fetch --quiet origin +refs/heads/last-deploy/dev:refs/remotes/origin/last-deploy/dev
+          tag="$(git show origin/last-deploy/dev:deploy/overlays/hzdev/kustomization.yaml \
+            | sed -n 's/^ *newTag: *"\{0,1\}\([^" ]*\)"\{0,1\} *$/\1/p' | sort -u)"
+          if [ "$tag" != "$APPROVED_TAG" ]; then
+            echo "::error::Approved was ${APPROVED_TAG}, but dev moved on to ${tag}. Nothing was copied. Have ${tag} approved and run this again."
+            exit 1
+          fi
+        env:
+          APPROVED_TAG: ${{ steps.approval.outputs.tag }}
 
       - name: Promote image to hzprod
         id: promote
@@ -67,6 +137,18 @@ jobs:
           # env (dev/prod), so neither path can be auto-detected from from-env.
           from-overlay-path: deploy/overlays/hzdev/kustomization.yaml
           overlay-path: deploy/overlays/hzprod/kustomization.yaml
+
+      # A deploy to dev in the seconds since that check would still slip through.
+      # Stop before the release goes any further when that happened.
+      - name: Check that the approved image was promoted
+        run: |
+          if [ "$FROM_TAG" != "$APPROVED_TAG" ]; then
+            echo "::error::Approved was ${APPROVED_TAG}, but dev moved on and ${FROM_TAG} was promoted. Have it approved and run this again."
+            exit 1
+          fi
+        env:
+          FROM_TAG: ${{ steps.promote.outputs.from-tag }}
+          APPROVED_TAG: ${{ steps.approval.outputs.tag }}
 
       # update-deploy-branch leaves last-deploy/prod checked out. Restore the
       # latest main before committing release metadata there.
