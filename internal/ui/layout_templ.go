@@ -276,8 +276,8 @@ func Page(p PageProps) templ.Component {
 	})
 }
 
-// mermaidScripts loads mermaid.js and starts it, for the two pages that
-// render a body through mdrender (task.templ, docs.templ) rather than every
+// mermaidScripts loads mermaid.js and starts it, for the page that
+// renders a body through mdrender (docs.templ) rather than every
 // page: at 3.5MB, layout.templ's shared footer is the wrong place for it.
 // Both scripts are deferred, so document order relative to each other is what
 // makes mermaid-init.js see window.mermaid already set.

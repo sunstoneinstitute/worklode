@@ -639,7 +639,7 @@ type server struct {
 	eventStreamEventsWithheld *prometheus.CounterVec
 
 	// activityStreamsActive and activityStreamFramesSent are the same pair
-	// for the task page's Activity follow (GET /tasks/{id}/activity/events,
+	// for the task page's Activity follow (GET /api/v1/tasks/{id}/activity/events,
 	// WL-REQ-1237).
 	activityStreamsActive    prometheus.Gauge
 	activityStreamFramesSent prometheus.Counter
@@ -863,7 +863,6 @@ func (s *server) registerCockpit(r *router) {
 	// canonical URL below and serve a page only for an entity that has none,
 	// so they are not navWrapped.
 	r.web("GET /tasks/{id}", s.taskPage)
-	r.web("GET /tasks/{id}/activity/events", s.taskActivityEvents)
 	r.web("GET /docs/{id}", s.docPage)
 	// /docs/versions/{id}/{n}, not /docs/{id}/versions/{n}: see routeGuards'
 	// comment on this route in router.go.
@@ -964,6 +963,8 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("POST /api/v1/tasks", s.createTask)
 	r.api("GET /api/v1/tasks", s.listTasks)
 	r.api("GET /api/v1/tasks/{id}", s.getTask)
+	r.api("GET /api/v1/tasks/{id}/page", s.getTaskPage)
+	r.api("POST /api/v1/projects/{id}/tasks/publish", s.publishTasksInProject)
 	r.api("GET /api/v1/tasks/{id}/brief", s.taskBrief)
 	r.api("GET /api/v1/blockers", s.getBlockers)
 	r.api("GET /api/v1/tasks/{id}/blockers", s.getTaskBlockers)
@@ -1005,6 +1006,8 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("POST /api/v1/tasks/{id}/fix", s.reportFix)
 	r.api("POST /api/v1/tasks/{id}/reopen", s.reopenTask)
 	r.api("GET /api/v1/tasks/{id}/timeline", s.taskTimeline)
+	r.api("GET /api/v1/tasks/{id}/activity", s.taskActivity)
+	r.api("GET /api/v1/tasks/{id}/activity/events", s.streamTaskActivity)
 	r.api("DELETE /api/v1/tasks/{id}", s.deleteTask)
 	r.api("POST /api/v1/tasks/{id}/undelete", s.undeleteTask)
 	r.api("GET /api/v1/tasks/{id}/blobs", s.listTaskBlobs)

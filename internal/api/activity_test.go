@@ -2,11 +2,13 @@ package api_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -101,7 +103,7 @@ func TestIngestOTLPLogsStoresAttributedRecords(t *testing.T) {
 		t.Fatalf("content type = %q, want application/json", ct)
 	}
 
-	rows, err := st.TaskActivity(t.Context(), id, 0, 10)
+	rows, err := st.TaskActivityBefore(t.Context(), id, 0, 10)
 	if err != nil {
 		t.Fatalf("TaskActivity: %v", err)
 	}
@@ -185,7 +187,7 @@ func TestIngestOTLPLogsUnattributedRecordsAreForwardedNotStored(t *testing.T) {
 		t.Fatal("upstream received nothing; an unattributed batch is still forwarded")
 	}
 
-	rows, err := st.TaskActivity(t.Context(), id, 0, 10)
+	rows, err := st.TaskActivityBefore(t.Context(), id, 0, 10)
 	if err != nil {
 		t.Fatalf("TaskActivity: %v", err)
 	}
@@ -212,7 +214,7 @@ func TestIngestOTLPLogsRefusesForeignTaskOnScopedToken(t *testing.T) {
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, body %s; want 403", rr.Code, rr.Body.String())
 	}
-	rows, err := st.TaskActivity(t.Context(), other, 0, 10)
+	rows, err := st.TaskActivityBefore(t.Context(), other, 0, 10)
 	if err != nil {
 		t.Fatalf("TaskActivity: %v", err)
 	}
@@ -240,7 +242,7 @@ func TestIngestOTLPLogsAcceptsOwnTaskOnScopedToken(t *testing.T) {
 	if rr := postOTLP(t, h, scoped.Token, "application/json", otlpLogsBody(id)); rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rr.Code, rr.Body.String())
 	}
-	rows, err := st.TaskActivity(t.Context(), id, 0, 10)
+	rows, err := st.TaskActivityBefore(t.Context(), id, 0, 10)
 	if err != nil {
 		t.Fatalf("TaskActivity: %v", err)
 	}
@@ -335,15 +337,16 @@ func (w *activityRecorder) Write(p []byte) (int, error) {
 // body or ctx is done. lastEventID, when set, resumes through the header a
 // reconnecting EventSource sends; otherwise the follow starts at ?after=0,
 // which replays what the task already has.
-func openActivityStream(t *testing.T, ctx context.Context, h http.Handler, task, lastEventID, await string) *activityRecorder {
+func openActivityStream(t *testing.T, ctx context.Context, h http.Handler, token, task, lastEventID, await string) *activityRecorder {
 	t.Helper()
 	ctx, cancel := context.WithCancel(ctx)
 	t.Cleanup(cancel)
-	url := "/tasks/" + task + "/activity/events"
+	url := "/api/v1/tasks/" + task + "/activity/events"
 	if lastEventID == "" {
 		url += "?after=0"
 	}
 	req := httptest.NewRequest(http.MethodGet, url, nil).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer "+token)
 	if lastEventID != "" {
 		req.Header.Set("Last-Event-ID", lastEventID)
 	}
@@ -352,64 +355,10 @@ func openActivityStream(t *testing.T, ctx context.Context, h http.Handler, task,
 	return rec
 }
 
-// TestTaskPageShowsActivityCard covers the read side of §4 end to end: a
-// batch ingested through the OTLP route reaches the task page as rows in the
-// Activity card, each carrying the summary internal/api derives from the
-// allowlisted attributes and the event name with its claude_code. prefix
-// stripped.
-func TestTaskPageShowsActivityCard(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	id := seedActivityTask(t, st, h, token, "proj")
-
-	if rr := postOTLP(t, h, token, "application/json", otlpLogsBody(id)); rr.Code != http.StatusOK {
-		t.Fatalf("ingest status = %d, body %s", rr.Code, rr.Body.String())
-	}
-
-	rr := getCanonical(t, h, "/tasks/"+id)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	body := rr.Body.String()
-	for _, want := range []string{
-		`id="activity"`,
-		`<ol class="activity">`,
-		`>tool_result<`,
-		`Bash ok 1.2s`,
-		`>api_error<`,
-		`sess-1`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("task page missing %q:\n%s", want, body)
-		}
-	}
-	// The event name is the row's own cell, so the summary never repeats it.
-	if strings.Contains(body, "claude_code.tool_result") {
-		t.Fatalf("task page shows the raw event name; the claude_code. prefix should be stripped:\n%s", body)
-	}
-}
-
-// TestTaskPageOmitsActivityCardWhenThereIsNothing pins the honest empty
-// state: no rows and no session means no card at all, rather than an empty
-// one implying the agent did nothing.
-func TestTaskPageOmitsActivityCardWhenThereIsNothing(t *testing.T) {
-	t.Parallel()
-	st, h, token := newTestServer(t)
-	id := seedActivityTask(t, st, h, token, "proj")
-
-	rr := getCanonical(t, h, "/tasks/"+id)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("task page status = %d, body %s", rr.Code, rr.Body.String())
-	}
-	if body := rr.Body.String(); strings.Contains(body, `id="activity"`) {
-		t.Fatalf("task page rendered an Activity card for a task with no rows and no session:\n%s", body)
-	}
-}
-
-// TestTaskActivityStreamSendsRenderedRows covers the stream: each frame's id
-// is the row id a reconnecting client sends back, and its data is the same
-// <li> the page renders, so the script inserts markup it never built.
-func TestTaskActivityStreamSendsRenderedRows(t *testing.T) {
+// TestTaskActivityStreamSendsRows covers the stream: each frame's id is the
+// row id a reconnecting client sends back, and its data is the row the list
+// answers with.
+func TestTaskActivityStreamSendsRows(t *testing.T) {
 	t.Parallel()
 	api.SetStreamPollInterval(t, 20*time.Millisecond)
 	api.SetStreamHeartbeatInterval(t, 50*time.Millisecond)
@@ -419,7 +368,7 @@ func TestTaskActivityStreamSendsRenderedRows(t *testing.T) {
 	if rr := postOTLP(t, h, token, "application/json", otlpLogsBody(id)); rr.Code != http.StatusOK {
 		t.Fatalf("ingest status = %d, body %s", rr.Code, rr.Body.String())
 	}
-	rows, err := st.TaskActivity(t.Context(), id, 0, 10)
+	rows, err := st.TaskActivityBefore(t.Context(), id, 0, 10)
 	if err != nil {
 		t.Fatalf("TaskActivity: %v", err)
 	}
@@ -430,7 +379,7 @@ func TestTaskActivityStreamSendsRenderedRows(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	rec := openActivityStream(t, ctx, h, id, "", fmt.Sprintf("id: %d", newest.ID))
+	rec := openActivityStream(t, ctx, h, token, id, "", fmt.Sprintf("id: %d", newest.ID))
 	body := rec.Body.String()
 
 	if ct := rec.Header().Get("Content-Type"); ct != "text/event-stream" {
@@ -439,14 +388,13 @@ func TestTaskActivityStreamSendsRenderedRows(t *testing.T) {
 	for _, want := range []string{
 		fmt.Sprintf("id: %d\nevent: activity\n", oldest.ID),
 		fmt.Sprintf("id: %d\nevent: activity\n", newest.ID),
-		fmt.Sprintf(`data: <li data-id="%d"`, oldest.ID),
+		fmt.Sprintf(`data: {"id":%d,"at":`, oldest.ID),
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("stream body missing %q:\n%s", want, body)
 		}
 	}
-	// Oldest first: the page prepends each frame, so a burst arriving in id
-	// order ends up newest-first on the card.
+	// Oldest first, so the last frame's id is always the cursor to resume from.
 	if strings.Index(body, fmt.Sprintf("id: %d", oldest.ID)) > strings.Index(body, fmt.Sprintf("id: %d", newest.ID)) {
 		t.Fatalf("stream sent the newer row first:\n%s", body)
 	}
@@ -471,7 +419,7 @@ func TestTaskActivityStreamResumesFromLastEventID(t *testing.T) {
 	if rr := postOTLP(t, h, token, "application/json", otlpLogsBody(id)); rr.Code != http.StatusOK {
 		t.Fatalf("ingest status = %d, body %s", rr.Code, rr.Body.String())
 	}
-	rows, err := st.TaskActivity(t.Context(), id, 0, 10)
+	rows, err := st.TaskActivityBefore(t.Context(), id, 0, 10)
 	if err != nil {
 		t.Fatalf("TaskActivity: %v", err)
 	}
@@ -479,11 +427,54 @@ func TestTaskActivityStreamResumesFromLastEventID(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	rec := openActivityStream(t, ctx, h, id, strconv.FormatInt(oldest.ID, 10), fmt.Sprintf("id: %d", newest.ID))
+	rec := openActivityStream(t, ctx, h, token, id, strconv.FormatInt(oldest.ID, 10), fmt.Sprintf("id: %d", newest.ID))
 	body := rec.Body.String()
 
 	if strings.Contains(body, fmt.Sprintf("id: %d\n", oldest.ID)) {
 		t.Fatalf("stream replayed the row the client already had (id %d):\n%s", oldest.ID, body)
+	}
+}
+
+// TestTaskActivityList pages a task's log from its newest row back to its
+// first: the pages meet without a gap or a repeat, and the last one says so.
+func TestTaskActivityList(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	id := seedActivityTask(t, st, h, token, "proj")
+	for range 3 { // two rows a batch
+		if rr := postOTLP(t, h, token, "application/json", otlpLogsBody(id)); rr.Code != http.StatusOK {
+			t.Fatalf("ingest = %d, body %s", rr.Code, rr.Body.String())
+		}
+	}
+	var ids []int64
+	for before, pages := int64(0), 0; ; {
+		var page model.TaskActivityResponse
+		rr := doReq(t, h, "GET", fmt.Sprintf("/api/v1/tasks/%s/activity?limit=4&before=%d", id, before), token, nil)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("page = %d, body %s", rr.Code, rr.Body.String())
+		}
+		decodeInto(t, rr, &page)
+		for _, row := range page.Activity {
+			if strings.HasPrefix(row.Event, "claude_code.") || row.Session == "" || row.At.IsZero() {
+				t.Errorf("row = %+v; want a short event name, a session and a time", row)
+			}
+			ids = append(ids, row.ID)
+		}
+		if pages++; page.NextBefore == 0 {
+			if pages != 2 {
+				t.Errorf("six rows came in %d pages of four, want 2", pages)
+			}
+			break
+		}
+		before = page.NextBefore
+	}
+	if len(ids) != 6 || !slices.IsSortedFunc(ids, func(a, b int64) int { return cmp.Compare(b, a) }) || len(slices.Compact(slices.Clone(ids))) != 6 {
+		t.Errorf("ids = %v; want six, newest first, none twice", ids)
+	}
+	for _, q := range []string{"limit=201", "limit=-1", "before=-3"} {
+		if rr := doReq(t, h, "GET", "/api/v1/tasks/"+id+"/activity?"+q, token, nil); rr.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s = %d, want 422", q, rr.Code)
+		}
 	}
 }
 
@@ -494,9 +485,10 @@ func TestTaskActivityStreamUnknownTaskIs404(t *testing.T) {
 	st, h, token := newTestServer(t)
 	seedActivityTask(t, st, h, token, "proj")
 
-	rr := doReq(t, h, "GET", "/tasks/WL-NOPE/activity/events", "", nil)
-	if rr.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404, body %s", rr.Code, rr.Body.String())
+	for _, path := range []string{"/api/v1/tasks/WL-NOPE/activity/events", "/api/v1/tasks/WL-NOPE/activity"} {
+		if rr := doReq(t, h, "GET", path, token, nil); rr.Code != http.StatusNotFound {
+			t.Errorf("%s = %d, want 404, body %s", path, rr.Code, rr.Body.String())
+		}
 	}
 }
 
@@ -517,7 +509,7 @@ func TestIngestOTLPLogsCountsRowsForAnUnknownTask(t *testing.T) {
 		t.Errorf("body = %q, want {}", got)
 	}
 
-	rows, err := st.TaskActivity(t.Context(), "WL-NOPE", 0, 10)
+	rows, err := st.TaskActivityBefore(t.Context(), "WL-NOPE", 0, 10)
 	if err != nil {
 		t.Fatalf("TaskActivity: %v", err)
 	}
@@ -570,9 +562,8 @@ func (w *idleRecorder) body() string {
 	return w.buf.String()
 }
 
-// TestTaskActivityStreamWithNoCursorStartsAtTheHead pins the branch the page
-// script uses when the list it rendered is empty: no ?after and no
-// Last-Event-ID means the follow starts at the newest stored row, so nothing
+// TestTaskActivityStreamWithNoCursorStartsAtTheHead pins the bare follow:
+// no ?after and no Last-Event-ID means the follow starts at the newest stored row, so nothing
 // already on the page is sent twice, and a row written after the follow
 // opened still arrives.
 func TestTaskActivityStreamWithNoCursorStartsAtTheHead(t *testing.T) {
@@ -585,7 +576,7 @@ func TestTaskActivityStreamWithNoCursorStartsAtTheHead(t *testing.T) {
 	if rr := postOTLP(t, h, token, "application/json", otlpLogsBody(id)); rr.Code != http.StatusOK {
 		t.Fatalf("ingest status = %d, body %s", rr.Code, rr.Body.String())
 	}
-	before, err := st.TaskActivity(t.Context(), id, 0, 10)
+	before, err := st.TaskActivityBefore(t.Context(), id, 0, 10)
 	if err != nil {
 		t.Fatalf("TaskActivity: %v", err)
 	}
@@ -603,7 +594,8 @@ func TestTaskActivityStreamWithNoCursorStartsAtTheHead(t *testing.T) {
 		cancel:           endStream,
 		await:            "event: activity",
 	}
-	req := httptest.NewRequest(http.MethodGet, "/tasks/"+id+"/activity/events", nil).WithContext(streamCtx)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/tasks/"+id+"/activity/events", nil).WithContext(streamCtx)
+	req.Header.Set("Authorization", "Bearer "+token)
 	served := make(chan struct{})
 	go func() {
 		h.ServeHTTP(rec, req)

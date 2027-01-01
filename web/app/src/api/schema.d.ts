@@ -6034,6 +6034,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/tasks/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish one draft task, or every draft task of a plan, from a page */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["TaskPublishInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TaskPublishResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/terms": {
         parameters: {
             query?: never;
@@ -8616,6 +8667,105 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tasks/{id}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a task's agent activity, newest first */
+        get: {
+            parameters: {
+                query?: {
+                    before?: number;
+                    limit?: number;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TaskActivityResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{id}/activity/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Follow a task's agent activity as server-sent events; each message's data is one row */
+        get: {
+            parameters: {
+                query?: {
+                    after?: number;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/event-stream": components["schemas"]["TaskActivityRow"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tasks/{id}/agent-session": {
         parameters: {
             query?: never;
@@ -9930,6 +10080,65 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{id}/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Everything a task's page shows; ?as=blocks adds its body as editor blocks */
+        get: {
+            parameters: {
+                query?: {
+                    as?: string;
+                    reading?: boolean;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TaskPage"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -11767,6 +11976,7 @@ export interface components {
             slug?: string;
             status?: string;
             title?: string;
+            url?: string;
         };
         DocReferrer: {
             kind?: string;
@@ -12372,6 +12582,18 @@ export interface components {
         };
         PreResearch: {
             findings?: string[] | null;
+        };
+        PrerequisiteNode: {
+            below?: number;
+            children?: components["schemas"]["PrerequisiteNode"][];
+            cycle?: boolean;
+            id?: string;
+            kinds?: string;
+            levels?: number;
+            needed_by?: string[];
+            ref?: boolean;
+            state?: string;
+            title?: string;
         };
         ProbeTargetsResponse: {
             artifacts?: string[] | null;
@@ -13393,6 +13615,20 @@ export interface components {
             /** Format: date-time */
             updated_at?: string;
         };
+        TaskActivityResponse: {
+            activity?: components["schemas"]["TaskActivityRow"][] | null;
+            /** Format: int64 */
+            next_before?: number;
+        };
+        TaskActivityRow: {
+            /** Format: date-time */
+            at?: string;
+            event?: string;
+            /** Format: int64 */
+            id?: number;
+            session?: string;
+            summary?: string;
+        };
         TaskBlob: {
             attached?: boolean;
             embedded?: boolean;
@@ -13482,6 +13718,7 @@ export interface components {
             slug?: string;
             status?: string;
             title?: string;
+            url?: string;
         };
         TaskGovernance: {
             current?: number;
@@ -13498,17 +13735,128 @@ export interface components {
             parent?: components["schemas"]["TaskParent"];
             progress?: components["schemas"]["TaskProgress"];
         };
+        TaskLink: {
+            deleted?: boolean;
+            id?: string;
+            kinds?: string[];
+            state?: string;
+            title?: string;
+        };
         TaskListResponse: {
             tasks?: components["schemas"]["Task"][] | null;
+        };
+        TaskPage: {
+            about?: components["schemas"]["DocRef"];
+            about_anchor?: string;
+            /** Format: int64 */
+            about_doc?: number;
+            agent_sessions?: components["schemas"]["AgentSession"][];
+            assignee?: string;
+            blobs?: components["schemas"]["TaskBlob"][];
+            blocked?: boolean;
+            blocks?: components["schemas"]["EditorBlock"][];
+            body?: string;
+            body_sha256?: string;
+            branch?: string;
+            closed?: boolean;
+            concern?: string;
+            cost?: components["schemas"]["TaskCost"];
+            /** Format: date-time */
+            created_at?: string;
+            created_by?: string;
+            decisions?: components["schemas"]["Decision"][];
+            deploy_warnings?: components["schemas"]["DeployWarning"][];
+            display_state?: string;
+            due?: string;
+            edges?: {
+                in?: components["schemas"]["TaskEdgeIn"][] | null;
+                out?: components["schemas"]["TaskEdgeOut"][] | null;
+            };
+            edit_path?: string;
+            field_access?: components["schemas"]["FieldAccess"];
+            generated?: components["schemas"]["TaskGeneratedDoc"][];
+            governed_by?: components["schemas"]["TaskGovernance"][];
+            has_activity?: boolean;
+            hierarchy?: components["schemas"]["TaskHierarchy"];
+            human_only?: boolean;
+            id?: string;
+            /** Format: int64 */
+            informed_by?: number;
+            informed_by_type?: string;
+            inline_refs_in?: components["schemas"]["InlineRef"][] | null;
+            inline_refs_out?: components["schemas"]["InlineRef"][] | null;
+            kind?: string;
+            lease?: components["schemas"]["Lease"];
+            milestone?: string;
+            milestone_title?: string;
+            needs_decomposition?: boolean;
+            path?: string;
+            plan?: components["schemas"]["DocRef"];
+            /** Format: int64 */
+            plan_doc?: number;
+            prerequisites?: components["schemas"]["TaskPrerequisites"];
+            priority?: string;
+            project?: string;
+            pull_requests?: components["schemas"]["TaskPullRequest"][] | null;
+            relations?: components["schemas"]["TaskRelation"][] | null;
+            review?: components["schemas"]["Review"];
+            reviewers?: string[];
+            secrets?: string[] | null;
+            skills?: string[] | null;
+            state?: string;
+            timeline?: components["schemas"]["TimelineRow"][] | null;
+            title?: string;
+            tombstone?: components["schemas"]["Tombstone"];
+            /** Format: date-time */
+            updated_at?: string;
         };
         TaskParent: {
             id?: string;
             state?: string;
             title?: string;
         };
+        TaskPrerequisites: {
+            below?: number;
+            candidates?: string[];
+            cycle?: string[];
+            direct?: number;
+            hidden?: number;
+            levels?: number;
+            list?: components["schemas"]["PrerequisiteNode"][];
+            merge_held_by?: string[];
+            plans?: components["schemas"]["DocRef"][];
+            remaining?: number;
+            tree?: components["schemas"]["PrerequisiteNode"][];
+        };
         TaskProgress: {
             closed?: number;
             total?: number;
+        };
+        TaskPublishInput: {
+            /** Format: int64 */
+            plan?: number;
+            task?: string;
+        };
+        TaskPublishResponse: {
+            published?: string[] | null;
+        };
+        TaskPullRequest: {
+            ci?: string;
+            label?: string;
+            /** Format: date-time */
+            merged_at?: null | string;
+            /** Format: int64 */
+            number?: number;
+            queued?: boolean;
+            repo?: string;
+            state?: string;
+            title?: string;
+            url?: string;
+        };
+        TaskRelation: {
+            key?: string;
+            label?: string;
+            tasks?: components["schemas"]["TaskLink"][] | null;
         };
         TaskRepair: {
             commits_landed?: string[];
@@ -13591,6 +13939,15 @@ export interface components {
         TimelineResponse: {
             task?: components["schemas"]["Task"];
             timeline?: components["schemas"]["TimelineEntry"][] | null;
+        };
+        TimelineRow: {
+            /** Format: date-time */
+            at?: string;
+            detail?: string;
+            label?: string;
+            summary?: string;
+            type?: string;
+            url?: string;
         };
         TokenResponse: {
             token?: string;
