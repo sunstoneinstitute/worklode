@@ -13,8 +13,8 @@ import type { ComparedRule } from "@/editor/body-diff"
 export function DocChanges({ id, from, to, rules }: { id: number; from: DocTextName; to: DocTextName; rules?: ComparedRule[] }) {
   const before = useDocBlocks(id, from)
   const after = useDocBlocks(id, to)
-  if (after.isError) return <LoadError message="Couldn't load the changes." onRetry={() => void after.refetch()} />
-  if (before.isPending || after.isPending) return <LoadingBlock label="Loading" className="h-80" />
+  if (!after.data && after.isError) return <LoadError message="Couldn't load the changes." onRetry={() => void after.refetch()} />
+  if (before.isPending || !after.data) return <LoadingBlock label="Loading" className="h-80" />
   return (
     <Landing>
       <BodyChanges

@@ -1,4 +1,4 @@
-import { type Ref, useState } from "react"
+import { type Ref, useId, useRef, useState } from "react"
 import { useOpenThread, useReplyThread, useResolveThread } from "@/api/mutations"
 import type { ReviewThread, ThreadSubject } from "@/api/queries"
 import { AppLink } from "@/components/view/app-link"
@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
+import { useSend } from "@/hooks/use-send"
 import { cn } from "cn"
 import type { SelectionAnchor } from "./threads"
 
@@ -14,16 +15,22 @@ import type { SelectionAnchor } from "./threads"
 const INTENTS = { note: "Note", change_request: "Change request", question: "Question" } as const
 type Intent = keyof typeof INTENTS
 
+/** The text a comment is on, and the version of the subject that its bytes count into */
+type Place = SelectionAnchor & { version: number }
+const samePlace = (a: Place, b: Place) => a.version === b.version && a.start === b.start && a.end === b.end
+
 /**
  * A subject's threads: each with its quote, intent, replies and resolution.
  * An obsolete thread is listed struck through, never hidden (WL-REQ-1317).
- * `pending` is the selection a new thread would anchor to. `readOnly` is for a
- * viewer who is not signed in: the threads without the forms. `comparing` says
- * the body shows its changes, or drafts in place, where a selection has no place
- * in the stored text (WL-REQ-1912, WL-REQ-1924).
- * `sections` names the headings on the page by their anchor, so a comment links
- * to the one it is about. `reading` says the body is a BodyView, where BodyKeys
- * selects the text.
+ * `pending` is the selection a new thread would anchor to. A form with words in
+ * it stays on the text it was started on, whatever is selected since, until its
+ * writer sends it, cancels it or moves it. `onDone` says that the form is
+ * finished with the selection. `readOnly` is for a viewer who is not signed in:
+ * the threads without the forms. `comparing` says the body shows its changes, or
+ * drafts in place, where a selection has no place in the stored text
+ * (WL-REQ-1912, WL-REQ-1924). `sections` names the headings on the page by their
+ * anchor, so a comment links to the one it is about. `reading` says the body is
+ * a BodyView, where BodyKeys selects the text.
  */
 export function CommentPanel({
   ref,
@@ -31,7 +38,7 @@ export function CommentPanel({
   version,
   threads,
   pending,
-  onOpened,
+  onDone,
   readOnly = false,
   comparing = false,
   sections,
@@ -42,23 +49,68 @@ export function CommentPanel({
   version: number
   threads: ReviewThread[]
   pending: SelectionAnchor | null
-  onOpened: () => void
+  onDone: () => void
   readOnly?: boolean
   comparing?: boolean | "drafts"
   sections?: Record<string, string>
   reading?: boolean
 }) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  const open = useOpenThread()
+  const { sending, send } = useSend()
+  const [intent, setIntent] = useState<Intent>("note")
+  const [body, setBody] = useState("")
+  /** The text the words are on, from the first of them */
+  const [on, setOn] = useState<Place | null>(null)
+  const place = pending && { ...pending, version }
+  const [selected, setSelected] = useState({ pending, place })
+  if (pending !== selected.pending) {
+    setSelected({ pending, place })
+    if (!body.trim()) setOn(null)
+  }
+  const current = comparing ? null : selected.place
+  const anchor = on ?? current
+
+  function close() {
+    setBody("")
+    setIntent("note")
+    setOn(null)
+    onDone()
+    heading.current?.focus({ preventScroll: true })
+  }
+
+  async function submit(openOn: number, { start, end, quote, version }: Place) {
+    const input = { anchor: { [subject.kind]: subject.id, version, byte_start: start, byte_end: end, quote }, intent, body }
+    if (await send(() => open.mutateAsync({ doc: openOn, input }))) close()
+  }
+
   return (
     <section ref={ref} aria-label="Comments" className="flex flex-col gap-4 text-sm">
-      <h2 className="font-medium">Comments</h2>
+      <h2 ref={heading} tabIndex={-1} className="font-medium outline-none">
+        Comments
+      </h2>
       {readOnly ? (
         <p>Sign in to comment.</p>
       ) : subject.openOn === undefined ? (
         <p>No document arranges this rule, so it takes no comments yet.</p>
+      ) : anchor ? (
+        <Composer
+          quote={anchor.quote}
+          version={anchor.version === version ? undefined : anchor.version}
+          intent={intent}
+          onIntent={setIntent}
+          body={body}
+          onBody={(words) => {
+            setBody(words)
+            setOn(anchor)
+          }}
+          onMove={current && !samePlace(current, anchor) ? () => setOn(current) : undefined}
+          sending={sending}
+          onSubmit={() => void submit(subject.openOn!, anchor)}
+          onCancel={close}
+        />
       ) : comparing ? (
         <p className="text-text-primary/70">To comment on the text, show it without the {comparing === "drafts" ? "drafts" : "changes"}.</p>
-      ) : pending ? (
-        <Composer subject={subject} openOn={subject.openOn} version={version} pending={pending} onOpened={onOpened} />
       ) : (
         <p className="text-text-primary/70">
           Select text in the body to comment on it. A comment anchors to the text as loaded.
@@ -77,32 +129,75 @@ export function CommentPanel({
   )
 }
 
-function Composer({ subject, openOn, version, pending, onOpened }: {
-  subject: ThreadSubject
-  openOn: number
-  version: number
-  pending: SelectionAnchor
-  onOpened: () => void
+function Composer({
+  quote,
+  version,
+  intent,
+  onIntent,
+  body,
+  onBody,
+  onMove,
+  sending,
+  onSubmit,
+  onCancel,
+}: {
+  quote: string
+  /** Set when the text is of another version than the one on the page */
+  version?: number
+  intent: Intent
+  onIntent: (intent: Intent) => void
+  body: string
+  onBody: (body: string) => void
+  /** Moves the comment to the text selected since. Absent when there is none. */
+  onMove?: () => void
+  sending: boolean
+  onSubmit: () => void
+  onCancel: () => void
 }) {
-  const [intent, setIntent] = useState<Intent>("note")
-  const [body, setBody] = useState("")
-  const open = useOpenThread()
-  const submit = () => {
-    const anchor = { [subject.kind]: subject.id, version, byte_start: pending.start, byte_end: pending.end, quote: pending.quote }
-    open.mutate({ doc: openOn, input: { anchor, intent, body } }, { onSuccess: () => { setBody(""); onOpened() } })
-  }
+  const box = useRef<HTMLTextAreaElement>(null)
+  const quoted = useId()
   return (
     <form
       aria-label="New comment"
+      aria-describedby={quoted}
+      aria-busy={sending}
       className="flex flex-col gap-2 rounded-lg border p-3"
       onSubmit={(e) => {
         e.preventDefault()
-        submit()
+        if (body.trim()) onSubmit()
       }}
     >
-      <blockquote className="border-l-2 pl-2 whitespace-pre-wrap">{pending.quote}</blockquote>
+      <div id={quoted} className="flex flex-col gap-1">
+        <p className="text-text-primary/70">On this text{version === undefined ? "" : ` of version ${version}`}:</p>
+        <blockquote className="border-l-2 pl-2 wrap-anywhere whitespace-pre-wrap">{quote}</blockquote>
+      </div>
+      <div role="status" className="flex flex-col items-start gap-2 empty:hidden">
+        {onMove ? (
+          <>
+            <p>You have selected other text. This comment stays on the text above.</p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={sending}
+              onClick={() => {
+                onMove()
+                box.current?.focus()
+              }}
+            >
+              Comment on the new selection instead
+            </Button>
+          </>
+        ) : null}
+      </div>
       <Label htmlFor="thread-intent">Intent</Label>
-      <select id="thread-intent" className="rounded-lg border border-input bg-transparent p-2" value={intent} onChange={(e) => setIntent(e.target.value as Intent)}>
+      <select
+        id="thread-intent"
+        className="rounded-lg border border-input bg-transparent p-2"
+        value={intent}
+        disabled={sending}
+        onChange={(e) => onIntent(e.target.value as Intent)}
+      >
         {Object.entries(INTENTS).map(([value, label]) => (
           <option key={value} value={value}>
             {label}
@@ -110,10 +205,15 @@ function Composer({ subject, openOn, version, pending, onOpened }: {
         ))}
       </select>
       <Label htmlFor="thread-body">Comment</Label>
-      <Textarea id="thread-body" value={body} onChange={(e) => setBody(e.target.value)} />
-      <Button type="submit" disabled={!body.trim() || open.isPending}>
-        Comment
-      </Button>
+      <Textarea ref={box} id="thread-body" value={body} readOnly={sending} onChange={(e) => onBody(e.target.value)} />
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={!body.trim() || sending}>
+          Comment
+        </Button>
+        <Button type="button" variant="outline" disabled={sending} onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
     </form>
   )
 }
@@ -121,8 +221,10 @@ function Composer({ subject, openOn, version, pending, onOpened }: {
 /** One thread. `readOnly` drops the reply and resolve forms (the review page, WL-REQ-1775). */
 export function ThreadItem({ thread, readOnly = false, sections }: { thread: ReviewThread; readOnly?: boolean; sections?: Record<string, string> }) {
   const [reply, setReply] = useState("")
-  const send = useReplyThread()
+  const write = useReplyThread()
   const resolve = useResolveThread()
+  const { sending, send } = useSend()
+  const open = thread.status === "open"
   const id = thread.id ?? 0
   const quote = thread.anchor?.quote
   const section = thread.anchor?.doc_anchor
@@ -141,24 +243,29 @@ export function ThreadItem({ thread, readOnly = false, sections }: { thread: Rev
           <span className="font-medium"><People ids={[m.author]} /></span> {m.body}
         </p>
       ))}
-      {thread.status === "open" && !readOnly ? (
+      {/* Somebody may close it while a reply is being written */}
+      {!readOnly && (open || reply.trim()) ? (
         <form
           aria-label={`Reply to thread ${id}`}
+          aria-busy={sending}
           className="flex flex-col gap-2"
           onSubmit={(e) => {
             e.preventDefault()
-            send.mutate({ thread: id, body: reply }, { onSuccess: () => setReply("") })
+            if (open && reply.trim()) void send(() => write.mutateAsync({ thread: id, body: reply })).then((sent) => sent && setReply(""))
           }}
         >
-          <Textarea aria-label="Reply" value={reply} onChange={(e) => setReply(e.target.value)} />
-          <div className="flex gap-2">
-            <Button type="submit" size="sm" disabled={!reply.trim() || send.isPending}>
-              Reply
-            </Button>
-            <Button type="button" size="sm" variant="outline" disabled={resolve.isPending} onClick={() => resolve.mutate(id)}>
-              Resolve
-            </Button>
-          </div>
+          {open ? null : <p role="status">This comment is closed and takes no reply. What you wrote is still here to copy.</p>}
+          <Textarea aria-label="Reply" value={reply} readOnly={sending} onChange={(e) => setReply(e.target.value)} />
+          {open ? (
+            <div className="flex gap-2">
+              <Button type="submit" size="sm" disabled={!reply.trim() || sending}>
+                Reply
+              </Button>
+              <Button type="button" size="sm" variant="outline" disabled={sending} onClick={() => void send(() => resolve.mutateAsync(id))}>
+                Resolve
+              </Button>
+            </div>
+          ) : null}
         </form>
       ) : null}
     </li>

@@ -21,7 +21,8 @@ export function Approval() {
   return (
     <div className="min-h-screen bg-background pt-13 lg:pt-19">
       <QueryPage query={approval} noun="this approval">
-        {(detail) => <ApprovalBody detail={detail} />}
+        {/* What is being written belongs to one approval */}
+        {(detail) => <ApprovalBody key={detail.id} detail={detail} />}
       </QueryPage>
     </div>
   )
@@ -184,8 +185,6 @@ function ImpactNote({ detail }: { detail: ApprovalDetail }) {
         <p className="text-text-primary/75">{asSentence(refused)}</p>
       ) : (
         <ReasonForm
-          // A saved note becomes the text to start the next edit from
-          key={detail.note ?? ""}
           label="What does the upstream change mean here?"
           submit="Save note"
           initial={detail.note ?? ""}
