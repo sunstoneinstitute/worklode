@@ -373,12 +373,12 @@ function Level({ nodes }: { nodes: PrerequisiteNode[] }) {
 function Node({ node }: { node: PrerequisiteNode }) {
   if (node.ref) {
     return (
-      <a href={`#${cardId(node.id)}`} title={`${node.id}: ${node.title}`} onClick={(event) => reveal(event, cardId(node.id))} className={`${card} w-auto flex-row flex-wrap items-center border-dashed ${linkClass}`}>
+      <a href={`#${cardId(node.id)}`} title={[node.id, node.title].filter(Boolean).join(": ")} onClick={(event) => reveal(event, cardId(node.id))} className={`${card} w-auto flex-row flex-wrap items-center border-dashed ${linkClass}`}>
         <span aria-hidden="true">↪</span> {node.id} {node.kinds ? <span className={quiet}>{node.kinds}</span> : null} {node.cycle ? <Chip tone="bad">cycle</Chip> : <span className={quiet}>shown above</span>}
       </a>
     )
   }
-  const body = <Card node={node} label={<StateChip state={node.state ?? ""} />} />
+  const body = <Card node={node} label={<StateChip state={node.state ?? ""} />} opens={!!node.children?.length} />
   if (!node.children?.length) {
     return (
       <div id={cardId(node.id)} tabIndex={-1} className={card}>
@@ -387,7 +387,7 @@ function Node({ node }: { node: PrerequisiteNode }) {
     )
   }
   return (
-    <details id={cardId(node.id)} tabIndex={-1} className="min-w-0">
+    <details id={cardId(node.id)} tabIndex={-1} className="min-w-0 [&[open]>summary_[data-opens]]:rotate-90">
       <summary className={`${card} cursor-pointer list-none [&::-webkit-details-marker]:hidden`}>{body}</summary>
       <div className="pt-3 pl-3">
         <Level nodes={node.children} />
@@ -396,7 +396,8 @@ function Node({ node }: { node: PrerequisiteNode }) {
   )
 }
 
-function Card({ node, label }: { node: PrerequisiteNode; label: ReactNode }) {
+/** `opens` draws the triangle of a card whose own prerequisites unfold below it */
+function Card({ node, label, opens = false }: { node: PrerequisiteNode; label: ReactNode; opens?: boolean }) {
   return (
     <>
       <span className="flex flex-wrap items-center gap-2">
@@ -407,6 +408,11 @@ function Card({ node, label }: { node: PrerequisiteNode; label: ReactNode }) {
       <span className="wrap-anywhere">{node.title}</span>
       {node.levels ? (
         <span className={quiet}>
+          {opens ? (
+            <span role="img" aria-label="Opens the level below." className="mr-1.5 inline-block transition-transform" data-opens>
+              ▸
+            </span>
+          ) : null}
           {plural(node.levels, "level")} · {plural(node.below ?? 0, "task")} below
         </span>
       ) : null}
