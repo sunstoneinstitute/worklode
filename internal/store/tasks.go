@@ -1792,12 +1792,28 @@ var planBlockedCondition = `t.plan_doc IS NOT NULL AND EXISTS (
 // IsBlocked answers per task, so the two must name the same set: a task shown
 // as pickable that Claim then refuses is worse than no badge at all.
 func (s *Store) BlockedTaskIDs(ctx context.Context) (map[string]bool, error) {
+	return s.blockedTaskIDs(ctx, "", "")
+}
+
+// BlockedAmong is BlockedTaskIDs for the tasks in ids alone. A caller that
+// names its tasks uses it: the whole set costs a look at every open edge of the
+// instance, this one only at the edges of ids.
+func (s *Store) BlockedAmong(ctx context.Context, ids []string) (map[string]bool, error) {
+	if len(ids) == 0 {
+		return map[string]bool{}, nil
+	}
+	return s.blockedTaskIDs(ctx, "e.from_task = ANY($1) AND ", "t.id = ANY($1) AND ", ids)
+}
+
+// blockedTaskIDs reads the blocked tasks, narrowed by a condition on the edge
+// `e` for those an edge blocks and one on the task `t` for those a plan does.
+func (s *Store) blockedTaskIDs(ctx context.Context, ofEdge, ofTask string, args ...any) (map[string]bool, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT DISTINCT e.from_task FROM task_edges e
 		   JOIN tasks d ON d.id = e.from_task AND d.deleted_at IS NULL
-		  WHERE `+blockedCondition+`
+		  WHERE `+ofEdge+blockedCondition+`
 		 UNION
-		 SELECT t.id FROM tasks t WHERE t.deleted_at IS NULL AND `+planBlockedCondition)
+		 SELECT t.id FROM tasks t WHERE `+ofTask+`t.deleted_at IS NULL AND `+planBlockedCondition, args...)
 	if err != nil {
 		return nil, fmt.Errorf("blocked task ids: %w", err)
 	}
@@ -1860,9 +1876,10 @@ func IsBlocked(tx *sql.Tx, taskID string) (bool, error) {
 }
 
 // IsTaskBlocked is IsBlocked outside a transaction, for the read paths that
-// need the answer for one task. Prefer it over BlockedTaskIDs whenever the
+// need the answer for one live task. Prefer it over BlockedTaskIDs whenever the
 // caller reads a single id: this is two indexed EXISTS, that one materialises
-// every blocked id in the tracker.
+// every blocked id in the tracker. BlockedAmong is for several ids, or one that
+// may be deleted.
 func (s *Store) IsTaskBlocked(ctx context.Context, taskID string) (bool, error) {
 	return blockedByEdgeOrPlan(ctx, s.db, taskID)
 }

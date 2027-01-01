@@ -41,11 +41,7 @@ func (s *server) taskPageData(ctx context.Context, sub Subject, id string, p mod
 	if err != nil {
 		return nil, err
 	}
-	blocked, err := s.st.BlockedTaskIDs(ctx)
-	if err != nil {
-		return nil, err
-	}
-	detail, err := s.taskDetail(ctx, sub, t, blocked, p)
+	detail, err := s.taskDetail(ctx, sub, t, p)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +99,7 @@ func (s *server) taskPageData(ctx context.Context, sub Subject, id string, p mod
 			}
 		}
 	}
-	if page.Relations, err = s.taskRelations(ctx, detail, blocked); err != nil {
+	if page.Relations, err = s.taskRelations(ctx, detail); err != nil {
 		return nil, err
 	}
 	activity, err := s.st.TaskActivityBefore(ctx, t.ID, 0, 1)
@@ -282,7 +278,7 @@ func prCIState(runs []store.CIRun) string {
 // relation. An edge is classified by its type, so an outgoing childOf names
 // the parent and an incoming one a child. A pair joined by two dependency
 // kinds is listed once, with both.
-func (s *server) taskRelations(ctx context.Context, d *model.TaskDetail, blocked map[string]bool) ([]model.TaskRelation, error) {
+func (s *server) taskRelations(ctx context.Context, d *model.TaskDetail) ([]model.TaskRelation, error) {
 	ids := make([]string, 0, len(d.Edges.Out)+len(d.Edges.In))
 	for _, e := range d.Edges.Out {
 		ids = append(ids, e.To)
@@ -291,6 +287,10 @@ func (s *server) taskRelations(ctx context.Context, d *model.TaskDetail, blocked
 		ids = append(ids, e.From)
 	}
 	links, err := s.st.TaskLinks(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	blocked, err := s.st.BlockedAmong(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
