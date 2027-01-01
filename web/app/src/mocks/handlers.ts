@@ -180,8 +180,8 @@ export const handlers = [
       task.body = blocksMarkdown(input.blocks)
       delete input.blocks
     }
-    const { title, if_title: read } = input
-    if (title != null && read != null && task.title !== read && task.title !== title) return refuseChanged("saved", "the title", `someone changed the title to “${task.title}” after you read it`)
+    const { title, if_title: known } = input
+    if (title != null && known && ![...known, title].includes(task.title ?? "")) return refuseChanged("saved", "the title", `someone changed the title to “${task.title}” after you read it`)
     delete input.if_body_sha256
     delete input.lock_session
     delete input.if_title

@@ -336,13 +336,21 @@ func TestTaskTitleConflict(t *testing.T) {
 		}
 	}
 	wantOK(t, "a retitle", save(map[string]any{"title": "Second"}))
-	wantStale(t, "a save over it", save(map[string]any{"title": "Third", "if_title": "First", "priority": "high"}),
+	wantStale(t, "a save over it", save(map[string]any{"title": "Third", "if_title": []string{"First"}, "priority": "high"}),
 		"the title", "nothing was saved, because someone changed the title to “Second” after you read it")
 	stored("Second", "medium")
-	wantOK(t, "a save that leaves the title alone", save(map[string]any{"priority": "high", "if_title": "First"}))
-	wantOK(t, "the title that is stored", save(map[string]any{"title": "Second", "if_title": "First"}))
-	wantOK(t, "a save over the title that was read", save(map[string]any{"title": "Third", "if_title": "Second"}))
+	wantOK(t, "a save that leaves the title alone", save(map[string]any{"priority": "high", "if_title": []string{"First"}}))
+	wantOK(t, "the title that is stored", save(map[string]any{"title": "Second", "if_title": []string{"First"}}))
+	wantOK(t, "a save over the title that was read", save(map[string]any{"title": "Third", "if_title": []string{"Second"}}))
 	stored("Third", "high")
+	// Back to what was read, after a save whose answer got lost: the title may
+	// be the one that was read, or the writer's own
+	undo := map[string]any{"title": "Second", "if_title": []string{"Second", "Third"}}
+	wantOK(t, "undoing a title that was recorded", save(undo))
+	stored("Second", "high")
+	wantOK(t, "a retitle by someone else", save(map[string]any{"title": "Fourth"}))
+	wantStale(t, "undoing it over someone else's", save(undo),
+		"the title", "nothing was saved, because someone changed the title to “Fourth” after you read it")
 }
 
 // TestSaveLockCheck: a save whose lock session is not live is 409 with the

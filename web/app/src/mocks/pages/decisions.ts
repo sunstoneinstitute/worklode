@@ -70,12 +70,15 @@ export const handlers = [
   http.post("/api/v1/tasks/:id/decisions/:key/decide", async ({ params, request }) => {
     const decision = decisions.rows.find((d) => d.task === params.id && d.key === params.key)
     if (!decision) return HttpResponse.json({ error: "decision not found" }, { status: 404 })
+    const { sha256, ...answer } = (await request.json()) as components["schemas"]["AnswerDecisionInput"]
     if (decision.answer) {
+      const own = decision.decided_by === "stig"
+      // Sent again after the reply got lost: it is done
+      if (own && shaOf(answer) === shaOf(decision.answer)) return HttpResponse.json<Ok<"/api/v1/tasks/{id}/decisions/{key}/decide", "post">>(decision)
       const { freetext, picked, value } = decision.answer
-      const error = `${decision.decided_by_name} already answered this question, and an answer is final: “${freetext || picked?.join(", ") || value}”. To ask again, add a new question`
+      const error = `${own ? "you" : decision.decided_by_name} already answered this question, and an answer is final: “${freetext || picked?.join(", ") || value}”. To ask again, add a new question`
       return HttpResponse.json({ error }, { status: 409 })
     }
-    const { sha256, ...answer } = (await request.json()) as components["schemas"]["AnswerDecisionInput"]
     if (sha256 !== asked(decision)) return refuseChanged("recorded", "the question")
     decision.answer = answer
     Object.assign(decision, { status: "answered", decide: undefined, decided_by: "stig", decided_by_name: "Stig Bakken", decided_at: new Date().toISOString() })
