@@ -5,6 +5,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -17,8 +18,8 @@ import (
 // called today. Tasks and Ideas are keyed by id, Docs by row id in decimal,
 // Rules by ref. An entity missing here is one attribution did not resolve.
 type ActivityNames struct {
-	Tasks map[string]model.Task // id, project, kind, title and created by only
-	Docs  map[string]model.Doc  // id, project, key, kind, number and title only
+	Tasks map[string]model.Task // id, project, kind, title, created by and tombstone only
+	Docs  map[string]model.Doc  // id, project, key, kind, number, title and tombstone only
 	Rules map[string]string     // ref to heading
 	Ideas map[string]string     // id to title
 	Keys  map[string]string     // project id to key
@@ -66,12 +67,16 @@ func (s *Store) ActivityNames(ctx context.Context, attrs []model.EventAttributio
 	}
 	if len(taskIDs) > 0 {
 		if err := each("tasks", `
-SELECT t.id, t.project_id, p.key, t.kind, t.title, COALESCE(t.created_by, '')
+SELECT t.id, t.project_id, p.key, t.kind, t.title, COALESCE(t.created_by, ''),
+       t.deleted_at, t.deleted_by, t.delete_justification
   FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ANY($1)`,
 			func(r rowScanner) error {
 				var t model.Task
 				var key string
-				err := r.Scan(&t.ID, &t.Project, &key, &t.Kind, &t.Title, &t.CreatedBy)
+				var deletedAt sql.NullTime
+				var deletedBy, justification sql.NullString
+				err := r.Scan(&t.ID, &t.Project, &key, &t.Kind, &t.Title, &t.CreatedBy, &deletedAt, &deletedBy, &justification)
+				t.Tombstone = tombstoneFrom(deletedAt, deletedBy, justification)
 				out.Tasks[t.ID], out.Keys[t.Project] = t, key
 				return err
 			}, taskIDs); err != nil {
@@ -80,11 +85,15 @@ SELECT t.id, t.project_id, p.key, t.kind, t.title, COALESCE(t.created_by, '')
 	}
 	if len(docIDs) > 0 {
 		if err := each("docs", `
-SELECT d.id, d.project_id, p.key, d.kind, d.number, d.title
+SELECT d.id, d.project_id, p.key, d.kind, d.number, d.title,
+       d.deleted_at, d.deleted_by, d.delete_justification
   FROM docs d JOIN projects p ON p.id = d.project_id WHERE d.id = ANY($1)`,
 			func(r rowScanner) error {
 				var d model.Doc
-				err := r.Scan(&d.ID, &d.Project, &d.ProjectKey, &d.Kind, &d.Number, &d.Title)
+				var deletedAt sql.NullTime
+				var deletedBy, justification sql.NullString
+				err := r.Scan(&d.ID, &d.Project, &d.ProjectKey, &d.Kind, &d.Number, &d.Title, &deletedAt, &deletedBy, &justification)
+				d.Tombstone = tombstoneFrom(deletedAt, deletedBy, justification)
 				out.Docs[strconv.FormatInt(d.ID, 10)], out.Keys[d.Project] = d, d.ProjectKey
 				return err
 			}, docIDs); err != nil {
