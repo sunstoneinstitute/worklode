@@ -231,7 +231,17 @@ A task-scoped token cannot decide at all.
 `lode approval add` on a deliverable that a review flow governs holds up its
 publishing until the sign-off is given, on this version and every later one.
 Only the project's Crew and an administrator may add one there. An unknown
-`--actor` is a 422.
+`--actor` is a 422. `--role` completes to the roles the flow uses, and the
+answer names them. Without `--lane`, on every kind of entity, the same role or
+person again is a 200 with the row already there, and another one is a 201 with
+a row and a lane of its own (`by-hand/role:<role>`, `by-hand/person:<actor>`). A
+named lane that already asks somebody else on that version is a 409.
+`lode approval withdraw <id> --reason "…"` calls
+`POST /api/v1/approvals/{id}/withdraw` and takes such a sign-off back on every
+version. It is for whoever asked for it, the project's lead or deputy, and an
+administrator. A sign-off of the flow, an impact review and one that was given
+are refused with a 409, and so is one that was refused, on that version: the
+next version asks for it again, and there it can be withdrawn.
 
 `scripts/require-approval.sh <kind> <id> <revision> <role>` reads
 `GET /api/v1/approvals?state=all` for the production release. It passes when

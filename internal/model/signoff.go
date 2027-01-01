@@ -73,6 +73,16 @@ type PublishGate struct {
 	// Changes is why approvals of this version are in question or were opened
 	// again, oldest answer first and open questions last.
 	Changes []UpstreamChange `json:"changes"`
+	// FlowRoles are the roles the project's review flow asks for sign-offs, so
+	// that somebody who asks for one more can name one of them.
+	FlowRoles []string `json:"flow_roles"`
+	// AddSignOff says whether the caller may ask for one more sign-off by
+	// hand; nil where the flow leaves the deliverable alone, so that nothing
+	// waits for one.
+	AddSignOff *ApprovalAct `json:"add_sign_off,omitempty"`
+	// Withdrawn is every sign-off of the deliverable that was asked for by
+	// hand and withdrawn, newest first.
+	Withdrawn []WithdrawnSignOff `json:"withdrawn"`
 }
 
 // ImpactQuestion is one open impact review on a publish gate, with what the
