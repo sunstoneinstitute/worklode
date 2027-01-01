@@ -128,6 +128,7 @@ any future page:
 (browser history), and `<Link to="...">` is typed, so a link to a missing
 route fails the type check. The pages are `/projects`, `/tasks`,
 `/projects/$projectId` (the Overview), `/projects/$projectId/crew`, `/projects/$projectId/documents`,
+`/projects/$projectId/activity` (`GET /api/v1/projects/{id}/activity`, whose sentences the server writes),
 `/projects/$projectId/tasks`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775), `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit`, `/ideas/$ideaId/intake`, `/docs` (every project's documents) and `/drift` (WL-REQ-1362); anything else
 renders `NotFound`. `src/routes.json` lists the same paths for the Go
 server (WL-REQ-1305), and `src/router.test.tsx` fails when the tree and

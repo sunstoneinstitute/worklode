@@ -63,7 +63,7 @@ var routeDocs = mergeRouteDocs(
 	ruleedgeRouteDocs, rulesupersedeRouteDocs,
 	searchRouteDocs, secretRouteDocs, skillRouteDocs, softdeleteRouteDocs,
 	taskRouteDocs, termRouteDocs, taskblockerRouteDocs, tasktokenRouteDocs,
-	timelineRouteDocs, summaryRouteDocs, projectDocumentRouteDocs,
+	timelineRouteDocs, summaryRouteDocs, projectDocumentRouteDocs, projectActivityRouteDocs,
 	ideaRouteDocs,
 	ideaFindingRouteDocs, inlinerefsRouteDocs, renameRouteDocs, bodylocksRouteDocs,
 )
