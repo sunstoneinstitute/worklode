@@ -840,10 +840,10 @@ func (s *server) registerCockpit(r *router) {
 	// canonical URL below and serve a page only for an entity that has none,
 	// so they are not navWrapped.
 	r.web("GET /tasks/{id}", s.taskPage)
-	r.web("GET /docs/{id}", s.docPage)
+	r.web("GET /docs/{id}", s.docAddress)
 	// /docs/versions/{id}/{n}, not /docs/{id}/versions/{n}: see routeGuards'
 	// comment on this route in router.go.
-	r.web("GET /docs/versions/{id}/{n}", s.docVersionPage)
+	r.web("GET /docs/versions/{id}/{n}", s.docVersionAddress)
 	// The reference redirect (WL-301): not navWrapped — it answers a 302,
 	// never a page.
 	r.web("GET /docs/ref/{ref...}", s.docRefRedirect)
@@ -993,6 +993,8 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("GET /api/v1/docs/lint", s.lintDocs)
 	r.api("POST /api/v1/docs/covers/resolve", s.resolveExternalCovers)
 	r.api("GET /api/v1/docs/sections", s.listCorpusSections)
+	r.api("GET /api/v1/docs/page", s.getDocPage)
+	r.api("GET /api/v1/docs/page/version", s.getDocVersionPage)
 	r.api("GET /api/v1/docs/{id}", s.getDoc)
 	r.api("GET /api/v1/docs/{id}/progress", s.getSpecProgress)
 	r.api("GET /api/v1/docs/{id}/versions", s.listDocVersions)

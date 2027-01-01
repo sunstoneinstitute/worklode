@@ -18,6 +18,8 @@ import { Deliveries } from "@/pages/Deliveries"
 import { Documents } from "@/pages/Documents"
 import { Drift } from "@/pages/Drift"
 import { TASK_PATHS } from "@/lib/task-kinds"
+import { Document, DocumentById } from "@/pages/Document"
+import { DocumentVersion, DocumentVersionById } from "@/pages/DocumentVersion"
 import { EditBody } from "@/pages/EditBody"
 import { EditIdea } from "@/pages/EditIdea"
 import { EditRule } from "@/pages/EditRule"
@@ -261,6 +263,41 @@ const taskPageRoutes = TASK_PATHS.map((kind) =>
   }),
 )
 
+// ?body= names the text a document's page shows: `source` the stored text,
+// `text` the readable one where the page would open on changes
+const documentSearch = (raw: Record<string, unknown>): { body?: "source" | "text" } => (raw.body === "source" || raw.body === "text" ? { body: raw.body } : {})
+
+// ?from= names the version to compare a version with
+const documentVersionSearch = (raw: Record<string, unknown>): { from?: number } => {
+  const from = Number(raw.from)
+  return Number.isInteger(from) && from > 0 ? { from } : {}
+}
+
+// A document's page, its versions and its editor, on the canonical URLs
+// (WL-REQ-1757). The literal kinds win over $kind, so a kind with a version
+// page needs its own edit route.
+const documentRoutes = (["spec", "plan"] as const).flatMap((kind) => [
+  createRoute({ getParentRoute: () => projectRoute, path: `${kind}/$n`, component: () => <Document kind={kind} />, validateSearch: documentSearch }),
+  createRoute({ getParentRoute: () => projectRoute, path: `${kind}/$n/$ver`, component: () => <DocumentVersion kind={kind} />, validateSearch: documentVersionSearch }),
+  createRoute({ getParentRoute: () => projectRoute, path: `${kind}/$n/edit`, component: () => <EditBody kind={kind} /> }),
+])
+
+// A document with no address under a project: a deleted one, or one that
+// never got a number
+const documentByIdRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "docs/$id",
+  component: DocumentById,
+  validateSearch: documentSearch,
+})
+
+const documentVersionByIdRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "docs/versions/$id/$n",
+  component: DocumentVersionById,
+  validateSearch: documentVersionSearch,
+})
+
 // The body editors, on the canonical URLs (WL-RULE-1306). The literal "rule"
 // wins over $kind, as it does on the server.
 const editBodyRoute = createRoute({
@@ -302,6 +339,8 @@ export const routeTree = rootRoute.addChildren([
   driftRoute,
   reviewsRoute,
   approvalRoute,
+  documentByIdRoute,
+  documentVersionByIdRoute,
   projectRoute.addChildren([
     projectOverviewRoute,
     projectActivityRoute,
@@ -317,6 +356,7 @@ export const routeTree = rootRoute.addChildren([
     ruleVersionRoute,
     termRoute,
     ...taskPageRoutes,
+    ...documentRoutes,
     editBodyRoute,
     editRuleRoute,
     projectReviewsRoute,
