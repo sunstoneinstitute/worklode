@@ -58,7 +58,7 @@ const deliverableColumns = `id, project_id, name, description, url, created_by, 
 const deliverableSelect = deliverableColumns + `,
 	COALESCE(decl.selector, ''), COALESCE(decl.artifact_uri, ''),
 	COALESCE(ev.state, ''), COALESCE(ev.provenance, ''), ev.occurred_at,
-	COALESCE(ver.newest, '')`
+	COALESCE(ver.newest, ''), COALESCE(ev.revision, '')`
 
 // deliverableFrom pairs the table with the declared address and the latest
 // evidence filed against that same address. The two LATERALs are chained on
@@ -78,15 +78,17 @@ const deliverableSelect = deliverableColumns + `,
 // in that case. For a deliverable that does declare one the COALESCE is the
 // identity, so the address it reports on is unchanged.
 //
-// ver.newest is the version now up for sign-off.
-const deliverableFrom = `FROM deliverables
+// ev.revision is the submitted version that report names (reportedRevisionSQL),
+// ver.newest the version now up for sign-off.
+var deliverableFrom = `FROM deliverables
 	LEFT JOIN LATERAL (
 	    SELECT ad.selector, ad.artifact_uri FROM artifact_declarations ad
 	     WHERE ad.entity_kind = 'deliverable' AND ad.entity_id = deliverables.id
 	     ORDER BY ad.id LIMIT 1
 	) decl ON true
 	LEFT JOIN LATERAL (
-	    SELECT e.state, e.provenance, e.occurred_at, e.url AS reported_url, e.version AS reported_version
+	    SELECT e.state, e.provenance, e.occurred_at, e.url AS reported_url,
+	           ` + reportedRevisionSQL + ` AS revision
 	      FROM artifact_evidence e
 	     WHERE e.entity_kind = 'deliverable' AND e.entity_id = deliverables.id
 	       AND e.artifact_uri = COALESCE(decl.artifact_uri, '')
@@ -242,7 +244,7 @@ func scanDeliverable(row rowScanner) (*model.Deliverable, error) {
 	if err := row.Scan(&d.ID, &d.Project, &d.Name, &d.Description, &d.URL,
 		&createdBy, &d.CreatedAt, &d.UpdatedAt, &milestone,
 		&selector, &key, &d.ReportedState, &d.ReportedProvenance, &reportedAt,
-		&d.Version); err != nil {
+		&d.Version, &d.ReportedVersion); err != nil {
 		return nil, err
 	}
 	d.CreatedBy = createdBy.String
@@ -301,15 +303,32 @@ func (s *Store) GetDeliverable(ctx context.Context, id string) (*model.Deliverab
 // records what a person claims, never an observed fact, and the projection
 // carries that distinction to every reader.
 //
+// Where the project's flow governs the deliverable, a report is about one
+// submitted version, the newest when version is "", and calling it published
+// or updated needs the publish gate (WL-REQ-1608): ErrProcess says what is
+// missing. Elsewhere version is kept as given.
+//
 // state must be one of model.ArtifactStates, checked here so a caller's typo
 // is ErrInvalidInput rather than a CHECK violation reaching mapStoreErr's 500.
 // An unknown deliverable is ErrNotFound. Redelivery-safe by way of
 // InsertArtifactEvidence's (entity, artifact, event) conflict key.
 func ReportDeliverableState(tx *sql.Tx, eventID int64, now time.Time,
-	deliverableID, state, source, actorID, note string) error {
+	deliverableID, state, version, source, actorID, note string) error {
 	if !slices.Contains(model.ArtifactStates, state) {
 		return fmt.Errorf("state %q must be one of %s: %w",
 			state, strings.Join(model.ArtifactStates, ", "), ErrInvalidInput)
+	}
+	version = normalizeRef(version)
+	governed, err := lockFlowDeliverable(tx, deliverableID)
+	if err != nil {
+		return err
+	}
+	detailFields := map[string]string{"actor": actorID, "note": note}
+	if governed != nil {
+		if version, err = reportedRevision(tx, governed, state, version); err != nil {
+			return err
+		}
+		detailFields["revision"] = version
 	}
 	var artifact string
 	if err := tx.QueryRow(
@@ -323,7 +342,7 @@ func ReportDeliverableState(tx *sql.Tx, eventID int64, now time.Time,
 		}
 		return fmt.Errorf("look up deliverable %s: %w", deliverableID, err)
 	}
-	detail, err := json.Marshal(map[string]string{"actor": actorID, "note": note})
+	detail, err := json.Marshal(detailFields)
 	if err != nil {
 		return fmt.Errorf("encode report detail for %s: %w", deliverableID, err)
 	}
@@ -334,6 +353,7 @@ func ReportDeliverableState(tx *sql.Tx, eventID int64, now time.Time,
 		Source:     source,
 		State:      state,
 		Provenance: "user_reported",
+		Version:    version,
 		Detail:     detail,
 		OccurredAt: now,
 	})

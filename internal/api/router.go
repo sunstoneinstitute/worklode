@@ -525,9 +525,11 @@ var routeGuards = map[string]routeGuard{
 	"PUT /api/v1/intake/{id}/proposal":   guarded(permIdeaWrite),
 	"POST /api/v1/intake/{id}/park":      guarded(permIdeaWrite),
 	"POST /api/v1/intake/{id}/close":     guarded(permIdeaWrite),
-	// Versions put up for sign-off (WL-REQ-124).
+	// Versions put up for sign-off, and the gate CI and the CMS read
+	// (WL-REQ-1608).
 	"GET /api/v1/deliverables/{id}/versions":            guarded(permDeliverableRead),
 	"POST /api/v1/deliverables/{id}/versions":           guarded(permDeliverableWrite),
+	"GET /api/v1/deliverables/{id}/publish-gate":        guarded(permDeliverableRead),
 	"POST /api/v1/projects/{id}/participants":           guarded(permCrewWrite),
 	"DELETE /api/v1/projects/{id}/participants/{actor}": guarded(permCrewWrite),
 	// Invitations (WL-REQ-1605): people who will join the Crew once they can

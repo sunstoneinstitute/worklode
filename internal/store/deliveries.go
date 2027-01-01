@@ -16,8 +16,10 @@ import (
 // since deliverableColumns are unqualified. Approvals of an older revision
 // than the newest row's are history and do not count (WL-REQ-1913).
 //
-// A deliverable with submitted versions is read at the current one.
-const deliveryFrom = deliverableFrom + `
+// A deliverable with submitted versions is read at the current one. An open
+// question about an upstream change counts with the version it asks about; an
+// answered one does not, because a "no" opens the sign-offs again.
+var deliveryFrom = deliverableFrom + `
 	JOIN LATERAL (
 	    SELECT p.name AS project_name FROM projects p WHERE p.id = deliverables.project_id
 	) p ON true
@@ -40,6 +42,8 @@ const deliveryFrom = deliverableFrom + `
 	               SELECT n.subject_revision FROM approvals n
 	                WHERE n.entity_kind = 'deliverable' AND n.entity_id = deliverables.id
 	                ORDER BY n.id DESC LIMIT 1)
+	           WHEN a.review_kind = 'impact' THEN a.state = 'awaiting'
+	               AND starts_with(a.subject_revision, ver.newest || '+')
 	           ELSE a.subject_revision = ver.newest END
 	) review ON true`
 
@@ -59,7 +63,7 @@ func (s *Store) ListDeliveries(ctx context.Context, p model.DeliveryListParams) 
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT `+deliverableSelect+`,
 		        p.project_name, COALESCE(m.milestone_title, ''),
-		        COALESCE(ev.reported_url, ''), COALESCE(ev.reported_version, ''),
+		        COALESCE(ev.reported_url, ''),
 		        review.total, review.approved, review.rejected, review.changes, review.awaiting, review.waiting_for
 		   `+deliveryFrom+`
 		  WHERE `+where+`
@@ -79,7 +83,7 @@ func scanDelivery(row rowScanner) (model.Delivery, error) {
 	var rejected, changes, awaiting int
 	var waitingFor []byte
 	d, err := scanDeliverable(extraColumns{row, []any{
-		&out.ProjectName, &out.MilestoneTitle, &out.ReportedURL, &out.ReportedVersion,
+		&out.ProjectName, &out.MilestoneTitle, &out.ReportedURL,
 		&out.Review.Total, &out.Review.Approved, &rejected, &changes, &awaiting, &waitingFor,
 	}})
 	if err != nil {
