@@ -36,7 +36,7 @@ func (s *server) linkRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := s.recordEvent(r.Context(), "cli", "rule.linked",
-		map[string]string{"from": r.PathValue("id"), "to": req.To, "type": req.Type},
+		map[string]string{"rule": r.PathValue("id"), "from": r.PathValue("id"), "to": req.To, "type": req.Type},
 		func(tx *sql.Tx, eventID int64) error {
 			fromID, err := store.RuleIDByRef(tx, from.Key, from.Number)
 			if err != nil {
@@ -66,7 +66,7 @@ func (s *server) unlinkRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := s.recordEvent(r.Context(), "cli", "rule.unlinked",
-		map[string]string{"from": r.PathValue("id"), "to": req.To, "type": req.Type},
+		map[string]string{"rule": r.PathValue("id"), "from": r.PathValue("id"), "to": req.To, "type": req.Type},
 		func(tx *sql.Tx, eventID int64) error {
 			fromID, err := store.RuleIDByRef(tx, from.Key, from.Number)
 			if err != nil {
