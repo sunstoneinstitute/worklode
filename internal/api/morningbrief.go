@@ -6,6 +6,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -85,6 +86,15 @@ func (s *server) morningBrief(ctx context.Context, sub Subject, in homeInputs, f
 		return nil, err
 	}
 	brief := assembleMorningBrief(inputs)
+	if brief != nil && brief.CanReview {
+		last, err := s.st.GetEvent(ctx, brief.Cutoff)
+		switch {
+		case err == nil:
+			brief.CutoffAt = &last.ReceivedAt
+		case !errors.Is(err, store.ErrNotFound): // its retention may have ended since
+			return nil, err
+		}
+	}
 
 	outcome := morningBriefRenderRendered
 	switch {

@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { http, HttpResponse } from "msw"
 import { describe, expect, it } from "vitest"
 import type { components } from "@/api/schema"
@@ -124,11 +124,26 @@ describe("Morning Brief (WL-REQ-1768)", () => {
   })
 
   it("says when it was cut short and when nothing needs the person", async () => {
-    serveHome({ mode: "actor", cards: [CARD], brief: { cutoff: 9, can_review: true, truncated: true, shown: 2000, groups: [] } })
+    serveHome({ mode: "actor", cards: [CARD], brief: { cutoff: 9, cutoff_at: "2026-10-05T08:00:30Z", can_review: true, truncated: true, shown: 2000, groups: [] } })
     await renderApp("/")
-    expect(await screen.findByText("Showing the oldest 2000 events since your last review.")).toBeInTheDocument()
-    expect(screen.getByText("Nothing needing you since your last review.")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Reviewed through now" })).toBeEnabled()
+    expect(await screen.findByText(/^More has happened since your last review/)).toHaveTextContent("This one covers the oldest 2000 events until 2026-10-05 08:00 UTC. The rest comes once you have marked these as reviewed.")
+    expect(screen.getByText("Nothing in this part is about your projects.")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Reviewed through now" })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Reviewed through these events" }))
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }))
+    expect(await screen.findByText("Reviewed until 2026-10-05 08:00 UTC. The brief goes on from there.")).toHaveFocus()
+  })
+
+  it("asks again when the brief changed under the question, and clears only what it showed", async () => {
+    const brief = (cutoff: number, cutoff_at: string) => ({ mode: "actor" as const, cards: [CARD], brief: { cutoff, cutoff_at, can_review: true, truncated: false, shown: 1, groups: [] } })
+    serveHome(brief(9, "2026-10-05T08:00:30Z"))
+    const { queryClient } = await renderApp("/")
+    expect(await screen.findByText(/^Clears what happened until/)).toHaveTextContent("Clears what happened until 2026-10-05 08:00 UTC. What came later is in your next brief. What needs you stays.")
+    fireEvent.click(screen.getByRole("button", { name: "Reviewed through now" }))
+    serveHome(brief(12, "2026-10-05T09:30:00Z"))
+    await act(() => queryClient.refetchQueries({ queryKey: ["home"] }))
+    expect(await screen.findByText(/^Clears what happened until 2026-10-05 09:30 UTC/)).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument()
   })
 
   it("counts one routine update in the singular", async () => {

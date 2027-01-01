@@ -7,7 +7,7 @@ import { ActivitySentence } from "@/components/view/activity-sentence"
 import { AppLink } from "@/components/view/app-link"
 import { Chip } from "@/components/view/chip"
 import { Empty, Fact, Page, QueryPart, Section } from "@/components/view/page"
-import { Time } from "@/components/view/time"
+import { Time, formatTime } from "@/components/view/time"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { initials } from "@/lib/initials"
 
@@ -16,7 +16,7 @@ type Schemas = components["schemas"]
 /** Where a login lands: the documents waiting for the person's decision (WL-REQ-1998), the Morning Brief and the person's projects (WL-REQ-346). The server picks and orders both. */
 export function Home() {
   const home = useHome()
-  const [reviewed, setReviewed] = useState<number>()
+  const [reviewed, setReviewed] = useState<Schemas["MorningBrief"]>()
   return (
     <div className="min-h-screen bg-background pt-13 lg:pt-19">
       <Page title="Home">
@@ -24,7 +24,7 @@ export function Home() {
           {({ mode, cards, brief, waiting_documents }) => (
             <>
               <WaitingDocuments documents={waiting_documents} />
-              {reviewed === undefined ? null : <Reviewed key={reviewed} />}
+              {reviewed ? <Reviewed key={reviewed.cutoff} brief={reviewed} /> : null}
               {brief ? <MorningBrief brief={brief} onReviewed={setReviewed} /> : null}
               {mode === "empty" ? (
                 <Empty>
@@ -51,26 +51,33 @@ export function Home() {
   )
 }
 
-/** Says the brief was reviewed, and takes the focus: the button that did it is disabled or gone by now */
-function Reviewed() {
+/** Says what was reviewed, and takes the focus: the button that did it is disabled or gone by now */
+function Reviewed({ brief }: { brief: Schemas["MorningBrief"] }) {
   const line = useRef<HTMLParagraphElement>(null)
   useEffect(() => line.current?.focus(), [])
   return (
     <p ref={line} role="status" tabIndex={-1} className="outline-none">
-      Reviewed. Your next brief starts from here.
+      {brief.truncated ? `Reviewed${until(brief)}. The brief goes on from there.` : "Reviewed. Your next brief starts from here."}
     </p>
   )
 }
 
-function MorningBrief({ brief, onReviewed }: { brief: Schemas["MorningBrief"]; onReviewed: (cutoff: number) => void }) {
+/** The moment a brief reaches, which its truncation or a later event puts before now */
+const until = ({ cutoff_at }: Schemas["MorningBrief"]) => (cutoff_at ? ` until ${formatTime(cutoff_at)} UTC` : "")
+
+function MorningBrief({ brief, onReviewed }: { brief: Schemas["MorningBrief"]; onReviewed: (brief: Schemas["MorningBrief"]) => void }) {
   const review = useReviewBrief()
   const cutoff = brief.cutoff ?? 0
   const groups = brief.groups ?? []
   return (
     <Section title="Morning Brief">
       <div className="flex min-w-0 flex-col gap-5 rounded-card bg-surface p-5 lg:p-panel">
-        {brief.truncated ? <p className="text-text-primary/75">Showing the oldest {brief.shown} events since your last review.</p> : null}
-        {groups.length === 0 ? <Empty>Nothing needing you since your last review.</Empty> : null}
+        {brief.truncated ? (
+          <p className="text-text-primary/75">
+            More has happened since your last review than one brief holds. This one covers the oldest {brief.shown} events{until(brief)}. The rest comes once you have marked these as reviewed.
+          </p>
+        ) : null}
+        {groups.length === 0 ? <Empty>{brief.truncated ? "Nothing in this part is about your projects." : "Nothing needing you since your last review."}</Empty> : null}
         {groups.map((group) => (
           <BriefGroup key={group.project} group={group} />
         ))}
@@ -78,15 +85,16 @@ function MorningBrief({ brief, onReviewed }: { brief: Schemas["MorningBrief"]; o
           <TwoStepButton
             variant="outline"
             confirm="Mark this brief as reviewed"
+            subject={String(cutoff)}
             disabledReason={brief.can_review ? undefined : "Nothing has happened since your last review"}
             onConfirm={async () => {
               await review.mutateAsync(cutoff)
-              onReviewed(cutoff)
+              onReviewed(brief)
             }}
           >
-            Reviewed through now
+            {brief.truncated ? "Reviewed through these events" : "Reviewed through now"}
           </TwoStepButton>
-          <p className="text-text-primary/75">Clears what happened until now. What needs you stays.</p>
+          <p className="text-text-primary/75">{brief.can_review ? `Clears what happened${until(brief) || " in this brief"}. What came later is in your next brief. ` : ""}What needs you stays.</p>
         </div>
       </div>
     </Section>

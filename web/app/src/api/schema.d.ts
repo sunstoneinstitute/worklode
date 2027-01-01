@@ -14788,6 +14788,8 @@ export interface components {
             can_review?: boolean;
             /** Format: int64 */
             cutoff?: number;
+            /** Format: date-time */
+            cutoff_at?: null | string;
             groups?: components["schemas"]["MorningBriefGroup"][] | null;
             shown?: number;
             truncated?: boolean;
