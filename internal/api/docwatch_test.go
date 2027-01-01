@@ -651,3 +651,58 @@ func TestDocWatchCompletesSettledReview(t *testing.T) {
 	f.wantActions(t, "complete-review-on-settle", "applied", 1)
 	f.wantActions(t, "complete-review-on-settle", "error", 0)
 }
+
+// TestDocWatchRejectionCompletesReview: a rejection completes the review task,
+// and submitting the revised document mints a new review task and a new
+// approval (WL-REQ-1929).
+func TestDocWatchRejectionCompletesReview(t *testing.T) {
+	t.Parallel()
+	f := newDocWatchFixture(t)
+	f.handle(t, f.submitted(t, 1))
+	review := f.tasksAbout(t)[0]
+	// Alice wrote the document, so somebody else decides on it.
+	if err := f.st.CreateActor(t.Context(), "bob", "human", "Bob", false); err != nil {
+		t.Fatal(err)
+	}
+
+	id, _, err := f.st.RecordEvent(t.Context(), "cli", "reject-1", watcher.TypeApprovalDecided, []byte(`{}`),
+		func(tx *sql.Tx, _ int64) error {
+			a, err := store.OpenApprovalForLane(tx, "doc", store.DocEntityID(f.doc.ID), "")
+			if err != nil {
+				return err
+			}
+			_, err = store.DecideApproval(tx, store.DecideInput{ApprovalID: a.ID, Decision: "reject",
+				ActorID: "bob", HumanSession: true, Note: "no", Now: f.st.Now()})
+			return err
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, err := f.st.GetEvent(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.handle(t, ev)
+	got, err := f.st.GetTask(t.Context(), review.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != "completed" {
+		t.Fatalf("state after the rejection = %s, want completed", got.State)
+	}
+
+	if _, _, err := f.st.RecordEvent(t.Context(), "cli", "edit-1", "doc.updated", nil,
+		func(tx *sql.Tx, eventID int64) error {
+			_, err := store.UpdateDocBody(tx, f.st.Now(), f.doc.ID, string(f.doc.Body)+"\nRevised.\n", 0, eventID)
+			return err
+		}); err != nil {
+		t.Fatal(err)
+	}
+	f.handle(t, f.submitted(t, 2))
+	if tasks := f.tasksAbout(t); len(tasks) != 2 {
+		t.Errorf("review tasks after resubmitting = %d, want 2", len(tasks))
+	}
+	if open, err := f.st.OpenApprovalBound(t.Context(), "doc", store.DocEntityID(f.doc.ID), "2"); err != nil || !open {
+		t.Errorf("open approval on version 2 = %v, %v, want true", open, err)
+	}
+}
