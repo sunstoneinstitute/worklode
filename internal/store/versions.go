@@ -116,15 +116,29 @@ func carryDocMarks(tx *sql.Tx, docID int64, version int) error {
 // moves without a bump of its own. It returns the other accepted specs it
 // bumped, with their new versions. change is bumpDocVersion's.
 func moveSpecsToAcceptedRules(tx *sql.Tx, ruleIDs []int64, landing int64, change string) (map[int64]int, error) {
+	return moveSpecs(tx, 0, ruleIDs, landing, change)
+}
+
+// moveSpecToAcceptedRules is moveSpecsToAcceptedRules for all rules of the one
+// spec docID.
+func moveSpecToAcceptedRules(tx *sql.Tx, docID int64) error {
+	_, err := moveSpecs(tx, docID, []int64{}, 0, "edit")
+	return err
+}
+
+// moveSpecs moves the live specs arranging one of ruleIDs, and spec docID (0 for
+// none) for all its rules.
+func moveSpecs(tx *sql.Tx, docID int64, ruleIDs []int64, landing int64, change string) (map[int64]int, error) {
 	rows, err := tx.Query(
 		`SELECT DISTINCT dr.doc_id, d.status, d.version FROM doc_rules dr
 		   JOIN rules r ON r.id = dr.rule_id
 		   JOIN docs d ON d.id = dr.doc_id
 		   JOIN projects p ON p.id = d.project_id AND p.closed_at IS NULL
-		  WHERE dr.rule_id = ANY($1) AND r.status = 'accepted' AND dr.rule_version < r.version
+		  WHERE (dr.rule_id = ANY($1) OR dr.doc_id = $2)
+		    AND dr.rule_version < `+acceptedVersionSQL+`
 		    AND d.kind <> 'plan' AND d.deleted_at IS NULL
 		    AND d.status IN ('draft', 'accepted')
-		  ORDER BY dr.doc_id`, ruleIDs)
+		  ORDER BY dr.doc_id`, ruleIDs, docID)
 	if err != nil {
 		return nil, fmt.Errorf("specs arranging rules %v: %w", ruleIDs, err)
 	}
@@ -164,19 +178,23 @@ func moveSpecsToAcceptedRules(tx *sql.Tx, ruleIDs []int64, landing int64, change
 		}
 		if _, err := tx.Exec(
 			`WITH moved AS (
-			     UPDATE doc_rules dr SET rule_version = r.version
+			     UPDATE doc_rules dr SET rule_version = `+acceptedVersionSQL+`
 			       FROM rules r
-			      WHERE dr.doc_id = $1 AND r.id = dr.rule_id AND dr.rule_id = ANY($2)
-			        AND r.status = 'accepted' AND dr.rule_version < r.version
+			      WHERE dr.doc_id = $1 AND r.id = dr.rule_id AND (dr.rule_id = ANY($2) OR dr.doc_id = $4)
+			        AND dr.rule_version < `+acceptedVersionSQL+`
 			  RETURNING dr.position)
 			 UPDATE doc_sections SET last_revised_in = $3
 			  WHERE $3 > 0 AND doc_id = $1 AND position IN (SELECT position FROM moved)`,
-			sp.id, ruleIDs, version); err != nil {
+			sp.id, ruleIDs, version, docID); err != nil {
 			return nil, fmt.Errorf("move doc %d to accepted rule versions: %w", sp.id, err)
 		}
 	}
 	return bumped, nil
 }
+
+// acceptedVersionSQL is the newest accepted version of rule r, NULL for none
+// (WL-REQ-1909).
+const acceptedVersionSQL = `(SELECT max(av.version) FROM rule_versions av WHERE av.rule_id = r.id AND av.accepted)`
 
 // bumpRuleVersion snapshots rule ruleID's outgoing edges at its current
 // version into rule_edge_versions, carries its manual inline_refs rows to

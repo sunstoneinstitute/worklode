@@ -211,7 +211,8 @@ func DeleteDoc(tx *sql.Tx, now time.Time, id int64, actorID, justification strin
 }
 
 // UndeleteDoc clears a document's tombstone inside the given transaction. See
-// UndeleteTask.
+// UndeleteTask. A deleted spec does not follow its rules, so this moves it to
+// the versions accepted meanwhile (WL-REQ-1298).
 func UndeleteDoc(tx *sql.Tx, now time.Time, id int64, eventID int64) error {
 	deleted, err := lockDocTombstone(tx, id)
 	if err != nil {
@@ -230,6 +231,12 @@ func UndeleteDoc(tx *sql.Tx, now time.Time, id int64, eventID int64) error {
 			return fmt.Errorf("doc %d: a live document has its number or slug: %w", id, ErrDocExists)
 		}
 		return fmt.Errorf("undelete doc %d: %w", id, err)
+	}
+	if err := lockRules(tx, id); err != nil {
+		return err
+	}
+	if err := moveSpecToAcceptedRules(tx, id); err != nil {
+		return err
 	}
 	return logDocChange(tx, id, eventID,
 		map[string]string{"field": "deleted", "old": "true", "new": "false"})

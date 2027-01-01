@@ -83,7 +83,11 @@ func PatchRule(err error) string {
 // new version and marks the sections it touched. The document stays accepted
 // either way (WL-REQ-170).
 func PatchDoc(tx *sql.Tx, now time.Time, in DocPatchInput, eventID int64) (*model.Doc, *model.DocPatchResult, error) {
-	if err := lockDocsThenRules(tx, in.ID); err != nil {
+	named, err := namedRulesIn(tx, in.Body)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := lockDocsThenRules(tx, in.ID, named...); err != nil {
 		return nil, nil, err
 	}
 	d, err := lockDoc(tx, in.ID)

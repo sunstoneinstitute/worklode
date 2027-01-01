@@ -138,6 +138,14 @@ func ArrangeRule(tx *sql.Tx, now time.Time, docID int64, in model.ArrangeRuleInp
 		return "", err
 	}
 	ref := ruleRefOf(tx, ruleID)
+	e, err := openEditableSpec(tx, now, docID, actorID, eventID)
+	if err != nil {
+		return "", err
+	}
+	// The lock keeps an accept of the rule from missing this spec.
+	if err := lockRules(tx, docID, ruleID); err != nil {
+		return "", err
+	}
 	var version int
 	var heading, body string
 	if err := tx.QueryRow(
@@ -147,10 +155,6 @@ func ArrangeRule(tx *sql.Tx, now time.Time, docID int64, in model.ArrangeRuleInp
 		  WHERE r.id = $1`, ruleID).Scan(&version, &heading, &body); err != nil {
 		return "", fmt.Errorf("read rule %d: %w", ruleID, err)
 	}
-	e, err := openEditableSpec(tx, now, docID, actorID, eventID)
-	if err != nil {
-		return "", err
-	}
 	parsed, err := designdoc.Parse([]byte(e.text))
 	if err != nil {
 		return "", fmt.Errorf("parse doc %d: %w", docID, err)
@@ -159,6 +163,9 @@ func ArrangeRule(tx *sql.Tx, now time.Time, docID int64, in model.ArrangeRuleInp
 		return "", err
 	} else if arranged {
 		return "", fmt.Errorf("doc %d already arranges %s: %w", docID, ref, ErrInvalidInput)
+	}
+	if err := refuseWithdrawnRule(tx, ruleID, ref); err != nil {
+		return "", err
 	}
 	idx, level, err := placeRule(tx, e, parsed, in)
 	if err != nil {

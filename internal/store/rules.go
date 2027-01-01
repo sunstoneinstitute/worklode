@@ -52,6 +52,15 @@ func syncRules(tx *sql.Tx, docID int64, doc *designdoc.Document, priorTable stri
 	if err != nil {
 		return false, nil, err
 	}
+	// An accept of a rule this starts to arrange waits for it, and then moves the
+	// document too.
+	named, err := namedRules(tx, doc)
+	if err != nil {
+		return false, nil, err
+	}
+	if err := lockRules(tx, docID, named...); err != nil {
+		return false, nil, err
+	}
 	match, err := matchRules(tx, prior, doc)
 	if err != nil {
 		return false, nil, err
@@ -125,11 +134,9 @@ func syncRules(tx *sql.Tx, docID int64, doc *designdoc.Document, priorTable stri
 	// candidate revision opened before `lode rule accept` holds the older
 	// text (WL-REQ-1298).
 	if _, err := tx.Exec(
-		`UPDATE doc_rules dr
-		    SET rule_version = CASE WHEN r.status = 'draft' THEN r.version - 1 ELSE r.version END
+		`UPDATE doc_rules dr SET rule_version = `+acceptedVersionSQL+`
 		   FROM rules r
-		  WHERE dr.doc_id = $1 AND r.id = dr.rule_id
-		    AND dr.rule_version < CASE WHEN r.status = 'draft' THEN r.version - 1 ELSE r.version END`,
+		  WHERE dr.doc_id = $1 AND r.id = dr.rule_id AND dr.rule_version < `+acceptedVersionSQL,
 		docID); err != nil {
 		return false, nil, fmt.Errorf("move doc %d to accepted rule versions: %w", docID, err)
 	}
@@ -285,6 +292,37 @@ func entrySlug(sec *designdoc.Section) any {
 		return sec.Anchor
 	}
 	return nil
+}
+
+// namedRules is the ids of the rules doc's headings name.
+func namedRules(tx *sql.Tx, doc *designdoc.Document) ([]int64, error) {
+	ids := []int64{}
+	for _, sec := range doc.Sections {
+		ref := namedRef(sec)
+		if sec.Anchor == "" || ref == "" {
+			continue
+		}
+		id, err := ruleByRefString(tx, ref)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+// namedRulesIn is namedRules for text not checked yet, so that its rules can be
+// locked first. It names none where the write itself refuses the text.
+func namedRulesIn(tx *sql.Tx, body string) ([]int64, error) {
+	doc, err := designdoc.Parse([]byte(body))
+	if err != nil {
+		return nil, nil
+	}
+	ids, err := namedRules(tx, doc)
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalidInput) {
+		return nil, nil
+	}
+	return ids, err
 }
 
 // namedRule is the rule a rule= heading names: the prior arrangement's row
