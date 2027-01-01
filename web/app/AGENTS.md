@@ -150,7 +150,7 @@ SPA shell (WL-REQ-1303). What the paths do not say:
 - `/projects/$projectId` is the Overview, and `/projects/$projectId/progress`
   the Progress page (WL-REQ-1339).
 - `/intake` lists the shared ideas and `/ideas/$ideaId/intake` takes one to a
-  project.
+  project. A project that came from an idea shows its stage on its Overview.
 - `/docs` holds every project's documents and `/deliveries` every project's
   deliverables (`GET /api/v1/deliverables`; no bar destination, `/projects`
   links it).
@@ -308,7 +308,7 @@ again or closes it:
   `KeepRefusals` (`src/components/view/kept-refusal.tsx`) around it, and the
   focus moves there. Without one it goes to the corner of the window
   (`src/lib/corner.tsx`). Put `KeepRefusals` around acts that somebody else's act
-  can take off the page: `NextStep` has one.
+  can take off the page: `NextStep` has one. Do not key such an act by a stage.
 - A write from a list, or any other without a place for its error, says it in the
   corner: a mutation does so when its `meta.act` names what it does ("create the
   task"). Give a mutation one or the other, so that no failure is said twice.
@@ -481,14 +481,18 @@ design's meetings band. Page code from the
 `docs/API.md` describes its mock API; the server's contract is
 `GET /api/v1/openapi.json`.
 
-### From an idea to a project
+### From an idea to a closed project
 
-Two pages carry an idea to a project (WL-REQ-1609). Their shared parts are in
+Three pages carry an idea to a closed project (WL-REQ-1609,
+WL-REQ-1602). Their shared parts are in
 `src/components/investigation/`.
 
 - `/intake` (`src/pages/Intake.tsx`): every shared idea by where it stands.
 - `/ideas/$ideaId/intake` (`src/pages/IdeaIntake.tsx`): one idea's dossier. It
   opens on `IntakeNext`, which says who acts next and holds the act itself.
+- A project's Overview: `ProjectStages` over the page, and `ProjectPath`, the
+  next step and the stages so far, beside the summary card. Both render for a
+  story project only (`isInvestigation` in `src/lib/signoffs.ts`).
 
 Rules they share:
 
@@ -515,8 +519,9 @@ Rules they share:
 MSW answers `/api/v1/*` with dummy data in `pnpm dev`
 (`src/mocks/browser.ts`) and in tests (`src/mocks/node.ts`). `pnpm dev` shows
 "Mock: viewing as", which signs in as another example person, so one developer
-can walk an idea to a project: the mocks keep the server's rules and its
-refusals (`src/mocks/candidates.ts`). In a test, `actAs` does the same.
+can walk an idea to a closed project: the mocks keep the server's rules and
+its refusals (`src/mocks/candidates.ts`, `src/mocks/investigation.ts`). In a
+test, `actAs` does the same and `seedExampleProject` adds the story project.
 `src/mocks/handlers.ts` and `src/mocks/db.ts` type every mock body with
 `Ok<path, method>` from `src/mocks/typed.ts`, so a mock shaped unlike the
 Go type fails `pnpm typecheck` (WL-REQ-1309). `VITE_API_MOCKS=off` turns

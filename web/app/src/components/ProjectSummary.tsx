@@ -59,7 +59,7 @@ function CrewList({
             data-crew-row={actor}
             data-selected={actor === selectedId ? "" : undefined}
             data-open={open ? "" : undefined}
-            className="group/row border-b border-highlight/30 lg:data-[selected]:bg-black/15"
+            className="group/row border-b border-highlight/30 lg:@lg/summary:data-[selected]:bg-black/15"
           >
             <button
               type="button"
@@ -69,7 +69,7 @@ function CrewList({
               className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 px-2.5 py-3 text-left transition-colors hover:bg-black/10"
             >
               <span className="min-w-0 flex-1 truncate text-15">{displayName(crew, actor)}</span>
-              <span className="shrink-0 lg:w-22">
+              <span className="shrink-0 lg:@lg/summary:w-22">
                 <span className={`rounded-sm px-1.5 py-0.5 text-13 text-text-dark ${availability.className}`}>
                   {availability.label}
                 </span>
@@ -83,13 +83,13 @@ function CrewList({
                   <span className="hidden sm:inline"> tasks complete</span>
                 </span>
               </span>
-              <ArrowRightIcon size={24} className="hidden shrink-0 lg:block" />
+              <ArrowRightIcon size={24} className="hidden shrink-0 lg:@lg/summary:block" />
               <ChevronRightIcon
                 size={24}
-                className="shrink-0 transition-transform group-data-[open]/row:rotate-90 lg:hidden"
+                className="shrink-0 transition-transform group-data-[open]/row:rotate-90 lg:@lg/summary:hidden"
               />
             </button>
-            <div className="hidden flex-col gap-6 px-2.5 pt-2 pb-5 group-data-[open]/row:flex lg:hidden!">
+            <div className="hidden flex-col gap-6 px-2.5 pt-2 pb-5 group-data-[open]/row:flex lg:@lg/summary:hidden!">
               <WorkloadLists workload={workload} compact />
             </div>
           </div>
@@ -103,7 +103,7 @@ function CrewList({
 // the selected person's showing.
 function CrewPanels({ workloads, selectedId }: { workloads: Workload[]; selectedId: string }) {
   return (
-    <div className="hidden lg:block lg:flex-1">
+    <div className="hidden lg:@lg/summary:block lg:@lg/summary:flex-1">
       {workloads.map((workload) => (
         <div
           key={workload.actor}
@@ -198,7 +198,7 @@ function SummaryCard({ name, summary, crew }: { name: string; summary: Summary; 
     <div
       data-project-summary
       data-view={view === "crew" ? "crew" : undefined}
-      className="group/summary -mx-5 w-[calc(100%+40px)] bg-primary px-5 py-panel text-text-light [--ring:var(--color-text-light)] lg:mx-0 lg:w-full lg:rounded-panel lg:px-panel lg:pb-12.5"
+      className="group/summary bg-primary px-5 py-panel text-text-light [--ring:var(--color-text-light)] lg:rounded-panel lg:px-panel lg:pb-12.5"
     >
       <div data-summary-view="summary" className="flex flex-col gap-2.5 group-data-[view=crew]/summary:hidden">
         <p className="pb-2.5 text-2xl font-extrabold">{name}</p>
@@ -213,14 +213,14 @@ function SummaryCard({ name, summary, crew }: { name: string; summary: Summary; 
           size="sm"
           className={`self-start ${TOGGLE_CLASSES}`}
         >
-          <span className="lg:hidden">Crew Overview</span>
-          <span className="hidden lg:inline">What is the crew working on?</span>
+          <span className="lg:@lg/summary:hidden">Crew Overview</span>
+          <span className="hidden lg:@lg/summary:inline">What is the crew working on?</span>
         </Button>
 
         {/* The design's progress bar and days remaining are left out: the
             backbone records neither for a project. The two lists share the
             width instead. */}
-        <div className="grid grid-cols-1 gap-10 pt-2 lg:grid-cols-2 lg:pt-6 lg:items-start lg:gap-12.5">
+        <div className="grid grid-cols-1 gap-10 pt-2 lg:@lg/summary:grid-cols-2 lg:pt-6 lg:items-start lg:@lg/summary:gap-12.5">
           <SummaryList title="Past Due Tasks" items={summary.past_due} />
           <SummaryList title="Awaiting Review" items={summary.awaiting_review} />
         </div>
@@ -229,8 +229,8 @@ function SummaryCard({ name, summary, crew }: { name: string; summary: Summary; 
       <div data-summary-view="crew" className="hidden flex-col gap-2.5 group-data-[view=crew]/summary:flex">
         <p className="pb-2.5 text-2xl font-extrabold">What is everyone working on?</p>
 
-        <div className="flex flex-col gap-10 lg:flex-row lg:items-start lg:gap-12.5">
-          <div className="flex min-w-0 flex-col items-start gap-7.5 lg:flex-1 lg:gap-12.5">
+        <div className="flex flex-col gap-10 lg:@lg/summary:flex-row lg:@lg/summary:items-start lg:@lg/summary:gap-12.5">
+          <div className="flex min-w-0 flex-col items-start gap-7.5 lg:@lg/summary:flex-1 lg:@lg/summary:gap-12.5">
             <Button
               data-project-summary-toggle
               ref={crewToggle}
@@ -273,7 +273,13 @@ export function ProjectSummary({ projectId, name = "Project Summary" }: { projec
   const summary = useProjectSummary(projectId)
   const crew = useCrew()
 
-  if (summary.data && crew.data) return <SummaryCard name={name} summary={summary.data} crew={crew.data} />
+  if (summary.data && crew.data)
+    // Two columns inside need room: beside an investigation's path there is none
+    return (
+      <div className="@container/summary -mx-5 lg:mx-0">
+        <SummaryCard name={name} summary={summary.data} crew={crew.data} />
+      </div>
+    )
   if (summary.isPending || crew.isPending) return <LoadingBlock label="Loading project summary" className="h-80" />
   return (
     <LoadError

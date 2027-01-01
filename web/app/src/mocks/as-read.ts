@@ -27,10 +27,19 @@ interface Did {
   why?: string | null
 }
 
+/** The impact answer that opened a sign-off again. It is part of what stands on it: whoever gave it before has not read why it is asked for once more. */
+const reopenings = new WeakMap<Approval, Did & { id?: number }>()
+
+/** An impact answer takes the approval of a sign-off back */
+export function reopen(a: Approval, answer: Approval) {
+  Object.assign(a, { state: "awaiting", resolving_actor: null, resolved_at: null, decision_note: null })
+  reopenings.set(a, { id: answer.id, ...didOn(answer) })
+}
+
 const didOn = (a: Approval): Did => ({ by: a.resolving_actor, name: a.resolving_actor_name, review_kind: a.review_kind, state: a.state, why: a.decision_note })
 
 /** The hash of the decision that stands on an approval, "nobody yet" included */
-export const decisionSha = (a: Approval) => shaOf([a.state, a.resolving_actor ?? null, a.decision_note ?? null])
+export const decisionSha = (a: Approval) => shaOf([a.state, a.resolving_actor ?? null, a.decision_note ?? null, reopenings.get(a) ?? null])
 
 /** The approval as the server gives it: an open one with the decision that stands on it */
 export const withDecision = <A extends Approval>(a: A): A => (isOpen(a) ? { ...a, decision_sha256: decisionSha(a) } : a)
@@ -62,7 +71,8 @@ export function decidedSince(a: Approval, { decision_sha256, revision }: Input, 
   if (a.state !== "awaiting") return news(didOn(a), name)
   if (revision && revision !== a.subject_revision) return "" // a new version, which the refusal names
   if (!decision_sha256) return "it does not say which decision you read"
-  return `the decision on ${name} that you read was taken back`
+  const again = reopenings.get(a)
+  return again ? news(again, name, ", so it is asked for again") : `the decision on ${name} that you read was taken back`
 }
 
 const taken = new Map<string, () => { changed: string; why: string }>()
