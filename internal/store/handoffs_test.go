@@ -123,7 +123,7 @@ func TestLeadHandoffAcceptance(t *testing.T) {
 		t.Fatalf("no ceremony may stay pending: %+v %v", h, err)
 	}
 	// A completed ceremony takes no further acts.
-	if _, err := acceptHandoff(t, s, hid, "bob"); !errors.Is(err, ErrInvalidInput) {
+	if _, err := acceptHandoff(t, s, hid, "bob"); !errors.Is(err, ErrStaleRevision) || !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("accept after completion: got %v", err)
 	}
 }
@@ -136,8 +136,11 @@ func TestLeadHandoffJointAuthorization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The incoming lead cannot authorize their own handoff, and a member
-	// holding neither role cannot authorize at all.
+	// Neither lead can authorize their own handoff, and a member holding
+	// neither role cannot authorize at all.
+	if _, err := authorizeHandoff(t, s, hid, "ada"); !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "accept the handoff instead") {
+		t.Fatalf("outgoing authorize: got %v", err)
+	}
 	if _, err := authorizeHandoff(t, s, hid, "bob"); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("incoming authorize: got %v", err)
 	}
@@ -167,6 +170,23 @@ func TestLeadHandoffJointAuthorization(t *testing.T) {
 		t.Fatalf("incoming accept after joint authorization must complete: done=%v err=%v", done, err)
 	}
 	assertLead(t, s, "bob")
+}
+
+// TestLeadHandoffNobodyStandsInForAnAcceptedLead: standing in is for a lead who
+// is unavailable (WL-REQ-1605).
+func TestLeadHandoffNobodyStandsInForAnAcceptedLead(t *testing.T) {
+	t.Parallel()
+	s := handoffFixture(t)
+	hid, err := requestHandoff(t, s, "bob", "ada")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := acceptHandoff(t, s, hid, "ada"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := authorizeHandoff(t, s, hid, "carol"); !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "nobody has to stand in") {
+		t.Fatalf("authorize after the lead accepted: got %v", err)
+	}
 }
 
 func TestLeadHandoffRequestRules(t *testing.T) {

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 )
 
@@ -61,9 +60,171 @@ func (s *Store) PendingLeadHandoff(ctx context.Context, projectID string) (*Lead
 	return h, nil
 }
 
+// GetLeadHandoff returns one ceremony in whatever state it is, which is how
+// the act that completed it reads it back. ErrNotFound if there is none.
+func (s *Store) GetLeadHandoff(ctx context.Context, id int64) (*LeadHandoff, error) {
+	h, err := scanLeadHandoff(s.db.QueryRowContext(ctx,
+		`SELECT `+leadHandoffColumns+` FROM crew_lead_handoffs WHERE id = $1`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("lead handoff %d: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read lead handoff %d: %w", id, err)
+	}
+	return h, nil
+}
+
+// LeadHandoffAsRead returns projectID's pending ceremony when it is still
+// ceremony id, the one the caller read. Otherwise it says what became of that
+// one, so consent given on an old page never counts for a newer handoff.
+func (s *Store) LeadHandoffAsRead(ctx context.Context, projectID string, id int64) (*LeadHandoff, error) {
+	pending, err := s.PendingLeadHandoff(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if pending != nil && pending.ID == id {
+		return pending, nil
+	}
+	read, err := s.GetLeadHandoff(ctx, id)
+	switch {
+	case err != nil:
+		return nil, err
+	case read.ProjectID != projectID:
+		return nil, fmt.Errorf("lead handoff %d of project %s: %w", id, projectID, ErrNotFound)
+	case pending != nil:
+		return nil, plainly(ErrStaleRevision, "this handoff is over and another one is under way; read that one before you answer it")
+	}
+	return nil, read.over()
+}
+
+// over refuses a step on a ceremony that is no longer pending. Somebody may
+// have finished or cancelled it after the caller read it, so it is
+// ErrStaleRevision, and to a caller that read nothing ErrInvalidInput.
+func (h *LeadHandoff) over() error {
+	kind := errors.Join(ErrStaleRevision, ErrInvalidInput)
+	if h.State == "completed" {
+		return plainly(kind, "this handoff is finished: the lead has already changed")
+	}
+	return plainly(kind, "this handoff was cancelled, so the lead stays as it was")
+}
+
+// ready reports whether the ceremony is satisfied: the incoming lead accepted,
+// and either the outgoing lead did or both authorizations stand in for them.
+func (h *LeadHandoff) ready() bool {
+	return !h.IncomingAcceptedAt.IsZero() &&
+		(!h.OutgoingAcceptedAt.IsZero() || (h.EditorAuthorizedBy != "" && h.ScienceAuthorizedBy != ""))
+}
+
+// accept records actor's acceptance on h, or refuses it. column is where it
+// is stored.
+func (h *LeadHandoff) accept(tx *sql.Tx, actor string, now time.Time) (column string, err error) {
+	var at *time.Time
+	switch actor {
+	case h.FromActor:
+		column, at = "outgoing_accepted_at", &h.OutgoingAcceptedAt
+	case h.ToActor:
+		column, at = "incoming_accepted_at", &h.IncomingAcceptedAt
+	default:
+		return "", plainly(ErrInvalidInput, "only %s, who leads now, and %s, who would lead next, can accept this handoff",
+			actorName(tx, h.FromActor), actorName(tx, h.ToActor))
+	}
+	if !at.IsZero() {
+		return "", plainly(ErrInvalidInput, "you already accepted this handoff")
+	}
+	*at = now
+	return column, nil
+}
+
+// authorize records actor's authorization on h, or refuses it. slot is the
+// role it is given in; an actor holding both roles fills the editor slot
+// first. Standing in is for an outgoing lead who is unavailable
+// (WL-REQ-1605), so nobody does it for one who accepted or who is acting.
+func (h *LeadHandoff) authorize(tx *sql.Tx, actor string) (slot string, err error) {
+	switch {
+	case !h.OutgoingAcceptedAt.IsZero():
+		return "", plainly(ErrInvalidInput, "%s has accepted, so nobody has to stand in", actorName(tx, h.FromActor))
+	case actor == h.FromActor:
+		return "", plainly(ErrInvalidInput, "you lead this project, so accept the handoff instead")
+	case actor == h.ToActor:
+		return "", plainly(ErrInvalidInput, "you would lead next, so somebody else has to stand in for the current lead")
+	case actor != "" && (actor == h.EditorAuthorizedBy || actor == h.ScienceAuthorizedBy):
+		return "", plainly(ErrInvalidInput, "you already stood in for the current lead; the second person has to be somebody else")
+	}
+	var editor, science bool
+	if err := tx.QueryRow(`SELECT count(*) FILTER (WHERE role = 'editor') > 0,
+	                              count(*) FILTER (WHERE role = 'science-lead') > 0
+	                         FROM project_participants WHERE project_id = $1 AND actor_id = $2`,
+		h.ProjectID, actor).Scan(&editor, &science); err != nil {
+		return "", fmt.Errorf("read roles of %s: %w", actor, err)
+	}
+	if !editor && !science {
+		return "", plainly(ErrInvalidInput, "only an editor and a science lead on this project's Crew can stand in for the current lead")
+	}
+	switch {
+	case editor && h.EditorAuthorizedBy == "":
+		slot, h.EditorAuthorizedBy = "editor", actor
+	case science && h.ScienceAuthorizedBy == "":
+		slot, h.ScienceAuthorizedBy = "science_lead", actor
+	default:
+		return "", plainly(ErrInvalidInput, "somebody with your role on this project already stood in for the current lead")
+	}
+	return slot, nil
+}
+
+// incomingLeft refuses the act that would complete h once its incoming lead
+// has left the Crew.
+func (h *LeadHandoff) incomingLeft(tx *sql.Tx) error {
+	return plainly(ErrInvalidInput, "%s. Cancel this handoff and start a new one", notOnCrew(tx, h.ToActor))
+}
+
+// LeadHandoffRefusals says why actor cannot accept, or cannot authorize, the
+// pending ceremony h now; nil means that they can. AcceptLeadHandoff and
+// AuthorizeLeadHandoff refuse by the same rules, so a page offers exactly
+// what the write takes.
+func (s *Store) LeadHandoffRefusals(ctx context.Context, h LeadHandoff, actor string) (accept, authorize, err error) {
+	err = s.Tx(ctx, func(tx *sql.Tx) error {
+		var member bool
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM project_participants WHERE project_id = $1 AND actor_id = $2)`,
+			h.ProjectID, h.ToActor).Scan(&member); err != nil {
+			return fmt.Errorf("check crew member %s: %w", h.ToActor, err)
+		}
+		// Each act is tried on a copy
+		try := func(act func(h *LeadHandoff) error) (refusal, err error) {
+			after := h
+			switch refusal = act(&after); {
+			case refusal == nil && after.ready() && !member:
+				return h.incomingLeft(tx), nil
+			case refusal != nil && !errors.Is(refusal, ErrInvalidInput):
+				return nil, refusal
+			}
+			return refusal, nil
+		}
+		var err error
+		if accept, err = try(func(h *LeadHandoff) error { _, err := h.accept(tx, actor, s.Now()); return err }); err != nil {
+			return err
+		}
+		authorize, err = try(func(h *LeadHandoff) error { _, err := h.authorize(tx, actor); return err })
+		return err
+	})
+	return accept, authorize, err
+}
+
 // lockPendingHandoff reads a ceremony under a row lock and refuses one that
-// is no longer pending.
+// is no longer pending. The project row is locked first, so moving the lead
+// and an act only the lead may take cannot pass each other, and a closed
+// project refuses every step.
 func lockPendingHandoff(tx *sql.Tx, handoffID int64) (*LeadHandoff, error) {
+	var projectID string
+	err := tx.QueryRow(`SELECT project_id FROM crew_lead_handoffs WHERE id = $1`, handoffID).Scan(&projectID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("lead handoff %d: %w", handoffID, ErrNotFound)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read lead handoff %d: %w", handoffID, err)
+	}
+	if err := requireOpenProject(tx, projectID); err != nil {
+		return nil, err
+	}
 	h, err := scanLeadHandoff(tx.QueryRow(
 		`SELECT `+leadHandoffColumns+` FROM crew_lead_handoffs WHERE id = $1 FOR UPDATE`, handoffID))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -73,7 +234,7 @@ func lockPendingHandoff(tx *sql.Tx, handoffID int64) (*LeadHandoff, error) {
 		return nil, fmt.Errorf("read lead handoff %d: %w", handoffID, err)
 	}
 	if h.State != "pending" {
-		return nil, fmt.Errorf("lead handoff %d is %s: %w", handoffID, h.State, ErrInvalidInput)
+		return nil, h.over()
 	}
 	return h, nil
 }
@@ -95,25 +256,20 @@ func logHandoff(tx *sql.Tx, h *LeadHandoff, eventID int64, op, by string, extra 
 // other than the lead, and only one ceremony per project may be pending.
 // An empty by stores NULL, the AddParticipant convention.
 func RequestLeadHandoff(tx *sql.Tx, now time.Time, projectID, toActor, by string, eventID int64) (int64, error) {
-	var one int
-	err := tx.QueryRow(`SELECT 1 FROM projects WHERE id = $1`, projectID).Scan(&one)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("project %s: %w", projectID, ErrNotFound)
-	}
-	if err != nil {
-		return 0, fmt.Errorf("check project %s: %w", projectID, err)
+	if err := requireOpenProject(tx, projectID); err != nil {
+		return 0, err
 	}
 	var from string
-	err = tx.QueryRow(`SELECT actor_id FROM project_participants
+	err := tx.QueryRow(`SELECT actor_id FROM project_participants
 	                    WHERE project_id = $1 AND is_lead FOR UPDATE`, projectID).Scan(&from)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("project %s has no lead to hand off; add one as lead instead: %w", projectID, ErrInvalidInput)
+		return 0, plainly(ErrInvalidInput, "this project has no lead to hand off; add someone to the Crew as lead instead")
 	}
 	if err != nil {
 		return 0, fmt.Errorf("read lead of project %s: %w", projectID, err)
 	}
 	if toActor == from {
-		return 0, fmt.Errorf("%s is already the lead of project %s: %w", toActor, projectID, ErrInvalidInput)
+		return 0, plainly(ErrInvalidInput, "%s already leads this project", actorName(tx, toActor))
 	}
 	var member bool
 	if err := tx.QueryRow(`SELECT EXISTS (
@@ -123,7 +279,7 @@ func RequestLeadHandoff(tx *sql.Tx, now time.Time, projectID, toActor, by string
 		return 0, fmt.Errorf("check crew member %s: %w", toActor, err)
 	}
 	if !member {
-		return 0, fmt.Errorf("%s is not a human Crew member of project %s: %w", toActor, projectID, ErrInvalidInput)
+		return 0, plainly(ErrInvalidInput, "%s. Add them to the Crew first", notOnCrew(tx, toActor))
 	}
 	var requestedBy sql.NullString
 	if by != "" {
@@ -139,7 +295,7 @@ func RequestLeadHandoff(tx *sql.Tx, now time.Time, projectID, toActor, by string
 		 VALUES ($1, $2, $3, 'pending', $4, $5) RETURNING id`,
 		projectID, from, toActor, requestedBy, now.UTC()).Scan(&h.ID); err != nil {
 		if isUniqueViolationOn(err, "crew_lead_handoffs_one_pending") {
-			return 0, fmt.Errorf("project %s already has a pending lead handoff: %w", projectID, ErrInvalidInput)
+			return 0, plainly(ErrInvalidInput, "a handoff of the lead is already under way; finish or cancel it first")
 		}
 		return 0, fmt.Errorf("request lead handoff on project %s: %w", projectID, err)
 	}
@@ -153,21 +309,9 @@ func AcceptLeadHandoff(tx *sql.Tx, now time.Time, handoffID int64, actingActor s
 	if err != nil {
 		return false, err
 	}
-	var column string
-	var already bool
-	switch actingActor {
-	case h.FromActor:
-		column, already = "outgoing_accepted_at", !h.OutgoingAcceptedAt.IsZero()
-		h.OutgoingAcceptedAt = now
-	case h.ToActor:
-		column, already = "incoming_accepted_at", !h.IncomingAcceptedAt.IsZero()
-		h.IncomingAcceptedAt = now
-	default:
-		return false, fmt.Errorf("only %s (outgoing lead) or %s (incoming lead) may accept lead handoff %d: %w",
-			h.FromActor, h.ToActor, handoffID, ErrInvalidInput)
-	}
-	if already {
-		return false, fmt.Errorf("%s already accepted lead handoff %d: %w", actingActor, handoffID, ErrInvalidInput)
+	column, err := h.accept(tx, actingActor, now)
+	if err != nil {
+		return false, err
 	}
 	if _, err := tx.Exec(`UPDATE crew_lead_handoffs SET `+column+` = $2 WHERE id = $1`,
 		handoffID, now.UTC()); err != nil {
@@ -179,52 +323,15 @@ func AcceptLeadHandoff(tx *sql.Tx, now time.Time, handoffID int64, actingActor s
 // AuthorizeLeadHandoff is the outgoing-lead-unavailable path: an editor
 // and a science lead of the project jointly stand in for the outgoing
 // lead's acceptance. The two slots must be filled by different actors, and
-// the incoming lead cannot authorize their own handoff. An actor holding
-// both roles fills the editor slot first.
+// neither lead can fill one.
 func AuthorizeLeadHandoff(tx *sql.Tx, now time.Time, handoffID int64, actingActor string, eventID int64) (bool, error) {
 	h, err := lockPendingHandoff(tx, handoffID)
 	if err != nil {
 		return false, err
 	}
-	if actingActor == h.ToActor {
-		return false, fmt.Errorf("the incoming lead cannot authorize their own handoff: %w", ErrInvalidInput)
-	}
-	if actingActor == h.EditorAuthorizedBy || actingActor == h.ScienceAuthorizedBy {
-		return false, fmt.Errorf("%s already authorized lead handoff %d; the second authorization needs a different person: %w",
-			actingActor, handoffID, ErrInvalidInput)
-	}
-	rows, err := tx.Query(`SELECT role FROM project_participants WHERE project_id = $1 AND actor_id = $2`,
-		h.ProjectID, actingActor)
+	slot, err := h.authorize(tx, actingActor)
 	if err != nil {
-		return false, fmt.Errorf("read roles of %s: %w", actingActor, err)
-	}
-	var roles []string
-	for rows.Next() {
-		var r string
-		if err := rows.Scan(&r); err != nil {
-			rows.Close()
-			return false, fmt.Errorf("read roles of %s: %w", actingActor, err)
-		}
-		roles = append(roles, r)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return false, fmt.Errorf("read roles of %s: %w", actingActor, err)
-	}
-	editor, science := slices.Contains(roles, "editor"), slices.Contains(roles, "science-lead")
-
-	var slot string
-	switch {
-	case editor && h.EditorAuthorizedBy == "":
-		slot, h.EditorAuthorizedBy = "editor", actingActor
-	case science && h.ScienceAuthorizedBy == "":
-		slot, h.ScienceAuthorizedBy = "science_lead", actingActor
-	case !editor && !science:
-		return false, fmt.Errorf("only an editor or science lead of project %s may authorize a lead handoff: %w",
-			h.ProjectID, ErrInvalidInput)
-	default:
-		return false, fmt.Errorf("lead handoff %d already has the authorization %s can give: %w",
-			handoffID, actingActor, ErrInvalidInput)
+		return false, err
 	}
 	if _, err := tx.Exec(`UPDATE crew_lead_handoffs SET `+slot+`_authorized_by = $2, `+slot+`_authorized_at = $3
 	                       WHERE id = $1`, handoffID, actingActor, now.UTC()); err != nil {
@@ -242,8 +349,7 @@ func completeIfReady(tx *sql.Tx, now time.Time, h *LeadHandoff, eventID int64, o
 	for i := 0; i+1 < len(kv); i += 2 {
 		extra[kv[i]] = kv[i+1]
 	}
-	ready := !h.IncomingAcceptedAt.IsZero() &&
-		(!h.OutgoingAcceptedAt.IsZero() || (h.EditorAuthorizedBy != "" && h.ScienceAuthorizedBy != ""))
+	ready := h.ready()
 	extra["completed"] = ready
 	if !ready {
 		return false, logHandoff(tx, h, eventID, op, by, extra)
@@ -272,8 +378,7 @@ func completeIfReady(tx *sql.Tx, now time.Time, h *LeadHandoff, eventID int64, o
 		return false, fmt.Errorf("lock crew rows for lead handoff %d: %w", h.ID, err)
 	}
 	if firstRole == "" {
-		return false, fmt.Errorf("%s is no longer on project %s's crew; cancel lead handoff %d: %w",
-			h.ToActor, h.ProjectID, h.ID, ErrInvalidInput)
+		return false, h.incomingLeft(tx)
 	}
 
 	// Clear the old lead first (project_participants_one_lead). A deputy
@@ -307,8 +412,8 @@ func CancelLeadHandoff(tx *sql.Tx, now time.Time, handoffID int64, by string, ev
 		return err
 	}
 	if by != h.FromActor && by != h.ToActor && (by == "" || by != h.RequestedBy) {
-		return fmt.Errorf("only %s, %s or the requester may cancel lead handoff %d: %w",
-			h.FromActor, h.ToActor, handoffID, ErrInvalidInput)
+		return plainly(ErrInvalidInput, "only %s, %s or the person who asked for this handoff can cancel it",
+			actorName(tx, h.FromActor), actorName(tx, h.ToActor))
 	}
 	return cancelLeadHandoff(tx, now, h, by, eventID)
 }

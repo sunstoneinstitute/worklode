@@ -1,0 +1,416 @@
+package api_test
+
+import (
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
+	"github.com/sunstoneinstitute/worklode/internal/oidc/oidctest"
+	"github.com/sunstoneinstitute/worklode/internal/store"
+)
+
+// These tests drive a lead handoff the way the Crew page does, from signed-in
+// browser sessions (WL-REQ-1605).
+
+// team is one project with a Crew of three, lena its lead.
+type team struct {
+	t      *testing.T
+	st     *store.Store
+	h      http.Handler
+	alice  string // an administrator who is not on the Crew
+	tokens map[string]string
+}
+
+func buildTeam(t *testing.T, st *store.Store, h http.Handler, alice string) *team {
+	t.Helper()
+	v := &team{t: t, st: st, h: h, alice: alice, tokens: map[string]string{}}
+	createProject(t, st, "proj")
+	for id, lead := range map[string]bool{"lena": true, "dag": false, "mia": false} {
+		v.tokens[id] = humanToken(t, st, id, id, nil)
+		v.want(http.StatusCreated, "POST", "/participants", alice, map[string]any{"actor": id, "lead": lead})
+	}
+	return v
+}
+
+func (v *team) exec(ext string, fn func(tx *sql.Tx, eventID int64) error) {
+	v.t.Helper()
+	seedEvent(v.t, v.st, ext, fn)
+}
+
+// want performs a request and fails unless it answers with status; it returns
+// the body.
+func (v *team) want(status int, method, path, token string, body any) string {
+	v.t.Helper()
+	rr := doReq(v.t, v.h, method, "/api/v1/projects/proj"+path, token, body)
+	if rr.Code != status {
+		v.t.Fatalf("%s %s = %d, want %d: %s", method, path, rr.Code, status, rr.Body.String())
+	}
+	return rr.Body.String()
+}
+
+// refused is want for a refusal, which must also say what is given.
+func (v *team) refused(status int, method, path, token string, body any, says string) {
+	v.t.Helper()
+	if got := v.want(status, method, path, token, body); !strings.Contains(got, says) {
+		v.t.Errorf("%s %s refusal %s does not say %q", method, path, got, says)
+	}
+}
+
+// one reads a single value the tests check against the record itself.
+func (v *team) one(query string) string {
+	v.t.Helper()
+	var got string
+	if err := v.st.DBForTests().QueryRow(query).Scan(&got); err != nil {
+		v.t.Fatal(err)
+	}
+	return got
+}
+
+// people is a team whose Crew can also sign in to the web app.
+type people struct {
+	*team
+	iss     *oidctest.Issuer
+	cookies map[string]*http.Cookie
+}
+
+func newPeople(t *testing.T) *people {
+	t.Helper()
+	st, h, _, iss := newOIDCServerWithAdmin(t)
+	p := &people{team: buildTeam(t, st, h, seedActor(t, st, "alice", "human", "Alice", true)),
+		iss: iss, cookies: map[string]*http.Cookie{}}
+	for id := range p.tokens {
+		p.cookies[id] = loginSession(t, h, iss, id)
+	}
+	return p
+}
+
+// click sends what the web app sends when the signed-in person acts.
+func (p *people) click(who, method, path string, body any) *httptest.ResponseRecorder {
+	p.t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	req := httptest.NewRequest(method, "/api/v1/projects/proj"+path, strings.NewReader(string(raw)))
+	req.AddCookie(p.cookies[who])
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	req.Header.Set("X-Requested-With", "lode-web")
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	p.h.ServeHTTP(rr, req)
+	return rr
+}
+
+func (p *people) clicked(status int, who, method, path string, body any, says ...string) string {
+	p.t.Helper()
+	rr := p.click(who, method, path, body)
+	if rr.Code != status {
+		p.t.Fatalf("%s: %s %s = %d, want %d: %s", who, method, path, rr.Code, status, rr.Body.String())
+	}
+	for _, s := range says {
+		if !strings.Contains(rr.Body.String(), s) {
+			p.t.Errorf("%s: %s %s says %s, want %q", who, method, path, rr.Body.String(), s)
+		}
+	}
+	return rr.Body.String()
+}
+
+// joins signs somebody new in and puts them on the Crew.
+func (p *people) joins(actor, role string) {
+	p.t.Helper()
+	p.cookies[actor] = loginSession(p.t, p.h, p.iss, actor)
+	p.crewRole(actor, role)
+}
+
+// roster is the Crew as who sees it on the page.
+func (p *people) roster(who string) (r model.ParticipantListResponse) {
+	p.t.Helper()
+	if err := json.Unmarshal([]byte(p.clicked(http.StatusOK, who, "GET", "/participants", nil)), &r); err != nil {
+		p.t.Fatal(err)
+	}
+	return r
+}
+
+// read is the answer to the handoff that is up on the page now.
+func (p *people) read() model.LeadHandoffStepInput {
+	p.t.Helper()
+	h := p.roster("lena").LeadHandoff
+	if h == nil {
+		p.t.Fatal("no handoff is pending")
+	}
+	return model.LeadHandoffStepInput{Handoff: h.ID}
+}
+
+func (p *people) crewRole(actor, role string) {
+	p.t.Helper()
+	p.want(http.StatusCreated, "POST", "/participants", p.alice, map[string]any{"actor": actor, "role": role})
+}
+
+// leads reads who leads the project.
+const leads = `SELECT actor_id FROM project_participants WHERE project_id = 'proj' AND is_lead`
+
+// TestHandoffMovesTheLead: both leads accept in the browser, and from then on
+// the new lead leads.
+func TestHandoffMovesTheLead(t *testing.T) {
+	t.Parallel()
+	p := newPeople(t)
+
+	// Nothing to accept yet.
+	p.clicked(http.StatusNotFound, "dag", "POST", "/lead-handoff/accept", model.LeadHandoffStepInput{Handoff: 1})
+	p.clicked(http.StatusCreated, "lena", "POST", "/lead-handoff", model.RequestLeadHandoffInput{To: "dag"})
+
+	read := p.read()
+
+	// Asking moves nothing, and a token cannot consent for anybody.
+	for _, step := range []string{"accept", "authorize"} {
+		p.want(http.StatusForbidden, "POST", "/lead-handoff/"+step, p.tokens["dag"], read)
+	}
+	p.clicked(http.StatusUnprocessableEntity, "mia", "POST", "/lead-handoff/accept", read, "lena", "dag")
+
+	p.clicked(http.StatusOK, "dag", "POST", "/lead-handoff/accept", read, `"state":"pending"`, `"incoming_accepted_at"`)
+	p.clicked(http.StatusUnprocessableEntity, "dag", "POST", "/lead-handoff/accept", read, "you already accepted")
+	if got := p.one(leads); got != "lena" { // still hers
+		t.Fatalf("lead after one acceptance = %q, want lena", got)
+	}
+	p.clicked(http.StatusOK, "lena", "POST", "/lead-handoff/accept", read, `"state":"completed"`)
+	if n := countEvents(t, p.st, "crew.lead_changed"); n != 1 {
+		t.Errorf("crew.lead_changed events = %d, want 1", n)
+	}
+	if n := countEvents(t, p.st, "crew.lead_handoff_accepted"); n != 1 {
+		t.Errorf("crew.lead_handoff_accepted events = %d, want 1", n)
+	}
+
+	if got := p.one(leads); got != "dag" {
+		t.Fatalf("lead = %q, want dag", got)
+	}
+	// The one who leads cannot leave, the one who led can.
+	p.refused(http.StatusUnprocessableEntity, "DELETE", "/participants/dag", p.alice, nil, "hand the lead off first")
+	p.want(http.StatusNoContent, "DELETE", "/participants/lena", p.alice, nil)
+	p.clicked(http.StatusConflict, "lena", "POST", "/lead-handoff/accept", read, "the lead has already changed")
+}
+
+// TestHandoffWithoutTheOldLead: an editor and a science lead stand in for a
+// lead who cannot accept, two different people, neither of them the next lead.
+func TestHandoffWithoutTheOldLead(t *testing.T) {
+	t.Parallel()
+	p := newPeople(t)
+	p.want(http.StatusCreated, "POST", "/participants", p.alice, map[string]any{"actor": "alice", "role": "engineer"})
+	p.clicked(http.StatusCreated, "mia", "POST", "/lead-handoff", model.RequestLeadHandoffInput{To: "dag"})
+	read := p.read()
+	p.clicked(http.StatusUnprocessableEntity, "mia", "POST", "/lead-handoff/authorize", read, "editor", "science lead")
+	p.clicked(http.StatusUnprocessableEntity, "dag", "POST", "/lead-handoff/authorize", read, "somebody else")
+
+	p.crewRole("mia", "editor")
+	p.crewRole("mia", "science-lead")
+	p.crewRole("lena", "science-lead")
+	p.joins("sara", "science-lead")
+	p.clicked(http.StatusUnprocessableEntity, "lena", "POST", "/lead-handoff/authorize", read, "accept the handoff instead")
+	p.clicked(http.StatusOK, "mia", "POST", "/lead-handoff/authorize", read, `"editor_authorized_by":"mia"`)
+	p.clicked(http.StatusUnprocessableEntity, "mia", "POST", "/lead-handoff/authorize", read, "somebody else")
+	p.clicked(http.StatusOK, "dag", "POST", "/lead-handoff/accept", read, `"state":"pending"`)
+	p.clicked(http.StatusOK, "sara", "POST", "/lead-handoff/authorize", read, `"state":"completed"`)
+	if got := p.one(leads); got != "dag" {
+		t.Fatalf("lead = %q, want dag", got)
+	}
+}
+
+// TestHandoffToSomebodyWhoLeft: once the next lead has left the Crew, the page
+// and both routes say who that is, by name, and the lead stays.
+func TestHandoffToSomebodyWhoLeft(t *testing.T) {
+	t.Parallel()
+	p := newPeople(t)
+	if err := p.st.UpsertHumanActor(t.Context(), "dag", "Dag Lie", false, "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	const left = "Dag Lie is not on this project's Crew; somebody may have removed them already. "
+	ask := model.RequestLeadHandoffInput{To: "dag"}
+	p.clicked(http.StatusCreated, "lena", "POST", "/lead-handoff", ask)
+	read := p.read()
+	p.clicked(http.StatusOK, "dag", "POST", "/lead-handoff/accept", read, `"state":"pending"`)
+	p.want(http.StatusNoContent, "DELETE", "/participants/dag", p.alice, nil)
+
+	const says = left + "Cancel this handoff and start a new one"
+	if h := p.roster("lena").LeadHandoff; h.Accept == nil || h.Accept.Allowed || h.Accept.Reason != says {
+		t.Errorf("the page offers %+v, want %q", h.Accept, says)
+	}
+	p.clicked(http.StatusUnprocessableEntity, "lena", "POST", "/lead-handoff/accept", read, says)
+	if got := p.one(leads); got != "lena" {
+		t.Errorf("lead = %q, want lena", got)
+	}
+	p.clicked(http.StatusNoContent, "lena", "DELETE", "/lead-handoff", nil)
+	p.clicked(http.StatusUnprocessableEntity, "lena", "POST", "/lead-handoff", ask, left+"Add them to the Crew first")
+}
+
+// TestHandoffAnsweredAsRead: an answer counts for the handoff its giver read,
+// never for one that replaced it since.
+func TestHandoffAnsweredAsRead(t *testing.T) {
+	t.Parallel()
+	p := newPeople(t)
+	accept := func(status int, read model.LeadHandoffStepInput, says string) {
+		t.Helper()
+		p.clicked(status, "lena", "POST", "/lead-handoff/accept", read, says)
+	}
+	p.clicked(http.StatusCreated, "lena", "POST", "/lead-handoff", model.RequestLeadHandoffInput{To: "dag"})
+	old := p.read()
+	accept(http.StatusUnprocessableEntity, model.LeadHandoffStepInput{}, "the id of the handoff you read")
+	accept(http.StatusNotFound, model.LeadHandoffStepInput{Handoff: old.Handoff + 100}, "not found")
+	p.clicked(http.StatusNoContent, "dag", "DELETE", "/lead-handoff", nil)
+	accept(http.StatusConflict, old, "was cancelled")
+	p.clicked(http.StatusCreated, "mia", "POST", "/lead-handoff", model.RequestLeadHandoffInput{To: "mia"})
+	accept(http.StatusConflict, old, "another one is under way")
+	if h := p.roster("lena").LeadHandoff; h.To != "mia" || h.OutgoingAcceptedAt != nil {
+		t.Fatalf("handoff = %+v, want the one to mia with no answer", h)
+	}
+	accept(http.StatusOK, p.read(), `"outgoing_accepted_at"`)
+}
+
+// TestHandoffOffersWhatItTakes: the roster tells each person which step they
+// may take now, in the words the step itself would refuse them with.
+func TestHandoffOffersWhatItTakes(t *testing.T) {
+	t.Parallel()
+	p := newPeople(t)
+	p.joins("sara", "engineer")
+	p.crewRole("mia", "editor")
+	p.clicked(http.StatusCreated, "lena", "POST", "/lead-handoff", model.RequestLeadHandoffInput{To: "dag"})
+	read := p.read()
+	agree := func(who string) {
+		t.Helper()
+		h := p.roster(who).LeadHandoff
+		for step, offer := range map[string]*model.LeadHandoffAct{"accept": h.Accept, "authorize": h.Authorize} {
+			if offer == nil {
+				t.Fatalf("%s is not told whether they may %s", who, step)
+			}
+			if offer.Allowed {
+				if offer.Reason != "" {
+					t.Errorf("%s may %s, and is told %q", who, step, offer.Reason)
+				}
+				continue
+			}
+			rr := p.click(who, "POST", "/lead-handoff/"+step, read)
+			var refused model.ErrorResponse
+			if err := json.Unmarshal(rr.Body.Bytes(), &refused); err != nil {
+				t.Fatal(err)
+			}
+			if rr.Code < 400 || refused.Error != offer.Reason {
+				t.Errorf("%s: %s = %d %q, the page says %q", who, step, rr.Code, refused.Error, offer.Reason)
+			}
+		}
+	}
+	allowed := func(who string, accept, authorize bool) {
+		t.Helper()
+		if h := p.roster(who).LeadHandoff; h.Accept.Allowed != accept || h.Authorize.Allowed != authorize {
+			t.Errorf("%s may accept %+v, authorize %+v; want %t, %t", who, *h.Accept, *h.Authorize, accept, authorize)
+		}
+	}
+	everyone := func() {
+		t.Helper()
+		for _, who := range []string{"lena", "dag", "mia", "sara"} {
+			agree(who)
+		}
+	}
+	allowed("lena", true, false)
+	allowed("dag", true, false)
+	allowed("mia", false, true)
+	allowed("sara", false, false)
+	everyone()
+	p.clicked(http.StatusOK, "mia", "POST", "/lead-handoff/authorize", read)
+	allowed("mia", false, false)
+	everyone()
+	p.clicked(http.StatusOK, "lena", "POST", "/lead-handoff/accept", read)
+	allowed("lena", false, false)
+	everyone()
+
+	// A token cannot answer, and is told so.
+	var viaToken model.ParticipantListResponse
+	if err := json.Unmarshal([]byte(p.want(http.StatusOK, "GET", "/participants", p.tokens["dag"], nil)), &viaToken); err != nil {
+		t.Fatal(err)
+	}
+	if h := viaToken.LeadHandoff; h.Accept.Allowed || !strings.Contains(h.Accept.Reason, "sign in to the web app") {
+		t.Errorf("a token may accept: %+v", *h.Accept)
+	}
+
+	// Somebody who left cannot be made lead, and the page says so first.
+	p.clicked(http.StatusNoContent, "lena", "DELETE", "/lead-handoff", nil)
+	p.clicked(http.StatusCreated, "lena", "POST", "/lead-handoff", model.RequestLeadHandoffInput{To: "dag"})
+	read = p.read()
+	p.clicked(http.StatusOK, "dag", "POST", "/lead-handoff/accept", read)
+	p.exec("left", func(tx *sql.Tx, _ int64) error {
+		_, err := tx.Exec(`DELETE FROM project_participants WHERE project_id = 'proj' AND actor_id = 'dag'`)
+		return err
+	})
+	allowed("lena", false, false)
+	agree("lena")
+}
+
+// TestBothLeadsAcceptAtOnce: whichever acceptance lands second completes the
+// handoff, and the events say which one that was.
+func TestBothLeadsAcceptAtOnce(t *testing.T) {
+	t.Parallel()
+	p := newPeople(t)
+	p.clicked(http.StatusCreated, "lena", "POST", "/lead-handoff", model.RequestLeadHandoffInput{To: "dag"})
+	read := p.read()
+	var wg sync.WaitGroup
+	codes := make([]int, 2)
+	for i, who := range []string{"lena", "dag"} {
+		wg.Go(func() { codes[i] = p.click(who, "POST", "/lead-handoff/accept", read).Code })
+	}
+	wg.Wait()
+	if codes[0] != http.StatusOK || codes[1] != http.StatusOK {
+		t.Fatalf("accept = %v, want both 200", codes)
+	}
+	if got := p.one(leads); got != "dag" {
+		t.Fatalf("lead = %q, want dag", got)
+	}
+	if a, c := countEvents(t, p.st, "crew.lead_handoff_accepted"), countEvents(t, p.st, "crew.lead_changed"); a != 1 || c != 1 {
+		t.Errorf("events accepted=%d changed=%d, want 1 and 1", a, c)
+	}
+}
+
+// TestHandoffEndsUnderAStep: a step on a handoff that somebody else finishes
+// or cancels while the step is on its way is told so, as one is that comes
+// later, and moves nothing.
+func TestHandoffEndsUnderAStep(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ state, method, step, says string }{
+		{"completed", "POST", "/accept", "this handoff is finished: the lead has already changed"},
+		{"cancelled", "POST", "/accept", "this handoff was cancelled, so the lead stays as it was"},
+		{"cancelled", "POST", "/authorize", "this handoff was cancelled, so the lead stays as it was"},
+		{"completed", "DELETE", "", "this handoff is finished: the lead has already changed"},
+	} {
+		t.Run(c.state+c.step, func(t *testing.T) {
+			t.Parallel()
+			p := newPeople(t)
+			p.want(http.StatusCreated, "POST", "/lead-handoff", p.tokens["lena"], model.RequestLeadHandoffInput{To: "dag"})
+			read := p.read()
+			other, err := p.st.DBForTests().BeginTx(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer other.Rollback() //nolint:errcheck // committed below
+			for _, q := range []string{`SELECT 1 FROM projects WHERE id = 'proj' FOR UPDATE`, `UPDATE crew_lead_handoffs SET state = '` + c.state + `'`} {
+				if _, err := other.Exec(q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			answer := make(chan *httptest.ResponseRecorder, 1)
+			go func() { answer <- p.click("lena", c.method, "/lead-handoff"+c.step, read) }()
+			select {
+			case rr := <-answer:
+				t.Fatalf("the step did not wait: %d %s", rr.Code, rr.Body)
+			case <-time.After(300 * time.Millisecond):
+			}
+			if err := other.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			if rr := <-answer; rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), c.says) {
+				t.Errorf("the step = %d %s, want 409 and %q", rr.Code, rr.Body, c.says)
+			}
+		})
+	}
+}

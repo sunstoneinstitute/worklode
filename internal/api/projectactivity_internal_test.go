@@ -113,6 +113,7 @@ func TestActivityWording(t *testing.T) {
 		{"wl:DocumentAccepted", "cli", `{"prov:wasAssociatedWith":"wlid:agent/ann"}`, doc, "Ann Lee accepted " + spec},
 		// The "actor" of a crew event is the member, not who acted.
 		{"crew.member_added", "cli", `{"by":"ann","actor":"bo","roles":["data-scientist","editor"]}`, project, "Ann Lee added Bo Ek to the crew as data scientist and editor"},
+		{"crew.lead_changed", "web", `{"by":"ann","to":"bo"}`, project, "Bo Ek became the lead"},
 		{"pull_request.closed", "github", pr, task, "Pull request [o/r#5](https://github.com/o/r/pull/5) was merged for " + one},
 		{"pull_request.opened", "github", pr, task, "Ann Lee opened pull request [o/r#5](https://github.com/o/r/pull/5) for " + one},
 		{"push", "github", `{"repository":{"full_name":"o/r"}}`, several, one + " and [AB-2 Two](/projects/p/chore/2) landed on the main branch of o/r"},

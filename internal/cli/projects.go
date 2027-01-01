@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -155,7 +156,7 @@ func (c *Client) ProjectCrew(ctx context.Context, project string) (model.Partici
 
 // RequestLeadHandoff calls POST /api/v1/projects/{id}/lead-handoff, opening a
 // ceremony moving the project's lead to `to` (WL-REQ-1605). Accepting and
-// authorizing happen in the cockpit; there is no client method for them.
+// authorizing happen on the web app's Crew page; no client method does them.
 func (c *Client) RequestLeadHandoff(ctx context.Context, project, to string) (model.LeadHandoff, []byte, error) {
 	return doJSON[model.LeadHandoff](ctx, c, http.MethodPost,
 		"/api/v1/projects/"+url.PathEscape(project)+"/lead-handoff",
@@ -186,6 +187,29 @@ func (c *Client) ProjectSummary(ctx context.Context, project string) (model.Proj
 func (c *Client) RemoveCrewMember(ctx context.Context, project, actor string) ([]byte, error) {
 	return c.do(ctx, http.MethodDelete,
 		"/api/v1/projects/"+url.PathEscape(project)+"/participants/"+url.PathEscape(actor), nil)
+}
+
+// InviteToCrew calls POST /api/v1/projects/{id}/invitations, naming somebody
+// who joins the Crew once they can sign in (WL-REQ-1605).
+func (c *Client) InviteToCrew(ctx context.Context, project string, in model.InviteCrewInput) (model.CrewInvitation, []byte, error) {
+	return doJSON[model.CrewInvitation](ctx, c, http.MethodPost,
+		"/api/v1/projects/"+url.PathEscape(project)+"/invitations", in, "crew invitation")
+}
+
+// LinkCrewInvitation calls POST
+// /api/v1/projects/{id}/invitations/{inv}/link: the invited person joins the
+// Crew as actor, with the invitation's role.
+func (c *Client) LinkCrewInvitation(ctx context.Context, project, invitation, actor string) (model.CrewMember, []byte, error) {
+	return doJSON[model.CrewMember](ctx, c, http.MethodPost,
+		"/api/v1/projects/"+url.PathEscape(project)+"/invitations/"+url.PathEscape(invitation)+"/link",
+		model.LinkInvitationInput{Actor: actor}, "crew member")
+}
+
+// WithdrawCrewInvitation calls DELETE
+// /api/v1/projects/{id}/invitations/{inv}. 204, so raw is empty.
+func (c *Client) WithdrawCrewInvitation(ctx context.Context, project, invitation string) ([]byte, error) {
+	return c.do(ctx, http.MethodDelete,
+		"/api/v1/projects/"+url.PathEscape(project)+"/invitations/"+url.PathEscape(invitation), nil)
 }
 
 // SetRepoDoneState calls PATCH /api/v1/repos/{owner}/{name} (204, no body),
@@ -306,6 +330,23 @@ func pollVerb(dryRun bool) string {
 	return "examined"
 }
 
+// CrewRender renders a project's whole Crew: the roster with a pending lead
+// handoff, then the people invited who have not joined yet.
+func CrewRender(w io.Writer, crew model.ParticipantListResponse) {
+	CrewTable(w, crew.Participants, crew.LeadHandoff)
+	open := slices.DeleteFunc(slices.Clone(crew.Invitations), func(i model.CrewInvitation) bool { return i.LinkedActor != "" })
+	if len(open) == 0 {
+		return
+	}
+	fmt.Fprintln(w)
+	tw := newTabwriter(w)
+	fmt.Fprintln(tw, "INVITED\tNAME\tROLE\tEMAIL\tSINCE")
+	for _, i := range open {
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", i.ID, i.DisplayName, i.Role, i.Email, LocalTime(i.InvitedAt))
+	}
+	tw.Flush()
+}
+
 // CrewTable renders a project's Crew roster: name, roles comma-joined, a
 // "lead" marker on the row of the project's one lead, if any, and a line for
 // a pending lead handoff.
@@ -359,5 +400,5 @@ func handoffProgress(h *model.LeadHandoff) string {
 func LeadHandoffRequested(w io.Writer, h model.LeadHandoff) {
 	fmt.Fprintf(w, "requested lead handoff on project %s: %s -> %s (%s)\n",
 		h.Project, h.From, h.To, LocalTime(h.RequestedAt))
-	fmt.Fprintf(w, "acceptance happens in the cockpit's Crew page: the lead moves once %s and %s both accept\n", h.From, h.To)
+	fmt.Fprintf(w, "they accept on the project's Crew page in the web app: the lead moves once %s and %s both accept\n", h.From, h.To)
 }
