@@ -1,7 +1,18 @@
 import { createContext, useContext, useEffect, useEffectEvent, useRef, useState } from "react"
 import { useRouter } from "@tanstack/react-router"
+import { LostAnswer } from "@/api/queries"
 import { focusMain } from "@/components/view/main"
-import { dismissRefusals, keepRefusal, keepWords } from "@/lib/corner"
+import { dismissRefusals, keepLaterWords, keepRefusal, keepWords, takeBack } from "@/lib/corner"
+
+interface Failure {
+  act: string
+  error: Error
+  /** What the form held when it was sent, and when it left the page */
+  sent: string
+  words?: string
+  /** Its line in the corner, once it is there */
+  corner?: string | number
+}
 
 /** Set to true by a popover as its reader closes it: they have seen what is in it */
 export const ClosedByReader = createContext({ current: false })
@@ -11,7 +22,8 @@ export const ClosedByReader = createContext({ current: false })
  * refusal often means that the page was out of date, and an answer that got lost
  * may hide a write that was recorded. The page then reads its data again, and
  * that can take the control away before anyone has read the reason. The reason
- * then stays in the corner of the window (`src/lib/corner.tsx`).
+ * then stays in the corner of the window (`src/lib/corner.tsx`). It goes from
+ * either place when it turns out that the write was recorded (`LostAnswer`).
  *
  * A form passes what is typed in it. Those words go to the corner too when the
  * form leaves the page, also when somebody else was first while they were still
@@ -24,17 +36,34 @@ export function useRefusal(form?: { act: string; words: string }) {
   const mounted = useRef(false)
   const acted = useRef(false)
   const sending = useRef(false)
-  const shown = useRef<{ act: string; error: Error }>(undefined)
+  const shown = useRef<Failure>(undefined)
   /** The words that need no keeping: recorded, or given up by their writer */
   const settled = useRef("")
+  /** What was sent turned out to be recorded, so words that differ were typed after it */
+  const late = useRef(false)
 
   const keep = useEffectEvent(() => {
     const { act = "", words = "" } = form ?? {}
     const unsent = words.trim() && words !== settled.current ? words : ""
-    if (shown.current) keepRefusal(shown.current.act, shown.current.error, unsent)
+    if (shown.current) {
+      shown.current.words = unsent
+      shown.current.corner = keepRefusal(shown.current.act, shown.current.error, unsent)
+    }
     // A write on its way answers for itself
-    else if (unsent && !sending.current) keepWords(act, unsent)
+    else if (unsent && !sending.current) (late.current ? keepLaterWords : keepWords)(act, unsent)
   })
+
+  /** The write that nobody knew the outcome of was recorded: nothing says otherwise any more */
+  function recorded(failure: Failure) {
+    if (failure.corner !== undefined) {
+      if (takeBack(failure.corner) && failure.words && failure.words !== failure.sent) keepLaterWords(failure.act, failure.words)
+    } else if (shown.current === failure) {
+      shown.current = undefined
+      settled.current = failure.sent
+      late.current = true
+      setFailed(null)
+    }
+  }
 
   useEffect(() => {
     mounted.current = true
@@ -68,6 +97,7 @@ export function useRefusal(form?: { act: string; words: string }) {
     async attempt(act: string, write: () => Promise<unknown>) {
       const words = form?.words
       clear()
+      late.current = false
       acted.current = true
       sending.current = true
       try {
@@ -75,9 +105,13 @@ export function useRefusal(form?: { act: string; words: string }) {
         settled.current = words ?? ""
       } catch (thrown) {
         const error = thrown instanceof Error ? thrown : new Error("Something went wrong, so it is not known whether this was recorded.")
-        if (!mounted.current) return keepRefusal(act, error, words)
-        shown.current = { act, error }
-        setFailed(error)
+        const failure: Failure = { act, error, sent: words ?? "", words }
+        if (error instanceof LostAnswer) void error.recorded.then(() => recorded(failure))
+        if (!mounted.current) failure.corner = keepRefusal(act, error, words)
+        else {
+          shown.current = failure
+          setFailed(error)
+        }
       } finally {
         sending.current = false
       }

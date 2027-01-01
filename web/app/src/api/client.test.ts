@@ -2,6 +2,7 @@ import { http, HttpResponse } from "msw"
 import { describe, expect, it } from "vitest"
 import { server } from "@/mocks/node"
 import { api } from "./client"
+import { pageSession } from "./session"
 
 describe("api", () => {
   it("a write carries the page header and a JSON content type", async () => {
@@ -32,6 +33,51 @@ describe("api", () => {
     )
     await api.GET("/api/v1/projects")
     expect(seen).toEqual({ xRequestedWith: null, contentType: null })
+  })
+
+  it("names who the page was loaded for in every request but the one that asks who is signed in", async () => {
+    const named: (string | null)[] = []
+    server.use(
+      http.all("/api/v1/*", ({ request }) => {
+        named.push(request.headers.get("X-Lode-Actor"))
+        return HttpResponse.json(new URL(request.url).pathname === "/api/v1/whoami" ? { id: "åse:2" } : {})
+      }),
+    )
+    await api.GET("/api/v1/projects")
+    await api.GET("/api/v1/whoami")
+    await api.GET("/api/v1/projects")
+    await api.POST("/api/v1/projects", { body: { name: "Test" } })
+    await api.GET("/api/v1/whoami")
+    expect(named).toEqual([null, null, "%C3%A5se%3A2", "%C3%A5se%3A2", null])
+  })
+
+  it("deletes every draft in the browser each time a request is answered with a 401", async () => {
+    const drafts = () => {
+      for (const who of ["ada", "zoe"]) localStorage.setItem(`worklode:v1:draft:${who}:idea`, "{}")
+      localStorage.setItem("worklode.theme", "dark")
+    }
+    pageSession.isFor("ada")
+    server.use(http.all("/api/v1/*", () => HttpResponse.json({ error: "unauthorized" }, { status: 401 })))
+    for (const path of ["/api/v1/projects", "/api/v1/whoami", "/api/v1/whoami"] as const) {
+      drafts()
+      await api.GET(path)
+      expect(Object.keys(localStorage)).toEqual(["worklode.theme"])
+    }
+    localStorage.clear()
+  })
+
+  it("does not take the answer to a request that anyone may make for the end of being signed out", async () => {
+    pageSession.isFor("ada")
+    pageSession.refused(pageSession.sends())
+    server.use(http.delete("/api/v1/locks/rule/7", () => new HttpResponse(null, { status: 204 })))
+    await api.DELETE("/api/v1/locks/{kind}/{id}", { params: { path: { kind: "rule", id: "7" }, query: { session: "s" } } })
+    expect(pageSession.lasts()).toBe(false)
+  })
+
+  it("names nobody on an instance without sign-in", async () => {
+    pageSession.isFor("")
+    server.use(http.get("/api/v1/projects", ({ request }) => HttpResponse.json({ projects: [{ name: String(request.headers.has("X-Lode-Actor")) }] })))
+    expect((await api.GET("/api/v1/projects")).data).toEqual({ projects: [{ name: "false" }] })
   })
 
   // openapi-fetch gives no error for the first, and "" for the second
