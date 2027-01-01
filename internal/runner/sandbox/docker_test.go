@@ -551,6 +551,9 @@ ready()`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			if isRootless() && (tc.name == "deleted and mapped" || tc.name == "mapped after the first thread has gone") {
+				t.Skip("the kernel shows these files to no container of a rootless daemon; see disk.go")
+			}
 			l := newDocker(t, m, Limits{DiskBytes: 150 << 20})
 			spec := testSpec(nextID(), p.workspace(t), steps(
 				"write fill.py "+strings.ReplaceAll(fillDisk+tc.program, "\n", `\n`), "sh python3 fill.py"))

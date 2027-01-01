@@ -22,10 +22,14 @@ import (
 // one of another account, the workspaces are volumes, and the tests have to ask
 // Docker for what is in them.
 
+var isRootless = sync.OnceValue(func() bool {
+	info, err := exec.Command("docker", "info", "--format", "{{.SecurityOptions}}").Output()
+	return err == nil && strings.Contains(string(info), "name=rootless")
+})
+
 // agentsAccount is whose the daemon is, or nil when nothing is kept apart.
 var agentsAccount = sync.OnceValue(func() *Account {
-	info, err := exec.Command("docker", "info", "--format", "{{.SecurityOptions}}").Output()
-	if err != nil || !strings.Contains(string(info), "name=rootless") {
+	if !isRootless() {
 		return nil
 	}
 	host, err := exec.Command("docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}").Output()
