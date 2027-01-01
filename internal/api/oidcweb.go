@@ -91,6 +91,15 @@ func (s *server) startLogin(w http.ResponseWriter, r *http.Request, next, nonce 
 	http.Redirect(w, r, cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier)), http.StatusFound)
 }
 
+// loginExpired answers a callback that belongs to no login this browser has
+// under way. The reason is logged and not shown: the person does the same thing
+// about each.
+func (s *server) loginExpired(w http.ResponseWriter, reason string) {
+	s.log.Info("login callback refused", "reason", reason)
+	loginErr(w, http.StatusBadRequest,
+		"this sign-in expired, or it was started in another browser. If you came from a terminal or an app, start again there")
+}
+
 // authCallback handles GET /auth/callback: finish the flow and set the session.
 func (s *server) authCallback(w http.ResponseWriter, r *http.Request) {
 	if s.oidc == nil {
@@ -100,21 +109,21 @@ func (s *server) authCallback(w http.ResponseWriter, r *http.Request) {
 
 	c, err := r.Cookie(oauthCookieName)
 	if err != nil {
-		webErr(w, http.StatusBadRequest, "missing login state")
+		s.loginExpired(w, "no state cookie")
 		return
 	}
 	st, ok := verifyOAuthState(s.cfg.SessionSecret, c.Value, s.st.Now())
 	if !ok {
-		webErr(w, http.StatusBadRequest, "invalid or expired login state")
+		s.loginExpired(w, "state cookie invalid or expired")
 		return
 	}
 	if r.URL.Query().Get("state") != st.State {
-		webErr(w, http.StatusBadRequest, "state mismatch")
+		s.loginExpired(w, "state mismatch")
 		return
 	}
 	code := r.URL.Query().Get("code")
 	if code == "" {
-		webErr(w, http.StatusBadRequest, "missing code")
+		loginErr(w, http.StatusBadRequest, "the login provider did not sign you in")
 		return
 	}
 
@@ -122,28 +131,28 @@ func (s *server) authCallback(w http.ResponseWriter, r *http.Request) {
 	tok, err := cfg.Exchange(r.Context(), code, oauth2.VerifierOption(st.Verifier))
 	if err != nil {
 		s.log.Error("oidc code exchange", "err", err)
-		webErr(w, http.StatusBadGateway, "login failed")
+		loginErr(w, http.StatusBadGateway, "the login provider could not confirm who you are")
 		return
 	}
 	rawID, ok := tok.Extra("id_token").(string)
 	if !ok || rawID == "" {
-		webErr(w, http.StatusBadGateway, "no id token in response")
+		loginErr(w, http.StatusBadGateway, "the login provider sent no id token")
 		return
 	}
 	claims, err := s.oidc.Verify(r.Context(), rawID)
 	if err != nil {
 		s.log.Error("oidc id token verify", "err", err)
-		webErr(w, http.StatusUnauthorized, "invalid id token")
+		loginErr(w, http.StatusUnauthorized, "the login provider sent an id token that is not valid")
 		return
 	}
 	if claims.PreferredUsername == "" {
-		webErr(w, http.StatusUnauthorized, "id token missing preferred_username")
+		loginErr(w, http.StatusUnauthorized, "the login provider sent an id token with no preferred_username")
 		return
 	}
 
 	username, err := s.provisionActor(r.Context(), claims)
 	if code, msg, refused := provisionRefusal(err); refused {
-		webErr(w, code, msg)
+		loginErr(w, code, msg)
 		return
 	}
 	if err != nil {

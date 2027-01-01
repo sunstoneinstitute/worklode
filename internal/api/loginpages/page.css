@@ -1,0 +1,139 @@
+/* The web app's colours, type and shapes (web/app/src/index.css), written out
+   because these pages load nothing. They follow the system's light or dark. */
+:root {
+  color-scheme: light dark;
+  --background: #f7faff;
+  --surface: #ffffff;
+  --text: #071426;
+  --muted-text: #4a5768;
+  --muted: #edeef0;
+  --border: #4a576840;
+  --primary: #2050cd;
+  --on-primary: #ffffff;
+  --link: #2050cd;
+  --ring: #2050cd;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #071426;
+    --surface: #10243e;
+    --text: #f7faff;
+    --muted-text: #dde1e8;
+    --muted: #25374f;
+    --border: #dde1e840;
+    --primary: #0e2f83;
+    --link: #8fd4f5;
+    --ring: #4abdf0;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  padding: 4rem 1rem;
+  background: var(--background);
+  color: var(--text);
+  font: 1rem/1.5 "DM Sans Variable", system-ui, sans-serif;
+}
+main {
+  max-width: 32rem;
+  margin: 0 auto;
+  padding: 1.875rem;
+  border: 1px solid var(--border);
+  border-radius: 0.9375rem;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+h1 {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.4;
+  font-weight: 600;
+}
+p {
+  margin: 0.75rem 0 0;
+}
+.brand {
+  margin: 0 0 1rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--muted-text);
+}
+.muted {
+  font-size: 0.875rem;
+  color: var(--muted-text);
+}
+kbd,
+code {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.875rem;
+}
+kbd {
+  padding: 0.125rem 0.375rem;
+  border-radius: 0.375rem;
+  background: var(--muted);
+  white-space: nowrap;
+}
+code {
+  display: block;
+  margin-top: 1rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  background: var(--background);
+  user-select: all;
+}
+form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1.25rem;
+}
+button {
+  min-width: 6rem;
+  min-height: 2.5rem;
+  padding: 0 1rem;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  background: var(--background);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+button:hover {
+  background: var(--muted);
+}
+button.primary {
+  border-color: transparent;
+  background: var(--primary);
+  color: var(--on-primary);
+}
+button.primary:hover {
+  background: color-mix(in srgb, var(--primary) 85%, var(--text));
+}
+code + button {
+  margin-top: 0.75rem;
+}
+a {
+  color: var(--link);
+}
+:is(a, button):focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@media (forced-colors: active) {
+  button.primary {
+    border-color: ButtonBorder;
+  }
+}
