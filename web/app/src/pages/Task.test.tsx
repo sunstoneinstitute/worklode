@@ -215,6 +215,25 @@ describe("Activity (WL-REQ-1237)", () => {
     expect(FakeEventSource.opened).toHaveLength(1)
   })
 
+  it("lists each row once, newest first, when the log is read again", async () => {
+    const { queryClient } = await renderApp("/projects/p1/feature/1")
+    const activity = await open("Activity")
+    await waitFor(() => expect(FakeEventSource.opened).toHaveLength(1))
+    act(() => [row(13), row(14)].forEach((r) => FakeEventSource.opened[0].send(r)))
+    await within(activity).findByText("call 14;")
+    // A page of the log that has the last row from the stream, and one that has moved past both
+    for (const newest of [14, 216]) {
+      taskDb.activity["WL-1"] = Array.from({ length: newest - 12 }, (_, i) => row(newest - i)).concat(taskDb.activity["WL-1"].slice(-2))
+      await act(() => queryClient.refetchQueries({ queryKey: ["task-activity"] }))
+      await within(activity).findByText(`call ${newest};`)
+      const ids = calls(activity).flatMap((call) => (call ? [Number(call.slice(5))] : []))
+      expect(ids).toEqual(Array.from({ length: ids.length }, (_, i) => newest - i))
+    }
+    await userEvent.click(within(activity).getByRole("button", { name: "Show older" }))
+    await waitFor(() => expect(within(activity).getAllByRole("listitem")).toHaveLength(206))
+    expect(calls(activity).slice(0, 204)).toEqual(Array.from({ length: 204 }, (_, i) => `call ${216 - i}`))
+  })
+
   it("collapses a long summary", async () => {
     taskDb.tasks["WL-2"] = taskPage({ id: "WL-2", has_activity: true })
     taskDb.activity["WL-2"] = [{ ...row(1), summary: `529 ${"overloaded ".repeat(30)}` }]
