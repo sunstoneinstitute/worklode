@@ -12,3 +12,10 @@ type Term struct {
 	Rule     Rule       `json:"rule"`
 	NeededBy []RuleEdge `json:"needed_by"`
 }
+
+// TermDetail is the wire form of GET /api/v1/projects/{id}/terms/{slug}: the
+// term as the project resolves it, and the definition as blocks on ?as=blocks.
+type TermDetail struct {
+	Term
+	BlocksBody
+}
