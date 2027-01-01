@@ -91,7 +91,7 @@ export const pageSession = {
       return false
     }
   },
-  /** The next page starts here in the same document: for tests, and the mocks' switch of persons */
+  /** The next page starts here in the same document: for tests, the mocks' switch of persons and the try page */
   reset() {
     reader = undefined
     refusals = sent = refusedSent = 0

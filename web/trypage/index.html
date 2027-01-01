@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Try Worklode</title>
+    <meta name="claude:search" content="A page in which you can use Worklode, a work tracker for research and editorial teams. A guide lists the seven stages from idea to published story and opens each one as the right person: write an idea, approve it, sign off a version, close the project. The app, the server and the database all run inside the page, and what you write is gone when you reload." />
+    <style>
+      #load { position: fixed; inset: 0; z-index: 100; display: grid; align-content: center; justify-items: center; gap: 1rem; padding: 1.5rem; background: #0b1f4b; color: #fff; font: 16px/1.55 "DM Sans Variable", system-ui, sans-serif; }
+      #load[hidden] { display: none; }
+      #load h1 { margin: 0; font-size: clamp(2rem, 6vw, 3rem); font-weight: 600; line-height: 1.05; }
+      #load p { max-width: 34rem; margin: 0; text-align: center; }
+      #load progress { appearance: none; width: min(34rem, 100%); height: 0.75rem; border: 0; border-radius: 1rem; overflow: hidden; background: #ffffff2e; }
+      #load progress::-webkit-progress-bar { background: #ffffff2e; }
+      #load progress::-webkit-progress-value { background: #7fd1ff; }
+      #load progress::-moz-progress-bar { background: #7fd1ff; }
+      #load[data-failed] progress { display: none; }
+      #load-step { font-weight: 600; }
+      #load-bytes { font-variant-numeric: tabular-nums; }
+      #load button { min-height: 2.75rem; padding: 0 1.25rem; border: 1px solid #fff; border-radius: 0.5rem; background: none; color: inherit; font: inherit; }
+      #load button[hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <main id="load">
+      <h1>Try Worklode</h1>
+      <p>
+        This is the real app with its real server and a real Postgres database, all running inside this page. The people
+        are made up: choose who you are at the bottom. Nothing you do leaves the page, and a reload starts over.
+      </p>
+      <progress id="load-bar" max="1" value="0" aria-label="Loading"></progress>
+      <p id="load-step" role="status">Downloading</p>
+      <p id="load-bytes">&nbsp;</p>
+      <p id="load-version"></p>
+      <button id="load-again" type="button" onclick="location.reload()" hidden>Start again</button>
+    </main>
+    <div id="root"></div>
+    <div id="cockpit" hidden></div>
+    <section id="guide" tabindex="-1" aria-label="Guide" hidden></section>
+    <div id="bar" role="region" aria-label="Who you are" hidden>
+      <button id="bar-back" type="button" aria-label="Back">&larr;</button>
+      <label><span>You are</span> <select id="bar-who" aria-label="You are"></select></label>
+      <form id="bar-go"><input id="bar-path" aria-label="Address" autocomplete="off" spellcheck="false" /></form>
+      <button id="bar-guide" type="button" aria-controls="guide" aria-expanded="false">Guide</button>
+      <button id="bar-reset" type="button">Start over</button>
+    </div>
+    <script>window.TRYPAGE = {}</script>
+    <script>/* loader.js */</script>
+  </body>
+</html>
