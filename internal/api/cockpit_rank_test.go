@@ -12,8 +12,8 @@ import (
 
 // fact builds a minimal ready-and-blocked (or root) store.ProjectWorkFact for
 // det-v1 tests: id/priority/state plus, when age >= 0, a StateEvent that
-// blockedSince reads as "became ready-and-blocked age ago". A negative age
-// means "no recorded transition" (StateEvent stays nil).
+// readySince reads as "became ready age ago". A negative age means "no
+// recorded transition" (StateEvent stays nil).
 func fact(id, priority, state string, age time.Duration, blockers ...store.TaskRef) store.ProjectWorkFact {
 	f := store.ProjectWorkFact{
 		Task:         model.Task{ID: id, Title: model.Markdown(id + " title"), Priority: priority, State: state},
@@ -248,7 +248,7 @@ func TestRankSecondaryConcernsCrossProjectBlocker(t *testing.T) {
 func TestRankSecondaryConcernsBlockingPlan(t *testing.T) {
 	t.Parallel()
 	f := fact("WL-2", "medium", "ready", time.Hour)
-	f.BlockingPlans = []model.DocRef{{ID: 7, Slug: "plan-a", Ref: "WL-PLAN-7", Title: "Plan A", Status: "draft"}}
+	f.BlockingPlans = []store.BlockingPlan{{DocRef: model.DocRef{ID: 7, Slug: "plan-a", Ref: "WL-PLAN-7", Title: "Plan A", Status: "draft"}}}
 	got, _ := rankSecondaryConcerns([]store.ProjectWorkFact{f}, fixedNow)
 	if len(got) != 1 || got[0].Title != "Plan A" || got[0].URL != "/docs/WL-PLAN-7" {
 		t.Fatalf("concerns = %#v, want one root naming Plan A at /docs/WL-PLAN-7", got)
@@ -256,6 +256,70 @@ func TestRankSecondaryConcernsBlockingPlan(t *testing.T) {
 	const want = "The plan WL-PLAN-7 is a draft. It has held up 1 task for 1 hour."
 	if got[0].Evidence.Summary != want {
 		t.Errorf("evidence.summary = %q, want %q", got[0].Evidence.Summary, want)
+	}
+}
+
+// TestRankSecondaryConcernsHeldTime: the time a root has held others up is the
+// best the records give. A task created ready has no transition, so its
+// creation counts; a hold is no older than the edges it goes through; and with
+// no recorded time at all the sentence does not claim one.
+func TestRankSecondaryConcernsHeldTime(t *testing.T) {
+	t.Parallel()
+	const day = 24 * time.Hour
+	created := func(f store.ProjectWorkFact, age time.Duration) store.ProjectWorkFact {
+		f.Task.CreatedAt = fixedNow.Add(-age)
+		return f
+	}
+	since := func(id string, age time.Duration) store.TaskRef {
+		r := ref(id, "ready")
+		r.Since = fixedNow.Add(-age)
+		return r
+	}
+	root := fact("WL-1", "high", "ready", -1)
+	plan := created(fact("WL-2", "high", "ready", -1), 90*day)
+	plan.BlockingPlans = []store.BlockingPlan{{DocRef: model.DocRef{ID: 7, Ref: "WL-PLAN-7", Status: "draft"}, Since: fixedNow.Add(-10 * day)}}
+	for name, c := range map[string]struct {
+		facts []store.ProjectWorkFact
+		want  string
+	}{
+		"created ready": {[]store.ProjectWorkFact{root, created(fact("WL-2", "high", "ready", -1, since("WL-1", 90*day)), 90*day)},
+			"WL-1 is ready and not claimed. It has held up 1 task for 90 days."},
+		"edge added later": {[]store.ProjectWorkFact{root, fact("WL-2", "high", "ready", 90*day, since("WL-1", 2*day))},
+			"WL-1 is ready and not claimed. It has held up 1 task for 2 days."},
+		"first edge of the chain added later": {[]store.ProjectWorkFact{root,
+			fact("WL-2", "high", "ready", 80*day, since("WL-1", 3*day)),
+			fact("WL-3", "high", "ready", 90*day, since("WL-2", 85*day))},
+			"WL-1 is ready and not claimed. It has held up 2 tasks for 3 days."},
+		"two ways to the root": {[]store.ProjectWorkFact{root,
+			fact("WL-2", "high", "in_progress", -1, since("WL-1", 5*day)),
+			fact("WL-3", "high", "in_progress", -1, since("WL-1", 40*day)),
+			fact("WL-4", "high", "in_progress", -1, since("WL-2", 60*day), since("WL-3", 60*day)),
+			fact("WL-5", "high", "ready", 90*day, since("WL-4", 70*day))},
+			"WL-1 is ready and not claimed. It has held up 1 task for 40 days."},
+		"plan written later": {[]store.ProjectWorkFact{plan},
+			"The plan WL-PLAN-7 is a draft. It has held up 1 task for 10 days."},
+		"nothing recorded": {[]store.ProjectWorkFact{root, fact("WL-2", "high", "ready", -1, ref("WL-1", "ready"))},
+			"WL-1 is ready and not claimed. It has held up 1 task."},
+	} {
+		got, _ := rankSecondaryConcerns(c.facts, fixedNow)
+		if len(got) != 1 || got[0].Evidence.Summary != c.want {
+			t.Errorf("%s: concerns = %+v, want one saying %q", name, got, c.want)
+		}
+	}
+}
+
+// TestRankSecondaryConcernsUnknownTimeLast: with all else equal, a root nobody
+// knows the time of comes after one that is known to hold others up.
+func TestRankSecondaryConcernsUnknownTimeLast(t *testing.T) {
+	t.Parallel()
+	got, _ := rankSecondaryConcerns([]store.ProjectWorkFact{
+		fact("WL-1", "high", "ready", -1),
+		fact("WL-2", "high", "ready", -1, ref("WL-1", "ready")),
+		fact("WL-3", "high", "ready", -1),
+		fact("WL-4", "high", "ready", time.Minute, ref("WL-3", "ready")),
+	}, fixedNow)
+	if want := []string{"/tasks/WL-3", "/tasks/WL-1"}; !reflect.DeepEqual(urlsOf(got), want) {
+		t.Errorf("order = %v, want %v", urlsOf(got), want)
 	}
 }
 
@@ -287,7 +351,7 @@ func TestRankConcernRootsMemoizesReconvergentDAG(t *testing.T) {
 		}
 	}
 
-	ranked, calls := rankConcernRoots(facts, fixedNow)
+	ranked, calls := rankConcernRoots(facts)
 	// Linear in len(facts) (33 nodes here) is a few hundred calls at most;
 	// 2^depth (65536) is what an unmemoized walk would take. 1000 is a
 	// generous margin above linear and nowhere near exponential — if this

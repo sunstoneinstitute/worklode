@@ -38,6 +38,9 @@ type blockerRef struct {
 	title  string
 	state  string // task state, or plan status for a plan blocker
 	doc    model.DocRef
+	// since is when it began to hold what it was reached from, as far as the
+	// records go: the newest of the edges in between. Zero when unknown.
+	since time.Time
 }
 
 // directBlockers lists f's own direct blockers, task and plan alike, in the
@@ -47,10 +50,10 @@ type blockerRef struct {
 func directBlockers(f store.ProjectWorkFact) []blockerRef {
 	out := make([]blockerRef, 0, len(f.OpenBlockers)+len(f.BlockingPlans))
 	for _, b := range f.OpenBlockers {
-		out = append(out, blockerRef{id: b.ID, title: b.Title, state: b.State})
+		out = append(out, blockerRef{id: b.ID, title: b.Title, state: b.State, since: b.Since})
 	}
 	for _, p := range f.BlockingPlans {
-		out = append(out, blockerRef{isPlan: true, id: "plan:" + strconv.FormatInt(p.ID, 10), title: p.Title, state: p.Status, doc: p})
+		out = append(out, blockerRef{isPlan: true, id: "plan:" + strconv.FormatInt(p.ID, 10), title: p.Title, state: p.Status, doc: p.DocRef, since: p.Since})
 	}
 	return out
 }
@@ -67,6 +70,9 @@ type concernRoot struct {
 	fact     *store.ProjectWorkFact
 	held     map[string]store.ProjectWorkFact
 	children map[string][]store.ProjectWorkFact
+	// since is the earliest moment from which it is known to hold one of them,
+	// zero when no time is recorded.
+	since time.Time
 }
 
 // rankedRoot is one root cause after det-v1's scoring, with the two scores
@@ -75,9 +81,8 @@ type concernRoot struct {
 // its work buckets, which is why the ranking is exposed as roots and not
 // only as its rendered form.
 type rankedRoot struct {
-	root     *concernRoot
-	fanOut   int
-	oldestAt time.Time
+	root   *concernRoot
+	fanOut int
 }
 
 // rankSecondaryConcerns builds the cockpit's SecondaryConcerns per det-v1: one
@@ -86,7 +91,7 @@ type rankedRoot struct {
 // concern set is not an error case to special-case, just the natural result
 // of an empty held set), plus rankConcernRoots' rootCauses call count.
 func rankSecondaryConcerns(facts []store.ProjectWorkFact, now time.Time) ([]model.SecondaryConcern, int) {
-	ranked, calls := rankConcernRoots(facts, now)
+	ranked, calls := rankConcernRoots(facts)
 	out := make([]model.SecondaryConcern, 0, len(ranked))
 	for _, s := range ranked {
 		out = append(out, model.SecondaryConcern{
@@ -95,7 +100,7 @@ func rankSecondaryConcerns(facts []store.ProjectWorkFact, now time.Time) ([]mode
 			URL:   rootURL(s.root),
 			Evidence: model.EvidenceSummary{
 				Category: string(evidenceDeclared),
-				Summary:  rootEvidence(s.root, s.fanOut, s.oldestAt, now),
+				Summary:  rootEvidence(s.root, s.fanOut, now),
 			},
 			Holds: heldTasks(s.root),
 		})
@@ -108,7 +113,7 @@ func rankSecondaryConcerns(facts []store.ProjectWorkFact, now time.Time) ([]mode
 // blocked-since) with the root id as the final tiebreak, and return them
 // highest-signal first, plus the total number of rootCauses invocations
 // this pass took (worklode_cockpit_rootcauses_calls, metrics.go).
-func rankConcernRoots(facts []store.ProjectWorkFact, now time.Time) ([]rankedRoot, int) {
+func rankConcernRoots(facts []store.ProjectWorkFact) ([]rankedRoot, int) {
 	factsByID := make(map[string]store.ProjectWorkFact, len(facts))
 	for _, f := range facts {
 		factsByID[f.Task.ID] = f
@@ -151,6 +156,7 @@ func rankConcernRoots(facts []store.ProjectWorkFact, now time.Time) ([]rankedRoo
 			for _, rootRef := range rootCauses(direct, factsByID, visited, memo, &calls) {
 				r := rootFor(rootRef)
 				r.held[h.Task.ID] = h
+				r.since = earlier(r.since, later(readySince(h), rootRef.since))
 				r.children[direct.id] = append(r.children[direct.id], h)
 			}
 		}
@@ -160,21 +166,16 @@ func rankConcernRoots(facts []store.ProjectWorkFact, now time.Time) ([]rankedRoo
 		root         *concernRoot
 		bestPriority int
 		fanOut       int
-		oldestAt     time.Time
 	}
 	stats := make([]stat, 0, len(roots))
 	for _, r := range roots {
 		best := priorityRank("")
-		oldest := now
 		for _, h := range r.held {
 			if pr := priorityRank(h.Task.Priority); pr < best {
 				best = pr
 			}
-			if at := blockedSince(h, now); at.Before(oldest) {
-				oldest = at
-			}
 		}
-		stats = append(stats, stat{root: r, bestPriority: best, fanOut: len(r.held), oldestAt: oldest})
+		stats = append(stats, stat{root: r, bestPriority: best, fanOut: len(r.held)})
 	}
 
 	// det-v1's score: (best priority, fan-out, oldest blocked-since), all
@@ -188,7 +189,7 @@ func rankConcernRoots(facts []store.ProjectWorkFact, now time.Time) ([]rankedRoo
 		if c := cmp.Compare(b.fanOut, a.fanOut); c != 0 {
 			return c
 		}
-		if c := a.oldestAt.Compare(b.oldestAt); c != 0 {
+		if c := compareSince(a.root.since, b.root.since); c != 0 {
 			return c
 		}
 		return cmp.Compare(a.root.ref.id, b.root.ref.id)
@@ -196,7 +197,7 @@ func rankConcernRoots(facts []store.ProjectWorkFact, now time.Time) ([]rankedRoo
 
 	out := make([]rankedRoot, 0, len(stats))
 	for _, s := range stats {
-		out = append(out, rankedRoot{root: s.root, fanOut: s.fanOut, oldestAt: s.oldestAt})
+		out = append(out, rankedRoot{root: s.root, fanOut: s.fanOut})
 	}
 	return out, calls
 }
@@ -211,7 +212,8 @@ func rankConcernRoots(facts []store.ProjectWorkFact, now time.Time) ([]rankedRoo
 // blockers and returns their deduplicated roots.
 //
 // memo caches a node's fully-resolved result across every top-level call in
-// one rankConcernRoots pass. On an acyclic graph this is path-independent:
+// one rankConcernRoots pass, without the time of the edge that led to the
+// node, which the caller's path decides. On an acyclic graph this is path-independent:
 // once a node's root causes are computed, they are the same regardless of
 // which held task's chase reaches it, since the result is a pure function of
 // the node and the graph below it. Under a cycle it is not path-independent
@@ -245,19 +247,21 @@ func rootCauses(ref blockerRef, factsByID map[string]store.ProjectWorkFact, visi
 		return []blockerRef{ref}
 	}
 	if cached, ok := memo[ref.id]; ok {
-		return cached
+		return reachedAt(cached, ref.since)
 	}
 	visited[ref.id] = true
 	defer delete(visited, ref.id)
 
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	var out []blockerRef
 	for _, next := range directBlockers(f) {
 		for _, r := range rootCauses(next, factsByID, visited, memo, calls) {
-			if !seen[r.id] {
-				seen[r.id] = true
-				out = append(out, r)
+			if i, ok := seen[r.id]; ok {
+				out[i].since = earlier(out[i].since, r.since)
+				continue
 			}
+			seen[r.id] = len(out)
+			out = append(out, r)
 		}
 	}
 	if len(out) == 0 {
@@ -266,16 +270,54 @@ func rootCauses(ref blockerRef, factsByID map[string]store.ProjectWorkFact, visi
 		out = []blockerRef{ref}
 	}
 	memo[ref.id] = out
+	return reachedAt(out, ref.since)
+}
+
+// reachedAt is roots as held from one edge further down, added at since: no
+// root holds what is below an edge before that edge exists.
+func reachedAt(roots []blockerRef, since time.Time) []blockerRef {
+	out := slices.Clone(roots)
+	for i := range out {
+		out[i].since = later(out[i].since, since)
+	}
 	return out
 }
 
-// blockedSince is the moment h became ready-and-blocked: its newest state
-// transition. A task that reached ready without ever recording one (created
-// straight into a blocked state) has no evidence of when that happened, so
-// it contributes no age — now, rather than a fabricated duration.
-func blockedSince(h store.ProjectWorkFact, now time.Time) time.Time {
+// earlier and later compare two recorded times, where zero is an unknown one
+// and the other then stands.
+func earlier(a, b time.Time) time.Time {
+	if a.IsZero() || (!b.IsZero() && b.Before(a)) {
+		return b
+	}
+	return a
+}
+
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
+// compareSince orders the longest known first and an unknown time last.
+func compareSince(a, b time.Time) int {
+	switch {
+	case a.IsZero() && b.IsZero():
+		return 0
+	case a.IsZero():
+		return 1
+	case b.IsZero():
+		return -1
+	}
+	return a.Compare(b)
+}
+
+// readySince is when h last became ready: its newest state transition, or its
+// creation when it never had one, since a task that was not created ready has
+// one. Zero when neither is recorded.
+func readySince(h store.ProjectWorkFact) time.Time {
 	if h.StateEvent == nil {
-		return now
+		return h.Task.CreatedAt
 	}
 	return h.StateEvent.At
 }
@@ -307,12 +349,16 @@ func rootURL(r *concernRoot) string {
 }
 
 // rootEvidence templates det-v1's evidence from the computation, e.g. "WL-66
-// is ready and not claimed. It has held up 4 tasks for 7 days.". It is never
+// is ready and not claimed. It has held up 4 tasks for 7 days.". It says
+// nothing about the time when none is recorded. It is never
 // AI-produced, so its category stays declared (WL-REQ-329 reserves recommended
 // for that). Which tasks those are is heldTasks' answer.
-func rootEvidence(r *concernRoot, fanOut int, oldestAt, now time.Time) string {
-	return fmt.Sprintf("%s It has held up %s for %s.",
-		rootHeader(r), pluralCount(fanOut, "task"), humanAge(now.Sub(oldestAt)))
+func rootEvidence(r *concernRoot, fanOut int, now time.Time) string {
+	out := fmt.Sprintf("%s It has held up %s", rootHeader(r), pluralCount(fanOut, "task"))
+	if r.since.IsZero() {
+		return out + "."
+	}
+	return out + " for " + humanAge(now.Sub(r.since)) + "."
 }
 
 // rootHeader is the evidence's first sentence, naming the root: a plan root

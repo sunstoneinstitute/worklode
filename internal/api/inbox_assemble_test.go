@@ -66,7 +66,7 @@ func TestAssembleInbox(t *testing.T) {
 			// All six §3.2 buckets, for a lead of project alpha.
 			name: "six buckets in order",
 			in: inboxInputs{
-				ActorID: "ada", ActorLogin: "ada-gh", Now: fixedNow,
+				ActorID: "ada", ActorLogin: "ada-gh",
 				Membership: map[string]bool{"alpha": true},
 				Led:        map[string]bool{"alpha": true},
 				Reviews: []store.InboxReview{
@@ -98,7 +98,7 @@ func TestAssembleInbox(t *testing.T) {
 			// alpha, so the unassigned review never reaches him.
 			name: "non-lead member never sees the unassigned bucket",
 			in: inboxInputs{
-				ActorID: "bob", ActorLogin: "bob-gh", Now: fixedNow,
+				ActorID: "bob", ActorLogin: "bob-gh",
 				Membership: map[string]bool{"alpha": true},
 				Led:        map[string]bool{},
 				Reviews: []store.InboxReview{
@@ -122,7 +122,7 @@ func TestAssembleInbox(t *testing.T) {
 			// ALPHA-2, ALPHA-1, ALPHA-3 by root id.
 			name: "work order follows the cross-project root cause",
 			in: inboxInputs{
-				ActorID: "ada", ActorLogin: "ada-gh", Now: fixedNow,
+				ActorID: "ada", ActorLogin: "ada-gh",
 				Membership: map[string]bool{"alpha": true},
 				Led:        map[string]bool{},
 				Facts: []store.ProjectWorkFact{
@@ -145,7 +145,7 @@ func TestAssembleInbox(t *testing.T) {
 			// approval id. Input order is deliberately none of that.
 			name: "reviews oldest first with id tiebreak",
 			in: inboxInputs{
-				ActorID: "ada", ActorLogin: "ada-gh", Now: fixedNow,
+				ActorID: "ada", ActorLogin: "ada-gh",
 				Membership: map[string]bool{"alpha": true},
 				Led:        map[string]bool{},
 				Reviews: []store.InboxReview{
@@ -165,7 +165,7 @@ func TestAssembleInbox(t *testing.T) {
 			// matches, and an empty actor login never matches an author.
 			name: "authorship is case-insensitive and never empty-matches",
 			in: inboxInputs{
-				ActorID: "ada", ActorLogin: "Ada-GH", Now: fixedNow,
+				ActorID: "ada", ActorLogin: "Ada-GH",
 				Membership: map[string]bool{"alpha": true},
 				Led:        map[string]bool{},
 				Reviews: []store.InboxReview{
@@ -181,7 +181,7 @@ func TestAssembleInbox(t *testing.T) {
 		{
 			name: "empty actor login matches no author",
 			in: inboxInputs{
-				ActorID: "ada", ActorLogin: "", Now: fixedNow,
+				ActorID: "ada", ActorLogin: "",
 				Membership: map[string]bool{"alpha": true},
 				Led:        map[string]bool{},
 				Reviews: []store.InboxReview{
@@ -193,7 +193,7 @@ func TestAssembleInbox(t *testing.T) {
 		{
 			name: "nothing waiting",
 			in: inboxInputs{
-				ActorID: "ada", ActorLogin: "ada-gh", Now: fixedNow,
+				ActorID: "ada", ActorLogin: "ada-gh",
 				Membership: map[string]bool{"alpha": true},
 				Led:        map[string]bool{"alpha": true},
 				Facts: []store.ProjectWorkFact{
@@ -254,7 +254,7 @@ func TestAssembleInboxItems(t *testing.T) {
 	task := inboxFact("ALPHA-10", "alpha", "in_progress", "ada", "zed")
 	task.Task.Kind = "feature"
 	got := assembleInbox(inboxInputs{
-		ActorID: "ada", ActorLogin: "ada-gh", Now: fixedNow,
+		ActorID: "ada", ActorLogin: "ada-gh",
 		Membership: map[string]bool{"alpha": true},
 		Keys:       map[string]string{"alpha": "ALPHA"},
 		Reviews:    []store.InboxReview{inboxReviewFor(1, "alpha", "zed-gh", actorRef("ada"), 26*time.Hour), bare},

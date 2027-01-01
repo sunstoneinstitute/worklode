@@ -332,8 +332,8 @@ func TestRankSecondaryConcernsNamesBlockingPlan(t *testing.T) {
 	t.Parallel()
 	f := store.ProjectWorkFact{
 		Task: model.Task{ID: "WL-2", State: "ready"},
-		BlockingPlans: []model.DocRef{
-			{ID: 7, Slug: "plan-a", Ref: "WL-PLAN-7", Title: "Plan A", Status: "draft"},
+		BlockingPlans: []store.BlockingPlan{
+			{DocRef: model.DocRef{ID: 7, Slug: "plan-a", Ref: "WL-PLAN-7", Title: "Plan A", Status: "draft"}},
 		},
 	}
 	if !f.Blocked() {
