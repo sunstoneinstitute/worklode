@@ -44,7 +44,9 @@ func bodyBlocks(subject string, body model.Markdown, opts ...mdblocks.Option) (m
 // linked with. project is the id of the project the body belongs to.
 func (s *server) readingBlocks(ctx context.Context, p model.BodyParams, subject string, body model.Markdown, project string, inPage map[string]string) (model.BlocksBody, error) {
 	if !p.Reading {
-		return bodyBlocks(subject, body)
+		bb, err := bodyBlocks(subject, body)
+		bb.Blocks = s.mdcache.Coloured(bb.Blocks)
+		return bb, err
 	}
 	bb, err := bodyBlocks(subject, body, mdblocks.Reading())
 	if err != nil {

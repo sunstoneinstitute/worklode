@@ -5,6 +5,7 @@ import { Plugin } from "prosemirror-state"
 import { Decoration, DecorationSet } from "prosemirror-view"
 import type { Blocks } from "./BodyEditor"
 import type { ViewEditor } from "./BodyView"
+import { codeColours } from "./code-colours"
 import { viewOptions } from "./view-schema"
 
 // The changes between two versions of a body as one read-only document
@@ -539,10 +540,10 @@ function decorations(rules: ComparedRule[]) {
 
 // ---- The editor ----
 
-const extension = (rules: ComparedRule[]) => () => ({
+const extension = (rules: ComparedRule[], colours: Plugin) => () => ({
   key: "bodyChanges",
   tiptapExtensions: [changeMark(INSERTED, "ins"), changeMark(DELETED, "del"), changeMark(CHANGED, "span")],
-  prosemirrorPlugins: [decorations(rules)],
+  prosemirrorPlugins: [decorations(rules), colours],
 })
 
 /**
@@ -552,7 +553,7 @@ const extension = (rules: ComparedRule[]) => () => ({
  * `rules` are the ones the text shows, each found by the ref in its heading.
  */
 export function createChangesEditor(before: Blocks, after: Blocks, rules: ComparedRule[] = []): { editor: ViewEditor; same: boolean; sections: SectionChange[] } {
-  const editor = BlockNoteEditor.create({ ...viewOptions, extensions: [extension(rules)] })
+  const editor = BlockNoteEditor.create({ ...viewOptions, extensions: [extension(rules, codeColours(before, after))] })
   const schema: Schema = editor.pmSchema
   const nodes = (blocks: Blocks) => withoutStarts(blocks).map((block) => blockToNode(block as never, schema))
   const merged = withIds(mergeBlocks(nodes(before), nodes(after), editor))

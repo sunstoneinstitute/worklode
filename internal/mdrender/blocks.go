@@ -22,6 +22,8 @@ import (
 // opens and a later one closes, such as <details> around paragraphs, becomes
 // one source block holding everything between.
 //
+// A code block gets its syntax colours (highlight.go).
+//
 // Term marks stay as written: the app links them (WL-REQ-1640), and a
 // reference inside one is part of the mark's shown text.
 //
@@ -49,6 +51,7 @@ func (c *Cache) readingBlocks(keys ProjectKeys, body string, blocks []model.Edit
 		number = 0
 		switch b.Type {
 		case "codeBlock":
+			b.Colours = c.colours(b)
 		case "image":
 			b.Props = readCaption(b.Props)
 		case "numberedListItem":

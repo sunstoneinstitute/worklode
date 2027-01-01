@@ -149,6 +149,14 @@
     --added: color-mix(in srgb, var(--color-accent-success) 60%, var(--color-text-primary));
     --removed: color-mix(in srgb, var(--color-accent-warn) 60%, var(--color-text-primary));
 
+    /* Syntax colours, each at 4.5:1 or more on --muted */
+    --code-keyword: #7a1fa2;
+    --code-type: #0b5c8a;
+    --code-function: #1c4fb8;
+    --code-string: #1b6b3a;
+    --code-number: #9a3b00;
+    --code-comment: #55606e;
+
     --background: var(--color-background);
     --foreground: var(--color-text-primary);
     --card: var(--color-surface);
@@ -240,6 +248,13 @@
     --badge-fill-opacity: 22%;
     --badge-text-hue: 50%;
     --badge-text-base: #ffffff;
+
+    --code-keyword: #d6b3ff;
+    --code-type: #7fd1f5;
+    --code-function: #9dc1ff;
+    --code-string: #8fdcae;
+    --code-number: #ffbe8a;
+    --code-comment: #b6c0cf;
 
     --background: var(--color-background);
     --foreground: var(--color-text-primary);
@@ -676,7 +691,7 @@ body[data-scroll-locked] {
   word-break: normal;
   overflow-wrap: normal;
 }
-.bn-view.bn-root .bn-block-content[data-content-type="codeBlock"] {
+.bn-container.bn-root .bn-block-content[data-content-type="codeBlock"] {
   background: var(--muted);
   color: var(--foreground);
 }
@@ -690,6 +705,37 @@ body[data-scroll-locked] {
 /* Code keeps its lines, which a box drawing is made of, and scrolls */
 .bn-root .bn-block-content[data-content-type="codeBlock"] pre > .bn-inline-content {
   white-space: pre;
+}
+/* Syntax colours (code-colours.ts and the server's HTML). Chroma's names for a
+   kind of token, each colour at 4.5:1 or more on --muted (WL-RULE-335). */
+.bn-root :is(.hl-c, .hl-ch, .hl-cm, .hl-c1, .hl-cs, .hl-cp, .hl-cpf) {
+  color: var(--code-comment);
+  font-style: italic;
+}
+.bn-root :is(.hl-k, .hl-kc, .hl-kd, .hl-kn, .hl-kp, .hl-kr) {
+  color: var(--code-keyword);
+}
+.bn-root :is(.hl-kt, .hl-nb, .hl-bp, .hl-nc, .hl-nn, .hl-ne, .hl-no, .hl-na) {
+  color: var(--code-type);
+}
+.bn-root :is(.hl-nf, .hl-fm, .hl-nd, .hl-nt) {
+  color: var(--code-function);
+}
+.bn-root :is(.hl-l, .hl-ld, .hl-s, .hl-sa, .hl-sb, .hl-sc, .hl-dl, .hl-sd, .hl-s2, .hl-se, .hl-sh, .hl-si, .hl-sx, .hl-sr, .hl-s1, .hl-ss) {
+  color: var(--code-string);
+}
+.bn-root :is(.hl-m, .hl-mb, .hl-mf, .hl-mh, .hl-mi, .hl-il, .hl-mo) {
+  color: var(--code-number);
+}
+.bn-root .hl-gi {
+  color: var(--added);
+}
+.bn-root .hl-gd {
+  color: var(--removed);
+}
+/* In a comparison the colours say what changed */
+.bn-changes :is(ins, del) [class^="hl-"] {
+  color: inherit;
 }
 .bn-view pre.scroll-hint {
   --scroll-cover: var(--muted);

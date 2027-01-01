@@ -326,6 +326,7 @@ type flavour struct {
 const (
 	kindTask = "task"
 	kindDoc  = "doc"
+	kindCode = "code" // a code block's syntax colours
 )
 
 var (

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -255,5 +256,38 @@ func TestFileLinksGoToDocuments(t *testing.T) {
 		if got := edit.Blocks[0].Content[0].Href; got != "../both.md" {
 			t.Errorf("%s gives an editor the address %s", path, got)
 		}
+	}
+}
+
+// TestCodeHasColours: a page and the editor get the syntax colours of a code
+// block, and blocks saved with them store the Markdown they were read from.
+func TestCodeHasColours(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	const body = "A list:\n\n- One\n\n  ```go\n  return 12\n  ```\n\n```\nreturn 12\n```\n"
+	task := createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": "T", "priority": "medium", "kind": "chore", "body": body})
+	path := "/api/v1/tasks/" + task["id"].(string)
+	want := []model.CodeColour{{Class: "k", Start: 0, End: 6}, {Class: "mi", Start: 7, End: 9}}
+	var got struct {
+		model.BlocksBody
+		Body string `json:"body"`
+	}
+	for _, query := range []string{"?as=blocks&reading=true", "?as=blocks"} {
+		decodeInto(t, doReq(t, h, http.MethodGet, path+query, token, nil), &got)
+		if code := got.Blocks[1].Children[0]; !slices.Equal(code.Colours, want) {
+			t.Errorf("%s: the colours are %+v, want %+v", query, code.Colours, want)
+		}
+		if got.Blocks[2].Colours != nil {
+			t.Errorf("%s: code with no language has the colours %+v", query, got.Blocks[2].Colours)
+		}
+	}
+	rec := doReq(t, h, http.MethodPatch, path, token, map[string]any{"blocks": got.Blocks})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save: %d %s", rec.Code, rec.Body)
+	}
+	decodeInto(t, doReq(t, h, http.MethodGet, path, token, nil), &got)
+	if got.Body != body {
+		t.Errorf("saving the blocks as they came stores %q, want %q", got.Body, body)
 	}
 }

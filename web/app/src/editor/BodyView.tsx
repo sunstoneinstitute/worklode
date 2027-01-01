@@ -10,6 +10,7 @@ import { useHtmlDark } from "@/hooks/use-dark-mode"
 import { appPath, isPlainClick } from "@/lib/ref-path"
 import type { Blocks } from "./BodyEditor"
 import { BodyKeys } from "./BodyKeys"
+import { codeColours } from "./code-colours"
 import { drawDiagrams } from "./diagrams"
 import { watchScrollBoxes } from "./scroll-boxes"
 import { linkTerms } from "./term-marks"
@@ -46,7 +47,7 @@ export function BodyView({ blocks, comments, anchors = false, label = "Body" }: 
     initialContent: linked.length ? (linked as never) : undefined,
     // A stop for Tab only where text can be selected for a comment (BodyKeys)
     domAttributes: { editor: { ...viewOptions.domAttributes.editor, "aria-label": label, ...(comments?.onSelect ? { tabindex: "0" } : {}) } },
-    extensions: [() => ({ key: "threadHighlights", prosemirrorPlugins: [threadHighlights] })],
+    extensions: [() => ({ key: "threadHighlights", prosemirrorPlugins: [threadHighlights, codeColours(linked)] })],
   })
   // Thread ranges map through the runs shown, so the source is linked too
   const shown = useMemo(

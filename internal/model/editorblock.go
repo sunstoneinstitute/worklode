@@ -24,6 +24,18 @@ type EditorBlock struct {
 	TableContent *TableContent `json:"-"`
 	Children     []EditorBlock `json:"children,omitempty"`
 	Range        ByteRange     `json:"range"`
+	// Colours are a code block's syntax colours. The server adds them to a body
+	// it serves as blocks and ignores them on a write.
+	Colours []CodeColour `json:"colours,omitempty"`
+}
+
+// CodeColour gives a stretch of a code block's text its colour. Start and End
+// count UTF-16 units of the text, as the editor does. Class is one of Chroma's
+// short names for a kind of token, such as "k" for a keyword.
+type CodeColour struct {
+	Class string `json:"class"`
+	Start int    `json:"start"`
+	End   int    `json:"end"`
 }
 
 // InlineContent is a run of text or a link. Type is "text" or "link"; Content

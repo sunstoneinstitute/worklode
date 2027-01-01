@@ -13301,6 +13301,11 @@ export interface components {
             title?: string;
             url?: string;
         };
+        CodeColour: {
+            class?: string;
+            end?: number;
+            start?: number;
+        };
         CompleteTaskInput: {
             message?: string;
         };
@@ -14200,6 +14205,7 @@ export interface components {
         };
         EditorBlock: {
             children?: components["schemas"]["EditorBlock"][];
+            colours?: components["schemas"]["CodeColour"][];
             content?: components["schemas"]["InlineContent"][] | components["schemas"]["TableContent"];
             id?: string;
             props?: unknown;
