@@ -146,7 +146,12 @@ func SubmitReviewerRound(tx *sql.Tx, now time.Time, reviewID int64, in model.Rev
 		return nil, fmt.Errorf("advance round of review %d: %w", reviewID, err)
 	}
 	if rev.Doc != 0 {
-		if err := decideReviewerLane(tx, ts, rev, by.Actor, decision); err != nil {
+		note := in.OverallNote
+		if strings.TrimSpace(note) == "" {
+			// The threads carry the reasons, so the lane says where they are
+			note = fmt.Sprintf("See round %d of review %d.", rev.Round+1, reviewID)
+		}
+		if err := decideReviewerLane(tx, ts, rev, by.Actor, decision, note); err != nil {
 			return nil, err
 		}
 	}
@@ -315,7 +320,7 @@ func checkReviewer(ctx context.Context, tx *sql.Tx, c *GateChange, by Reviewer) 
 // base_ref. The lane is created first when the reviewer joined the roster
 // after it was requested; a lane already in the verdict's state is left
 // alone, so a repeated approval is not an error.
-func decideReviewerLane(tx *sql.Tx, ts time.Time, rev *model.Review, actorID, decision string) error {
+func decideReviewerLane(tx *sql.Tx, ts time.Time, rev *model.Review, actorID, decision, note string) error {
 	entity := DocEntityID(rev.Doc)
 	if _, err := InsertAwaitingApproval(tx, ts, "doc", entity, rev.BaseRef, actorID, nil, &actorID, nil); err != nil {
 		return err
@@ -327,7 +332,7 @@ func decideReviewerLane(tx *sql.Tx, ts time.Time, rev *model.Review, actorID, de
 	if want, _ := DecisionState(decision); lane.State == want {
 		return nil
 	}
-	_, err = DecideApproval(tx, DecideInput{ApprovalID: lane.ID, Decision: decision, ActorID: actorID, Now: ts})
+	_, err = DecideApproval(tx, DecideInput{ApprovalID: lane.ID, Decision: decision, ActorID: actorID, Note: note, Now: ts})
 	return err
 }
 

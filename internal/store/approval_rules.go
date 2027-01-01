@@ -50,6 +50,72 @@ func IsSelfApproval(authorLogin, deciderLogin string) bool {
 	return strings.EqualFold(authorLogin, deciderLogin)
 }
 
+// DecisionFacts are the facts CheckDecision reads about one approval and the
+// actor who would decide it; Store.ApprovalDecisionFacts loads them.
+type DecisionFacts struct {
+	// Author and Decider name the entity's author and the deciding actor in
+	// the same namespace: GitHub logins for a pull request, actor ids for
+	// every other kind. Either is "" when unknown.
+	Author, Decider string
+	// Plan is true for a plan document, which its author may approve: plans
+	// are often written by an agent under the author's credentials
+	// (WL-REQ-104).
+	Plan bool
+	// FlowSelfReview is true when the project's stamped flow lets an author
+	// decide their own entity of this kind (WL-REQ-1606).
+	FlowSelfReview bool
+	// HoldsLease is true when the actor holds a live lease on the task of the
+	// pull request under review (WL-RULE-1321).
+	HoldsLease bool
+	// PriorApprover is true when the actor approved this entity in an
+	// ordinary review. Impact rows prove nothing (WL-REQ-124).
+	PriorApprover bool
+}
+
+// SelfReviewable reports whether the decider is the entity's author and the
+// project's flow leaves the decision to them.
+func (f DecisionFacts) SelfReviewable() bool {
+	return f.FlowSelfReview && IsSelfApproval(f.Author, f.Decider)
+}
+
+// CheckDecision applies the rules on who may decide an approval, in order:
+// the row is open (ErrApprovalResolved); it names a subject_revision
+// (ErrNoRevision); the decider holds the group required_role names
+// (ErrNotQualified); an impact review goes to someone who approved the entity
+// before (ErrNotPriorApprover); and nobody decides what they wrote
+// (ErrSelfApproval). That last has three exceptions: a plan, a kind the
+// project's flow leaves to its author, and a pull request a person's agent
+// opened under their account, decided from a human session while they hold no
+// lease on its task (WL-RULE-1321).
+//
+// selfReview is true when the decision is one of the last two exceptions and
+// so must be recorded as a self-review. The queue and the approval page ask
+// this same function whether to offer the decision, so what they offer and
+// what DecideApproval accepts cannot differ.
+func CheckDecision(a *Approval, f DecisionFacts, groups []string, humanSession bool) (selfReview bool, err error) {
+	switch {
+	case a.State != "awaiting" && a.State != "changes_requested":
+		return false, ErrApprovalResolved
+	case a.SubjectRevision == "":
+		return false, ErrNoRevision
+	case !QualifiedForRole(a.RequiredRole, groups):
+		return false, ErrNotQualified
+	case a.ReviewKind == "impact":
+		// The decider is deciding their own past decision by design, so
+		// authorship does not matter.
+		if !f.PriorApprover {
+			return false, ErrNotPriorApprover
+		}
+		return false, nil
+	case !IsSelfApproval(f.Author, f.Decider), f.Plan:
+		return false, nil
+	case f.FlowSelfReview, humanSession && a.EntityKind == "pr" && !f.HoldsLease:
+		return true, nil
+	default:
+		return false, ErrSelfApproval
+	}
+}
+
 // FlowEntityKinds are the entity kinds a review flow may demand a decision on
 // (WL-REQ-124): a subset of model.ApprovalEntityKinds, same spelling. 'pr' is
 // absent on purpose: PR approval rows come from the GitHub ingest, not from
@@ -151,25 +217,6 @@ func OnNewRevision(open *Approval, hasDecided, boundAlready bool) RevisionOutcom
 	default:
 		return RevisionNoop
 	}
-}
-
-// PriorApprover reports whether actorID is the resolving actor of an
-// 'approved' review-kind row in history (WL-REQ-124: "a qualified prior
-// approver confirms the existing decision still holds or reopens it").
-// Impact rows in history prove nothing and are ignored.
-func PriorApprover(history []Approval, actorID string) bool {
-	for _, a := range history {
-		if a.ReviewKind == "impact" {
-			continue
-		}
-		if a.State != "approved" {
-			continue
-		}
-		if a.ResolvingActor != nil && *a.ResolvingActor == actorID {
-			return true
-		}
-	}
-	return false
 }
 
 // ImpactEffect maps a decision state recorded on an impact row to its side
