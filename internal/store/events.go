@@ -537,6 +537,16 @@ const MaxEventListLimit = 200
 // horizon-bounded like every subscriber read so the tail never shows an id
 // that later reads would order before.
 func (s *Store) ListEvents(ctx context.Context, f EventFilter) ([]Event, error) {
+	query, args := listEventsSQL(f)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list events: %w", err)
+	}
+	return collectRows(rows, "list events", scanEvent)
+}
+
+// listEventsSQL is ListEvents' query and its arguments.
+func listEventsSQL(f EventFilter) (string, []any) {
 	where := eventHorizon
 	var args sqlArgs
 	if f.Type != "" {
@@ -551,11 +561,9 @@ func (s *Store) ListEvents(ctx context.Context, f EventFilter) ([]Event, error) 
 	if f.Before != 0 {
 		where += " AND id < " + args.next(f.Before)
 	}
-	if len(f.Families) > 0 {
-		where += " AND split_part(type, '.', 1) = ANY(" + args.next(f.Families) + ")"
-	}
+	skip := ""
 	if len(f.NotTypes) > 0 {
-		where += " AND type <> ALL(" + args.next(f.NotTypes) + ")"
+		skip = " AND type <> ALL(" + args.next(f.NotTypes) + ")"
 	}
 	order := "id"
 	if f.Latest {
@@ -565,20 +573,22 @@ func (s *Store) ListEvents(ctx context.Context, f EventFilter) ([]Event, error) 
 	if limit <= 0 || limit > MaxEventListLimit {
 		limit = MaxEventListLimit
 	}
-
-	// Bound before the call: args.next mutates args.vals, and the order of
-	// evaluation between a call operand and a plain one is unspecified.
-	limitArg := args.next(limit)
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+eventColumns+`
-		   FROM events
-		  WHERE `+where+`
-		  ORDER BY `+order+`
-		  LIMIT `+limitArg, args.vals...)
-	if err != nil {
-		return nil, fmt.Errorf("list events: %w", err)
+	page := " ORDER BY " + order + " LIMIT " + args.next(limit)
+	if len(f.Families) == 0 {
+		return `SELECT ` + eventColumns + ` FROM events WHERE ` + where + skip + page, args.vals
 	}
-	return collectRows(rows, "list events", scanEvent)
+	// The types in the log, one index probe each, and then a page of each type
+	// that matches. Read by id, a family with few events costs the whole log.
+	return `WITH RECURSIVE types(name) AS (
+		    (SELECT type FROM events ORDER BY type LIMIT 1)
+		    UNION ALL
+		    SELECT (SELECT type FROM events WHERE type > types.name ORDER BY type LIMIT 1) FROM types WHERE types.name IS NOT NULL
+		)
+		SELECT ` + eventColumns + ` FROM events WHERE id IN (
+		    SELECT e.id FROM (SELECT name AS type FROM types) t
+		     CROSS JOIN LATERAL (SELECT id FROM events WHERE type = t.type AND ` + where + page + `) e
+		     WHERE split_part(t.type, '.', 1) = ANY(` + args.next(f.Families) + `)` + skip + page + `)
+		 ORDER BY ` + order, args.vals
 }
 
 // EventSubscriberStatus is the lode event subscribers row (WL-REQ-182): the

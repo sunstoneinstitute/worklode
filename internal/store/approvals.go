@@ -1354,6 +1354,14 @@ func (s *Store) GetApprovalDetail(ctx context.Context, id int64) (*model.Approva
 	return d, nil
 }
 
+// decisionSourceSQL reads the source of approval $1's decision at $2. The time
+// bound tells this decision from one on the same row before it was reopened.
+// received_at is stamped just before the decision itself.
+const decisionSourceSQL = `SELECT source FROM events
+	WHERE type = 'approval.decided' AND payload->'approval_id' = to_jsonb($1::bigint)
+	  AND received_at BETWEEN $2::timestamptz - interval '1 minute' AND $2::timestamptz + interval '1 minute'
+	ORDER BY id DESC LIMIT 1`
+
 // decisionSource says where a decision was made (WL-REQ-1766): the source of
 // the approval.decided event that recorded it, or "github" for a pull
 // request's row the review webhook resolved, which records no such event. ""
@@ -1363,13 +1371,7 @@ func (s *Store) decisionSource(ctx context.Context, a *Approval) (string, error)
 		return "", nil
 	}
 	var source string
-	// The time bound tells this decision from one on the same row before it
-	// was reopened. received_at is stamped just before the decision itself.
-	err := s.db.QueryRowContext(ctx,
-		`SELECT source FROM events
-		  WHERE type = 'approval.decided' AND payload->'approval_id' = to_jsonb($1::bigint)
-		    AND received_at BETWEEN $2::timestamptz - interval '1 minute' AND $2::timestamptz + interval '1 minute'
-		  ORDER BY id DESC LIMIT 1`, a.ID, *a.ResolvedAt).Scan(&source)
+	err := s.db.QueryRowContext(ctx, decisionSourceSQL, a.ID, *a.ResolvedAt).Scan(&source)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		if a.EntityKind == "pr" {
