@@ -188,6 +188,7 @@ export function TaskList({
 
   return (
     <DataTable
+      stackOnPhones
       columns={columns}
       data={rows ?? tasks.data}
       getRowId={getTaskId}
@@ -228,14 +229,14 @@ function NewTask({
   }
 
   return (
-    <form onSubmit={(event) => void submit(event)} aria-busy={sending} className="flex flex-wrap items-center gap-2.5">
+    <form onSubmit={(event) => void submit(event)} aria-busy={sending} className="flex flex-wrap items-center gap-2.5 max-md:w-full">
       <Input
         aria-label="New task title"
         placeholder="New task"
         value={title}
         readOnly={sending}
         onChange={(e) => setTitle(e.target.value)}
-        className="w-56"
+        className="min-w-0 max-md:flex-1 md:w-56"
       />
       {projects && (
         <Select value={project} onValueChange={setProject}>
