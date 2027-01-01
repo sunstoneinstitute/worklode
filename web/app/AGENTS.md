@@ -126,25 +126,28 @@ any future page:
 
 `src/router.tsx` declares every route in code. URLs are real paths
 (browser history), and `<Link to="...">` is typed, so a link to a missing
-route fails the type check. The pages are `/` (Home), `/inbox`, `/projects`, `/tasks`,
-route fails the type check. The pages are `/projects`, `/tasks`,
-`/reviews` (WL-REQ-1765), `/approvals/$approvalId` (WL-REQ-1766),
-`/projects/$projectId` (the Overview), `/projects/$projectId/crew`, `/projects/$projectId/documents`,
-`/projects/$projectId/activity` (`GET /api/v1/projects/{id}/activity`, whose sentences the server writes),
-`/projects/$projectId/deleted`, `/projects/$projectId/deliverables`, `/projects/$projectId/deliverables/new`, `/projects/$projectId/milestones`,
-`/projects/$projectId/tasks`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775), `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit`, `/ideas/$ideaId/intake`, `/docs` (every project's documents), `/deliveries` (every project's deliverables, `GET /api/v1/deliverables`; no bar destination, `/projects` links it) and `/drift` (WL-REQ-1362); anything else
-`/projects/$projectId/tasks`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775),
-`/projects/$projectId/rule/$n` and `/$ver` (WL-REQ-1756),
-a task's page at `/projects/$projectId/<its kind>/$n` and `/tasks/$taskId` (WL-REQ-1755; `src/lib/task-kinds.ts` lists the kinds), `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit` and `/ideas/$ideaId/intake`; anything else
-`/projects/$projectId/tasks`, `/projects/$projectId/reviews`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775), `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit`, `/ideas/$ideaId/intake`, `/docs` (every project's documents) and `/drift` (WL-REQ-1362); anything else
-`/projects/$projectId/tasks`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775), `/projects/$projectId/spec/$n` and `/plan/$n` with a page per version at `/$ver` (WL-REQ-1757), `/docs/$id` and `/docs/versions/$id/$n` for a document with no number, `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit`, `/ideas/$ideaId/intake`, `/docs` (every project's documents), `/deliveries` (every project's deliverables, `GET /api/v1/deliverables`; no bar destination, `/projects` links it) and `/drift` (WL-REQ-1362); anything else
-`/projects/$projectId/tasks`, `/projects/$projectId/decisions`, `/projects/$projectId/reviews`, `/projects/$projectId/reviews/$reviewId` (read-only, WL-REQ-1775), `/ideas`, `/ideas/new`, `/ideas/$ideaId/edit`, `/ideas/$ideaId/intake`, `/docs` (every project's documents) and `/drift` (WL-REQ-1362); anything else
-renders `NotFound`. `src/routes.json` lists the same paths for the Go
-server (WL-REQ-1305), and `src/router.test.tsx` fails when the tree and
-the file disagree. Add a page to both, and to `spaRoutes` in
-`internal/api/spa_routes.go`, which routes it to the SPA shell on the same
-host as the templ cockpit (WL-REQ-1303). Porting a page deletes the templ
-route it replaces in the same change.
+route fails the type check. Any other path renders `NotFound`.
+`src/routes.json` lists the same paths for the Go server (WL-REQ-1305), and
+`src/router.test.tsx` fails when the tree and the file disagree. Add a page to
+both, and to `spaRoutes` in `internal/api/spa_routes.go`, which serves it the
+SPA shell (WL-REQ-1303). What the paths do not say:
+
+- `/projects/$projectId` is the Overview, and `/projects/$projectId/progress`
+  the Progress page (WL-REQ-1339).
+- `/docs` holds every project's documents and `/deliveries` every project's
+  deliverables (`GET /api/v1/deliverables`; no bar destination, `/projects`
+  links it).
+- `/reviews` is the queue of WL-REQ-1765, `/approvals/$approvalId` one approval
+  (WL-REQ-1766), `/projects/$projectId/reviews/$reviewId` a review, read-only
+  (WL-REQ-1775), and `/drift` the architecture drift (WL-REQ-1362).
+- `/projects/$projectId/activity` reads `GET /api/v1/projects/{id}/activity`,
+  whose sentences the server writes.
+- A rule is at `/projects/$projectId/rule/$n`, and a spec or plan at `/spec/$n`
+  or `/plan/$n`, each with a page per version at `/$ver` (WL-REQ-1756,
+  WL-REQ-1757). A document with no number is at `/docs/$id` and
+  `/docs/versions/$id/$n`.
+- A task is at `/projects/$projectId/<its kind>/$n` and at `/tasks/$taskId`
+  (WL-REQ-1755; `src/lib/task-kinds.ts` lists the kinds).
 
 A rule, document, task or term has one canonical address
 (`/projects/$projectId/rule/$n` and `/$ver`, WL-REQ-1756;
@@ -157,12 +160,11 @@ and then calls `spaShell`. Such a path is in `spaRoutes` and also in
 page renders. A 401 sends the browser to `/auth/login?next=<this page>`;
 any other failure shows `RootError` with Retry.
 
-`RootLayout` also imports the jump box (Cmd+K, WL-REQ-1246), which the SPA
-shares with the templ cockpit. Its script and stylesheet live in
-`internal/ui/assets/` (`jump.js`, `jump.css`), and `src/jump.test.ts` tests
-it. The box ignores a prevented event. BlockNote prevents Cmd+K (insert link)
-only while its floating toolbar shows over selected text, so there the link
-form opens; with only a caret the jump box does.
+`RootLayout` also imports the jump box (Cmd+K, WL-REQ-1246): `src/jump.js` and
+`src/jump.css`, which `src/jump.test.ts` tests. The box ignores a prevented
+event. BlockNote prevents Cmd+K (insert link) only while its floating toolbar
+shows over selected text, so there the link form opens; with only a caret the
+jump box does.
 
 Navigation lists live in `src/lib/project-nav.ts`: `GLOBAL_NAV_ITEMS` for the
 header and `PROJECT_NAV_ITEMS` for a project's toolbar (WL-REQ-331,
@@ -186,10 +188,8 @@ writing markup of your own:
   the app when `routes.json` has the path and is a plain link otherwise.
   `/rules/<ref>` and `/<ref>` navigate inside too once the ref's page is in
   `routes.json` and its project is loaded (`src/lib/ref-path.ts`), so keep
-  handing it those. `RefLink` links a bare ref.
-  the app when `routes.json` has the path and is a plain link otherwise. It is
-  marked `aria-current` only when the caller passes it: a navigation entry does,
-  a mention of the open page does not (WL-REQ-331).
+  handing it those. It is marked `aria-current` only when the caller passes it:
+  a navigation entry does, a mention of the open page does not (WL-REQ-331).
   `RefLink` links a bare ref.
 - `chip.tsx`: `StateChip` for any stored state word, `EvidenceChip` for how a
   state is known, `Chip` for other labels.
@@ -216,6 +216,9 @@ A write marks everything read so far as old (`markStale` in
 `src/api/query-client.ts`), so any page reads its data again when it next shows.
 `useMutation` does this by itself; a write sent any other way calls `markStale`.
 A write that changes the page it is on also invalidates that page's own query.
+Show a missing fact as missing. A panel with no data is left out or says so in
+one line ("None."), and a page never makes up a count, a state or a record that
+the server did not send.
 
 A page that shows a body reads it with `?as=blocks&reading=true` and gives the
 blocks to `src/editor/BodyView.tsx`. The server then links every reference and
@@ -428,6 +431,10 @@ responsive visibility classes on the sticky element itself.
 `onUnhandledRequest: "error"` and resets `db.ts` after each test.
 `src/test/render.tsx` has `renderApp(path)` (the real router at a URL) and
 `renderWithRouter(ui)` (one component in a throwaway router).
+
+`make test-browser`, from the repo root, builds the app into the Go server and
+drives both in a real browser (`e2e/browser_test.go`). CI's `webapp` job runs it
+after the build.
 
 ## Known gaps / follow-ups
 

@@ -18,8 +18,6 @@ corresponding instruction surface in the same change.
   Keep the shared file and pointers tracked together; personal notes stay
   in `CLAUDE.local.md`.
 - `.claude/rules/migrations.md` matches `deploy/base/AGENTS.md`.
-- `.claude/rules/cockpit-ui.md` matches `internal/ui/AGENTS.md` and the
-  `render.go` section of `internal/api/AGENTS.md`.
 - `.claude/rules/store-error-mapping.md` matches `internal/store/AGENTS.md`.
 - `.claude/rules/skill-enumerations.md` spans many trees, so it has no nested
   `AGENTS.md` copy. Root `CLAUDE.md` points to it so Codex reads it.
@@ -27,10 +25,9 @@ corresponding instruction surface in the same change.
   reads it when editing instruction files.
 
 Keep each mirrored rule body identical, apart from YAML frontmatter and
-the nested file's scope note. Preserve file-specific conditions: the API
-copy applies only to `internal/api/render.go`; the migration copy applies
-only to `deploy/base/migrations/**` and `deploy/base/kustomization.yaml`;
-the store copy applies only to Go files.
+the nested file's scope note. Preserve file-specific conditions: the
+migration copy applies only to `deploy/base/migrations/**` and
+`deploy/base/kustomization.yaml`; the store copy applies only to Go files.
 
 When adding, moving, or removing a path-scoped rule, update the matching
 nested instructions and this mapping. Update the root navigation paragraph
