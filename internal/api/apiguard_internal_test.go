@@ -25,7 +25,7 @@ const sessionOnlyTestPattern = "GET /api/v1/__test/sessiononly"
 
 // newAPIGuardTestServer builds a *server plus a mux carrying every /api/v1
 // route, /auth/login, /auth/callback, and sessionOnlyTestPattern (guarded by
-// sessionOnly(permWhoAmI)), without the templ cockpit — this test only needs
+// sessionOnly(permWhoAmI)), without the web addresses — this test only needs
 // the API surface and the login walk. iss nil means no OIDC configured (the
 // WebOpen cases); non-nil wires it up as NewServer would.
 func newAPIGuardTestServer(t *testing.T, webOpen bool, iss *oidctest.Issuer) (*server, http.Handler) {
@@ -168,8 +168,7 @@ func TestSessionOnlyRefusesBearerAcceptsSession(t *testing.T) {
 
 // TestSessionOnlyRefusesOpenSubject checks D3's last case: on a WebOpen
 // instance with no OIDC, the open subject is refused on a sessionOnly route
-// — 403, not the 200 it
-// gets on an ordinary route granted to RoleUser.
+// with 403, not the 200 it gets on an ordinary route granted to RoleUser.
 func TestSessionOnlyRefusesOpenSubject(t *testing.T) {
 	t.Parallel()
 	_, h := newAPIGuardTestServer(t, true, nil)

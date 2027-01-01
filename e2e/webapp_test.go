@@ -1,8 +1,8 @@
 //go:build e2e
 
-// webapp_test.go drives the one-host web app over public surfaces only: a
-// spaRoutes path is the SPA shell (WL-REQ-1304), every other cockpit path is
-// templ (WL-REQ-1303), one login session covers both (WL-REQ-1308), /api/v1
+// webapp_test.go drives the web app over public surfaces only: a spaRoutes path
+// is the SPA shell (WL-REQ-1304), one login session covers the pages and the
+// API (WL-REQ-1308), an old address redirects (WL-RULE-1306), /api/v1
 // reads and the write checks on a non-bearer write (WL-REQ-1307,
 // WL-REQ-1770), the project summary and Overview shell (WL-REQ-1797), the Documents register
 // (WL-REQ-1805), the Ideas API and pages (WL-REQ-1799, WL-REQ-1806), and the OpenAPI document's security schemes (WL-REQ-1309).
@@ -24,6 +24,12 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/oidc/oidctest"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
+
+// isAppShell reports whether body is the web app's index.html: the build's, or
+// the committed placeholder of a checkout that was not built.
+func isAppShell(body string) bool {
+	return strings.Contains(body, `<div id="root">`) || strings.Contains(body, "The web app was not built")
+}
 
 func TestWebAppOneHost(t *testing.T) {
 	ctx := context.Background()
@@ -82,8 +88,8 @@ func TestWebAppOneHost(t *testing.T) {
 		}
 	}
 
-	// 1. Signed out, the SPA path and a templ page both send the browser to
-	// the one login.
+	// 1. Signed out, a page and an old address both send the browser to the
+	// login.
 	for _, path := range []string{"/projects", "/intake"} {
 		resp, body := do(http.MethodGet, path, "", nil)
 		wantStatus(resp, body, http.StatusFound)
@@ -107,15 +113,15 @@ func TestWebAppOneHost(t *testing.T) {
 	if resp.Header.Get("Content-Security-Policy") == "" {
 		t.Error("/projects carries no Content-Security-Policy")
 	}
-	if strings.Contains(body, `<nav aria-label="Primary"`) {
-		t.Error("/projects rendered the templ cockpit, want the SPA shell")
+	if !isAppShell(body) {
+		t.Errorf("/projects is not the SPA shell: %.200s", body)
 	}
 
 	// 2b. A project's Crew page is the SPA shell too (WL-REQ-1802).
 	resp, body = do(http.MethodGet, "/projects/web/crew", "", cookie)
 	wantStatus(resp, body, http.StatusOK)
-	if strings.Contains(body, `<nav aria-label="Primary"`) {
-		t.Error("/projects/web/crew rendered the templ cockpit, want the SPA shell")
+	if !isAppShell(body) {
+		t.Errorf("/projects/web/crew is not the SPA shell: %.200s", body)
 	}
 
 	// 2c. Both task pages are the SPA shell (WL-REQ-1803), and so are the
@@ -123,8 +129,8 @@ func TestWebAppOneHost(t *testing.T) {
 	for _, path := range []string{"/tasks", "/projects/web/tasks", "/reviews", "/approvals/1"} {
 		resp, body = do(http.MethodGet, path, "", cookie)
 		wantStatus(resp, body, http.StatusOK)
-		if strings.Contains(body, `<nav aria-label="Primary"`) {
-			t.Errorf("%s rendered the templ cockpit, want the SPA shell", path)
+		if !isAppShell(body) {
+			t.Errorf("%s is not the SPA shell: %.200s", path, body)
 		}
 	}
 
@@ -135,8 +141,8 @@ func TestWebAppOneHost(t *testing.T) {
 	for _, path := range []string{"/", "/inbox"} {
 		resp, body = do(http.MethodGet, path, "", cookie)
 		wantStatus(resp, body, http.StatusOK)
-		if strings.Contains(body, `<nav aria-label="Primary"`) {
-			t.Errorf("%s rendered the templ cockpit, want the SPA shell", path)
+		if !isAppShell(body) {
+			t.Errorf("%s is not the SPA shell: %.200s", path, body)
 		}
 	}
 	for path, want := range map[string]string{
@@ -158,11 +164,11 @@ func TestWebAppOneHost(t *testing.T) {
 	})
 	wantStatus(resp, body, http.StatusUnprocessableEntity)
 
-	// 3. /intake is still the templ cockpit, on the same session.
+	// 3. An address the web interface once had leads to today's page.
 	resp, body = do(http.MethodGet, "/intake", "", cookie)
-	wantStatus(resp, body, http.StatusOK)
-	if !strings.Contains(body, `<nav aria-label="Primary"`) {
-		t.Errorf("/intake is not the templ cockpit: %.200s", body)
+	wantStatus(resp, body, http.StatusFound)
+	if loc := resp.Header.Get("Location"); loc != "/ideas" {
+		t.Errorf("/intake Location = %q, want /ideas", loc)
 	}
 
 	// 4. /api/v1: a session read, then a session write without and with the
@@ -300,8 +306,8 @@ func TestWebAppOneHost(t *testing.T) {
 	}
 	resp, body = do(http.MethodGet, "/projects/web", "", cookie)
 	wantStatus(resp, body, http.StatusOK)
-	if strings.Contains(body, `<nav aria-label="Primary"`) {
-		t.Error("/projects/web rendered the templ cockpit, want the SPA shell")
+	if !isAppShell(body) {
+		t.Errorf("/projects/web is not the SPA shell: %.200s", body)
 	}
 
 	// 4e. The Documents register on the session: register, list, patch and
@@ -336,15 +342,13 @@ func TestWebAppOneHost(t *testing.T) {
 	wantStatus(resp, body, http.StatusOK)
 	resp, body = do(http.MethodGet, "/projects/web/documents", "", cookie)
 	wantStatus(resp, body, http.StatusOK)
-	if strings.Contains(body, `<nav aria-label="Primary"`) {
-		t.Error("/projects/web/documents rendered the templ cockpit, want the SPA shell")
+	if !isAppShell(body) {
+		t.Errorf("/projects/web/documents is not the SPA shell: %.200s", body)
 	}
 
-	// 5. /static/ belongs to the SPA, /assets/ to the templ cockpit.
+	// 5. A missing file of the build is a 404, never the shell.
 	resp, body = do(http.MethodGet, "/static/nope.js", "", nil)
 	wantStatus(resp, body, http.StatusNotFound)
-	resp, body = do(http.MethodGet, "/assets/app.css", "", nil)
-	wantStatus(resp, body, http.StatusOK)
 
 	// 6. The OpenAPI document declares both ways in.
 	resp, body = do(http.MethodGet, "/api/v1/openapi.json", "", nil)
@@ -551,8 +555,8 @@ func TestWebAppIdeas(t *testing.T) {
 	}
 	resp, body = call(srv.URL, http.MethodGet, "/ideas/"+idea.ID+"/intake", "", map[string]string{"Cookie": b["Cookie"]})
 	want(resp, body, http.StatusOK)
-	if strings.Contains(body, `<nav aria-label="Primary"`) {
-		t.Error("/ideas/{id}/intake rendered the templ cockpit, want the SPA shell")
+	if !isAppShell(body) {
+		t.Errorf("/ideas/{id}/intake is not the SPA shell: %.200s", body)
 	}
 
 	// 3c. A private idea has no findings: 409 to its author, 404 to anyone else.
@@ -581,8 +585,8 @@ func TestWebAppIdeas(t *testing.T) {
 	for _, p := range []string{"/ideas", "/ideas/new", "/ideas/" + idea.ID + "/edit"} {
 		resp, body = call(srv.URL, http.MethodGet, p, "", map[string]string{"Cookie": b["Cookie"]})
 		want(resp, body, http.StatusOK)
-		if strings.Contains(body, `<nav aria-label="Primary"`) {
-			t.Errorf("%s rendered the templ cockpit, want the SPA shell", p)
+		if !isAppShell(body) {
+			t.Errorf("%s is not the SPA shell: %.200s", p, body)
 		}
 	}
 
@@ -672,7 +676,7 @@ func TestWebAppReviewPage(t *testing.T) {
 
 	page := "/projects/web/reviews/" + strconv.FormatInt(rev.ID, 10)
 	resp, body := get(page)
-	if resp.StatusCode != http.StatusOK || strings.Contains(body, `<nav aria-label="Primary"`) {
+	if resp.StatusCode != http.StatusOK || !isAppShell(body) {
 		t.Fatalf("GET %s = %d, want the SPA shell (body %.200s)", page, resp.StatusCode, body)
 	}
 	resp, body = get("/api/v1/reviews/" + strconv.FormatInt(rev.ID, 10))
