@@ -75,7 +75,17 @@ func lockDocTombstone(tx *sql.Tx, id int64) (deleted bool, err error) {
 //
 // The delete does not cascade (WL-REQ-117). Children, covering plans and edges keep
 // naming a row that still exists.
+//
+// An idea in intake is ErrProcess: DeleteIdea decides who may delete one, and
+// when.
 func DeleteTask(tx *sql.Tx, now time.Time, id, actorID, justification string, eventID int64) error {
+	if err := refuseIntakeTask(tx, id); err != nil {
+		return err
+	}
+	return tombstoneTask(tx, now, id, actorID, justification, eventID)
+}
+
+func tombstoneTask(tx *sql.Tx, now time.Time, id, actorID, justification string, eventID int64) error {
 	if err := requireActor(tx, actorID); err != nil {
 		return err
 	}
@@ -133,10 +143,21 @@ func DeleteTask(tx *sql.Tx, now time.Time, id, actorID, justification string, ev
 // deleted is ErrInvalidInput. No justification is required on either instance
 // (WL-REQ-117): deleting hides the record, undeleting restores it, and only the
 // first is worth making someone stop and type.
+//
+// The task of a deleted idea stays deleted: without its idea it would be an
+// intake task nobody can act on.
 func UndeleteTask(tx *sql.Tx, now time.Time, id string, eventID int64) error {
 	deleted, _, err := lockTaskTombstone(tx, id)
 	if err != nil {
 		return err
+	}
+	var ideaDeleted bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM ideas WHERE task = $1 AND deleted_at IS NOT NULL)`,
+		id).Scan(&ideaDeleted); err != nil {
+		return fmt.Errorf("look up the idea of task %s: %w", id, err)
+	}
+	if ideaDeleted {
+		return intakeRefusal(ErrProcess, "%s was deleted together with its idea, so it cannot be restored alone.", id)
 	}
 	if !deleted {
 		return fmt.Errorf("task %s: %w", id, ErrNotDeleted)

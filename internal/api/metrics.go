@@ -422,6 +422,11 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		Help: "Successful ideas writes (WL-REQ-1799, WL-REQ-1800), by op (" +
 			strings.Join(ideaWriteOps, ", ") + ").",
 	}, []string{"op"})
+	s.intakeFlow = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "worklode_intake_flow_total",
+		Help: "Steps ideas took through intake (WL-REQ-1609), by action (" +
+			strings.Join(intakeActions, ", ") + ").",
+	}, []string{"action"})
 	s.planBudgetChecks = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_plan_budget_checks_total",
 		Help: "createDoc/updateDocBody's plan token budget check (S6, S19), by outcome (" +
@@ -450,7 +455,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		s.overviewReads, s.deriveRuns,
 		s.morningBriefRenders, s.briefReviews,
 		s.githubCalls, s.mergeStatusPosts, s.probeReports, s.deliverableReports, s.projectActivityReads, s.deliveryLists, s.planBudgetChecks,
-		s.projectDocumentWrites, s.ideaWrites, s.jumpCompletions)
+		s.projectDocumentWrites, s.ideaWrites, s.intakeFlow, s.jumpCompletions)
 
 	// Pre-initialise so alert expressions see 0, not no-data (as serve.go does
 	// for the sweeper). listExpansions is deliberately left out: an absent
@@ -668,6 +673,9 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 	}
 	for _, op := range ideaWriteOps {
 		s.ideaWrites.WithLabelValues(op)
+	}
+	for _, action := range intakeActions {
+		s.intakeFlow.WithLabelValues(action)
 	}
 	for _, stage := range store.JumpStages {
 		for _, outcome := range jumpOutcomes {

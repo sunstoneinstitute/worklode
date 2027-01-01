@@ -484,6 +484,9 @@ func (s *Store) AddDecision(ctx context.Context, taskID, actorID string, in mode
 			if err := requireLiveTask(tx, taskID); err != nil {
 				return err
 			}
+			if err := refuseIntakeTask(tx, taskID); err != nil {
+				return err
+			}
 			if err := requireActor(tx, actorID); err != nil {
 				return err
 			}
@@ -511,7 +514,11 @@ func (s *Store) EditDecision(ctx context.Context, taskID, key, actorID string, i
 	if err != nil {
 		return nil, err
 	}
-	payload, err := EventPayload(map[string]any{"task": taskID, "actor": actorID, "key": key})
+	members := map[string]any{"task": taskID, "actor": actorID, "key": key}
+	if in.Task != "" && in.Task != taskID {
+		members["to_task"] = in.Task
+	}
+	payload, err := EventPayload(members)
 	if err != nil {
 		return nil, err
 	}
@@ -529,6 +536,10 @@ func (s *Store) EditDecision(ctx context.Context, taskID, key, actorID string, i
 			if cur.Answer != nil || cur.DecidedAt != nil {
 				return fmt.Errorf("decision %s/%s: an answered row is immutable; pose a new one: %w",
 					taskID, key, ErrBadTransition)
+			}
+			// Neither a gate reworded nor a question moved onto an idea.
+			if err := refuseIntakeTask(tx, taskID, in.Task); err != nil {
+				return err
 			}
 			target := taskID
 			if in.Task != "" && in.Task != taskID {
@@ -619,6 +630,9 @@ func (s *Store) RecordDecision(ctx context.Context, taskID, key, actorID string,
 	var recorded *model.Decision
 	_, _, err = s.RecordEvent(ctx, "cli", extID, "task.decided", payload,
 		func(tx *sql.Tx, eventID int64) error {
+			if err := refuseIntakeTask(tx, taskID); err != nil {
+				return err
+			}
 			if err := requireActor(tx, actorID); err != nil {
 				return err
 			}

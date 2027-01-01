@@ -97,6 +97,11 @@ func ResolveHierarchy(tx *sql.Tx, now time.Time, parentID string, eventID int64)
 	if deleted || state == "draft" {
 		return nil
 	}
+	// An idea in intake follows its gates, also one that took children before
+	// that was refused.
+	if intake, err := isIntakeTask(tx, parentID); err != nil || intake {
+		return err
+	}
 
 	children, err := childStates(tx, parentID)
 	if err != nil {
