@@ -5,6 +5,7 @@ import { DecisionRail } from "@/components/DecisionRail"
 import { ProjectDirection } from "@/components/ProjectDirection"
 import { ProjectSummary } from "@/components/ProjectSummary"
 import { TaskList } from "@/components/TaskList"
+import { Main } from "@/components/view/main"
 import { usePageTitle } from "@/hooks/use-page-title"
 
 /**
@@ -19,13 +20,13 @@ export function ProjectOverview() {
 
   return (
     <div className="flex flex-col gap-10 px-5 pb-5 lg:grid lg:flex-1 lg:grid-cols-12 lg:items-stretch lg:gap-0 lg:p-0">
-      <main className="flex min-w-0 flex-col gap-8 lg:col-span-8 lg:p-page">
+      <Main className="flex min-w-0 flex-col gap-8 lg:col-span-8 lg:p-page">
         <h1 className="sr-only">{name}</h1>
         <ProjectDirection projectId={projectId} />
         <ProjectSummary projectId={projectId} />
         <AgentsAtWork projectId={projectId} />
         <TaskList projectId={projectId} showEvidence />
-      </main>
+      </Main>
       <DecisionRail projectId={projectId} />
     </div>
   )

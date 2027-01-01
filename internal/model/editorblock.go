@@ -98,6 +98,12 @@ type BlocksBody struct {
 	BodySHA256 string        `json:"body_sha256,omitempty"`
 }
 
+// PreviewBodyInput is the body of POST /api/v1/projects/{id}/preview: Markdown
+// somebody is still writing in that project.
+type PreviewBodyInput struct {
+	Body Markdown `json:"body"`
+}
+
 // BodyParams is the query of a GET that answers a body: a document, a rule, a
 // task, or a version of the first two. As is "blocks" or empty. Reading asks
 // for blocks to show and never save: references in the text are links, and a

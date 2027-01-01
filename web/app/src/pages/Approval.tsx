@@ -28,7 +28,7 @@ export function Approval() {
 
 function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
   const impact = detail.review_kind === "impact"
-  const name = detail.title || detail.entity_id || ""
+  const name = detail.title || detail.entity_ref || ""
   return (
     <Page
       title={name}
@@ -43,7 +43,7 @@ function ApprovalBody({ detail }: { detail: ApprovalDetail }) {
       meta={
         <>
           <Fact label="Approval of">
-            {kindName(detail.entity_kind)} <span className="font-mono wrap-anywhere">{detail.entity_id}</span>
+            {kindName(detail.entity_kind)} <span className="font-mono wrap-anywhere">{detail.entity_ref}</span>
           </Fact>
           {detail.project ? (
             <Fact label="Project">
@@ -230,7 +230,7 @@ function HistoryRow({ entry, current }: { entry: ApprovalHistoryEntry; current: 
 }
 
 function ReferenceName({ reference }: { reference: Reference }) {
-  const id = <span className="font-mono">{reference.id}</span>
+  const id = <span className="font-mono">{reference.ref}</span>
   return (
     <>
       {kindName(reference.kind)} {reference.url ? <AppLink href={reference.url}>{reference.title || id}</AppLink> : reference.title}{" "}

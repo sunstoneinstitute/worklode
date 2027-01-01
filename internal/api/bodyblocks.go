@@ -73,3 +73,37 @@ func blocksMarkdown(w http.ResponseWriter, hasBody bool, blocks []model.EditorBl
 	}
 	return model.Markdown(md), true
 }
+
+// previewBody handles POST /api/v1/projects/{id}/preview: Markdown a person is
+// still writing, as the blocks a page would show once it is saved. It stores
+// nothing.
+func (s *server) previewBody(w http.ResponseWriter, r *http.Request) {
+	var in model.PreviewBodyInput
+	if err := readJSON(w, r, &in); err != nil {
+		writeBodyErr(w, err)
+		return
+	}
+	project := r.PathValue("id")
+	if _, err := s.st.GetProject(r.Context(), project); err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	bb, err := s.readingBlocks(r.Context(), model.BodyParams{As: "blocks", Reading: true}, "task", in.Body, project, nil)
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, bb)
+}
+
+// bodyblocksRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
+var bodyblocksRouteDocs = map[string]routeDoc{
+	"POST /api/v1/projects/{id}/preview": {
+		summary: "Render Markdown as the blocks a page shows, storing nothing",
+		request: model.PreviewBodyInput{},
+		responses: map[int]any{
+			http.StatusOK:       model.BlocksBody{},
+			http.StatusNotFound: model.ErrorResponse{},
+		},
+	},
+}

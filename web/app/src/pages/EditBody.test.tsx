@@ -294,3 +294,14 @@ async function sha(text: string) {
   const { sha256Hex } = await import("@/editor/bytes")
   return sha256Hex(text)
 }
+
+test("the rule page reads the text again after a save", async () => {
+  const { router } = await renderApp("/projects/web/rule/7")
+  expect(await screen.findByText("v1 text")).toBeInTheDocument()
+  await act(() => router.navigate({ to: "/projects/$projectId/rule/$n/edit", params: { projectId: "web", n: "7" } }))
+  await waitFor(async () => expect(await body()).toHaveAttribute("contenteditable", "true"))
+  await typeAndSave("new ")
+  await waitFor(() => expect(rule().body).toBe("new v1 text\n"))
+  await act(async () => router.history.back())
+  await waitFor(() => expect(screen.getByRole("region", { name: "Text" })).toHaveTextContent("new v1 text"))
+})

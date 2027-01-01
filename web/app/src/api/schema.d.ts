@@ -5297,6 +5297,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Render Markdown as the blocks a page shows, storing nothing */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["PreviewBodyInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BlocksBody"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/progress": {
         parameters: {
             query?: never;
@@ -11537,6 +11597,7 @@ export interface components {
             decision_source?: string;
             entity_id?: string;
             entity_kind?: string;
+            entity_ref?: string;
             exception_authorized_by?: null | string;
             exception_authorized_by_name?: string;
             flow_name?: string;
@@ -11627,6 +11688,7 @@ export interface components {
             decision_note?: null | string;
             entity_id?: string;
             entity_kind?: string;
+            entity_ref?: string;
             exception_authorized_by?: null | string;
             /** Format: int64 */
             id?: number;
@@ -11690,6 +11752,10 @@ export interface components {
             blockers?: components["schemas"]["BlockerNode"][] | null;
             blocking_plans?: components["schemas"]["DocRef"][] | null;
             root?: string;
+        };
+        BlocksBody: {
+            blocks?: components["schemas"]["EditorBlock"][];
+            body_sha256?: string;
         };
         BodyConflict: {
             blocks?: components["schemas"]["EditorBlock"][] | null;
@@ -12800,6 +12866,7 @@ export interface components {
         GovernedReference: {
             id?: string;
             kind?: string;
+            ref?: string;
             revision?: string;
             title?: string;
             url?: string;
@@ -12848,6 +12915,13 @@ export interface components {
             decided_by?: string;
             from?: number;
             to?: number;
+        };
+        HeldTask: {
+            id?: string;
+            priority?: string;
+            title?: string;
+            url?: string;
+            waits_for?: string[];
         };
         HomeCard: {
             blocked?: number;
@@ -13086,14 +13160,18 @@ export interface components {
             focus_note?: string;
             name?: string;
             needs_you?: components["schemas"]["MorningBriefItem"][] | null;
-            outcomes?: components["schemas"]["MorningBriefItem"][] | null;
+            outcomes?: components["schemas"]["MorningBriefKind"][] | null;
             project?: string;
             routine?: number;
-            stopped?: components["schemas"]["MorningBriefItem"][] | null;
+            stopped?: components["schemas"]["MorningBriefKind"][] | null;
         };
         MorningBriefItem: {
             href?: string;
             text?: string;
+        };
+        MorningBriefKind: {
+            entries?: components["schemas"]["ProjectActivityEntry"][] | null;
+            label?: string;
         };
         OpenReviewInput: {
             allow_ready?: boolean;
@@ -13180,6 +13258,9 @@ export interface components {
             ref?: boolean;
             state?: string;
             title?: string;
+        };
+        PreviewBodyInput: {
+            body?: string;
         };
         ProbeTargetsResponse: {
             artifacts?: string[] | null;
@@ -14066,6 +14147,7 @@ export interface components {
         };
         SecondaryConcern: {
             evidence?: components["schemas"]["EvidenceSummary"];
+            holds?: components["schemas"]["HeldTask"][] | null;
             kind?: string;
             title?: string;
             url?: string;
@@ -14596,6 +14678,7 @@ export interface components {
             admin?: boolean;
             id?: string;
             kind?: string;
+            name?: string;
         };
         WithdrawDocInput: {
             justification?: string;

@@ -3,6 +3,7 @@ import type { UseQueryResult } from "@tanstack/react-query"
 import { cn } from "cn"
 import { HttpError } from "@/api/queries"
 import { LoadError, LoadingBlock } from "@/components/ui/load-state"
+import { Main } from "@/components/view/main"
 import { usePageTitle } from "@/hooks/use-page-title"
 import { NotFound } from "@/pages/NotFound"
 
@@ -28,7 +29,7 @@ export function Page({
 }) {
   usePageTitle(tabTitle ?? (typeof title === "string" ? title : undefined))
   return (
-    <main className="flex w-full min-w-0 flex-col gap-8 p-5 pt-8 text-sm text-text-primary lg:p-page">
+    <Main className="flex w-full min-w-0 flex-col gap-8 p-5 pt-8 text-sm text-text-primary lg:p-page">
       <header className="flex flex-col gap-3">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
@@ -40,7 +41,7 @@ export function Page({
         {meta ? <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-text-primary/75">{meta}</div> : null}
       </header>
       {children}
-    </main>
+    </Main>
   )
 }
 
@@ -128,13 +129,13 @@ export function QueryPage<T>({ query, noun, children }: { query: UseQueryResult<
   if (query.data !== undefined) return children(query.data)
   if (query.error instanceof HttpError && query.error.status === 404) return <NotFound />
   return (
-    <main className="p-5 pt-8 lg:p-page">
+    <Main className="p-5 pt-8 lg:p-page">
       {query.isError ? (
         <LoadError message={`Couldn't load ${noun}.`} onRetry={() => void query.refetch()} />
       ) : (
         <LoadingBlock label={`Loading ${noun}`} className="h-64" />
       )}
-    </main>
+    </Main>
   )
 }
 
