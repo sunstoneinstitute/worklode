@@ -1,214 +1,276 @@
-import { useCallback, useRef, useState } from "react"
-import { useParams } from "@tanstack/react-router"
-import { format, parseISO } from "date-fns"
-import { useCreateIdeaSource, useDeleteDocument, useShareIdea, useUpdateDocument } from "@/api/mutations"
-import { useCrew, useIdea, useIdeaSources, useLitmusTests, useMe, usePreResearch } from "@/api/queries"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { useNavigate, useParams } from "@tanstack/react-router"
+import { useAddIdeaSource, useCandidate } from "@/api/intake"
+import { useDeleteDocument, useDeleteIdea, useShareIdea, useUpdateDocument } from "@/api/mutations"
+import { HttpError, useIdea, useIdeaSources, useLitmusTests, useMe, usePreResearch } from "@/api/queries"
 import type { Idea, ProjectDocument } from "@/api/types"
 import { SOURCE_COLUMNS } from "@/components/DocumentList"
 import { IdeaForm, type IdeaFormHandle } from "@/components/IdeaForm"
 import { SHARE_IDEA_CONFIRM } from "@/components/IdeaList"
-import { CheckIcon, PencilIcon } from "@/components/icons"
-import { Badge } from "@/components/ui/badge"
+import { FactList, Quote } from "@/components/investigation/DossierSignOffs"
+import { LaunchSummary } from "@/components/investigation/LaunchFields"
+import { Moment } from "@/components/investigation/Moment"
+import { NextStep } from "@/components/investigation/NextStep"
+import { StagePath } from "@/components/investigation/StagePath"
+import { WebLink, WithLinks } from "@/components/investigation/WebLink"
+import { ActForm, TextField } from "@/components/investigation/fields"
+import { useNames } from "@/components/investigation/people"
 import { Button } from "@/components/ui/button"
-import { ChipNav } from "@/components/ui/chip-nav"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
-import { DataTable, formatIsoDate } from "@/components/ui/data-table"
-import { LoadError, LoadingBlock } from "@/components/ui/load-state"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { DataTable } from "@/components/ui/data-table"
 import { SidePanel, SidePanelTitle } from "@/components/ui/side-panel"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Main } from "@/components/view/main"
-import { QueryPage, QueryPart } from "@/components/view/page"
-import { useMediaQuery } from "@/hooks/use-media-query"
-import { useSend } from "@/hooks/use-send"
+import { RefLink } from "@/components/view/app-link"
+import { Chip } from "@/components/view/chip"
+import { Disclosure, Empty, Fact, Page, QueryPage, QueryPart, Section } from "@/components/view/page"
+import { TwoStepButton } from "@/components/view/two-step-button"
 import { STORY_TYPE_OPTIONS } from "@/lib/content-types"
+import { useSend } from "@/hooks/use-send"
+import { takeLostFocus } from "@/lib/focus"
+import { type Candidate, adopterOf, decisionNote, isEarlierRound } from "@/lib/intake"
+import { type WayStage, formatDay, roleLabel } from "@/lib/investigation"
+import { asSentence } from "@/lib/sentence"
 
-type Intake = { pre_research_authorized: boolean; decision: string }
-type LitmusTest = NonNullable<ReturnType<typeof useLitmusTests>["data"]>[number]
-
-const GRADIENT = "bg-gradient-to-br from-gradient-start to-gradient-end"
-
+// Same outlined style as the tables' toolbar buttons
 const OUTLINED_BUTTON =
   "rounded-full border border-text-primary bg-transparent px-4 text-text-primary hover:bg-text-primary hover:text-background dark:hover:border-highlight dark:hover:bg-highlight dark:hover:text-text-dark"
 
-const DECISION_LABELS: Record<string, string> = {
-  accept: "Accepted",
-  narrow: "Narrowed",
-  park: "Parked",
-  stop: "Stopped",
+const PHASES: Record<string, { stage: WayStage; label: string }> = {
+  idea: { stage: "discovery", label: "Shared idea" },
+  selection: { stage: "selection", label: "In Selection" },
+  editorial: { stage: "editorial", label: "In Editorial Evaluation" },
+  promoted: { stage: "editorial", label: "Became a project" },
+  killed: { stage: "selection", label: "Stopped" },
 }
 
-/** Where intake stands, from `intake` and which findings exist (WL-PLAN-157 D2) */
-function intakeSteps(intake: Intake, hasLitmus: boolean, hasPreResearch: boolean) {
-  const steps = [
-    { label: "Litmus", done: hasLitmus },
-    { label: "AI Pre-Research", done: intake.pre_research_authorized && hasPreResearch },
-    { label: "Decision", done: intake.decision !== "" },
-  ]
-  const status = intake.decision
-    ? `Decision recorded: ${DECISION_LABELS[intake.decision] ?? intake.decision}`
-    : intake.pre_research_authorized
-      ? hasPreResearch
-        ? "AI pre-research done. Waiting on your decision."
-        : "AI pre-research authorized. Waiting on its findings."
-      : hasLitmus
-        ? "Litmus test complete. Waiting on authorization for AI pre-research."
-        : "No litmus test yet. Waiting on authorization for AI pre-research."
-  return { steps, status }
-}
-
-/** Status only: the three steps and a line saying where things stand */
-function IntakeSummary({ steps, status }: ReturnType<typeof intakeSteps>) {
-  // A band across the top of the gradient sidebar, darkened over it so
-  // white text keeps its contrast (6.0:1 at the light end)
+/**
+ * One idea's dossier (WL-REQ-1807, WL-REQ-1609): where it stands, then
+ * everything an approver reads. A private idea shows
+ * its pitch and Share only, and asks for nothing else.
+ */
+export function IdeaIntake() {
+  const { ideaId } = useParams({ from: "/ideas/$ideaId/intake" })
+  const idea = useIdea(ideaId)
   return (
-    <section className="relative isolate flex flex-col items-start gap-4 py-panel pr-5 pl-14.5 text-left text-text-light 2xl:pr-page 2xl:pl-17">
-      <div aria-hidden="true" className="absolute inset-0 -z-10 bg-icons-alt/90 mix-blend-darken dark:mix-blend-normal" />
-      <h2 className="text-lg md:text-xl/8">Intake summary</h2>
-      <ol aria-label="Intake progress" className="flex w-full max-w-md gap-0.5 overflow-hidden rounded-full text-xs leading-tight">
-        {steps.map((step) => (
-          <li
-            key={step.label}
-            className={`flex min-w-0 flex-1 items-center justify-center gap-1 px-1.5 py-2 text-center ${
-              step.done ? "bg-highlight text-text-dark" : "bg-text-light/10"
-            }`}
-          >
-            {step.done ? <CheckIcon size={14} className="shrink-0" /> : null}
-            {step.label}
-            <span className="sr-only">{step.done ? "(done)" : "(to do)"}</span>
-          </li>
-        ))}
-      </ol>
-      <p className="max-w-sm text-sm">{status}</p>
-    </section>
+    <div className="min-h-screen bg-background pt-13 lg:pt-19">
+      <QueryPage query={idea} noun="the idea">
+        {(data) => <Dossier key={ideaId} idea={data} />}
+      </QueryPage>
+    </div>
   )
 }
 
-/** The pitch in full: title, author, submitted date, body; Edit for its author */
-function PitchCard({ idea, author, onEdit }: { idea: Idea; author: string; onEdit?: () => void }) {
+function Dossier({ idea }: { idea: Idea }) {
+  const me = useMe().id
+  const name = useNames()
+  const shared = idea.status === "intake"
+  const candidate = useCandidate(shared ? (idea.task ?? "") : "")
+  const mine = idea.author === me
+  const c = candidate.data
+  // Read together with the version people sign off, so the two always agree
+  const shown = c?.idea ?? idea
+  // Undefined until it is known: the findings and sources wait for it
+  const version = c?.revision ?? (candidate.isError ? "" : undefined)
+  const adopted = !!c && adopterOf(c) === me
+  const signing = c?.step === "sign_off"
+  const phase = PHASES[c?.phase ?? ""]
+  const finished = c?.step === "done"
+  const storyType = STORY_TYPE_OPTIONS.find((option) => option.value === shown.story_type)
   return (
-    <section aria-label="Pitch" className="relative flex flex-col gap-3 rounded-card bg-surface p-panel pr-16">
-      {onEdit ? (
-        <button
-          type="button"
-          aria-label="Edit pitch"
-          onClick={onEdit}
-          className="absolute top-5 right-5 flex cursor-pointer items-center transition-colors hover:text-highlight"
-        >
-          <PencilIcon size={22} />
-        </button>
+    <Page
+      title={shown.title || "Untitled idea"}
+      tabTitle={shown.title}
+      chips={
+        <>
+          {shared ? phase ? <Chip tone={c?.phase === "promoted" ? "good" : "neutral"}>{c?.refusal ? (c.refusal.parked ? "Parked" : "Sent back") : phase.label}</Chip> : null : <Chip tone="info">Private</Chip>}
+          {storyType ? <Chip>{storyType.label}</Chip> : null}
+        </>
+      }
+      meta={
+        <>
+          <Fact label="Written by">{name(idea.author ?? "")}</Fact>
+          <Fact label="Submitted">{idea.submitted ? formatDay(idea.submitted) : ""}</Fact>
+          <Fact label="Adopted by">{c && adopterOf(c) ? name(adopterOf(c)) : ""}</Fact>
+          <Fact label="Intake task">{idea.task ? <RefLink refId={idea.task} /> : ""}</Fact>
+        </>
+      }
+    >
+      {shared ? (
+        <QueryPart query={candidate} noun="where this idea stands">
+          {(data) => <StagePath current={PHASES[data.phase ?? ""]?.stage ?? "discovery"} finished={data.phase === "promoted"} stopped={data.phase === "killed"} />}
+        </QueryPart>
+      ) : (
+        <PrivateIdea idea={idea} />
+      )}
+
+      <Pitch idea={shown} canEdit={mine && !finished} signing={signing} />
+      {shared ? (
+        <>
+          {shown.proposal ? <Plan idea={shown} /> : null}
+          <LitmusTests ideaId={idea.id ?? ""} version={version} candidate={c} />
+          <PreResearch ideaId={idea.id ?? ""} version={version} candidate={c} />
+          <Sources idea={shown} version={version} canChange={!!c && !finished} finished={finished} signing={signing} />
+          {c ? <History candidate={c} /> : null}
+        </>
       ) : null}
-      <p className="text-sm">
-        {author}
-        {idea.submitted ? ` · Submitted ${formatIsoDate(idea.submitted)}` : null}
-      </p>
-      <p className="text-base whitespace-pre-line">{idea.body || "No pitch text yet."}</p>
-    </section>
+      {/* The step, not the phase: adopting an idea takes it into Selection, which starts later */}
+      {["adopt", "start_selection"].includes(c?.step ?? "") && (mine || adopted) ? <DeleteIdea idea={idea} /> : null}
+    </Page>
   )
 }
 
 /** Shown instead of everything intake-side while the idea is private (WL-REQ-1807) */
-function PrivateIdeaPanel({ idea, canShare }: { idea: Idea; canShare: boolean }) {
+function PrivateIdea({ idea }: { idea: Idea }) {
   const share = useShareIdea()
   const { sending, send } = useSend()
   const [confirming, setConfirming] = useState(false)
   return (
-    <section aria-label="Private idea" className="flex flex-wrap items-center gap-4 rounded-card bg-surface p-panel text-base">
-      <p className="flex-1">This idea is private: only you can see it. Share it to send it to intake.</p>
-      {canShare ? (
-        <>
-          <Button variant="outline" size="sm" disabled={sending} onClick={() => setConfirming(true)} className={OUTLINED_BUTTON}>
-            Share
-          </Button>
-          <ConfirmDialog
-            open={confirming}
-            message={SHARE_IDEA_CONFIRM}
-            onConfirm={() => void send(() => share.mutateAsync(idea.id ?? ""))}
-            onOpenChange={setConfirming}
-          />
-        </>
-      ) : null}
-    </section>
-  )
-}
-
-/** "Latest (Oct 12, 2026)" for the newest test, "Oct 9, 2026" for the rest */
-function litmusTestLabel(date: string, index: number) {
-  const day = date ? format(parseISO(date), "MMM d, yyyy") : "Undated"
-  return index === 0 ? `Latest (${day})` : day
-}
-
-function LitmusTab({ tests }: { tests: ReturnType<typeof useLitmusTests> }) {
-  const [testId, setTestId] = useState<string>()
-
-  if (!tests.data) {
-    if (tests.isError) return <LoadError message="Couldn't load the litmus tests." onRetry={() => void tests.refetch()} />
-    return <LoadingBlock label="Loading litmus tests" className="min-h-100" />
-  }
-  if (tests.data.length === 0) return <p className="rounded-card bg-surface p-panel text-base">No litmus test yet.</p>
-
-  // The newest test until another is picked
-  const test: LitmusTest = tests.data.find((candidate) => candidate.id === testId) ?? tests.data[0]
-  return (
-    <Tabs defaultValue="summary" className="gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-5">
-        <TabsList variant="line" className="border-b border-divider-line/25">
-          <TabsTrigger value="summary" className="cursor-pointer px-6 md:flex-none">
-            Summary
-          </TabsTrigger>
-          <TabsTrigger value="recommendations" className="cursor-pointer px-6 md:flex-none">
-            Recommendations
-          </TabsTrigger>
-        </TabsList>
-        <Select value={test.id} onValueChange={setTestId}>
-          <SelectTrigger aria-label="Litmus test" className="w-56">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {tests.data.map((candidate, index) => (
-              <SelectItem key={candidate.id} value={candidate.id ?? ""}>
-                {litmusTestLabel(candidate.date ?? "", index)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+    <NextStep title="Share this idea when it is ready" mine>
+      <p>Only you can see it now. Once shared, everyone can read it and someone can adopt it and take it further.</p>
+      <div>
+        <Button disabled={sending} onClick={() => setConfirming(true)} className="px-4">
+          Share
+        </Button>
       </div>
-      <TabsContent value="summary" className="min-h-100 rounded-card bg-surface p-panel text-base">
-        <p>{test.summary || "No summary."}</p>
-      </TabsContent>
-      <TabsContent value="recommendations" className="min-h-100 rounded-card bg-surface p-panel text-base">
-        {test.recommendations?.length ? (
-          <ol className="list-decimal space-y-2 pl-5">
-            {test.recommendations.map((recommendation) => (
-              <li key={recommendation}>{recommendation}</li>
-            ))}
-          </ol>
-        ) : (
-          <p>No recommendations.</p>
-        )}
-      </TabsContent>
-    </Tabs>
+      <ConfirmDialog open={confirming} message={SHARE_IDEA_CONFIRM} onConfirm={() => void send(() => share.mutateAsync(idea.id ?? ""))} onOpenChange={setConfirming} />
+    </NextStep>
   )
 }
 
-function PreResearchTab({ research }: { research: ReturnType<typeof usePreResearch> }) {
+/** What any change to the dossier does while the two sign-offs are open */
+const ASKED_AGAIN = "An Editor and the Science Lead are deciding on this idea. A change makes a new version, and both approvals are asked for again."
+
+/** The pitch in full; its author edits it in a side panel */
+function Pitch({ idea, canEdit, signing }: { idea: Idea; canEdit: boolean; signing: boolean }) {
+  const [editing, setEditing] = useState(false)
+  const form = useRef<IdeaFormHandle>(null)
   return (
-    <div className="flex flex-col gap-5">
-      <h2 className="text-2xl">AI Pre-Research</h2>
-      <QueryPart query={research} noun="the pre-research">
-        {(findings) =>
-          findings.length === 0 ? (
-            <p className="rounded-card bg-surface p-panel text-base">No pre-research yet.</p>
+    <Section
+      title="Pitch"
+      actions={
+        canEdit ? (
+          <Button variant="outline" size="sm" onClick={() => setEditing(true)} className={OUTLINED_BUTTON}>
+            Edit pitch
+          </Button>
+        ) : null
+      }
+    >
+      <p className="rounded-card bg-surface p-5 text-base whitespace-pre-line wrap-anywhere">{idea.body || "No pitch text yet."}</p>
+      {/* An open form stays, with what was typed, when the idea ends meanwhile: the server says why it saves nothing */}
+      {canEdit || editing ? (
+        <SidePanel
+          open={editing}
+          onOpenChange={(open) => {
+            if (open) return
+            if (form.current) form.current.requestClose()
+            else setEditing(false)
+          }}
+        >
+          <IdeaForm
+            ref={form}
+            idea={idea}
+            heading={(text) => (
+              <>
+                <SidePanelTitle>{text}</SidePanelTitle>
+                {signing ? <p className="text-sm">{ASKED_AGAIN}</p> : null}
+              </>
+            )}
+            onDone={() => setEditing(false)}
+            onClose={() => setEditing(false)}
+          />
+        </SidePanel>
+      ) : null}
+    </Section>
+  )
+}
+
+/** The project the idea becomes */
+function Plan({ idea }: { idea: Idea }) {
+  return (
+    <Section title="Project plan">
+      <LaunchSummary plan={idea.proposal ?? {}} />
+    </Section>
+  )
+}
+
+/** The newest litmus test in full; older ones folded away */
+function LitmusTests({ ideaId, version, candidate }: { ideaId: string; version: string | undefined; candidate: Candidate | undefined }) {
+  const tests = useLitmusTests(ideaId, version)
+  return (
+    <Section title="Litmus test">
+      <QueryPart query={tests} noun="the litmus tests">
+        {([newest, ...older]) =>
+          newest ? (
+            <>
+              <LitmusTest test={newest} earlier={isEarlierRound(newest.round, candidate)} />
+              {older.length ? (
+                <Disclosure title="Earlier litmus tests" count={older.length}>
+                  {older.map((test) => (
+                    <LitmusTest key={test.id} test={test} earlier={isEarlierRound(test.round, candidate)} />
+                  ))}
+                </Disclosure>
+              ) : null}
+            </>
           ) : (
-            <ul className="list-disc space-y-2 rounded-card bg-surface p-panel pl-10">
-              {findings.map((finding) => (
-                <li key={finding}>{finding}</li>
-              ))}
-            </ul>
+            <Empty>No litmus test yet. The person who adopts the idea adds its result.</Empty>
           )
         }
       </QueryPart>
-    </div>
+    </Section>
+  )
+}
+
+/** When something was found, and that it belongs to a round Editorial Evaluation sent back */
+function Found({ on, earlier }: { on: string | undefined; earlier: boolean }) {
+  return (
+    <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-13 text-text-primary/75">
+      {on ? formatDay(on) : "No date"}
+      {earlier ? <Chip>From an earlier round</Chip> : null}
+    </p>
+  )
+}
+
+function LitmusTest({ test, earlier }: { test: NonNullable<ReturnType<typeof useLitmusTests>["data"]>[number]; earlier: boolean }) {
+  return (
+    <article aria-label={test.date ? `Litmus test of ${formatDay(test.date)}` : "Litmus test"} className="flex flex-col gap-3 rounded-card bg-surface p-5">
+      <Found on={test.date} earlier={earlier} />
+      <p className="text-base whitespace-pre-line wrap-anywhere">{test.summary || "No summary."}</p>
+      {test.recommendations?.length ? (
+        <>
+          <h3 className="font-medium">Recommendations</h3>
+          <ul className="list-disc space-y-1 pl-5">
+            {test.recommendations.map((recommendation) => (
+              <li key={recommendation}>{recommendation}</li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+    </article>
+  )
+}
+
+function PreResearch({ ideaId, version, candidate }: { ideaId: string; version: string | undefined; candidate: Candidate | undefined }) {
+  const research = usePreResearch(ideaId, version)
+  return (
+    <Section title="Pre-research">
+      <QueryPart query={research} noun="the pre-research">
+        {({ findings, date, round }) =>
+          findings?.length ? (
+            <div className="flex flex-col gap-3 rounded-card bg-surface p-5">
+              <Found on={date} earlier={isEarlierRound(round, candidate)} />
+              <ul className="list-disc space-y-2 pl-5 text-base wrap-anywhere">
+                {findings.map((finding) => (
+                  <li key={finding}>
+                    <WithLinks>{finding}</WithLinks>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <Empty>No pre-research yet. It opens when Gate 1 is answered yes.</Empty>
+          )
+        }
+      </QueryPart>
+    </Section>
   )
 }
 
@@ -217,153 +279,234 @@ function getSourceId(source: ProjectDocument) {
   return source.id ?? ""
 }
 
-/** The idea's sources: the Documents page's Sources columns and actions */
-function SourcesTab({ ideaId }: { ideaId: string }) {
-  const sources = useIdeaSources(ideaId)
-  const createSource = useCreateIdeaSource(ideaId)
-  const { sending, send } = useSend()
+interface SourcesProps {
+  idea: Idea
+  version: string | undefined
+  canChange: boolean
+  finished: boolean
+  signing: boolean
+}
+
+/** The idea's sources: the Documents page's Sources columns and actions, or a plain list once the dossier is closed */
+function Sources({ idea, version, canChange, finished, signing }: SourcesProps) {
+  const sources = useIdeaSources(idea.id ?? "", version)
   const updateMutate = useUpdateDocument().mutate
   const deleteMutate = useDeleteDocument().mutate
-  const onUpdateRow = useCallback(
-    (id: string, patch: Partial<ProjectDocument>) => updateMutate({ id, patch }),
-    [updateMutate],
-  )
+  const onUpdateRow = useCallback((id: string, patch: Partial<ProjectDocument>) => updateMutate({ id, patch }), [updateMutate])
   const onRemoveRow = useCallback((id: string) => deleteMutate(id), [deleteMutate])
+  const [adding, setAdding] = useState<"" | "yes" | "closed">("")
 
-  if (!sources.data) {
-    if (sources.isError) return <LoadError message="Couldn't load the sources." onRetry={() => void sources.refetch()} />
-    return <LoadingBlock label="Loading sources" className="h-80" />
+  // A form that is open stays: the server says why it adds nothing any more
+  if (!canChange && adding !== "yes") {
+    return (
+      <Section title="Sources">
+        <QueryPart query={sources} noun="the sources">
+          {(rows) =>
+            rows.length ? (
+              <ul className="flex flex-col gap-2 rounded-card bg-surface p-5">
+                {rows.map((s) => (
+                  <li key={s.id}>
+                    <WebLink href={s.url}>{s.name}</WebLink>
+                    {s.source ? <span className="text-text-primary/75"> ({s.source})</span> : null}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <Empty>{finished ? "No sources were added." : "No sources yet."}</Empty>
+            )
+          }
+        </QueryPart>
+      </Section>
+    )
   }
 
   return (
-    <DataTable
-      columns={SOURCE_COLUMNS}
-      data={sources.data}
-      getRowId={getSourceId}
-      onUpdateRow={onUpdateRow}
-      onRemoveRow={onRemoveRow}
-      title="Sources"
-      toolbarActions={
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={sending}
-          onClick={() => void send(() => createSource.mutateAsync({ name: "Untitled source", type: "document", status: "draft" }))}
-          className={OUTLINED_BUTTON}
-        >
-          Add Source
-        </Button>
-      }
-    />
+    <section aria-label="Sources" className="flex min-w-0 flex-col gap-3">
+      {signing ? <p>{ASKED_AGAIN}</p> : null}
+      {/* Outside the table's part, so that a list which cannot be read again leaves the form alone */}
+      {adding === "yes" ? <AddSource ideaId={idea.id ?? ""} signing={signing} onClose={() => setAdding("closed")} /> : null}
+      <QueryPart query={sources} noun="the sources">
+        {(rows) => (
+          <DataTable
+            stackOnPhones
+            columns={SOURCE_COLUMNS}
+            data={rows}
+            getRowId={getSourceId}
+            onUpdateRow={onUpdateRow}
+            onRemoveRow={onRemoveRow}
+            title="Sources"
+            empty={(filtered) => (filtered ? "No sources match." : "No sources yet. Add the reports, datasets and people the idea builds on.")}
+            toolbarActions={
+              adding === "yes" ? null : (
+                // Closing the form puts the focus back where it came from
+                <Button ref={adding === "closed" ? takeLostFocus : undefined} variant="outline" size="sm" onClick={() => setAdding("yes")} className={OUTLINED_BUTTON}>
+                  Add source
+                </Button>
+              )
+            }
+          />
+        )}
+      </QueryPart>
+    </section>
   )
 }
 
-const SECTIONS = [
-  { value: "pitch", label: "Pitch" },
-  { value: "litmus", label: "Litmus" },
-  { value: "pre-research", label: "AI Pre-Research" },
-  { value: "sources", label: "Sources" },
-] as const
-
-type Section = (typeof SECTIONS)[number]["value"]
-
-/**
- * One idea's Intake page (WL-REQ-1807). A private idea shows its pitch and
- * the Share panel only, and none of the findings routes is called. A shared
- * one adds the intake summary, and its litmus tests, pre-research and sources.
- */
-export function IdeaIntake() {
-  const { ideaId } = useParams({ from: "/ideas/$ideaId/intake" })
-  const idea = useIdea(ideaId)
+/** A new source is part of the dossier from the moment it is there, so there is none before it says what it is */
+function AddSource({ ideaId, signing, onClose }: { ideaId: string; signing: boolean; onClose: () => void }) {
+  const add = useAddIdeaSource(ideaId)
+  const [title, setTitle] = useState("")
+  const [url, setUrl] = useState("")
+  const [checked, setChecked] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => box.current?.querySelector("input")?.focus(), [])
+  const empty = !title.trim() && !url.trim()
+  const badUrl = !!url.trim() && !/^https?:\/\/\S+$/.test(url.trim())
+  // What the server says about the words themselves goes with the field, any other refusal with the button
+  const [refusal, setRefusal] = useState<string>()
+  // Both are sent as typed: the server names a source without a title by its address,
+  // and a refusal leaves the form as it is
+  async function send() {
+    setRefusal(undefined)
+    try {
+      await add.mutateAsync({ name: title.trim(), url: url.trim(), type: "document", status: "draft" })
+      onClose()
+    } catch (error) {
+      if (!(error instanceof HttpError && error.status === 422)) throw error
+      setRefusal(asSentence(error.message))
+    }
+  }
   return (
-    <div className="min-h-screen bg-background pt-13 lg:flex lg:flex-col lg:pt-19">
-      <QueryPage query={idea} noun="the idea">
-        {(data) => <IntakeBody key={ideaId} idea={data} ideaId={ideaId} />}
-      </QueryPage>
+    <div ref={box} className="max-w-xl rounded-card bg-surface p-5">
+      <ActForm
+        label="Add a source"
+        submit="Add the source"
+        pending={add.isPending}
+        onSubmit={() => {
+          setChecked(true)
+          return empty || badUrl || signing ? undefined : send()
+        }}
+        act={
+          signing ? (
+            <TwoStepButton
+              confirm="Add this source and ask for both approvals again"
+              disabledReason={empty ? "give this source a title or an address" : badUrl ? "the link has to start with https://" : undefined}
+              onConfirm={send}
+            >
+              Add the source
+            </TwoStepButton>
+          ) : undefined
+        }
+        onCancel={onClose}
+      >
+        <TextField label="Title" hint="A report, a dataset or a person. A title or a link is enough." value={title} onChange={setTitle} error={checked && empty ? "Give this source a title or an address." : refusal} />
+        <TextField label="Link" type="url" value={url} onChange={setUrl} error={badUrl && (checked || signing) ? "Paste the whole address, starting with https://" : undefined} />
+      </ActForm>
     </div>
   )
 }
 
-function IntakeBody({ idea, ideaId }: { idea: Idea; ideaId: string }) {
-  const me = useMe().id ?? ""
-  const shared = idea.status === "intake"
-  const litmus = useLitmusTests(ideaId, shared)
-  const research = usePreResearch(ideaId, shared)
-  const crew = useCrew()
-  const [section, setSection] = useState<Section>("pitch")
-  const [editingPitch, setEditingPitch] = useState(false)
-  const pitchFormRef = useRef<IdeaFormHandle>(null)
-  const desktop = useMediaQuery("(min-width: 1024px)")
+const GATE_ANSWERS: Record<string, string> = {
+  yes: "Yes",
+  no: "No, not like this",
+  unsure: "Not sure yet",
+  accept: "Yes, make it a project",
+  narrow: "Yes, with a narrower question",
+  park: "Not now",
+  stop: "No, stop here",
+}
 
-  const mine = idea.author === me
-  const authorName = crew.data?.find((c) => c.actor === idea.author)?.display_name || idea.author || ""
-  const storyType = STORY_TYPE_OPTIONS.find((option) => option.value === idea.story_type)
-  const pitch = <PitchCard idea={idea} author={authorName} onEdit={mine ? () => setEditingPitch(true) : undefined} />
-  const intake: Intake = {
-    pre_research_authorized: idea.intake?.pre_research_authorized ?? false,
-    decision: idea.intake?.decision ?? "",
-  }
-  const summary = intakeSteps(intake, (litmus.data?.length ?? 0) > 0, (research.data?.length ?? 0) > 0)
-  // AI Pre-Research only once it is authorized
-  const sections = SECTIONS.filter((option) => option.value !== "pre-research" || intake.pre_research_authorized)
+const APPROVAL_STATES: Record<string, string> = {
+  approved: "approved it",
+  rejected: "sent it back",
+  changes_requested: "asked for changes",
+}
 
-  // The gradient sidebar on desktop, a band under the title on mobile
-  const sidebar = <IntakeSummary {...summary} />
+/** Every answer and sign-off so far, newest first, and every change to the dossier */
+function History({ candidate }: { candidate: Candidate }) {
+  const name = useNames()
+  const rounds = candidate.round ?? 1
+  const decisions = [
+    ...(candidate.gates ?? [])
+      .filter((g) => g.decided_at)
+      .map((g) => {
+        const answer = g.answer?.picked?.[0] ?? g.answer?.value ?? ""
+        return {
+          key: `gate-${g.id}`,
+          at: g.decided_at ?? "",
+          text: `${name(g.decided_by ?? "")} answered ${g.group === "gate2" ? "Gate 2" : "Gate 1"}: ${GATE_ANSWERS[answer] ?? answer}`,
+          note: g.answer?.notes ?? "",
+        }
+      }),
+    ...(candidate.approvals ?? [])
+      .filter((a) => a.resolved_at && APPROVAL_STATES[a.state ?? ""])
+      .map((a) => ({
+        key: `approval-${a.id}`,
+        at: a.resolved_at ?? "",
+        text: `${name(a.resolving_actor ?? "")} (${roleLabel(a.required_role ?? "")}) ${APPROVAL_STATES[a.state ?? ""]}`,
+        note: decisionNote(a),
+      })),
+    // Every round of Selection after the first was asked for by the role that sent the idea back
+    ...(candidate.facts ?? [])
+      .filter((f) => f.type === "intake.selection_started")
+      .slice(1 - rounds, rounds > 1 ? undefined : 0)
+      .map((f) => ({ key: f.revision ?? "", at: f.at ?? "", text: `${name(f.actor ?? "")} asked for another round of Selection`, note: "" })),
+    ...(candidate.facts ?? [])
+      .filter((f) => f.type === "intake.parked")
+      .map((f) => ({ key: f.revision ?? "", at: f.at ?? "", text: `${name(f.actor ?? "")} parked the idea`, note: f.reason ?? "" })),
+    // Stop at Gate 2 is an answer above; closing an idea later is its own decision
+    ...(candidate.ended && candidate.gates?.at(-1)?.answer?.picked?.[0] !== "stop"
+      ? [{ key: "ended", at: candidate.ended.at ?? "", text: `${name(candidate.ended.by ?? "")} closed the idea`, note: candidate.ended.reason ?? "" }]
+      : []),
+  ].sort((a, b) => b.at.localeCompare(a.at))
+  const facts = [...(candidate.facts ?? [])].reverse()
 
   return (
-    <>
-      <div className="flex flex-col px-5 pb-5 lg:grid lg:flex-1 lg:grid-cols-12 lg:items-stretch lg:p-0">
-        <Main className="flex min-w-0 flex-col gap-8 pt-8 text-text-primary lg:col-span-8 lg:p-page">
-          <div className="flex flex-col items-start gap-2">
-            <h1 className="text-2xl md:text-3xl">{idea.title}</h1>
-            {storyType ? <Badge className="bg-muted text-muted-foreground">{storyType.label}</Badge> : null}
-          </div>
-          {!shared ? (
-            <>
-              {pitch}
-              <PrivateIdeaPanel idea={idea} canShare={mine} />
-            </>
-          ) : (
-            <>
-              {desktop ? null : <div className={`-mx-5 w-[calc(100%+40px)] ${GRADIENT}`}>{sidebar}</div>}
-              <div className="flex flex-col gap-8">
-                <ChipNav label="Section" options={sections} value={section} onChange={setSection} />
-                {section === "pitch" ? (
-                  pitch
-                ) : section === "litmus" ? (
-                  <LitmusTab tests={litmus} />
-                ) : section === "pre-research" ? (
-                  <PreResearchTab research={research} />
-                ) : (
-                  <SourcesTab ideaId={ideaId} />
-                )}
-              </div>
-            </>
-          )}
-        </Main>
-        {shared && desktop ? (
-          <aside className={`min-w-0 overflow-hidden lg:col-span-4 lg:mt-page lg:rounded-tl-panel ${GRADIENT}`}>{sidebar}</aside>
-        ) : null}
-      </div>
+    <div>
+      <Disclosure title="Decisions so far" count={decisions.length} open={decisions.length > 0}>
+        {decisions.length ? (
+          <ol className="flex flex-col gap-3">
+            {decisions.map((d) => (
+              <li key={d.key} className="flex flex-col gap-1.5">
+                <p>
+                  {d.text}{" "}
+                  <span className="text-text-primary/75">
+                    <Moment value={d.at} />
+                  </span>
+                </p>
+                {d.note ? <Quote>{d.note}</Quote> : null}
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <Empty>Nothing has been decided yet.</Empty>
+        )}
+      </Disclosure>
+      <Disclosure title="What changed" count={facts.length}>
+        <FactList facts={facts} />
+      </Disclosure>
+    </div>
+  )
+}
 
-      {mine ? (
-        <SidePanel
-          open={editingPitch}
-          onOpenChange={(open) => {
-            if (open) return
-            if (pitchFormRef.current) pitchFormRef.current.requestClose()
-            else setEditingPitch(false)
-          }}
-        >
-          <IdeaForm
-            ref={pitchFormRef}
-            idea={idea}
-            heading={(text) => <SidePanelTitle>{text}</SidePanelTitle>}
-            onDone={() => setEditingPitch(false)}
-            onClose={() => setEditingPitch(false)}
-          />
-        </SidePanel>
-      ) : null}
-    </>
+/** Until Selection starts, the author or whoever adopted the idea can still take it away */
+function DeleteIdea({ idea }: { idea: Idea }) {
+  const remove = useDeleteIdea({ inPlace: true })
+  const navigate = useNavigate()
+  return (
+    <div className="flex flex-col items-start gap-2 border-t border-divider-line/40 pt-5">
+      <TwoStepButton
+        variant="outline"
+        confirm="Delete this idea for everyone"
+        onConfirm={async () => {
+          await remove.mutateAsync(idea.id ?? "")
+          await navigate({ to: "/ideas" })
+        }}
+      >
+        Delete this idea
+      </TwoStepButton>
+      <p className="text-13 text-text-primary/75">
+        Possible until Selection starts. After that, what was found is kept.
+      </p>
+    </div>
   )
 }

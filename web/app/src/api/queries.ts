@@ -129,14 +129,14 @@ export const queryKeys = {
   documents: {
     all: ["documents"] as const,
     list: (project: string) => ["documents", { project }] as const,
-    idea: (idea: string) => ["documents", { idea }] as const,
+    idea: (idea: string, version: string) => ["documents", "idea", idea, version] as const,
   },
   ideas: {
     all: ["ideas"] as const,
     list: ["ideas", "list"] as const,
     detail: (id: string) => ["ideas", "detail", id] as const,
-    litmusTests: (id: string) => ["ideas", "litmus-tests", id] as const,
-    preResearch: (id: string) => ["ideas", "pre-research", id] as const,
+    litmusTests: (id: string, version: string) => ["ideas", "litmus-tests", id, version] as const,
+    preResearch: (id: string, version: string) => ["ideas", "pre-research", id, version] as const,
   },
   docs: (project: string, kind: string, closed: boolean) => ["docs", { project, kind, closed }] as const,
   rules: (project: string, closed: boolean) => ["rules", { project, closed }] as const,
@@ -333,18 +333,34 @@ export function useIdea(id: string) {
       return data
     },
     gcTime: 0,
+    staleTime: 0,
     refetchOnWindowFocus: false,
   })
 }
 
-// An idea's findings and sources exist for shared ideas only (WL-REQ-1800);
-// a private idea's page passes enabled: false so none of them is requested.
+/**
+ * Keeps an older version of the same thing up while a newer one loads. Its
+ * query has `isPlaceholderData` set meanwhile. The key ends in the thing's id
+ * and its version.
+ */
+export const olderVersionOf =
+  (id: string) =>
+  <T>(data: T | undefined, before: { queryKey: readonly unknown[] } | undefined) =>
+    before?.queryKey.at(-2) === id ? data : undefined
+
+// What an approver reads beside the pitch (WL-REQ-1800). People sign off one
+// version of the dossier, so each part is read for the version the page
+// shows (IntakeCandidate.revision), and again when that moves on: a part read
+// for a version is never older than it. `version` is undefined until it is
+// known, and for a private idea, which has none of this: then nothing is asked.
 
 /** A shared idea's litmus tests, newest first */
-export function useLitmusTests(id: string, enabled = true) {
+export function useLitmusTests(id: string, version: string | undefined) {
   return useQuery({
-    queryKey: queryKeys.ideas.litmusTests(id),
-    enabled,
+    queryKey: queryKeys.ideas.litmusTests(id, version ?? ""),
+    enabled: version !== undefined,
+    staleTime: 0,
+    placeholderData: olderVersionOf(id),
     queryFn: async () => {
       const { data, error, response } = await api.GET("/api/v1/ideas/{id}/litmus-tests", { params: { path: { id } } })
       if (error) throw failure(error, response)
@@ -353,24 +369,28 @@ export function useLitmusTests(id: string, enabled = true) {
   })
 }
 
-/** A shared idea's latest pre-research findings; empty when there is none */
-export function usePreResearch(id: string, enabled = true) {
+/** A shared idea's latest pre-research, with its date and round; no findings when there is none */
+export function usePreResearch(id: string, version: string | undefined) {
   return useQuery({
-    queryKey: queryKeys.ideas.preResearch(id),
-    enabled,
+    queryKey: queryKeys.ideas.preResearch(id, version ?? ""),
+    enabled: version !== undefined,
+    staleTime: 0,
+    placeholderData: olderVersionOf(id),
     queryFn: async () => {
       const { data, error, response } = await api.GET("/api/v1/ideas/{id}/pre-research", { params: { path: { id } } })
       if (error) throw failure(error, response)
-      return data.findings ?? []
+      return data
     },
   })
 }
 
 /** A shared idea's sources, rows of the documents register (WL-REQ-1798) */
-export function useIdeaSources(id: string, enabled = true) {
+export function useIdeaSources(id: string, version: string | undefined) {
   return useQuery({
-    queryKey: queryKeys.documents.idea(id),
-    enabled,
+    queryKey: queryKeys.documents.idea(id, version ?? ""),
+    enabled: version !== undefined,
+    staleTime: 0,
+    placeholderData: olderVersionOf(id),
     queryFn: async () => {
       const { data, error, response } = await api.GET("/api/v1/ideas/{id}/sources", { params: { path: { id } } })
       if (error) throw failure(error, response)
