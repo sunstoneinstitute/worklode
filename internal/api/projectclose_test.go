@@ -326,6 +326,7 @@ func (f *furnished) probes() map[string][]probe {
 		"POST /api/v1/projects/{id}/rules/supersede": {{"/api/v1/projects/proj/rules/supersede", model.SupersedeInput{Entries: []model.SupersedeEntry{{Old: f.rule, New: []string{f.secondRule}}}}},
 			{"/api/v1/projects/intake/rules/supersede", model.SupersedeInput{Entries: []model.SupersedeEntry{{Old: "IN-REQ-2", New: []string{"WL-SPEC-1#sec-1"}}}}},
 			{"/api/v1/projects/intake/rules/supersede", model.SupersedeInput{Entries: []model.SupersedeEntry{{Old: "IN-REQ-1", New: []string{"IN-REQ-2"}}}}}},
+		"POST /api/v1/projects/{id}/docs/sync":   {{"/api/v1/projects/proj/docs/sync", nil}},
 		"POST /api/v1/projects/{id}/refs/derive": {{"/api/v1/projects/proj/refs/derive", model.RefDeriveParams{Kind: "task", All: true}}},
 		"POST /api/v1/refs/rename": {{"/api/v1/refs/rename", model.RefRenameInput{From: f.open, To: "WL-900"}},
 			{"/api/v1/refs/rename", model.RefRenameInput{From: "WL-SPEC-1", To: "WL-SPEC-90"}},

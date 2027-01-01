@@ -105,7 +105,7 @@ func newStoreMetrics(reg prometheus.Registerer) *storeMetrics {
 		}, []string{"outcome"}),
 		docOps: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "worklode_doc_operations_total",
-			Help: "Design-document operations by op (create|update|patch|stale|executed|accept|submit|revise|discard|withdraw|edges|resolve|note|delete|undelete|list-versions|get-version|arrange|unarrange) and outcome (ok|error, or refused-reviewers for accept's reviewer gate (WL-REQ-170) and conflict for an accept of a text that changed since it was read (WL-REQ-1925), or refused-mechanical|no-reviewers for patch's gate (WL-REQ-171)).",
+			Help: "Design-document operations by op (create|update|patch|stale|executed|accept|submit|revise|discard|withdraw|edges|resolve|note|delete|undelete|list-versions|get-version|arrange|unarrange|sync) and outcome (ok|error, or refused-reviewers for accept's reviewer gate (WL-REQ-170) and conflict for an accept of a text that changed since it was read (WL-REQ-1925), or refused-mechanical|no-reviewers for patch's gate (WL-REQ-171)).",
 		}, []string{"op", "outcome"}),
 		docTasksMinted: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "worklode_doc_plan_tasks_minted_total",
@@ -424,7 +424,7 @@ func (m *storeMetrics) projectWorkRead(err error) {
 
 // docOp records one document operation by op and outcome. op is the caller's
 // fixed verb — create|update|patch|stale|accept|submit|revise|discard|withdraw|
-// edges|resolve|delete|undelete|list-versions|get-version|arrange|unarrange, the enumeration the Help string above
+// edges|resolve|delete|undelete|list-versions|get-version|arrange|unarrange|sync, the enumeration the Help string above
 // is the contract for (WL-REQ-32) — never a doc id or project, which are
 // unbounded. Adding a verb means adding it there too.
 func (m *storeMetrics) docOp(op string, err error) {

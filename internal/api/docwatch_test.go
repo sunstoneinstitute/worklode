@@ -737,3 +737,48 @@ func TestDocWatchPassesOverAClosedProject(t *testing.T) {
 		t.Errorf("tasks minted in a closed project: %+v", tasks)
 	}
 }
+
+// TestDocWatchMintsNothingOnSync: specs moved to rule texts that were accepted
+// already ask nobody for a review and for no plan (WL-REQ-1298).
+func TestDocWatchMintsNothingOnSync(t *testing.T) {
+	t.Parallel()
+	f := newDocWatchFixture(t)
+	act := func(typ string, apply func(tx *sql.Tx, eventID int64) error) {
+		t.Helper()
+		if _, _, err := f.st.RecordEvent(t.Context(), "cli", typ, typ, nil, apply); err != nil {
+			t.Fatalf("%s: %v", typ, err)
+		}
+	}
+	act("seed.accepted", func(tx *sql.Tx, eventID int64) error {
+		if err := store.SetDocReviewers(tx, f.st.Now(), f.doc.ID, "alice", model.SetDocReviewersInput{Reviewers: []string{watcherActorID}}, eventID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE docs SET status = 'accepted' WHERE id = $1`, f.doc.ID)
+		return err
+	})
+	act("seed.behind", func(tx *sql.Tx, _ int64) error {
+		_, err := tx.Exec(`WITH v AS (INSERT INTO rule_versions (rule_id, version, heading, body, accepted)
+		                     SELECT rule_id, 2, heading, 'Newer.', true FROM rule_versions RETURNING rule_id)
+		                   UPDATE rules SET version = 2, status = 'accepted' WHERE id IN (SELECT rule_id FROM v)`)
+		return err
+	})
+	moved, err := f.st.SyncDocs(t.Context(), "proj", "alice", true)
+	if err != nil || len(moved.Specs) != 1 {
+		t.Fatalf("sync = %+v, %v", moved, err)
+	}
+	var id int64
+	if err := f.st.DBForTests().QueryRow(`SELECT id FROM events WHERE type = 'doc.synced'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	ev, err := f.st.GetEvent(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.handle(t, ev); got != eventbus.OutcomeApplied {
+		t.Errorf("outcome = %q, want %q", got, eventbus.OutcomeApplied)
+	}
+	var asked int
+	if err := f.st.DBForTests().QueryRow(`SELECT (SELECT count(*) FROM tasks) + (SELECT count(*) FROM approvals)`).Scan(&asked); err != nil || asked != 0 {
+		t.Errorf("tasks and approvals = %d, %v, want none", asked, err)
+	}
+}

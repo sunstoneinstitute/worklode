@@ -465,6 +465,9 @@ var routeGuards = map[string]routeGuard{
 	"POST /api/v1/projects/{id}/progress/merge":         sessionOnly(permTaskWrite),
 	"GET /api/v1/projects/{id}/graph":                   guardedAny(permProjectRead),
 	"GET /api/v1/projects/{id}/rules/lint":              guardedAny(permDocRead),
+	"GET /api/v1/projects/{id}/docs/sync":               guardedAny(permDocRead),
+	// Whose project it is to lead is the store's check (requireLead).
+	"POST /api/v1/projects/{id}/docs/sync": guarded(permDocWrite),
 	// Which events a caller sees is decided per event (WL-RULE-1918).
 	"GET /api/v1/projects/{id}/activity":      guarded(permProjectRead),
 	"GET /api/v1/projects/{id}/decisions":     guarded(permTaskRead),

@@ -110,6 +110,13 @@ func TestActivityWording(t *testing.T) {
 		// A ref of no project here, or an address, is no link.
 		{"doc.edge_linked", "cli", `{"actor":"bo","request":{"to":"CMS-SPEC-4"}}`, doc, "Bo Ek linked " + spec + " to CMS-SPEC-4"},
 		{"doc.edge_linked", "cli", `{"actor":"bo","request":{"to":"AB-SPEC-9"}}`, doc, "Bo Ek linked " + spec + " to [AB-SPEC-9](/projects/p/spec/9)"},
+		{"doc.synced", "cli", `{"project":"p","actor":"ann","specs":[{"ref":"AB-SPEC-3"}]}`, project,
+			"Ann Lee moved [AB-SPEC-3](/projects/p/spec/3) to the newest accepted text of its rules"},
+		{"doc.synced", "cli", `{"project":"p","actor":"ann","specs":[{"ref":"AB-SPEC-3"},{"ref":"AB-SPEC-4"}]}`, project,
+			"Ann Lee moved [AB-SPEC-3](/projects/p/spec/3) and [AB-SPEC-4](/projects/p/spec/4) to the newest accepted text of their rules"},
+		{"doc.synced", "cli", `{"project":"p","specs":[{"ref":"AB-SPEC-1"},{"ref":"AB-SPEC-2"},{"ref":"AB-SPEC-3"},{"ref":"AB-SPEC-4"},{"ref":"AB-SPEC-5"},{"ref":"AB-SPEC-6"},{"ref":"AB-SPEC-7"}]}`, project,
+			"[AB-SPEC-1](/projects/p/spec/1), [AB-SPEC-2](/projects/p/spec/2), [AB-SPEC-3](/projects/p/spec/3), [AB-SPEC-4](/projects/p/spec/4), " +
+				"[AB-SPEC-5](/projects/p/spec/5) and 2 more specs were moved to the newest accepted text of their rules"},
 		{"wl:DocumentAccepted", "cli", `{"prov:wasAssociatedWith":"wlid:agent/ann"}`, doc, "Ann Lee accepted " + spec},
 		// The "actor" of a crew event is the member, not who acted.
 		{"crew.member_added", "cli", `{"by":"ann","actor":"bo","roles":["data-scientist","editor"]}`, project, "Ann Lee added Bo Ek to the crew as data scientist and editor"},

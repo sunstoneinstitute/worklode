@@ -70,6 +70,7 @@ func TestFrameKind(t *testing.T) {
 		{"doc.reviewers_changed", "doc", "api/approvals.go"},
 		{"doc.deleted", "doc", "api/softdelete.go"},
 		{"doc.undeleted", "doc", "api/softdelete.go"},
+		{"doc.synced", "doc", "store/docsync.go: names the project and its specs"},
 		// The two typed events name their subject by IRI and nothing else
 		// (WL-RULE-179), so the touch carries the IRI for the reader to resolve.
 		{"wl:DocumentSubmitted", "doc", "eventbus.Emit from api/docs.go submitDoc"},

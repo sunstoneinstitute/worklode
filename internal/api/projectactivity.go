@@ -106,28 +106,32 @@ var activityLines = map[string]activityLine{
 	"fix.started":                {by: "started a fix for {it}", plain: "A fix for {it} was started"},
 	"fix.finished":               {by: "finished a fix for {it}", plain: "A fix for {it} was finished"},
 
-	"doc.created":                    {by: "created {it}"},
-	"doc.updated":                    {by: "edited {it}"},
-	"doc.patched":                    {by: "edited {it}"},
-	"doc.columns_set":                {by: "changed the details of {it}", plain: "The details of {it} were changed"},
-	"doc.edges_replaced":             {by: "changed the links of {it}", plain: "The links of {it} were changed"},
-	"doc.edge_linked":                {by: "linked {it} to {to}"},
-	"doc.edge_unlinked":              {by: "unlinked {it} from {to}"},
-	"doc.note_added":                 {by: "added a note to {it}", plain: "A note was added to {it}"},
-	"doc.reviewers_changed":          {by: "changed the reviewers of {it}", plain: "The reviewers of {it} were changed"},
-	"doc.approval_requested":         {by: "asked for approval of {it}", plain: "Approval of {it} was asked for"},
-	"doc.revised":                    {by: "started a revision of {it}", plain: "A revision of {it} was started"},
-	"doc.revision_updated":           {by: "edited the revision of {it}", plain: "The revision of {it} was edited"},
-	"doc.revision_discarded":         {by: "discarded the revision of {it}", plain: "The revision of {it} was discarded"},
-	"doc.revision_accepted":          {by: "accepted the revision of {it}", plain: "The revision of {it} was accepted"},
-	"doc.rule_arranged":              {by: "added {rule} to {it}", plain: "{rule} was added to {it}"},
-	"doc.rule_unarranged":            {by: "took {rule} out of {it}", plain: "{rule} was taken out of {it}"},
-	"doc.owner_changed":              {by: "made {owner} the owner of {it}", plain: "{owner} became the owner of {it}"},
-	"doc.withdrawn":                  {by: "withdrew {it}", plain: "{it} was withdrawn"},
-	"doc.deleted":                    {by: "deleted {it}"},
-	"doc.undeleted":                  {by: "restored {it}"},
-	"doc.stale":                      {plain: "{it} went out of date"},
-	"doc.covers_resolved":            {plain: "The rules {it} covers were looked up"},
+	"doc.created":            {by: "created {it}"},
+	"doc.updated":            {by: "edited {it}"},
+	"doc.patched":            {by: "edited {it}"},
+	"doc.columns_set":        {by: "changed the details of {it}", plain: "The details of {it} were changed"},
+	"doc.edges_replaced":     {by: "changed the links of {it}", plain: "The links of {it} were changed"},
+	"doc.edge_linked":        {by: "linked {it} to {to}"},
+	"doc.edge_unlinked":      {by: "unlinked {it} from {to}"},
+	"doc.note_added":         {by: "added a note to {it}", plain: "A note was added to {it}"},
+	"doc.reviewers_changed":  {by: "changed the reviewers of {it}", plain: "The reviewers of {it} were changed"},
+	"doc.approval_requested": {by: "asked for approval of {it}", plain: "Approval of {it} was asked for"},
+	"doc.revised":            {by: "started a revision of {it}", plain: "A revision of {it} was started"},
+	"doc.revision_updated":   {by: "edited the revision of {it}", plain: "The revision of {it} was edited"},
+	"doc.revision_discarded": {by: "discarded the revision of {it}", plain: "The revision of {it} was discarded"},
+	"doc.revision_accepted":  {by: "accepted the revision of {it}", plain: "The revision of {it} was accepted"},
+	"doc.rule_arranged":      {by: "added {rule} to {it}", plain: "{rule} was added to {it}"},
+	"doc.rule_unarranged":    {by: "took {rule} out of {it}", plain: "{rule} was taken out of {it}"},
+	"doc.owner_changed":      {by: "made {owner} the owner of {it}", plain: "{owner} became the owner of {it}"},
+	"doc.withdrawn":          {by: "withdrew {it}", plain: "{it} was withdrawn"},
+	"doc.deleted":            {by: "deleted {it}"},
+	"doc.undeleted":          {by: "restored {it}"},
+	"doc.stale":              {plain: "{it} went out of date"},
+	"doc.covers_resolved":    {plain: "The rules {it} covers were looked up"},
+	"doc.synced": {by: "moved {specs} to the newest accepted text of their rules",
+		plain: "{specs} were moved to the newest accepted text of their rules"},
+	"doc.synced:one": {by: "moved {specs} to the newest accepted text of its rules",
+		plain: "{specs} was moved to the newest accepted text of its rules"},
 	"wl:DocumentSubmitted":           {by: "submitted {it} for review"},
 	"wl:DocumentAccepted":            {by: "accepted {it}"},
 	"rule.added":                     {by: "added {it}"},
@@ -514,6 +518,10 @@ func (a *activityEvent) variant() string {
 		case 1:
 			return "one"
 		}
+	case "doc.synced":
+		if specs, _ := a.at("specs").([]any); len(specs) == 1 {
+			return "one"
+		}
 	case "task.checklist_set":
 		if checked, _ := a.at("checked").(bool); !checked {
 			return "cleared"
@@ -672,6 +680,8 @@ func (a *activityEvent) fill(name string) []model.SentencePart {
 	switch name {
 	case "it":
 		return a.subject()
+	case "specs":
+		return a.specs()
 	case "assignee":
 		return word(a.person(a.str("assignee")), "someone")
 	case "reviewers":
@@ -841,11 +851,7 @@ func (a *activityEvent) subject() []model.SentencePart {
 				break
 			}
 			if i > 0 {
-				sep := ", "
-				if i == len(tasks)-1 {
-					sep = " and "
-				}
-				out = append(out, model.SentencePart{Text: sep})
+				out = append(out, model.SentencePart{Text: listSep(i, len(tasks))})
 			}
 			link := firstNonEmpty(taskCanonicalURL(&t, a.names.Keys[t.Project]), "/tasks/"+t.ID)
 			out = append(out, a.named(t.ID+" "+string(t.Title), link, t.Project, t.Tombstone)...)
@@ -865,6 +871,35 @@ func (a *activityEvent) subject() []model.SentencePart {
 		return []model.SentencePart{{Text: "“" + a.names.Ideas[a.attr.ID] + "”", URL: "/ideas/" + url.PathEscape(a.attr.ID) + "/intake"}}
 	}
 	return []model.SentencePart{{Text: "the project"}}
+}
+
+// specs names and links the documents an event about several lists.
+func (a *activityEvent) specs() []model.SentencePart {
+	list, _ := a.at("specs").([]any)
+	var out []model.SentencePart
+	for i, v := range list {
+		if i == activityNamesMax {
+			return append(out, model.SentencePart{Text: fmt.Sprintf(" and %d more specs", len(list)-i)})
+		}
+		if i > 0 {
+			out = append(out, model.SentencePart{Text: listSep(i, len(list))})
+		}
+		spec, _ := v.(map[string]any)
+		ref, _ := spec["ref"].(string)
+		out = append(out, a.ref(ref, "a spec")...)
+	}
+	if out == nil {
+		return []model.SentencePart{{Text: "some specs"}}
+	}
+	return out
+}
+
+// listSep is what stands before name i of n in a sentence.
+func listSep(i, n int) string {
+	if i == n-1 {
+		return " and "
+	}
+	return ", "
 }
 
 // wentBackToReady reports whether all the event did was put its one task back

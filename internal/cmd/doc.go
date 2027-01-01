@@ -88,6 +88,7 @@ func newDocCmd() *cobra.Command {
 		newDocNoteCmd(),
 		newDocLintCmd(),
 		newDocResolveCmd(),
+		newDocSyncCmd(),
 		newDocImportCmd(),
 		newDocTodoCmd(),
 		newDocProgressCmd(),
