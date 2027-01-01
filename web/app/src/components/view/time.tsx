@@ -24,13 +24,16 @@ export function hasTime(value: string | null | undefined): value is string {
   return !!value && !value.startsWith("0001-01-01")
 }
 
-/** A timestamp, or its age with the full time on hover. Renders nothing when unset. */
-export function Time({ value, age = false }: { value: string | null | undefined; age?: boolean }) {
+/**
+ * A timestamp, its age, or its time of day alone (`clock`, for a row already
+ * under its day), with the full time on hover. Renders nothing when unset.
+ */
+export function Time({ value, age = false, clock = false }: { value: string | null | undefined; age?: boolean; clock?: boolean }) {
   if (!hasTime(value)) return null
   const full = `${formatTime(value)} UTC`
   return (
     <time dateTime={value} title={full} className="whitespace-nowrap">
-      {age ? formatAge(value) : formatTime(value)}
+      {age ? formatAge(value) : clock ? formatTime(value).slice(11) : formatTime(value)}
     </time>
   )
 }

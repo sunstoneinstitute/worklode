@@ -456,7 +456,6 @@ func TestEveryPageRendersTheShell(t *testing.T) {
 		{"/reviews", global, false}, {"/deliveries", global, false},
 		{"/projects/proj/milestones", project, true},
 		{"/projects/proj/reviews", project, true}, {"/projects/proj/decisions", project, true},
-		{"/projects/proj/activity", project, true},
 		{"/projects/proj/deliverables", project, true},
 		{"/projects/proj/deliverables/new", project, true},
 		{"/projects/proj/chore/1", project, false},
@@ -500,12 +499,11 @@ func TestProjectSections(t *testing.T) {
 	st, h, _ := newTestServer(t)
 	createProject(t, st, "proj")
 
-	// Deliverables, Crew and Documents are absent on purpose: they have their
-	// own pages (webform_test.go; the SPA serves Crew and Documents).
+	// Deliverables, Crew, Documents and Activity are absent on purpose: they
+	// have their own pages (webform_test.go; the SPA serves the other three).
 	sections := map[string]string{
 		"reviews":   "WL-REQ-124",
 		"decisions": "specs 025 and 029",
-		"activity":  "ordered event view",
 	}
 	for section, want := range sections {
 		t.Run(section, func(t *testing.T) {

@@ -720,6 +720,9 @@ type server struct {
 	// observeProbeReport.
 	probeReports *prometheus.CounterVec
 
+	// projectActivityReads counts the project Activity page's reads, by kind
+	// filter and outcome.
+	projectActivityReads *prometheus.CounterVec
 	// deliverableReports counts user-reported deliverable state (WL-RULE-121),
 	// by source (cli, web) and outcome (reported, invalid, not_found, error);
 	// see deliverables.go and observeDeliverableReport.
@@ -1133,6 +1136,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("GET /api/v1/projects/{id}/rally", s.getProjectRally)
 	r.api("GET /api/v1/projects/{id}/progress", s.getProjectProgress)
 	r.api("GET /api/v1/projects/{id}/graph", s.getProjectGraph)
+	r.api("GET /api/v1/projects/{id}/activity", s.getProjectActivity)
 	r.api("GET /api/v1/projects/{id}/deliverables", s.listProjectDeliverables)
 	r.api("POST /api/v1/projects/{id}/deliverables", s.createDeliverable)
 	r.api("PATCH /api/v1/deliverables/{id}", s.patchDeliverable)
