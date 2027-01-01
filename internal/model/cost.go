@@ -61,6 +61,9 @@ type CostReport struct {
 type ProjectDetail struct {
 	Project
 	Cost CostReport `json:"cost"`
+	// HasSpecs is whether the project has a live spec, and so a Progress page
+	// (WL-REQ-332).
+	HasSpecs bool `json:"has_specs"`
 	// FieldAccess names the fields the caller may not change (WL-REQ-1890).
 	FieldAccess FieldAccess `json:"field_access,omitempty"`
 }
