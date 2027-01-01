@@ -481,7 +481,8 @@ design's meetings band. Page code from the
 ### An idea's dossier
 
 `/ideas/$ideaId/intake` (`src/pages/IdeaIntake.tsx`) shows one idea's dossier
-(WL-REQ-1609). Its parts are in `src/components/investigation/`.
+(WL-REQ-1609). Its parts are in `src/components/investigation/`. It opens on
+`IntakeNext`, which says who acts next.
 
 Its rules:
 
