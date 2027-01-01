@@ -155,7 +155,7 @@ const STAMPED = '/repo/.worktrees/stamped'
 // Shaped like `lode doc progress WL-SPEC-90 --json`.
 const SPEC_90 = {
   ...spec('WL-SPEC-90', [['your_turn', 2], ['idle', 1]]),
-  next: { kind: 'in_progress', text: '3 open task(s) in WL-PLAN-180' },
+  next: { kind: 'in_progress', text: '3 open tasks in WL-PLAN-180' },
 }
 
 // Stands for the engine at session start: the worktree's task, the reads the

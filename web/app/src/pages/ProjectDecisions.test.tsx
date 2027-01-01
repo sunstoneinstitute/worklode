@@ -91,6 +91,16 @@ it("answers a yes-or-no question, and Escape closes the form", async () => {
   await waitFor(() => expect(answerOf("print")).toEqual({ value: "unsure" }))
 })
 
+it("says beside a question to accept a plan that an answer does not accept it, with the way to the plan", async () => {
+  const question = decisions.rows.find((d) => d.key === "unit")!
+  question.accepts = { text: "WL-PLAN-7", url: "/projects/p1/plan/7" }
+  await renderApp(url)
+  const [unit] = await list("Questions of WL-3")
+  expect(unit).toHaveTextContent("An answer here does not accept the plan. Accept it on the page of WL-PLAN-7.")
+  expect(within(unit).getByRole("link", { name: "WL-PLAN-7" })).toHaveAttribute("href", "/projects/p1/plan/7")
+  expect(screen.getAllByText(/does not accept the plan/)).toHaveLength(1)
+})
+
 it("takes an option or words of the viewer's own, and says what else an answer does", async () => {
   const { user, row } = await open("WL-3", "unit")
   expect(row.getByText(/WL-3 is then assigned to you\. This is the last question, so it also closes WL-3\./)).toBeInTheDocument()

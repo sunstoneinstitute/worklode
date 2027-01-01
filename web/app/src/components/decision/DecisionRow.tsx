@@ -2,7 +2,7 @@ import { useState } from "react"
 import { toast } from "sonner"
 import { type Decision, useAnswerDecision } from "@/api/decisions"
 import { Button } from "@/components/ui/button"
-import { AppLink } from "@/components/view/app-link"
+import { AppLink, RefLink } from "@/components/view/app-link"
 import { Fact } from "@/components/view/page"
 import { Row } from "@/components/view/row-list"
 import { ShortBody } from "@/components/view/short-body"
@@ -48,7 +48,9 @@ export function DecisionRow({ decision, inTask, refusal, onAnswered }: { decisio
         {decision.question_blocks?.length ? <ShortBody blocks={decision.question_blocks} /> : decision.question}
       </div>
       <p className="flex flex-wrap gap-x-4 gap-y-1 text-13 wrap-anywhere text-text-primary/75">
-        <span className="font-mono">{inTask ? decision.key : `${decision.task}/${decision.key}`}</span>
+        <Fact label="Key">
+          <span className="font-mono">{inTask ? decision.key : `${decision.task}/${decision.key}`}</span>
+        </Fact>
         <Fact label="Group">{decision.group}</Fact>
         {inTask ? null : <AppLink href={`/tasks/${decision.task}`}>{decision.task_title || decision.task}</AppLink>}
         {decision.answer ? (
@@ -58,6 +60,11 @@ export function DecisionRow({ decision, inTask, refusal, onAnswered }: { decisio
         ) : null}
       </p>
       {decision.answer ? <Answer decision={decision} /> : null}
+      {decision.accepts ? (
+        <p>
+          An answer here does not accept the plan. Accept it on the page of <RefLink refId={decision.accepts.text ?? ""} href={decision.accepts.url} />.
+        </p>
+      ) : null}
       {!decision.answer && !answering && options.length > 0 ? (
         <div className="flex flex-col gap-1">
           {several ? <p>{picksHint(decision)}</p> : null}

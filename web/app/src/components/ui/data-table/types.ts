@@ -121,6 +121,8 @@ export interface DataTableProps<T> {
    */
   pickableUsers?: (row: T) => DataTableUser[]
   title?: string
+  /** `h1` where the table is the page, so the page has its one main heading */
+  titleAs?: "h1" | "h2"
   titleIcon?: ReactNode
   /**
    * Content-type-specific toolbar buttons, e.g. "New Task". Takes a render

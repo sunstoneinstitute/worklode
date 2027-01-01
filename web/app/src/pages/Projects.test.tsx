@@ -13,6 +13,8 @@ describe("/projects", () => {
     expect(table.getByRole("link", { name: "Data platform" })).toHaveAttribute("href", "/projects/p2")
     expect(table.getByText("WL")).toBeInTheDocument()
     expect(table.getByText("DP")).toBeInTheDocument()
+    expect(table.getByText("bounded, it has an end")).toBeInTheDocument()
+    expect(table.getByText("standing, no planned end")).toBeInTheDocument()
     expect(table.getByText("sunstoneinstitute/worklode, sunstoneinstitute/worklode-design")).toBeInTheDocument()
   })
 
