@@ -1,12 +1,13 @@
 import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { http, HttpResponse } from "msw"
-import { beforeAll, expect, test, vi } from "vitest"
+import { beforeAll, describe, expect, test, vi } from "vitest"
 import { charToPos } from "@/editor/threads"
 import { shaOf } from "@/mocks/as-read"
 import { db } from "@/mocks/db"
 import { server } from "@/mocks/node"
 import { cut, docPages, openCandidate, openDrafts } from "@/mocks/pages/document"
+import { answered, expectNoNotice, findNotice, look, onOurClock } from "@/test/notice"
 import { renderApp } from "@/test/render"
 
 const SPEC = "/projects/p1/spec/4"
@@ -579,6 +580,184 @@ test("a comment being written stays while its writer looks at the drafts", async
   const form = screen.getByRole("form", { name: "New comment" })
   expect(form).toHaveTextContent("On this text:Every page")
   expect(within(form).getByLabelText("Comment")).toHaveValue("every one?")
+})
+
+// WL-REQ-1997
+describe("when somebody changes the document behind its open page", () => {
+  onOurClock()
+  const PAGE = "/api/v1/docs/page"
+  const reload = (notice: Awaited<ReturnType<typeof findNotice>>) => userEvent.click(notice.getByRole("button", { name: "Reload" }))
+
+  test("the page says so, keeps its text, and shows the new one on Reload", async () => {
+    await renderApp(PLAN)
+    expect(await screen.findByText("Cake, then speeches.")).toBeInTheDocument()
+    await look(PAGE)
+    await expectNoNotice()
+    editPlan("Cake, then speeches.", "Speeches, no cake.")
+    await look(PAGE)
+    const notice = await findNotice("WL-PLAN-7")
+    expect(screen.getByText("Cake, then speeches.")).toBeInTheDocument()
+    await reload(notice)
+    expect(await screen.findByText("Speeches, no cake.")).toBeInTheDocument()
+    await expectNoNotice()
+    await look(PAGE)
+    await expectNoNotice()
+    // What the reader accepts now is the text they reloaded
+    await confirm("Accept", "Accept WL-PLAN-7")
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument())
+  })
+
+  test("it looks at once when the reader comes back to the tab, and not while they are away", async () => {
+    let asked = 0
+    server.events.on("request:start", ({ request }) => void (new URL(request.url).pathname === PAGE && asked++))
+    await renderApp(PLAN)
+    await title("Launch party")
+    const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden")
+    act(() => void window.dispatchEvent(new Event("visibilitychange")))
+    act(() => void vi.advanceTimersByTime(90_000))
+    await act(() => new Promise((done) => setTimeout(done, 50)))
+    expect(asked).toBe(1)
+    editPlan("Cake, then speeches.", "Speeches, no cake.")
+    hidden.mockRestore()
+    await answered(PAGE, () => void window.dispatchEvent(new Event("visibilitychange")))
+    await findNotice("WL-PLAN-7")
+    expect(asked).toBe(2)
+    server.events.removeAllListeners()
+  })
+
+  test("a comment being written survives Reload", async () => {
+    await renderApp(SPEC)
+    await screen.findByText(/Every page draws/)
+    select("Text of 2. One font", 0, 10)
+    await userEvent.type(within(await screen.findByRole("form", { name: "New comment" })).getByLabelText("Comment"), "every one?")
+    docPages[0].version = 3
+    docPages[0].text = JSON.parse(JSON.stringify(docPages[0].text).replace("Every page draws", "Every page now draws"))
+    await look(PAGE)
+    await reload(await findNotice("WL-SPEC-4"))
+    expect(await screen.findByText(/Every page now draws/)).toBeInTheDocument()
+    const form = screen.getByRole("form", { name: "New comment" })
+    expect(form).toHaveTextContent("On this text of version 2:Every page")
+    expect(within(form).getByLabelText("Comment")).toHaveValue("every one?")
+  })
+
+  test("a dismissed notice comes back only when it changes again", async () => {
+    await renderApp(PLAN)
+    await title("Launch party")
+    docPages[1].title = "Launch picnic"
+    await look(PAGE)
+    await userEvent.click((await findNotice("WL-PLAN-7")).getByRole("button", { name: "Close toast" }))
+    await expectNoNotice()
+    await look(PAGE)
+    await expectNoNotice()
+    docPages[1].title = "Launch dinner"
+    await look(PAGE)
+    const line = () => screen.getByText("WL-PLAN-7 has changed since you opened it.")
+    await findNotice("WL-PLAN-7")
+    const first = line()
+    await look(PAGE)
+    expect(line()).toBe(first)
+    // A notice that still stands is said again for the next change
+    docPages[1].title = "Launch lunch"
+    await look(PAGE)
+    await waitFor(() => expect(line()).not.toBe(first))
+  })
+
+  /** Holds something back until it is let go */
+  function gate() {
+    let open = () => {}
+    const opened = new Promise<void>((done) => (open = done))
+    return { open: () => open(), opened }
+  }
+
+  test("what the reader does on the page is no news while it is under way", async () => {
+    await renderApp(PLAN)
+    await title("Launch party")
+    const answer = gate()
+    server.use(
+      http.post("/api/v1/docs/:id/accept", async () => {
+        Object.assign(docPages[1], { status: "accepted", accept: undefined })
+        await answer.opened
+        return HttpResponse.json({})
+      }),
+    )
+    await confirm("Accept", "Accept WL-PLAN-7")
+    await waitFor(() => expect(docPages[1].status).toBe("accepted"))
+    await look(PAGE)
+    await expectNoNotice()
+    answer.open()
+    expect(await screen.findByText("accepted", { selector: "header *" })).toBeInTheDocument()
+    await look(PAGE)
+    await expectNoNotice()
+  })
+
+  test("an answer from before the reader's accept that arrives after it is no news", async () => {
+    await renderApp(PLAN)
+    await title("Launch party")
+    const late = gate()
+    const before = structuredClone(docPages[1])
+    server.use(http.get(PAGE, async () => late.opened.then(() => HttpResponse.json({ ...before, view: "published" })), { once: true }))
+    act(() => void vi.advanceTimersByTime(30_000))
+    await confirm("Accept", "Accept WL-PLAN-7")
+    expect(await screen.findByText("accepted", { selector: "header *" })).toBeInTheDocument()
+    await answered(PAGE, late.open)
+    await expectNoNotice()
+    await look(PAGE)
+    await expectNoNotice()
+  })
+
+  test("a check that fails shows nothing, and the next one tries again", async () => {
+    await renderApp(PLAN)
+    await title("Launch party")
+    docPages[1].title = "Launch picnic"
+    server.use(http.get(PAGE, () => new HttpResponse(null, { status: 503 }), { once: true }))
+    await look(PAGE)
+    await expectNoNotice()
+    expect(screen.getByRole("heading", { level: 1, name: "Launch party" })).toBeInTheDocument()
+    await look(PAGE)
+    await findNotice("WL-PLAN-7")
+  })
+
+  test.each<[string, () => void, () => unknown]>([
+    ["an opened candidate", () => {}, openCandidate],
+    ["a changed candidate", openCandidate, () => (docPages[0].candidate!.accept = { allowed: true, drafts: ["WL-REQ-30"], sha256: "c2" })],
+    ["a discarded candidate", openCandidate, () => Object.assign(docPages[0], { candidate: undefined, compare: undefined })],
+    ["a new draft of a rule", () => {}, openDrafts],
+    ["a changed draft of a rule", openDrafts, () => (docPages[0].drafts!.rules![1].sha256 = "b2")],
+    ["a changed status", () => {}, () => (docPages[0].status = "superseded")],
+    ["an amendment that came into force", () => {}, () => (docPages[0].text!.sections![0].amendments = docPages[0].text!.sections![1].amendments)],
+  ])("%s counts", async (_, before, change) => {
+    before()
+    await renderApp(SPEC)
+    await title("Icon set")
+    await look(PAGE)
+    await expectNoNotice()
+    change()
+    // The mock's own hash of a candidate does not cover what this test changes in it
+    if (docPages[0].candidate?.accept?.sha256) docPages[0].body = docPages[0].body!.replace("16 and 24", "16 and 20")
+    await look(PAGE)
+    await findNotice("WL-SPEC-4")
+  })
+
+  test("approvals, notes, relations and times do not count", async () => {
+    await renderApp(PLAN)
+    await title("Launch party")
+    Object.assign(docPages[1], { approvals: [], reviewers_awaiting: [], notes: docPages[0].notes, relations: docPages[0].relations, updated_at: "2026-11-01T09:00:00Z" })
+    await look(PAGE)
+    await expectNoNotice()
+  })
+
+  test("the view that shows what the drafts change reads its texts again on Reload", async () => {
+    openDrafts()
+    await renderApp(`${SPEC}?view=changes`)
+    const body = await part("Body")
+    await waitFor(() => expect(body.querySelector("ins.bn-inserted")).toHaveTextContent("must draw"))
+    docPages[0].version = 3
+    docPages[0].body = docPages[0].body!.replace("not on the site", "and on the site")
+    await look(PAGE)
+    await reload(await findNotice("WL-SPEC-4"))
+    await waitFor(() => expect(body).toHaveTextContent("Icons in the web app, and on the site."))
+    expect((await which()).getByText("Changes")).toHaveAttribute("aria-current", "true")
+  })
 })
 
 /** Opens a second spec, and then the first one, so that a link between them has both at hand */

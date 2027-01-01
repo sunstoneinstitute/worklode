@@ -293,8 +293,11 @@ names what changed. The mutation reads the page again before it settles
 and `HttpError.changed` marks it. An accept of a spec takes the newest draft of
 each of its rules along (WL-REQ-1296): its hash is of the text with those drafts,
 and the page names them where it asks. A page that shows the text sets
-`refetchOnWindowFocus: false` on its query, so the text a reader accepts is the
-one they read. A row about a text that is read elsewhere sends what it first
+`refetchOnWindowFocus: false` and `refetchOnReconnect: false` on its query, so the
+text a reader accepts is the one they read. The document and rule pages also render
+`ChangeNotice` (`src/components/ChangeNotice.tsx`), which reads the same thing again
+every 30 seconds under a key of its own and offers Reload when it has changed
+(WL-REQ-1997). The `mark` of `docPageRead` and `ruleRead` says what counts as a change. A row about a text that is read elsewhere sends what it first
 showed, which `src/hooks/use-as-read.ts` keeps. A decision on a review also sends
 the hash of the decision the page showed (`decision_sha256`), so it replaces
 another reviewer's only when its writer saw that one. The task form sends a

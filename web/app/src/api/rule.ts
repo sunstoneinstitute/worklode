@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import type { Watched } from "@/hooks/use-newer"
 import { api } from "./client"
 import { failure, queryKeys, readAgain } from "./queries"
 import type { components } from "./schema"
@@ -13,17 +14,29 @@ export type RuleVersion = components["schemas"]["RuleVersion"]
 /** A body to read: blocks, with references linked and the rest rendered */
 const READING = { as: "blocks", reading: true }
 
-/** A rule's newest version, by any ref that names its number (`WL-RULE-12`) */
-export function useRule(ref: string) {
-  return useQuery({
+/** What the page reads, and what of it its reader is told about when it changes (WL-REQ-1997) */
+export function ruleRead(ref: string): Watched<RuleDetail> {
+  return {
     queryKey: ["rules", "detail", ref],
-    // A reader accepts the draft they have read, so it does not change under them
-    refetchOnWindowFocus: false,
     queryFn: async () => {
       const { data, error, response } = await api.GET("/api/v1/rules/{id}", { params: { path: { id: ref }, query: READING } })
       if (error) throw failure(error, response)
       return data
     },
+    mark: ({ version, status, heading, body_sha256 }) => [version, status, heading, body_sha256],
+    redraws: () => true,
+  }
+}
+
+/** A rule's newest version, by any ref that names its number (`WL-RULE-12`) */
+export function useRule(ref: string) {
+  const { queryKey, queryFn } = ruleRead(ref)
+  return useQuery({
+    queryKey,
+    // A reader accepts the draft they have read, so it does not change under them. ChangeNotice says when there is a newer one.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    queryFn,
   })
 }
 
