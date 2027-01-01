@@ -379,6 +379,17 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 			", or \"invalid\" for a payload that failed validation) and result (" +
 			strings.Join(probeReportResults, ", ") + ").",
 	}, []string{"state", "result"})
+	s.deliveryLists = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "worklode_delivery_lists_total",
+		Help: "Reads of every project's deliverables (the Deliveries page), by filter (" +
+			strings.Join(deliveryListFilters, ", ") + ") and outcome (" + strings.Join(deliveryListOutcomes, ", ") +
+			"). \"none\" is one unfiltered look at the page.",
+	}, []string{"filter", "outcome"})
+	for _, filter := range deliveryListFilters {
+		for _, outcome := range deliveryListOutcomes {
+			s.deliveryLists.WithLabelValues(filter, outcome)
+		}
+	}
 	s.projectActivityReads = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "worklode_project_activity_reads_total",
 		Help: "Project activity pages served, by kind filter (" + strings.Join(projectActivityKindLabels(), ", ") +
@@ -440,7 +451,7 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		s.kindAliasUses, s.deletes,
 		s.overviewReads, s.deriveRuns,
 		s.morningBriefRenders, s.briefReviews,
-		s.githubCalls, s.mergeStatusPosts, s.probeReports, s.deliverableReports, s.projectActivityReads, s.planBudgetChecks,
+		s.githubCalls, s.mergeStatusPosts, s.probeReports, s.deliverableReports, s.projectActivityReads, s.deliveryLists, s.planBudgetChecks,
 		s.projectDocumentWrites, s.ideaWrites, s.jumpCompletions)
 
 	// Pre-initialise so alert expressions see 0, not no-data (as serve.go does
@@ -1351,6 +1362,33 @@ func (s *server) observeProjectActivity(kind string, n int) {
 		outcome = "empty"
 	}
 	s.projectActivityReads.WithLabelValues(firstNonEmpty(kind, "all"), outcome).Inc()
+}
+
+// deliveryListFilters and deliveryListOutcomes bound
+// worklode_delivery_lists_total's two labels.
+var (
+	deliveryListFilters  = []string{"none", "project", "state", "both"}
+	deliveryListOutcomes = []string{"entries", "empty"}
+)
+
+// observeDeliveryList counts one served list of n deliverables. Nil-safe.
+func (s *server) observeDeliveryList(p model.DeliveryListParams, n int) {
+	if s.deliveryLists == nil {
+		return
+	}
+	filter, outcome := "none", "entries"
+	switch {
+	case p.Project != "" && p.State != "":
+		filter = "both"
+	case p.Project != "":
+		filter = "project"
+	case p.State != "":
+		filter = "state"
+	}
+	if n == 0 {
+		outcome = "empty"
+	}
+	s.deliveryLists.WithLabelValues(filter, outcome).Inc()
 }
 
 // deliverableReportSources and deliverableReportOutcomes bound

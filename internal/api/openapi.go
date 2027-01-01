@@ -53,7 +53,7 @@ var routeDocs = mergeRouteDocs(
 	adminRouteDocs, agentsessionRouteDocs, approvalRouteDocs,
 	approvalflowRouteDocs, assignRouteDocs, blobRouteDocs, blobgcRouteDocs,
 	branchrulesRouteDocs, briefRouteDocs, checklistRouteDocs, cockpitRouteDocs, crewRouteDocs,
-	decisionRouteDocs, deliverableRouteDocs, docRouteDocs, escalateRouteDocs,
+	decisionRouteDocs, deliverableRouteDocs, deliveryRouteDocs, docRouteDocs, escalateRouteDocs,
 	eventRouteDocs, eventstreamRouteDocs, governedbyRouteDocs, graphRouteDocs,
 	hierarchyRouteDocs, instructionRouteDocs, jumpRouteDocs,
 	ladderRouteDocs, lifecycleRouteDocs, mergesRouteDocs, milestoneRouteDocs,

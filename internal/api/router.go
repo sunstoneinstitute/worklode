@@ -496,6 +496,7 @@ var routeGuards = map[string]routeGuard{
 	"PATCH /api/v1/deliverables/{id}":         guarded(permDeliverableWrite),
 	"POST /api/v1/deliverables/{id}/report":   guarded(permDeliverableWrite),
 	"GET /api/v1/deliverables/{id}":           guarded(permDeliverableRead),
+	"GET /api/v1/deliverables":                guarded(permDeliverableRead),
 	"GET /api/v1/projects/{id}/milestones":    guarded(permMilestoneRead),
 	"POST /api/v1/projects/{id}/milestones":   guarded(permMilestoneWrite),
 	"GET /api/v1/milestones/{id}":             guarded(permMilestoneRead),

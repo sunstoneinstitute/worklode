@@ -723,6 +723,9 @@ type server struct {
 	// projectActivityReads counts the project Activity page's reads, by kind
 	// filter and outcome.
 	projectActivityReads *prometheus.CounterVec
+	// deliveryLists counts reads of every project's deliverables, by whether
+	// they were filtered and outcome; see deliveries.go.
+	deliveryLists *prometheus.CounterVec
 	// deliverableReports counts user-reported deliverable state (WL-RULE-121),
 	// by source (cli, web) and outcome (reported, invalid, not_found, error);
 	// see deliverables.go and observeDeliverableReport.
@@ -862,8 +865,6 @@ func (s *server) registerCockpit(r *router) {
 	r.web("GET /inbox", s.navWrap("inbox", s.inboxPage))
 	r.web("GET /reviews", s.navWrap("reviews", s.reviewsPage))
 	r.web("GET /approvals/{id}", s.navWrap("reviews", s.approvalPage))
-	r.web("GET /deliveries", s.navWrap("deliveries", s.globalPlaceholder("", "Deliveries",
-		"Publication, deployment, and operational delivery evidence arrive with WL-RULE-112 and WL-RULE-121.")))
 	// Knowledge is the document index at /docs, which the SPA serves
 	// (WL-REQ-331). /knowledge stays as a redirect so the rule's own spelling
 	// of the URL resolves; it renders no page, so it records no navigation.
@@ -1142,6 +1143,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("PATCH /api/v1/deliverables/{id}", s.patchDeliverable)
 	r.api("POST /api/v1/deliverables/{id}/report", s.reportDeliverable)
 	r.api("GET /api/v1/deliverables/{id}", s.getDeliverable)
+	r.api("GET /api/v1/deliverables", s.listDeliveries)
 	r.api("GET /api/v1/projects/{id}/milestones", s.listProjectMilestones)
 	r.api("POST /api/v1/projects/{id}/milestones", s.createMilestone)
 	r.api("GET /api/v1/milestones/{id}", s.getMilestone)
