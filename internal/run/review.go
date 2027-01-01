@@ -78,7 +78,7 @@ func DefaultPolicy() Policy {
 				// A feature has the same name in every layer: the server, its
 				// wire types, the commands, the MCP tools and the pages.
 				"internal/*/review*", "internal/*/approval*", "internal/*/approval*/**", "internal/*/doc*review*", "internal/*/branchrules*",
-				"internal/*/merge.*", "internal/*/merges*", "internal/*/mergestatus*", "internal/*/progressmerge*",
+				"internal/*/merge.*", "internal/*/merges*", "internal/*/mergestatus*", "internal/*/progressmerge*", "internal/*/githubloops*",
 				// A project's settings turn the gate on and name its reviewer agent.
 				"internal/*/projectsettings*",
 				// It stores the heads, base branches and authors that the gate goes
