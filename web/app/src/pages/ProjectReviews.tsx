@@ -3,8 +3,8 @@ import { type Approval, useApprovals } from "@/api/approvals"
 import type { Review } from "@/api/queries"
 import { useProjectReviews } from "@/api/reviews"
 import { ApprovalRow } from "@/components/approval/ApprovalRow"
-import { ApprovalRows } from "@/components/approval/ApprovalRows"
 import { ReviewRow } from "@/components/review/ReviewRow"
+import { KeepFocus } from "@/components/view/keep-focus"
 import { Disclosure, Empty, Page, QueryPart, Section } from "@/components/view/page"
 import { RowList } from "@/components/view/row-list"
 
@@ -32,15 +32,15 @@ function Waiting({ rows }: { rows: Approval[] }) {
   const mine = rows.filter((row) => row.waiting_on === "you")
   const rest = rows.filter((row) => row.waiting_on !== "you")
   return (
-    <ApprovalRows rows={rows}>
-      {(onDecided) => (
+    <KeepFocus present={rows.map((row) => row.id)}>
+      {(leaving) => (
         <RowList label="Waiting for a decision">
           {[...mine, ...rest].map((row) => (
-            <ApprovalRow key={row.id} approval={row} inProject onDecided={() => onDecided(row.id)} />
+            <ApprovalRow key={row.id} approval={row} inProject onDecided={() => leaving(row.id)} />
           ))}
         </RowList>
       )}
-    </ApprovalRows>
+    </KeepFocus>
   )
 }
 
