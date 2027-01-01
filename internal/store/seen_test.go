@@ -593,7 +593,7 @@ func TestDecisionKnowsTheOneBefore(t *testing.T) {
 		}
 		tx := mustBegin(t, s)
 		first := in(tc.id, "ada", "request_changes", "cite the source", read)
-		first.EventID = txEventID(t, tx)
+		first.EventID = decidedEvent(t, tx)
 		if _, err := DecideApproval(tx, first); err != nil {
 			t.Fatal(err)
 		}

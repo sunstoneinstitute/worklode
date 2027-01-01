@@ -79,7 +79,8 @@ func (s *Store) BlockingFanOut(ctx context.Context) (map[string]int, error) {
 // unlike a container, a decision has no child that would let the query
 // detect it any other way (WL-REQ-97 as amended). A rally is excluded on the
 // same predicate and for the same reason: it names other tasks, and the work
-// is its members. A tombstoned task is never handed out, and a tombstoned
+// is its members. Nor is an idea in intake, which people take through its gates
+// (WL-REQ-1609). A tombstoned task is never handed out, and a tombstoned
 // child does not make its parent a container (WL-REQ-117).
 //
 // This is the one seam both ranked paths go through — Frontier and ClaimNext
@@ -97,6 +98,7 @@ func (s *Store) readyCandidates(ctx context.Context, projectID, kind string) ([]
 		  AND t.kind = ANY($3)
 		  AND NOT t.needs_decomposition
 		  AND NOT t.human_only
+		  AND NOT EXISTS (SELECT 1 FROM ideas i WHERE i.task = t.id)
 		  AND ($1 = '' OR t.project_id = $1)
 		  AND ($2 = '' OR t.kind = ANY(string_to_array($2, ',')))
 		  AND NOT EXISTS (SELECT 1 FROM leases l

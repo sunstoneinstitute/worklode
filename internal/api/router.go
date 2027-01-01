@@ -509,12 +509,15 @@ var routeGuards = map[string]routeGuard{
 	"DELETE /api/v1/ideas/{id}":       guardedAny(permIdeaWrite),
 	"PATCH /api/v1/ideas/{id}/intake": guardedAny(permIdeaWrite),
 	// Idea findings (WL-REQ-1800) and sources (WL-REQ-1798); the store's visibility predicate decides.
-	"GET /api/v1/ideas/{id}/litmus-tests":               guardedAny(permIdeaRead),
-	"POST /api/v1/ideas/{id}/litmus-tests":              guardedAny(permIdeaWrite),
-	"GET /api/v1/ideas/{id}/pre-research":               guardedAny(permIdeaRead),
-	"PUT /api/v1/ideas/{id}/pre-research":               guardedAny(permIdeaWrite),
-	"GET /api/v1/ideas/{id}/sources":                    guardedAny(permIdeaRead),
-	"POST /api/v1/ideas/{id}/sources":                   guardedAny(permIdeaWrite),
+	"GET /api/v1/ideas/{id}/litmus-tests":  guardedAny(permIdeaRead),
+	"POST /api/v1/ideas/{id}/litmus-tests": guardedAny(permIdeaWrite),
+	"GET /api/v1/ideas/{id}/pre-research":  guardedAny(permIdeaRead),
+	"PUT /api/v1/ideas/{id}/pre-research":  guardedAny(permIdeaWrite),
+	"GET /api/v1/ideas/{id}/sources":       guardedAny(permIdeaRead),
+	"POST /api/v1/ideas/{id}/sources":      guardedAny(permIdeaWrite),
+	// A shared idea's dossier (WL-REQ-1609). guarded, not guardedAny: a
+	// task-scoped token reads none.
+	"GET /api/v1/intake/{id}":                           guarded(permIdeaRead),
 	"POST /api/v1/projects/{id}/participants":           guarded(permCrewWrite),
 	"DELETE /api/v1/projects/{id}/participants/{actor}": guarded(permCrewWrite),
 	// Invitations (WL-REQ-1605): people who will join the Crew once they can

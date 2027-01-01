@@ -667,7 +667,12 @@ func NormalizeNode(tx *sql.Tx, now time.Time, project string, kind model.NodeKin
 	return b.Len() > 0, b.String(), nil
 }
 
+// normalizeTask rewrites a task's title and body. An idea's intake task keeps
+// its text: a rewrite is no fact in the idea's dossier.
 func normalizeTask(tx *sql.Tx, now time.Time, n *normalizer, id string, b *strings.Builder) error {
+	if intake, err := isIntakeTask(tx, id); err != nil || intake {
+		return err
+	}
 	var title, body string
 	err := tx.QueryRow(`SELECT title, coalesce(body, '') FROM tasks WHERE id = $1 AND project_id = $2 FOR UPDATE`,
 		id, n.project).Scan(&title, &body)
@@ -699,7 +704,7 @@ func normalizeTask(tx *sql.Tx, now time.Time, n *normalizer, id string, b *strin
 	if newTitle == nil && newBody == nil {
 		return nil
 	}
-	return UpdateTaskFields(tx, now, id, newTitle, newBody, nil, nil, nil, nil, nil, nil, nil, nil)
+	return writeTaskFields(tx, now, id, newTitle, newBody, nil, nil, nil, nil, nil, nil, nil, nil)
 }
 
 func normalizeRuleNode(tx *sql.Tx, n *normalizer, id string, eventID int64, b *strings.Builder) error {

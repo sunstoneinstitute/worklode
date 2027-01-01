@@ -98,6 +98,7 @@ func (s *server) shareIdea(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.observeIdeaWrite("share")
+	s.observeIntake(intakeCaptured)
 	writeJSON(w, http.StatusOK, i)
 }
 
@@ -158,7 +159,7 @@ var ideaRouteDocs = map[string]routeDoc{
 		responses: map[int]any{http.StatusOK: model.Idea{}},
 	},
 	"DELETE /api/v1/ideas/{id}": {
-		summary:   "Delete a private idea, or tombstone a shared one and its task",
+		summary:   "Delete a private idea, or a shared one and its task (its author or adopter)",
 		request:   model.DeleteInput{},
 		responses: map[int]any{http.StatusNoContent: nil},
 	},

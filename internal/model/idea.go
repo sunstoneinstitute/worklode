@@ -61,16 +61,18 @@ type IdeaListResponse struct {
 }
 
 // LitmusTest is one litmus-test result recorded on a shared idea
-// (WL-REQ-1800). Date is YYYY-MM-DD.
+// (WL-REQ-1800). Date is YYYY-MM-DD. Round is the pass through Selection it
+// belongs to.
 type LitmusTest struct {
 	ID              string   `json:"id"`
 	Date            string   `json:"date"`
+	Round           int      `json:"round"`
 	Summary         string   `json:"summary"`
 	Recommendations []string `json:"recommendations"`
 }
 
 // LitmusTestListResponse is the response body of GET
-// /api/v1/ideas/{id}/litmus-tests, newest date first.
+// /api/v1/ideas/{id}/litmus-tests, newest round first, then newest date.
 type LitmusTestListResponse struct {
 	LitmusTests []LitmusTest `json:"litmus_tests"`
 }
@@ -84,9 +86,13 @@ type CreateLitmusTestInput struct {
 }
 
 // PreResearch is the response body of GET and PUT
-// /api/v1/ideas/{id}/pre-research: the newest run's findings.
+// /api/v1/ideas/{id}/pre-research: the newest run's findings, with its date
+// (YYYY-MM-DD) and the pass through Selection it belongs to. "" and 0 when
+// there was no run yet.
 type PreResearch struct {
 	Findings []string `json:"findings"`
+	Date     string   `json:"date"`
+	Round    int      `json:"round"`
 }
 
 // PutPreResearchInput is the request body of PUT
