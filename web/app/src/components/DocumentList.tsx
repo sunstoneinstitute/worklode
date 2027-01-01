@@ -129,6 +129,7 @@ export function DocumentList({ projectId }: { projectId: string }) {
       onUpdateRow={onUpdateRow}
       onRemoveRow={onRemoveRow}
       title="Files & links"
+      empty={(filtered) => (filtered ? "No files or links match." : "No files or links yet.")}
       {...urlState}
       toolbarActions={<NewDocument onAdd={(fields) => createDocument.mutateAsync({ ...fields, type: "document", status: "draft" })} />}
     />

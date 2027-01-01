@@ -16,6 +16,21 @@ describe("table state in the URL", () => {
     expect(firstColumn()).toEqual(["Worklode", "Data platform"])
   })
 
+  it("leaves a parameter no page knows as it came, while the table writes its own", async () => {
+    const user = userEvent.setup()
+    const { router } = await renderApp("/projects?utm=1&tag=a&tag=b&sort=name.desc")
+    expect(router.state.location.href).toBe("/projects?utm=1&tag=a&tag=b&sort=name.desc")
+    await user.click(await screen.findByRole("columnheader", { name: /Name/ }))
+    expect(router.state.location.href).toBe("/projects?utm=1&tag=a&tag=b")
+  })
+
+  it.each(["/projects?q=%222%22", "/projects?q=2"])("searches for the number in %s", async (path) => {
+    const { router } = await renderApp(path)
+    await screen.findByRole("columnheader", { name: /Name/ })
+    expect(screen.getByRole("searchbox")).toHaveValue("2")
+    expect(router.state.location.href).toBe("/projects?q=2")
+  })
+
   it("writes a sort into the URL, replacing the history entry", async () => {
     const user = userEvent.setup()
     const { router } = await renderApp("/projects")
