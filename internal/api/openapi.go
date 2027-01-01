@@ -65,6 +65,7 @@ var routeDocs = mergeRouteDocs(
 	taskRouteDocs, taskPageRouteDocs, termRouteDocs, taskblockerRouteDocs, tasktokenRouteDocs,
 	timelineRouteDocs, summaryRouteDocs, projectDocumentRouteDocs, projectActivityRouteDocs,
 	ideaRouteDocs,
+	homeRouteDocs, morningbriefRouteDocs, inboxRouteDocs,
 	ideaFindingRouteDocs, inlinerefsRouteDocs, renameRouteDocs, bodylocksRouteDocs,
 )
 

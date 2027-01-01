@@ -87,14 +87,10 @@ func open(why string) routeGuard { return routeGuard{perm: permPublic, public: w
 // public ingress and has no authentication middleware at all.
 var routeGuards = map[string]routeGuard{
 	// --- web UI (WL-SPEC-82) ---------------------------------------------------
-	"GET /{$}": guarded(permWebRead),
-	// The Morning Brief's one write (WL-REQ-346): advancing the actor's review
-	// boundary. requireSession, applied at registration like the decide
-	// route below, because a forged cutoff needs a live session's identity
-	// to attribute the advance to.
-	"POST /home/reviewed": guarded(permWebWrite),
-	"GET /intake":         guarded(permWebRead),
+	"GET /intake": guarded(permWebRead),
 	// The SPA shell (WL-REQ-1303): registerSPA registers each spaRoutes path.
+	"GET /{$}":                            guarded(permWebRead),
+	"GET /inbox":                          guarded(permWebRead),
 	"GET /ideas":                          guarded(permWebRead),
 	"GET /ideas/new":                      guarded(permWebRead),
 	"GET /ideas/{ideaId}/edit":            guarded(permWebRead),
@@ -127,7 +123,6 @@ var routeGuards = map[string]routeGuard{
 	"POST /deliverables/{id}/report": guarded(permWebWrite),
 	"POST /preview":                  guarded(permWebWrite),
 	"GET /projects/{id}/{section}":   guarded(permWebRead),
-	"GET /inbox":                     guarded(permWebRead),
 	"GET /reviews":                   guarded(permWebRead),
 	"GET /approvals/{id}":            guarded(permWebRead),
 	"GET /deliveries":                guarded(permWebRead),
@@ -503,6 +498,14 @@ var routeGuards = map[string]routeGuard{
 	"POST /api/v1/projects/{id}/documents": guarded(permProjectWrite),
 	"PATCH /api/v1/documents/{id}":         guarded(permProjectWrite),
 	"DELETE /api/v1/documents/{id}":        guarded(permProjectWrite),
+	// Home, its Morning Brief and the inbox (WL-REQ-346, WL-REQ-347):
+	// permWebRead, as their pages carry. Moving the brief's boundary is
+	// session-only (WL-REQ-1771): a forged cutoff needs a live session's
+	// identity to attribute the advance to.
+	"GET /api/v1/home":            guarded(permWebRead),
+	"POST /api/v1/home/reviewed":  sessionOnly(permWebWrite),
+	"GET /api/v1/inbox":           guarded(permWebRead),
+	"GET /api/v1/inbox/indicator": guarded(permWebRead),
 	// Ideas (WL-REQ-1799). Who may see or change one idea is the store's
 	// visibility predicate; these only say who may use the routes.
 	"GET /api/v1/ideas":               guardedAny(permIdeaRead),

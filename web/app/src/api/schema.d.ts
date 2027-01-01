@@ -3022,6 +3022,98 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the caller's Home: their projects and the Morning Brief */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HomeResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/home/reviewed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark the caller's Morning Brief reviewed up to the cutoff they read */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["BriefReviewedInput"];
+                };
+            };
+            responses: {
+                /** @description No Content */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ideas": {
         parameters: {
             query?: never;
@@ -3553,6 +3645,96 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List what is waiting on the caller, ranked */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InboxResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inbox/indicator": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Say whether anything is waiting on the caller */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InboxIndicator"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -11386,6 +11568,10 @@ export interface components {
             id?: number;
             task?: string;
         };
+        BriefReviewedInput: {
+            /** Format: int64 */
+            cutoff?: number;
+        };
         ByteRange: {
             end?: number;
             start?: number;
@@ -12328,6 +12514,25 @@ export interface components {
             from?: number;
             to?: number;
         };
+        HomeCard: {
+            blocked?: number;
+            crew?: string[] | null;
+            crew_more?: number;
+            in_progress?: number;
+            in_review?: number;
+            key?: string;
+            /** Format: date-time */
+            last_activity?: null | string;
+            name?: string;
+            project?: string;
+            role?: string;
+            signal?: string;
+        };
+        HomeResponse: {
+            brief?: components["schemas"]["MorningBrief"];
+            cards?: components["schemas"]["HomeCard"][] | null;
+            mode?: string;
+        };
         Idea: {
             author?: string;
             body?: string;
@@ -12350,6 +12555,23 @@ export interface components {
         };
         IdeaListResponse: {
             ideas?: components["schemas"]["Idea"][] | null;
+        };
+        InboxBucket: {
+            items?: components["schemas"]["InboxItem"][] | null;
+            label?: string;
+        };
+        InboxIndicator: {
+            has_items?: boolean;
+        };
+        InboxItem: {
+            href?: string;
+            project?: string;
+            /** Format: date-time */
+            since?: string;
+            text?: string;
+        };
+        InboxResponse: {
+            buckets?: components["schemas"]["InboxBucket"][] | null;
         };
         InlineContent: {
             content?: components["schemas"]["InlineContent"][];
@@ -12508,6 +12730,27 @@ export interface components {
             deliverables_total?: number;
             tasks_closed?: number;
             tasks_total?: number;
+        };
+        MorningBrief: {
+            can_review?: boolean;
+            /** Format: int64 */
+            cutoff?: number;
+            groups?: components["schemas"]["MorningBriefGroup"][] | null;
+            shown?: number;
+            truncated?: boolean;
+        };
+        MorningBriefGroup: {
+            focus_note?: string;
+            name?: string;
+            needs_you?: components["schemas"]["MorningBriefItem"][] | null;
+            outcomes?: components["schemas"]["MorningBriefItem"][] | null;
+            project?: string;
+            routine?: number;
+            stopped?: components["schemas"]["MorningBriefItem"][] | null;
+        };
+        MorningBriefItem: {
+            href?: string;
+            text?: string;
         };
         OpenReviewInput: {
             allow_ready?: boolean;
