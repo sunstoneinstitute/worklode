@@ -3,6 +3,8 @@ package sim
 import (
 	"cmp"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/run"
@@ -12,13 +14,74 @@ import (
 // They arrive at once and never get lost: a fault on the network is about the
 // controller's calls, not GitHub's.
 
-func (h *Hub) stamp(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+// stamp is a time as GitHub writes it: in whole seconds, where that matters.
+func (h *Hub) stamp(t time.Time) string {
+	if h.w.gate != nil {
+		return t.UTC().Format(time.RFC3339)
+	}
+	return t.UTC().Format(time.RFC3339Nano)
+}
 
 func (h *Hub) repository() map[string]any {
 	return map[string]any{"full_name": repoName, "default_branch": mainBranch}
 }
 
-func (h *Hub) webhookPR(pr *PullRequest, action string) {
+// webhookPR tells what happened to a pull request. The rest are names and values that
+// this action has besides.
+func (h *Hub) webhookPR(pr *PullRequest, action string, rest ...string) {
+	payload := map[string]any{"action": action, "number": pr.number, "repository": h.repository(), "pull_request": h.pullObject(pr)}
+	for i := 0; i+1 < len(rest); i += 2 {
+		payload[rest[i]] = rest[i+1]
+	}
+	h.w.ctl.webhook("pull_request", payload)
+}
+
+// webhookReview tells the last thing that somebody said of a pull request, where the
+// server listens to that.
+func (h *Hub) webhookReview(pr *PullRequest) {
+	if h.w.gate == nil || h.w.gate.mutant == NoReviews {
+		return
+	}
+	action := "submitted"
+	all := pr.reviews()
+	last := all[len(all)-1]
+	if s := pr.said[len(pr.said)-1]; s.state == saidDismissed {
+		action = "dismissed"
+		last = all[max(0, slices.IndexFunc(all, func(r said) bool { return r.by == s.by && r.state == saidDismissed }))]
+	}
+	h.w.ctl.webhook("pull_request_review", map[string]any{
+		"action": action, "number": pr.number, "repository": h.repository(), "pull_request": h.pullObject(pr), "review": h.reviewObject(last),
+	})
+}
+
+// reviews are the reviews of a pull request as GitHub keeps them: one that is
+// dismissed stays the one it was, and only its state changes.
+func (pr *PullRequest) reviews() []said {
+	var out []said
+	for _, s := range pr.said {
+		if s.state != saidDismissed {
+			out = append(out, s)
+			continue
+		}
+		for i, r := range slices.Backward(out) {
+			if r.by == s.by && r.state == saidChanges {
+				out[i].state = saidDismissed
+				break
+			}
+		}
+	}
+	return out
+}
+
+func (h *Hub) reviewObject(s said) map[string]any {
+	return map[string]any{
+		"user": map[string]any{"login": s.by, "type": "User"}, "state": strings.ToLower(s.state), "body": s.text,
+		"submitted_at": s.at.UTC().Format(time.RFC3339), // whole seconds
+	}
+}
+
+// pullObject is a pull request as GitHub describes one, in a delivery and to who asks.
+func (h *Hub) pullObject(pr *PullRequest) map[string]any {
 	state := "open"
 	if pr.state != "open" {
 		state = "closed"
@@ -33,9 +96,15 @@ func (h *Hub) webhookPR(pr *PullRequest, action string) {
 	if pr.state == "merged" {
 		payload["merge_commit_sha"], payload["merged_at"] = pr.mergeSHA, h.stamp(h.w.now)
 	}
-	h.w.ctl.webhook("pull_request", map[string]any{
-		"action": action, "number": pr.number, "repository": h.repository(), "pull_request": payload,
-	})
+	if h.w.gate != nil {
+		payload["created_at"], payload["updated_at"], payload["body"] = h.stamp(pr.opened), h.stamp(pr.updated), pr.body
+		payload["user"] = map[string]any{"login": cmp.Or(pr.opener, "the-run")}
+		payload["base"].(map[string]any)["repo"] = map[string]any{"default_branch": mainBranch}
+		if pr.state == "merged" {
+			payload["merged_at"] = h.stamp(pr.updated)
+		}
+	}
+	return payload
 }
 
 func (h *Hub) webhookPush(sha string, pr *PullRequest) {

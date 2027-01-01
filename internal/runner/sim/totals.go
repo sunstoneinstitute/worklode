@@ -45,6 +45,15 @@ type Totals struct {
 	Slowest    time.Duration
 	Ordered    bool // some night had an order of deploys to keep
 	Peopled    bool // in some night people overruled the runner
+	Gated      bool // some project had a review gate
+	Gates      GateSums
+}
+
+// GateSums adds up what only a night with a review gate has.
+type GateSums struct {
+	Late, Forgotten, Again int
+	SpentAgain             int64
+	Advisory, Plain        int // landed under advisory gates, and in the same nights without them
 }
 
 // Lost counts the tasks lost for one reason, and how many of them only waited
@@ -70,6 +79,17 @@ func (t *Totals) Add(r *Result) {
 		t.Clean++
 	}
 	t.Ordered, t.Peopled = t.Ordered || r.Ordered, t.Peopled || r.Peopled
+	if r.Gated {
+		t.Gated = true
+		t.Gates.Late += r.LandedLate
+		t.Gates.Forgotten += r.Forgotten
+		t.Gates.Again += r.LandedAgain
+		t.Gates.SpentAgain += r.SpentAgain
+		if r.Plain >= 0 {
+			t.Gates.Advisory += r.Landed
+			t.Gates.Plain += r.Plain
+		}
+	}
 	for _, rule := range Rules {
 		if r.Broke(rule) {
 			t.Broke[rule]++
@@ -134,12 +154,16 @@ func PrintTotals(out io.Writer, totals ...*Totals) {
 	row("", func(t *Totals) string { return t.Controller })
 	row("nights", func(t *Totals) string { return fmt.Sprint(t.Nights) })
 	row("could not be played", func(t *Totals) string { return fmt.Sprint(t.Broken) + reasons(t.BrokenWhy) })
+	gated := slices.ContainsFunc(totals, func(t *Totals) bool { return t.Gated })
 	row("no rule broken", func(t *Totals) string { return fmt.Sprint(t.Clean) })
 	for _, rule := range Rules {
 		if rule == OutOfOrder && !slices.ContainsFunc(totals, func(t *Totals) bool { return t.Ordered }) {
 			continue // nothing to say, and the output stays what it was
 		}
 		if rule == Overruled && !slices.ContainsFunc(totals, func(t *Totals) bool { return t.Peopled }) {
+			continue
+		}
+		if slices.Contains(gateRules, rule) && !gated {
 			continue
 		}
 		row(string(rule), func(t *Totals) string {
@@ -163,6 +187,12 @@ func PrintTotals(out io.Writer, totals ...*Totals) {
 	row("a perfect night by reading A, below", func(t *Totals) string { return fmt.Sprint(t.Perfect) })
 	for i, read := range otherReadings {
 		row("  "+read.name, func(t *Totals) string { return fmt.Sprint(t.Otherwise[i]) })
+	}
+	if gated {
+		row("review gate: landed in the hours after a run", func(t *Totals) string { return fmt.Sprint(t.Gates.Late) })
+		row("review gate: landed by a second run, and spent", func(t *Totals) string { return fmt.Sprintf("%d, $%.2f", t.Gates.Again, usd(t.Gates.SpentAgain)) })
+		row("review gate: approved, and never merged", func(t *Totals) string { return fmt.Sprint(t.Gates.Forgotten) })
+		row("review gate: landed under an advisory one, and without it", func(t *Totals) string { return fmt.Sprintf("%d, %d", t.Gates.Advisory, t.Gates.Plain) })
 	}
 	row("spent", func(t *Totals) string { return fmt.Sprintf("$%.2f of $%.2f", usd(t.Spent), usd(t.Budget)) })
 	row("spent on what landed", func(t *Totals) string { return fmt.Sprintf("$%.2f", usd(t.SpentWell)) })

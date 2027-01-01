@@ -133,6 +133,7 @@ func (w *World) strike(f *firing) bool {
 		if until.After(w.netLoss[*p.To]) {
 			w.netLoss[*p.To] = until
 		}
+		w.gate.away(until)
 		w.reach()
 		w.at(until, w.reach)
 	case LostReply:
@@ -166,7 +167,18 @@ func (w *World) strike(f *firing) bool {
 			w.hub.mergeNow(pr, head)
 		})
 	case PersonAsks:
-		return w.hub.acts(t, p, func(pr *PullRequest) { w.hub.say(pr, aWriter, saidChanges, "Do not merge this.") })
+		return w.hub.acts(t, p, func(pr *PullRequest) {
+			switch value(p.Cause, asksNow) {
+			case asksNow:
+				w.hub.say(pr, aWriter, saidChanges, "Do not merge this.")
+			case asksNoMore:
+				w.hub.say(pr, aWriter, saidApproved, "It can go.")
+			case asksDismissed:
+				w.hub.say(pr, aWriter, saidDismissed, "")
+			case asksAsReader:
+				w.hub.say(pr, aReader, saidChanges, "I do not like this.")
+			}
+		})
 	case BaseChanged:
 		return w.hub.acts(t, p, func(pr *PullRequest) { w.hub.baseTo(pr, otherBase) })
 	case PersonDrafts, PersonReadies:
@@ -193,6 +205,8 @@ func (w *World) strike(f *firing) bool {
 		w.hub.otherApp = true
 	case EdgeAdded:
 		return w.addOrder(t, *p.After)
+	case ReviewSays, StatusLate, StatusTwice, WebhooksLate, WebhooksLost, ServerRestart:
+		return w.gate.strike(t, f.Kind, p)
 	case StopNight:
 		if w.stoppedAt == nil {
 			now := w.now

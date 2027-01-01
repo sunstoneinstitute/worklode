@@ -18,7 +18,9 @@ const (
 	// MergesNow is a person who merges a task's pull request at once, whatever
 	// its checks say. Right after a push GitHub merges what it showed before.
 	MergesNow = "person_merges_now"
-	// PersonAsks is a person who may write and requests changes.
+	// PersonAsks is a person who may write and requests changes. Its other causes are
+	// that they approve later, that somebody dismisses the request, and that the person
+	// may only read.
 	PersonAsks = "person_asks"
 	// BaseChanged is a person who points the pull request at another branch.
 	BaseChanged = "base_changed"
@@ -49,6 +51,9 @@ const (
 	duringAsk  = "ask"  // before the runner asks what people said
 	duringPush = "push" // after it, and before the push
 	duringOpen = "open" // after the push
+	// duringOrder is before GitHub takes the run's order to merge, which the server
+	// has let through. It is for reviewers (gate.go).
+	duringOrder = "order"
 
 	thenPush   = "push"   // the push itself
 	thenOpen   = "open"   // finding or opening the pull request
@@ -61,6 +66,14 @@ const otherBase = "release"
 const otherTool = "other-tool[bot]"
 
 const opensDraft, opensReady = "draft", "ready"
+
+// The causes of PersonAsks.
+const (
+	asksNow       = "asks"
+	asksNoMore    = "approves"
+	asksDismissed = "dismissed"
+	asksAsReader  = "reader"
+)
 
 // madeReady is the moment when the run has made a task's pull request ready.
 // The contract does not have it, and taskEvents leaves it out, so that a seed's
@@ -82,7 +95,7 @@ type breakage struct {
 }
 
 func checkMoment(p Params) error {
-	if d := value(p.During, duringAsk); !slices.Contains([]string{duringAsk, duringPush, duringOpen}, d) {
+	if d := value(p.During, duringAsk); !slices.Contains([]string{duringAsk, duringPush, duringOpen, duringOrder}, d) {
 		return unreadable("bad value", "during %q", d)
 	}
 	if c := value(p.Then, thenPush); !slices.Contains([]string{thenPush, thenOpen, thenServer, thenLook}, c) {
@@ -222,6 +235,7 @@ func (h *Hub) mergeNow(pr *PullRequest, head string) {
 	}
 	h.approve(pr)
 	h.setDraft(pr, false, aPerson)
+	pr.orderedBy = overChecks
 	h.w.logf("a person merges pull request %d at %.8s", pr.number, pr.head)
 	h.land(pr, &suite{sha: sha})
 }
@@ -233,6 +247,7 @@ func (h *Hub) baseTo(pr *PullRequest, base string) {
 		h.leaveQueue(pr, "its base was changed")
 	}
 	pr.base, pr.armed, pr.updated = base, false, h.w.now
+	h.tellArmed(pr)
 	h.w.logf("a person points pull request %d at %s", pr.number, base)
 	h.webhookPR(pr, "edited")
 }

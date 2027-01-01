@@ -134,7 +134,7 @@ func (a *Agent) plan() {
 		}
 	}
 	repairNo := have.repairs + 1
-	if a.purpose == model.AgentRepair || have.parts[repairNo] > 0 {
+	if a.purpose == model.AgentRepair && !a.onlyAsked() || have.parts[repairNo] > 0 {
 		a.planRepair(repairNo, have.parts[repairNo])
 	}
 	a.planAnswers(have)

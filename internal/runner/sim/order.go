@@ -19,7 +19,7 @@ import (
 // night without one does not mention it. Three things are for practice only:
 // Task.DeployAfter, Task.Elsewhere, and the faults of orderFaults.
 //
-// The commit status worklode/deploy-order is not played. A repository that
+// The commit status worklode/deploy-order holds nothing here. A repository that
 // requires it stops GitHub itself, and a night must keep the order without it.
 
 // Elsewhere is somebody else's work in another repository, which deploys to
@@ -47,7 +47,8 @@ const (
 
 // orderFaults are the kinds that the contract does not have. The generator
 // leaves them out, so that a seed's night stays what it was.
-var orderFaults = []string{PersonMerges, EdgeAdded, MergesNow, PersonAsks, BaseChanged, PersonDrafts, PersonReadies, PersonRedrafts, PersonOpens, EventsLate, OneLogin, OtherApp}
+var orderFaults = []string{PersonMerges, EdgeAdded, MergesNow, PersonAsks, BaseChanged, PersonDrafts, PersonReadies, PersonRedrafts, PersonOpens, EventsLate, OneLogin, OtherApp,
+	ReviewSays, StatusLate, StatusTwice, WebhooksLate, WebhooksLost, ServerRestart}
 
 func (t *Task) checkOrder(tasks map[string]*Task) error {
 	for _, id := range t.DeployAfter {
@@ -127,6 +128,7 @@ func (h *Hub) personMerges(pr *PullRequest) {
 	h.approve(pr)
 	h.w.logf("a person approves pull request %d", pr.number)
 	h.setDraft(pr, false, aPerson)
+	pr.orderedBy = aPerson
 	h.arm(pr)
 }
 

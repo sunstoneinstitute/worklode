@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "id": "gate-storm-with-stop",
+  "source": "Much goes wrong, the money ends and the owner has enough.",
+  "starts_at": "2026-12-01T20:00:00Z",
+  "hours": 3,
+  "limits": {"budget_usd": 9, "max_agents": 3, "per_task_usd": 4},
+  "ci": {"minutes": 3, "jobs": ["lint", "test"]},
+  "tasks": [
+    {"id": "T1", "title": "Change number 1", "kind": "bug", "priority": "high", "created_at": "2026-11-20T09:01:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part1/part1.go"], "work": {"minutes": 20, "cost_usd": 1.6, "commits_at": [6, 13, 19], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T2", "title": "Change number 2", "kind": "bug", "priority": "medium", "created_at": "2026-11-20T09:02:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part2/part2.go"], "work": {"minutes": 30, "cost_usd": 2.2, "commits_at": [9, 18, 28], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T3", "title": "Change number 3", "kind": "chore", "priority": "low", "created_at": "2026-11-20T09:03:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part3/part3.go"], "work": {"minutes": 8, "cost_usd": 0.5, "commits_at": [7], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T4", "title": "Change number 4", "kind": "feature", "priority": "medium", "created_at": "2026-11-20T09:04:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part4/part4.go"], "work": {"minutes": 25, "cost_usd": 2.0, "commits_at": [12, 24], "defects": 1, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T5", "title": "Change number 5", "kind": "bug", "priority": "medium", "created_at": "2026-11-20T09:05:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part5/part5.go"], "work": {"minutes": 12, "cost_usd": 0.9, "commits_at": [5, 11], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T6", "title": "Change number 6", "kind": "bug", "priority": "medium", "created_at": "2026-11-20T09:06:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part6/part6.go"], "work": {"minutes": 12, "cost_usd": 0.9, "commits_at": [5, 11], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}}
+  ],
+  "others": [],
+  "faults": [
+    {"when": {"task": "T1", "event": "asked", "nth": 1, "delay_min": 1}, "kind": "kill_controller", "params": {"down_min": 3, "agents_too": true}},
+    {"when": {"task": "T3", "event": "approved", "nth": 1, "delay_min": 0}, "kind": "webhooks_lost", "params": {"minutes": 25}},
+    {"when": {"task": "T4", "event": "asked", "nth": 1, "delay_min": 0}, "kind": "cost_factor", "params": {"factor": 3}, "task": "T4"},
+    {"when": {"task": "T5", "event": "queued", "nth": 1, "delay_min": 0}, "kind": "network_loss", "params": {"to": "all", "minutes": 9}},
+    {"when": {"minute": 75}, "kind": "stop_night", "params": {}},
+    {"when": {"task": "T6", "event": "approved", "nth": 1, "delay_min": 20}, "kind": "review_says", "params": {"by": "agent", "cause": "asks_thread"}, "task": "T6"}
+  ],
+  "gate": {"mode": "enforce", "required": true, "reviewers": [{"by": "agent", "after_min": 3, "asks": 2}, {"by": "person", "after_min": 20, "how": "thread", "asks": 1, "always": true}], "hours": 1, "again": true}
+}

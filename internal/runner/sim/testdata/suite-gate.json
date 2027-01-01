@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "id": "suite-gate",
+  "source": "A review gate whose agent asks and approves, with a server that dies and a GitHub that is late. A night of the test suite.",
+  "starts_at": "2026-12-01T20:00:00Z",
+  "hours": 2,
+  "limits": {"budget_usd": 25, "max_agents": 3, "per_task_usd": 4},
+  "ci": {"minutes": 3, "jobs": ["lint", "test"]},
+  "tasks": [
+    {"id": "T1", "title": "Change number 1", "kind": "bug", "priority": "medium", "created_at": "2026-11-20T09:01:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part1/part1.go"], "work": {"minutes": 12, "cost_usd": 0.9, "commits_at": [5, 11], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T2", "title": "Change number 2", "kind": "bug", "priority": "medium", "created_at": "2026-11-20T09:02:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["internal/part2/part2.go"], "work": {"minutes": 8, "cost_usd": 0.6, "commits_at": [4, 7], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}},
+    {"id": "T3", "title": "Change number 3", "kind": "bug", "priority": "medium", "created_at": "2026-11-20T09:03:00Z", "blocked_by": [], "human_only": false, "needs_decomposition": false, "plan": "none", "assignee": "", "touches": ["deploy/base/migrations/0203_new.up.sql"], "work": {"minutes": 12, "cost_usd": 0.9, "commits_at": [5, 11], "defects": 0, "repair": {"minutes": 6, "cost_usd": 0.4}}}
+  ],
+  "others": [],
+  "faults": [
+    {"when": {"task": "T1", "event": "asked", "nth": 1, "delay_min": 0.2}, "kind": "server_restart", "params": {"down_min": 2}},
+    {"when": {"task": "T2", "event": "pr_opened", "nth": 1, "delay_min": 0}, "kind": "status_late", "params": {"minutes": 6}},
+    {"when": {"task": "T1", "event": "queued", "nth": 1, "delay_min": 0}, "kind": "status_twice", "params": {"calls": 1}},
+    {"when": {"minute": 0}, "kind": "webhooks_late", "params": {"minutes": 0.2}},
+    {"when": {"task": "T3", "event": "pr_opened", "nth": 1, "delay_min": 0}, "kind": "webhooks_lost", "params": {"minutes": 4}},
+    {"when": {"task": "T2", "event": "made_ready", "nth": 1, "delay_min": 1}, "kind": "review_says", "params": {"by": "agent", "cause": "asks_thread"}, "task": "T2"}
+  ],
+  "gate": {"mode": "enforce", "required": true, "reviewers": [{"by": "agent", "after_min": 2, "asks": 1}, {"by": "agent", "task": "T2", "after_min": 6}, {"by": "agent", "task": "T3", "after_min": 2}, {"by": "person", "after_min": 3}], "hours": 0.5}
+}

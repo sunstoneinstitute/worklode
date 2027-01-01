@@ -39,6 +39,7 @@ type options struct {
 	people     bool
 	drafts     bool
 	inOrder    bool
+	gated      bool
 	changes    string
 	deaf       bool
 	twice      string
@@ -62,6 +63,7 @@ func main() {
 	flag.BoolVar(&o.armed, "armed", false, "the same nights as -held, and a person tells GitHub to merge every change before the last push")
 	flag.BoolVar(&o.people, "people", false, "the same nights as -held, and people close, merge, stop or redirect pull requests between two calls of the runner")
 	flag.BoolVar(&o.drafts, "drafts", false, "make the random scenarios small ones in which people make pull requests drafts that the run has made ready")
+	flag.BoolVar(&o.gated, "gated", false, "make the random scenarios ones in a project with a review gate, with reviewers and trouble around them")
 	flag.BoolVar(&o.inOrder, "in-order", false, "have some tasks of the random scenarios deploy after others")
 	flag.StringVar(&o.changes, "changes", "", "have the random scenarios change the files of real changes, from this file: one change a line, its paths with tabs between them")
 	flag.BoolVar(&o.deaf, "no-webhooks", false, "have GitHub tell the server nothing, as before the app is installed")
@@ -179,6 +181,9 @@ func run(out io.Writer, o options, paths []string) error {
 		}
 		if o.drafts {
 			random = sim.Drafts
+		}
+		if o.gated {
+			random = sim.Gated
 		}
 		sc := random(seed)
 		if o.inOrder {

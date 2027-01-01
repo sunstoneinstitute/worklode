@@ -248,6 +248,11 @@ type Config struct {
 	// githubAPIBase. Tests only: it lets e2e see the merge status posts.
 	GitHubAPIForTest string
 
+	// LoopsForTest, when set, is filled with the loops of the GitHub App in
+	// place of starting them. Tests only, for one with a clock of its own:
+	// serve.go never sets it.
+	LoopsForTest *GitHubLoops
+
 	// BackgroundCtx governs goroutines NewServer starts on its own (boot
 	// skill sync, webhook-triggered skill syncs) — not any HTTP request.
 	// Defaults to context.Background() when nil, so background syncs run
@@ -1566,16 +1571,6 @@ func NewServer(st *store.Store, cfg Config) (http.Handler, http.Handler, error) 
 		if appAuth != nil {
 			s.branchRulesKick = make(chan struct{}, 1)
 			go s.branchRulesLoop(cfg.BackgroundCtx)
-			// The merge status (WL-REQ-1901), which needs the App as well.
-			poster := &mergeStatusPoster{s: s, retries: map[string]mergeStatusRetry{}}
-			go lockSweepLoop(cfg.BackgroundCtx, cmp.Or(cfg.EventPoll, mergeStatusEvery), poster.post)
-			// The review gate (WL-REQ-1777): it opens reviews as its own actor.
-			if err := st.EnsureServiceActor(context.Background(), store.GateActorID, "Worklode"); err != nil {
-				return nil, nil, fmt.Errorf("ensure %s actor: %w", store.GateActorID, err)
-			}
-			s.reviewGateKick = make(chan struct{}, 1)
-			go newReviewGateLoop(s, cmp.Or(cfg.EventPoll, reviewGateEvery)).run(cfg.BackgroundCtx)
-			go lockSweepLoop(cfg.BackgroundCtx, cmp.Or(cfg.EventPoll, reviewSyncEvery), s.syncGatedRepos)
 		}
 
 		// The body lock sweep (WL-REQ-1868), gated like the loops above.
@@ -1656,6 +1651,10 @@ func NewServer(st *store.Store, cfg Config) (http.Handler, http.Handler, error) 
 				s.sweepEvents(ctx, cfg.EventRetention, retention)
 			})
 		}
+	}
+
+	if err := s.startGitHubLoops(); err != nil {
+		return nil, nil, err
 	}
 
 	return s.observe(mux), admin, nil

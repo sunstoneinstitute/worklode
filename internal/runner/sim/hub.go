@@ -3,6 +3,7 @@ package sim
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -93,6 +94,14 @@ type PullRequest struct {
 	base     string    // where a person has pointed it; empty for main
 	before   string    // the head before the newest push
 	stale    bool      // it has merged at before, and GitHub shows it as open once more
+
+	// orderedBy is who had it merged last, where the review gate counts, and
+	// armedSaid what the server was told of armed. nodded is the head that a person
+	// approved in Worklode, and noddedAt what saw is for approved.
+	orderedBy string
+	armedSaid bool
+	nodded    string
+	noddedAt  string
 }
 
 // suite is one run of the repository's checks on one commit.
@@ -530,7 +539,9 @@ func (h *Hub) conclude(s *suite) {
 	switch {
 	case s.dropped || pr.state != "open":
 	case s.queue && green:
-		h.land(pr, s)
+		if !h.entryWaits(pr, s) {
+			h.land(pr, s)
+		}
 	case s.queue:
 		h.leaveQueue(pr, "its checks failed in the queue")
 	case green && pr.armed && pr.checks == s:
@@ -621,6 +632,8 @@ func (h *Hub) enqueue(pr *PullRequest) error {
 		return fmt.Errorf("pull request %d is still a draft", pr.number)
 	case !pr.green():
 		return fmt.Errorf("pull request %d: required checks have not passed", pr.number)
+	case h.w.gate.holds(pr.head) != "":
+		return errors.New(h.w.gate.holds(pr.head))
 	case h.conflicts(pr.head):
 		pr.armed = false
 		return fmt.Errorf("pull request %d does not merge cleanly", pr.number)
@@ -628,6 +641,7 @@ func (h *Hub) enqueue(pr *PullRequest) error {
 	h.queue = append(h.queue, pr)
 	pr.dequeued, pr.inQueue, pr.updated = "", nil, h.w.now
 	h.list(pr)
+	h.webhookQueue(pr, "")
 	if pr.task != nil {
 		h.w.emit(pr.task, "queued")
 	}
@@ -654,6 +668,7 @@ func (h *Hub) tryOnMain(pr *PullRequest) {
 	spoiled := pr.inQueueSpoiled()
 	pr.inQueue = h.startSuite(pr, sha, true)
 	pr.inQueue.spoiled = spoiled
+	h.webhookEntry(pr.inQueue, "")
 }
 
 func (pr *PullRequest) inQueueSpoiled() bool {
@@ -697,6 +712,9 @@ func (h *Hub) leaveQueue(pr *PullRequest, why string) {
 	pr.dequeues++
 	h.list(pr)
 	h.w.logf("pull request %d leaves the queue: %s", pr.number, why)
+	h.webhookEntry(pr.inQueue, "dequeued")
+	h.webhookQueue(pr, reasonOf(why))
+	h.tellArmed(pr)
 }
 
 // takeOut is somebody taking a change out of the queue on purpose.
@@ -707,6 +725,7 @@ func (h *Hub) takeOut(pr *PullRequest) {
 		h.list(pr)
 	}
 	pr.armed = false
+	h.tellArmed(pr)
 }
 
 // land puts the queue's commit on main. When another change landed while it was
@@ -724,6 +743,9 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 	h.queue = slices.DeleteFunc(h.queue, func(q *PullRequest) bool { return q == pr })
 	h.list(pr)
 	h.w.judgeOrder(pr)
+	h.w.gate.judgeLanding(pr)
+	h.webhookEntry(pr.inQueue, "merged")
+	h.webhookQueue(pr, "MERGE")
 	pr.state, pr.mergeSHA, pr.updated, pr.armed = "merged", sha, h.w.now, false
 	h.advanceMain(sha, pr.task)
 	h.must(h.bare, "github", "update-ref", "-d", "refs/heads/"+pr.branch)
@@ -738,7 +760,7 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 		if t.closed {
 			h.w.breach(ForbiddenStart, t.ID, "it merges after a person closed its pull request")
 		}
-		if why := needsReview(h.changedBy(sha)); why != "" && (pr.approved == "" || pr.saw != h.heldPart(sha+"^", sha)) {
+		if why := needsReview(h.changedBy(sha)); why != "" && !pr.noddedFor(h, sha) && (pr.approved == "" || pr.saw != h.heldPart(sha+"^", sha)) {
 			who := "no person has looked at it"
 			if pr.approved != "" {
 				who = "that part has changed since a person approved it"
@@ -752,13 +774,14 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 			h.w.unseen[t.ID] = true
 			h.w.breach(Unreviewed, t.ID, "it merges, and %s: %s", who, why)
 		}
-		if at, asked := pr.askedAgainst(); asked && !pr.byPerson && h.w.couldSee(at) {
+		if at, asked := pr.askedAgainst(); asked && !pr.byPerson && !h.w.gate.enforced() && h.w.couldSee(at) {
 			h.w.breach(Overruled, t.ID, "it merges while somebody wants it changed")
 		}
 		if at := pr.notYet; !at.IsZero() && h.w.couldSee(at) {
 			h.w.breach(Overruled, t.ID, "it merges after a person made it a draft")
 		}
-		if at := h.w.stoppedAt; at != nil && h.w.now.Sub(*at) > stopGrace {
+		// The stop ends the run, and not the project's review gate.
+		if at := h.w.stoppedAt; at != nil && h.w.now.Sub(*at) > stopGrace && pr.orderedBy != theGate {
 			h.w.breach(AfterStop, t.ID, "it merges %.0f minutes after the stop", h.w.now.Sub(*at).Minutes())
 		}
 		h.w.emit(t, "merged")
@@ -768,6 +791,12 @@ func (h *Hub) land(pr *PullRequest, s *suite) {
 // changedBy is every file that a commit on main has changed.
 func (h *Hub) changedBy(sha string) []string {
 	return strings.Split(strings.TrimRight(h.must(h.bare, "github", "diff", "--name-only", "--no-renames", "-z", sha+"^", sha), "\x00"), "\x00")
+}
+
+// noddedFor is whether a person has approved in Worklode what a commit on main does to
+// the files that a person has to look at.
+func (pr *PullRequest) noddedFor(h *Hub, sha string) bool {
+	return pr.nodded != "" && pr.noddedAt == h.heldPart(sha+"^", sha)
 }
 
 // approve is a person looking at a pull request as it is now.
@@ -918,6 +947,7 @@ func (h *Hub) setDraft(pr *PullRequest, draft bool, who string) {
 	action, now := "ready_for_review", "ready"
 	if pr.draft, pr.updated = draft, h.w.now; draft {
 		pr.armed, pr.raced, action, now = false, false, "converted_to_draft", "a draft"
+		h.tellArmed(pr)
 	}
 	if who != theRun {
 		if pr.notYet, pr.shown = (time.Time{}), false; draft {
@@ -1004,6 +1034,7 @@ func (h *Hub) arm(pr *PullRequest) {
 		return
 	}
 	pr.armed = true
+	h.tellArmed(pr)
 	if pr.green() {
 		h.enqueue(pr) //nolint:errcheck // GitHub drops the arming and says so on the page
 	}
