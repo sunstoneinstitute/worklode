@@ -317,7 +317,7 @@ test("a refusal shows the server's reason and changes nothing", async () => {
   server.use(http.post("/api/v1/docs/:id/accept", () => HttpResponse.json({ error: "a reviewer asked for changes" }, { status: 409 })))
   await renderApp(PLAN)
   await confirm("Accept", "Accept WL-PLAN-7")
-  expect(await screen.findByRole("alert")).toHaveTextContent("a reviewer asked for changes")
+  expect(await screen.findByRole("alert")).toHaveTextContent("A reviewer asked for changes.")
   expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled()
 })
 

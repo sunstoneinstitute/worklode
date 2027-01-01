@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
-import { defineConfig, loadEnv } from 'vite'
+import { type Plugin, defineConfig, loadEnv } from 'vite'
 
 // The SPA's routes (WL-REQ-1305) as one regex, "$param" matching one segment
 const spaRoute = new RegExp(
@@ -19,6 +19,26 @@ function keepInVite(url: string): boolean {
   return viteOwned.test(p) || spaRoute.test(p)
 }
 
+/**
+ * Takes out the `<style>` that Radix's select draws beside its list, which the
+ * server's CSP refuses (WL-REQ-1304); src/index.css has its rules. The build
+ * stops when a new version of the library no longer has it in this form.
+ */
+function noSelectStyle(): Plugin {
+  const drawn = /\/\* @__PURE__ \*\/ jsx\(\s*"style",\s*\{\s*dangerouslySetInnerHTML: \{\s*__html: `\[data-radix-select-viewport\][^`]*`\s*\},\s*nonce\s*\}\s*\),/
+  return {
+    name: 'no-select-style',
+    apply: 'build',
+    transform: {
+      filter: { id: /@radix-ui\/react-select\/dist\/index\.mjs$/ },
+      handler(code) {
+        if (!drawn.test(code)) this.error('@radix-ui/react-select no longer draws its <style> as noSelectStyle in vite.config.ts expects')
+        return { code: code.replace(drawn, ''), map: null }
+      },
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   // Includes VITE_* variables from the shell, e.g. `VITE_API_MOCKS=off pnpm dev`
@@ -26,10 +46,12 @@ export default defineConfig(({ mode }) => {
   const mocksOff = env.VITE_API_MOCKS === 'off'
 
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), noSelectStyle()],
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, './src'),
+        // The server's CSP refuses the style it would inject
+        'react-style-singleton': path.resolve(import.meta.dirname, './src/lib/no-injected-style.ts'),
       },
     },
     build: {

@@ -45,7 +45,7 @@ function seed(): Detail[] {
     row(4, {
       entity_kind: "deliverable", entity_id: "DP-DEL-1", title: "Glacier dataset", url: "/projects/p2/deliverables", project: "p2", project_name: "Data platform",
       subject_revision: "", waiting_on: "someone_else", required_actor: "ada", required_actor_name: "Ada Lovelace",
-      decide: { allowed: false, reason: "nothing has been designated for review yet" },
+      decide: { allowed: false, reason: "no version has been chosen for review yet" },
     }),
     row(5, {
       entity_kind: "pr", entity_id: "acme/site#8", title: "Read the new column", url: "https://github.com/acme/site/pull/8", task: "WL-2", review_kind: "impact",
