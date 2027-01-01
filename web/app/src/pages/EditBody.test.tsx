@@ -130,6 +130,45 @@ test("a lost lock keeps the unsaved blocks read-only until retaken", async () =>
   expect(draftKey()).toBeUndefined()
 })
 
+describe("a text somebody else has locked", () => {
+  const held = (can_unlock: boolean) => {
+    db.crew.push({ actor: "u2", display_name: "Bea Ortiz" })
+    db.locks.set("rule:7", { holder: "u2", can_unlock })
+  }
+
+  test("says so until they leave, and then edits the text they saved", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    try {
+      held(false)
+      await renderApp("/projects/web/rule/7/edit")
+      await userEvent.click(await screen.findByRole("button", { name: "Read only" }))
+      expect(screen.getByRole("status")).toHaveTextContent("Read only: someone else is editing this.")
+      rule().body = "Bea wrote this\n"
+      db.locks.delete("rule:7")
+      await vi.advanceTimersByTimeAsync(10_000)
+      await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Nobody is editing this any more."))
+      await userEvent.click(screen.getByRole("button", { name: "Edit it" }))
+      await waitFor(async () => expect(await body()).toHaveAttribute("contenteditable", "true"))
+      expect(await body()).toHaveTextContent("Bea wrote this")
+      expect(screen.queryByText(/is editing this|Nobody is editing/)).not.toBeInTheDocument()
+      await typeAndSave("Me too. ")
+      await waitFor(() => expect(rule().body).toBe("Me too. Bea wrote this\n"))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test("is free at once for whoever unlocks it", async () => {
+    held(true)
+    await renderApp("/projects/web/rule/7/edit")
+    await userEvent.click(await screen.findByRole("button", { name: "Unlock" }))
+    await userEvent.click(screen.getByRole("button", { name: "Unlock" }))
+    await screen.findByRole("dialog", { name: "Unlocked." })
+    await userEvent.click(screen.getByRole("button", { name: "OK" }))
+    expect(screen.getByRole("status")).toHaveTextContent("Nobody is editing this any more.")
+  })
+})
+
 test("an existing draft opens before the server's blocks, and Discard draft goes back to them", async () => {
   await renderApp("/projects/web/rule/7/edit")
   await waitFor(async () => expect(await body()).toHaveAttribute("contenteditable", "true"))

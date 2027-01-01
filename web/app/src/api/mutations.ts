@@ -247,6 +247,13 @@ export async function takeBodyLock(kind: LockKind, id: string): Promise<{ ok: tr
   throw failure(error as ErrorResponse, response)
 }
 
+/** The lock as it stands, with no holder when it is free */
+export async function readBodyLock(kind: LockKind, id: string): Promise<BodyLock> {
+  const { data, error, response } = await api.GET("/api/v1/locks/{kind}/{id}", { params: { path: { kind, id } } })
+  if (error) throw failure(error, response)
+  return data
+}
+
 /** Checks a session in; a 409 means the session has ended */
 export async function checkInBodyLock(
   kind: LockKind,

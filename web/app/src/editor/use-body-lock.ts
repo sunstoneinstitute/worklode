@@ -4,11 +4,14 @@ import {
   type LockKind,
   type LockLost,
   checkInBodyLock,
+  readBodyLock,
   releaseBodyLock,
   takeBodyLock,
 } from "@/api/mutations"
 
 export const LOCK_CHECK_IN_MS = 60_000
+/** How often a page that waits for somebody else's lock looks whether it is free */
+export const LOCK_LOOK_MS = 10_000
 
 /** Why a lock was lost, for "You no longer hold the lock (...)" */
 export const LOST_REASON: Record<string, string> = {
@@ -21,7 +24,8 @@ export const LOST_REASON: Record<string, string> = {
 export type BodyLockState =
   | { status: "taking" }
   | { status: "held"; session: string; touch: () => void; lose: (lost: LockLost) => void }
-  | { status: "locked"; lock: BodyLock; retry: () => void }
+  /** `lock` has no holder once it is free again. `freed` says that this page unlocked it. */
+  | { status: "locked"; lock: BodyLock; retry: () => void; freed: () => void }
   | { status: "lost"; lost: LockLost; retry: () => void }
   | { status: "failed"; retry: () => void }
 
@@ -44,7 +48,8 @@ const pending = new Map<string, Promise<unknown>>()
  * changes (WL-REQ-1868). On a pagehide with `dirty`, `onBeforeRelease`
  * runs first, so the page can keep its blocks as a browser draft. A 409
  * check-in, or `lose()` after a refused save, moves to `lost`; `retry()`
- * takes the lock again. With no `id` the hook does nothing and stays `taking`.
+ * takes the lock again. While somebody else holds the lock the page keeps
+ * looking, so `locked` says when it is free, or who took it next. With no `id` the hook does nothing and stays `taking`.
  */
 export function useBodyLock(
   kind: LockKind,
@@ -159,10 +164,35 @@ export function useBodyLock(
     }
   }, [kind, id, attempt, retry])
 
+  const waiting = outcome.status === "locked"
+  const stands = useCallback((lock: BodyLock) => setOutcome((now) => (now.status === "locked" ? { status: "locked", lock } : now)), [])
+  const freed = useCallback(() => setOutcome((now) => (now.status === "locked" ? { ...now, lock: { ...now.lock, holder: "" } } : now)), [])
+  useEffect(() => {
+    if (!waiting || id === undefined) return
+    let over = false
+    const look = () => {
+      if (document.visibilityState === "hidden") return
+      readBodyLock(kind, id).then(
+        (lock) => {
+          if (!over) stands(lock)
+        },
+        () => {}, // looked at again soon
+      )
+    }
+    const timer = setInterval(look, LOCK_LOOK_MS)
+    document.addEventListener("visibilitychange", look)
+    return () => {
+      over = true
+      clearInterval(timer)
+      document.removeEventListener("visibilitychange", look)
+    }
+  }, [kind, id, waiting, stands])
+
   switch (outcome.status) {
     case "held":
       return { ...outcome, touch, lose }
     case "locked":
+      return { ...outcome, retry, freed }
     case "lost":
     case "failed":
       return { ...outcome, retry }

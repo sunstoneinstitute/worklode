@@ -3,6 +3,7 @@ import type { LockKind } from "@/api/mutations"
 import { useCrew } from "@/api/queries"
 import { Button } from "@/components/ui/button"
 import { LockedDialog } from "@/editor/LockedDialog"
+import { LockedNote } from "@/editor/LockedNote"
 import { type BodyLockState, LOST_REASON } from "@/editor/use-body-lock"
 
 /** What a form's richtext field says about its lock (WL-REQ-1892); only that field is held back */
@@ -18,6 +19,7 @@ export function BodyLockNotes({ kind, id, lock }: { kind: LockKind; id: string; 
         kind={kind}
         id={id}
         lock={lock.lock}
+        onUnlocked={lock.freed}
         onClose={() => setDialog(false)}
         onReadOnly={() => setDialog(false)}
         onGoToDocument={() => {
@@ -26,9 +28,7 @@ export function BodyLockNotes({ kind, id, lock }: { kind: LockKind; id: string; 
         }}
       />
     ) : (
-      <p role="status" className="text-sm">
-        Read only: {name} is editing this text.
-      </p>
+      <LockedNote lock={lock.lock} held={`Read only: ${name} is editing this text.`} onEdit={lock.retry} />
     )
   }
   if (lock.status === "lost") {

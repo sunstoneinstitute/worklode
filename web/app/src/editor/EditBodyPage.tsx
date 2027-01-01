@@ -20,6 +20,7 @@ import { BodyView } from "./BodyView"
 import { CommentPanel } from "./CommentPanel"
 import { ConflictPane } from "./ConflictPane"
 import { LockedDialog } from "./LockedDialog"
+import { LockedNote } from "./LockedNote"
 import { sha256Hex } from "./bytes"
 import { type BodyComments, type SelectionAnchor, openRanges } from "./threads"
 import { LOST_REASON, useBodyLock } from "./use-body-lock"
@@ -149,11 +150,24 @@ function BodyEditPage({
     if (lock.status === "lost") lock.retry()
   }
 
-  async function takeTheirs() {
+  /** Puts the text as it is stored now in the editor; false when it could not be read */
+  async function showStored() {
     const fresh = await reload()
-    if (!fresh) return
+    if (!fresh) return false
     current.current = fresh.blocks
     setBase((b) => ({ blocks: fresh.blocks, sha: fresh.body_sha256, key: b.key + 1 }))
+    return true
+  }
+
+  /** Takes a lock that is free again. Whoever held it may have saved a newer text, so that is read first. */
+  async function startEditing() {
+    if (!dirty) await showStored()
+    setDialog(true)
+    if (lock.status === "locked") lock.retry()
+  }
+
+  async function takeTheirs() {
+    if (!(await showStored())) return
     setDirty(false)
     setConflict(null)
     draft.clear()
@@ -180,7 +194,7 @@ function BodyEditPage({
         </Button>
       </div>
       {spec && <p className="text-sm">A spec's text changes through its rules, so this is read-only.</p>}
-      {lock.status === "locked" && !dialog && <p role="status">Read only: someone else is editing this.</p>}
+      {lock.status === "locked" && !dialog && <LockedNote lock={lock.lock} held="Read only: someone else is editing this." onEdit={() => void startEditing()} />}
       {lock.status === "lost" && (
         <div role="status" className="flex flex-wrap items-center gap-4">
           <p>
@@ -239,12 +253,10 @@ function BodyEditPage({
           kind={target.kind}
           id={loaded.lockId}
           lock={lock.lock}
+          onUnlocked={lock.freed}
           onClose={() => setDialog(false)}
           onReadOnly={() => setDialog(false)}
-          onGoToDocument={() => {
-            setDialog(true)
-            lock.retry()
-          }}
+          onGoToDocument={() => void startEditing()}
         />
       )}
       <UnsavedChangesDialog
