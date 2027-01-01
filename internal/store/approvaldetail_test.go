@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"testing"
 	"time"
 
@@ -214,5 +215,40 @@ func TestListApprovalsNarrows(t *testing.T) {
 				break
 			}
 		}
+	}
+}
+
+// TestGetApprovalDetailImpact: an impact review names what changed upstream
+// apart from the revision the earlier approval was for, and lists that
+// revision's own references.
+func TestGetApprovalDetailImpact(t *testing.T) {
+	t.Parallel()
+	s := openTaskStore(t)
+	if err := s.Tx(t.Context(), func(tx *sql.Tx) error {
+		_, _, err := UpsertPR(tx, PullRequest{
+			Repo: "acme/up", Number: 30, Title: "Rename the column", URL: "https://github.com/acme/up/pull/30",
+			State: "open", HeadRef: "x", HeadSHA: "up-b", OpenedAt: taskTestNow,
+		}, "")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tx := mustBegin(t, s)
+	id := impactFixture(t, tx, "acme/up#30", "acme/dep#30", "stig")
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.GetApprovalDetail(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := model.GovernedReference{Kind: "pr", ID: "acme/up#30", Revision: "up-b",
+		Title: "Rename the column", URL: "https://github.com/acme/up/pull/30"}
+	if d.ReviewedRevision != "dep-a" || d.Upstream == nil || *d.Upstream != upstream {
+		t.Errorf("reviewed %q, upstream %+v; want dep-a and %+v", d.ReviewedRevision, d.Upstream, upstream)
+	}
+	upstream.Revision = "up-a"
+	if len(d.Governed) != 1 || d.Governed[0] != upstream {
+		t.Errorf("governed = %+v, want %+v", d.Governed, upstream)
 	}
 }

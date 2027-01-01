@@ -178,6 +178,12 @@ func TestApprovalQueueWithoutAnIdentity(t *testing.T) {
 	if d := approvalPage(t, h, "", id); d.WriteNote == nil || d.WriteNote.Allowed {
 		t.Errorf("note = %+v, want it refused without an identity", d.WriteNote)
 	}
+	rr := sessionAPI(t, h, "", "POST", fmt.Sprintf("/api/v1/approvals/%d/decide", seeded.ID),
+		model.DecideApprovalInput{Verdict: "approve"})
+	if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "sign in") {
+		t.Errorf("decide without an identity = %d %s, want 403 saying to sign in", rr.Code, rr.Body)
+	}
+	assertUntouched(t, st, seeded.ID)
 }
 
 // TestApprovalQueueStaleGroups: a token whose groups are stale is told so on

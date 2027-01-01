@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sunstoneinstitute/worklode/internal/designdoc"
 	"github.com/sunstoneinstitute/worklode/internal/kg/iri"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
@@ -331,6 +332,89 @@ func reviewRoster(ctx context.Context, db rowsQueryer, r *model.Review) ([]strin
 	return collectRows(rows, fmt.Sprintf("load roster of review %d", r.ID), scanString)
 }
 
+// describeReviews fills in what each review's row holds only as ids: the
+// project, name and address of its subject, its roster, and the names of the
+// people on it.
+func describeReviews(ctx context.Context, db rowsQueryer, reviews []*model.Review) error {
+	if len(reviews) == 0 {
+		return nil
+	}
+	byID := make(map[int64]*model.Review, len(reviews))
+	ids := make([]int64, 0, len(reviews))
+	for _, r := range reviews {
+		r.Reviewers = []string{}
+		byID[r.ID] = r
+		ids = append(ids, r.ID)
+	}
+	rows, err := db.QueryContext(ctx,
+		`SELECT r.id, coalesce(t.project_id, d.project_id, ru.project_id, ''), coalesce(p.key, ''),
+		        coalesce(t.title, d.title, rv.heading, ''), coalesce(d.kind, ''), coalesce(d.number, 0),
+		        coalesce(ru.kind, ''), coalesce(ru.number, 0), coalesce(o.display_name, '')
+		   FROM reviews r
+		   LEFT JOIN tasks t ON t.id = r.task_id
+		   LEFT JOIN docs d ON d.id = r.doc_id
+		   LEFT JOIN rules ru ON ru.id = r.rule_id
+		   LEFT JOIN rule_versions rv ON rv.rule_id = ru.id AND rv.version = ru.version
+		   LEFT JOIN projects p ON p.id = coalesce(t.project_id, d.project_id, ru.project_id)
+		   LEFT JOIN actors o ON o.id = r.opened_by
+		  WHERE r.id = ANY($1)`, ids)
+	if err != nil {
+		return fmt.Errorf("name review subjects: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, ruleNumber int64
+		var project, key, title, docKind, ruleKind, openedBy string
+		var docNumber int
+		if err := rows.Scan(&id, &project, &key, &title, &docKind, &docNumber, &ruleKind, &ruleNumber, &openedBy); err != nil {
+			return fmt.Errorf("name review subjects: %w", err)
+		}
+		r := byID[id]
+		r.Project, r.SubjectTitle, r.OpenedByName = project, title, openedBy
+		switch {
+		case r.Task != "":
+			r.SubjectRef, r.SubjectURL = r.Task, "/tasks/"+r.Task
+		case r.Doc != 0:
+			d := model.Doc{ID: r.Doc, Project: project, ProjectKey: key, Kind: docKind, Number: docNumber}
+			r.SubjectRef, r.SubjectURL = d.FormatRef(), model.DocCanonicalURL(d)
+		case r.PRNumber != 0:
+			r.SubjectRef = fmt.Sprintf("%s#%d", r.PRRepo, r.PRNumber)
+		case r.Rule != 0:
+			r.SubjectRef = designdoc.FormatRuleRef(key, ruleNumber, ruleKind)
+			r.SubjectURL = "/projects/" + project + "/rule/" + strconv.FormatInt(ruleNumber, 10)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("name review subjects: %w", err)
+	}
+
+	roster, err := db.QueryContext(ctx,
+		`SELECT r.id, x.actor_id, coalesce(nullif(a.display_name, ''), x.actor_id)
+		   FROM reviews r
+		   JOIN LATERAL (SELECT actor_id, assigned_at FROM doc_reviewers WHERE doc_id = r.doc_id
+		      UNION ALL SELECT actor_id, assigned_at FROM task_reviewers WHERE task_id = r.task_id) x ON true
+		   LEFT JOIN actors a ON a.id = x.actor_id
+		  WHERE r.id = ANY($1)
+		  ORDER BY r.id, x.assigned_at, x.actor_id`, ids)
+	if err != nil {
+		return fmt.Errorf("load review rosters: %w", err)
+	}
+	defer roster.Close()
+	for roster.Next() {
+		var id int64
+		var actor, name string
+		if err := roster.Scan(&id, &actor, &name); err != nil {
+			return fmt.Errorf("load review rosters: %w", err)
+		}
+		byID[id].Reviewers = append(byID[id].Reviewers, actor)
+		byID[id].ReviewerNames = append(byID[id].ReviewerNames, name)
+	}
+	if err := roster.Err(); err != nil {
+		return fmt.Errorf("load review rosters: %w", err)
+	}
+	return nil
+}
+
 // GetReview returns one review with its roster, threads (each with its
 // messages) and rounds, and for an open review of a change its pull requests and
 // gate. A missing review is ErrNotFound.
@@ -355,10 +439,9 @@ func getReview(ctx context.Context, db rowsQueryer, id int64) (*model.Review, er
 	if err != nil {
 		return nil, err
 	}
-	if r.Reviewers, err = reviewRoster(ctx, db, r); err != nil {
+	if err := describeReviews(ctx, db, []*model.Review{r}); err != nil {
 		return nil, err
 	}
-	r.Reviewers = nonNil(r.Reviewers)
 	if err := db.QueryRowContext(ctx,
 		`SELECT coalesce((SELECT payload->>'wl:reason' FROM events
 		   WHERE type = 'wl:ReviewOpened' AND payload->>'wl:subject' = $1 AND payload->>'wl:reason' IS NOT NULL
@@ -409,9 +492,9 @@ func reviewThreads(ctx context.Context, db rowsQueryer, reviewID int64) ([]model
 }
 
 // ListReviews lists reviews newest-opened last, without threads or rounds.
-// Reviewer keeps the reviews whose roster names that actor; Open keeps the
-// reviews not yet closed. An open review of a change comes with its pull requests
-// and gate.
+// Project keeps the reviews of that project's own subjects; Reviewer keeps the
+// reviews whose roster names that actor; Open keeps the reviews not yet closed.
+// An open review of a change comes with its pull requests and gate.
 func (s *Store) ListReviews(ctx context.Context, p model.ReviewListParams) ([]model.Review, error) {
 	return s.listReviews(ctx, p, nil)
 }
@@ -431,6 +514,11 @@ func (s *Store) listReviews(ctx context.Context, p model.ReviewListParams, keep 
 	add := func(cond string, arg any) {
 		args = append(args, arg)
 		conds = append(conds, strings.ReplaceAll(cond, "$?", "$"+strconv.Itoa(len(args))))
+	}
+	if p.Project != "" {
+		add(`EXISTS (SELECT 1 FROM tasks x WHERE x.id = r.task_id AND x.project_id = $?
+		   UNION ALL SELECT 1 FROM docs x WHERE x.id = r.doc_id AND x.project_id = $?
+		   UNION ALL SELECT 1 FROM rules x WHERE x.id = r.rule_id AND x.project_id = $?)`, p.Project)
 	}
 	if p.Subject != "" {
 		add(`r.subject = $?`, p.Subject)
@@ -481,16 +569,12 @@ func (s *Store) listReviews(ctx context.Context, p model.ReviewListParams, keep 
 				kept = append(kept, r)
 			}
 		}
-		out = kept
+		out, refs = kept, make([]*model.Review, len(kept))
 	}
-	// ponytail: one roster query per review; batch it if review lists grow long.
 	for i := range out {
-		if out[i].Reviewers, err = reviewRoster(ctx, s.db, &out[i]); err != nil {
-			return nil, err
-		}
-		out[i].Reviewers = nonNil(out[i].Reviewers)
+		refs[i] = &out[i]
 	}
-	return out, nil
+	return out, describeReviews(ctx, s.db, refs)
 }
 
 // ReviewEvents reads what review id gained after message seq after: its

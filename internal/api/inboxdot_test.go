@@ -21,14 +21,15 @@ import (
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/api"
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
-// TestInboxDotOnReviewsPage pins the indicator on a page that knows nothing
-// about inboxes: /reviews shows the dot for a signed-in actor with one
+// TestInboxDotOnAnyPage pins the indicator on a page that knows nothing
+// about inboxes: /intake shows the dot for a signed-in actor with one
 // review awaiting them directly (WL-REQ-347 bucket 1), and loses it once
 // that review is decided.
-func TestInboxDotOnReviewsPage(t *testing.T) {
+func TestInboxDotOnAnyPage(t *testing.T) {
 	t.Parallel()
 	st, h, iss := newOIDCServer(t, api.Config{})
 
@@ -63,29 +64,23 @@ func TestInboxDotOnReviewsPage(t *testing.T) {
 		t.Fatalf("seeded approval not found in the awaiting queue")
 	}
 
-	rr := withSession(t, h, "GET", "/reviews", session, "")
+	rr := withSession(t, h, "GET", "/intake", session, "")
 	if rr.Code != http.StatusOK {
-		t.Fatalf("/work status = %d, body %s", rr.Code, rr.Body.String())
+		t.Fatalf("/intake status = %d, body %s", rr.Code, rr.Body.String())
 	}
 	if body := rr.Body.String(); !strings.Contains(body, `class="dot dot-alert"`) {
-		t.Errorf("/reviews: no inbox dot for an actor with one review awaiting\n%s", body)
-	}
-	if !inboxHasItems(t, h, session) {
-		t.Error("indicator = false for an actor with one review awaiting")
+		t.Errorf("/intake: no inbox dot for an actor with one review awaiting\n%s", body)
 	}
 
-	decidePath := "/approvals/" + strconv.FormatInt(approvalID, 10) + "/decide"
-	decideRR := withSession(t, h, "POST", decidePath, session, "decision=approve")
-	if decideRR.Code != http.StatusSeeOther {
+	decideRR := sessionAPI(t, h, session, "POST", "/api/v1/approvals/"+strconv.FormatInt(approvalID, 10)+"/decide",
+		model.DecideApprovalInput{Verdict: "approve"})
+	if decideRR.Code != http.StatusOK {
 		t.Fatalf("decide approval status = %d, body %s", decideRR.Code, decideRR.Body.String())
 	}
 
-	rr2 := withSession(t, h, "GET", "/reviews", session, "")
+	rr2 := withSession(t, h, "GET", "/intake", session, "")
 	if body := rr2.Body.String(); strings.Contains(body, "dot-alert") {
-		t.Errorf("/reviews: inbox dot still shown after the review was decided\n%s", body)
-	}
-	if inboxHasItems(t, h, session) {
-		t.Error("indicator = true after the review was decided")
+		t.Errorf("/intake: inbox dot still shown after the review was decided\n%s", body)
 	}
 }
 
@@ -96,12 +91,12 @@ func TestInboxDotAbsentSignedOut(t *testing.T) {
 	t.Parallel()
 	_, h, _ := newTestServer(t)
 
-	body := doReq(t, h, "GET", "/reviews", "", nil).Body.String()
+	body := doReq(t, h, "GET", "/intake", "", nil).Body.String()
 	if !strings.Contains(body, `aria-label="Inbox"`) {
-		t.Errorf("/reviews: missing the inbox icon\n%s", body)
+		t.Errorf("/intake: missing the inbox icon\n%s", body)
 	}
 	if strings.Contains(body, "dot-alert") {
-		t.Errorf("/reviews: signed-out request rendered an inbox dot\n%s", body)
+		t.Errorf("/intake: signed-out request rendered an inbox dot\n%s", body)
 	}
 }
 

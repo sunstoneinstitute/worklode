@@ -846,8 +846,6 @@ func (s *server) registerCockpit(r *router) {
 	// navigated page.
 	r.web("POST /preview", s.previewMarkdown)
 	r.web("GET /projects/{id}/{section}", s.navWrap("project_section", s.projectSectionPage))
-	r.web("GET /reviews", s.navWrap("reviews", s.reviewsPage))
-	r.web("GET /approvals/{id}", s.navWrap("reviews", s.approvalPage))
 	// Knowledge is the document index at /docs, which the SPA serves
 	// (WL-REQ-331). /knowledge stays as a redirect so the rule's own spelling
 	// of the URL resolves; it renders no page, so it records no navigation.
@@ -877,15 +875,11 @@ func (s *server) registerCockpit(r *router) {
 	r.web("GET /projects/{proj}/{kind}/{n}/{ver}", s.projectEntityPage)
 	r.web("GET /rules/{ref}", s.ruleRefRedirect)
 	r.web("GET /{ref}", s.refShortcut)
-	// The cockpit's decide form is session-only: an open instance has no
-	// identity to attribute a decision to. Token subjects decide through
+	// The decide form on a document's page is session-only: an open instance
+	// has no identity to attribute a decision to. Everything else decides through
 	// POST /api/v1/approvals/{id}/decide, which checks group freshness
 	// (WL-REQ-1608).
 	r.web("POST /approvals/{id}/decide", s.navWrap("approval_decide", s.requireSession(permApprovalDecide, s.decideApproval)))
-	// The dependent owner's note on an open impact review (WL-REQ-124), the
-	// other half of that lifecycle: written before a prior approver decides,
-	// and a web-session act like the cockpit's decide form.
-	r.web("POST /approvals/{id}/note", s.navWrap("approval_note", s.requireSession(permApprovalNote, s.noteApproval)))
 	r.public("GET /assets/", s.assetHandler())
 }
 
