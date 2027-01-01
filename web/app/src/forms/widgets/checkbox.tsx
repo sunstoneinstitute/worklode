@@ -8,7 +8,7 @@ export function CheckboxWidget(props: WidgetProps) {
       type="checkbox"
       checked={props.value === true}
       onChange={(event) => props.onChange(event.target.checked)}
-      className="mt-0.5 size-4 shrink-0 accent-highlight outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="mt-0.5 size-4 shrink-0 accent-highlight outline-none focus-visible:ring-3 focus-visible:ring-ring/80"
     />
   )
 }

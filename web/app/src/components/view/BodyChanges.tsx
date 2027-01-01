@@ -5,6 +5,7 @@ import { cn } from "cn"
 import { Button } from "@/components/ui/button"
 import { LoadingBlock } from "@/components/ui/load-state"
 import { linkClass } from "@/components/view/app-link"
+import { choiceClass, switchClass } from "@/components/view/switch"
 import { BodyCanvas, BodyView, type ViewEditor, useLinkedTerms } from "@/editor/BodyView"
 import type { Blocks } from "@/editor/BodyEditor"
 import type { ComparedRule, SectionChange } from "@/editor/body-diff"
@@ -154,7 +155,7 @@ export function ChangesSwitch({ from, to, newer = "Draft" }: { from: number; to:
   const plain = view === "draft"
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <div role="group" aria-label="Show" className="inline-flex rounded-full bg-muted p-0.5">
+      <div role="group" aria-label="Show" className={switchClass}>
         <Choice view={undefined} active={!plain}>
           Changes
         </Choice>
@@ -176,10 +177,7 @@ function Choice({ view, active, children }: { view?: string; active: boolean; ch
       type="button"
       aria-pressed={active}
       onClick={() => void navigate({ to: ".", search: ((old: Record<string, unknown>) => ({ ...old, view })) as never, resetScroll: false })}
-      className={cn(
-        "cursor-pointer rounded-full px-3 py-1 font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-        active ? "bg-card text-text-primary shadow-sm" : "text-text-primary/75 hover:text-text-primary",
-      )}
+      className={choiceClass}
     >
       {children}
     </button>

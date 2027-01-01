@@ -7,8 +7,8 @@ import { Dialog, DialogDescription, DialogOverlay, DialogPortal, DialogTitle } f
 const BUTTON = "h-8 cursor-pointer rounded-full px-5 text-sm transition-colors disabled:cursor-default disabled:opacity-50"
 const FILLED = `${BUTTON} border border-button-bg bg-button-bg text-button-text hover:border-primary hover:bg-primary dark:hover:border-highlight dark:hover:bg-highlight dark:hover:text-text-dark`
 const OUTLINED = `${BUTTON} border border-text-primary hover:bg-text-primary hover:text-background dark:hover:border-highlight dark:hover:bg-highlight dark:hover:text-text-dark`
-// Soft red with dark text: red text on the background is under 3:1
-const DISCARD = `${BUTTON} bg-destructive/20 hover:bg-destructive hover:text-text-dark`
+// Soft red with the text colour of the other buttons
+const DISCARD = `${BUTTON} bg-destructive/20 hover:bg-destructive hover:text-background`
 
 /**
  * Asked when leaving a form with unsaved changes (WL-REQ-1812): Save &
