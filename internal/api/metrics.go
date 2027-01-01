@@ -1144,7 +1144,7 @@ func approvalDecisionOutcome(err error) string {
 		return "resolved"
 	case errors.Is(err, store.ErrNotFound):
 		return "not_found"
-	case errors.Is(err, store.ErrApprovalResolved):
+	case errors.Is(err, store.ErrApprovalResolved), errors.As(err, new(*store.ChangedError)):
 		return "conflict"
 	case errors.Is(err, store.ErrSelfApproval):
 		return "refused_self"

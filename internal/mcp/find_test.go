@@ -19,6 +19,10 @@ import (
 type apiRT struct{ h http.Handler }
 
 func (t apiRT) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Body == nil { // as a server hands a request without a body to its handler
+		r = r.Clone(r.Context())
+		r.Body = http.NoBody
+	}
 	rec := httptest.NewRecorder()
 	t.h.ServeHTTP(rec, r)
 	return rec.Result(), nil
