@@ -34,7 +34,7 @@ func textsWithDrafts(ctx context.Context, tx *sql.Tx, id int64) (string, []arran
 	texts, err := arrangedTexts(ctx, tx,
 		`(SELECT x.doc_id, x.position, x.heading, x.rule_id, x.depth, x.slug,
 		         CASE WHEN `+hasNewerDraftSQL+` THEN r.version ELSE x.rule_version END AS rule_version
-		    FROM doc_rules x LEFT JOIN rules r ON r.id = x.rule_id)`, "x.doc_id = $1", id)
+		    FROM `+shownEntriesSQL("doc_rules")+` x LEFT JOIN rules r ON r.id = x.rule_id)`, "x.doc_id = $1", id)
 	return body, texts[id], err
 }
 

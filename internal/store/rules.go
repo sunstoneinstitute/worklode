@@ -354,6 +354,8 @@ func arrangedRules(tx *sql.Tx, table string, docID int64) ([]ruleRow, error) {
 	text := `cv.heading, cv.body, false`
 	if table == "doc_revision_rules" {
 		text = `coalesce(dc.copied_heading, cv.heading), coalesce(dc.copied_body, cv.body), dc.copied_body IS NOT NULL`
+	} else {
+		table = shownEntriesSQL(table)
 	}
 	rows, err := tx.Query(
 		`SELECT dc.rule_id, dc.rule_version, `+text+`, coalesce(dc.anchor, ''), dc.depth
@@ -751,7 +753,7 @@ func (s *Store) ruleArrangements(ctx context.Context, ids []int64) (map[int64][]
 	}
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT dc.rule_id, dc.doc_id, p.key, d.kind, d.number, coalesce(dc.anchor, ''), dc.position, dc.depth, dc.rule_version
-		   FROM doc_entries dc
+		   FROM `+shownEntriesSQL("doc_entries")+` dc
 		   JOIN docs d ON d.id = dc.doc_id
 		   JOIN projects p ON p.id = d.project_id
 		  WHERE dc.rule_id = ANY($1)

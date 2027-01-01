@@ -31,7 +31,8 @@ test("a draft rule shows its facts, text and links", async () => {
   expect(out).toHaveTextContent("This rule refines WL-REQ-10 Launch copy is reviewed (linked by hand)")
   expect(back).toHaveTextContent("WL-REQ-13 Copy needs two reviews supersedes this rule (read from the text)")
   const versions = within(await part("Versions")).getAllByRole("row")
-  expect(versions[1]).toHaveTextContent("2One icon font2026-10-05 10:30no")
+  expect(versions[1]).toHaveTextContent("2One icon font2026-10-05 10:30")
+  expect(versions[1]).not.toHaveTextContent(/yes|no$/) // an old version's blank may only mean nothing recorded it
   expect(versions[2]).toHaveTextContent("1One icon set2026-09-01 09:00yes")
   expect(within(versions[2]).getByRole("link", { name: "One icon set" })).toHaveAttribute("href", `${RULE}/1`)
 })
@@ -75,6 +76,17 @@ test("a first draft and an accepted rule have nothing to compare", async () => {
   expect(screen.queryByRole("group", { name: "Show" })).not.toBeInTheDocument()
   await router.navigate({ to: "/projects/p1/rule/10" as never })
   await heading("WL-REQ-10: Launch copy is reviewed")
+  expect(screen.queryByRole("group", { name: "Show" })).not.toBeInTheDocument()
+})
+
+test.each(["withdrawn", "superseded"])("a %s rule shows its text, not a draft's changes", async (status) => {
+  db.rules.find((r) => r.id === 11)!.status = status
+  await renderApp(RULE)
+  const text = await part("Text")
+  expect(await within(text).findByLabelText("Body")).toHaveTextContent("Every icon comes from one font.")
+  await heading("WL-RULE-11: One icon font")
+  expect(marks(text)).toEqual([])
+  expect(text).not.toHaveTextContent("Draft")
   expect(screen.queryByRole("group", { name: "Show" })).not.toBeInTheDocument()
 })
 

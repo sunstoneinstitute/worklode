@@ -229,10 +229,10 @@ func TestPlanVersionAccepted(t *testing.T) {
 	wantDocFlags(t, s, plan.ID, "re-accepted", "nyyny")
 }
 
-// TestVersionAcceptedMigration runs the fill over histories written before the
-// flag existed.
-func TestVersionAcceptedMigration(t *testing.T) {
-	t.Parallel()
+// beforeVersionAccepted is a store at the migration before version-accepted, a
+// func that runs a statement on it, and one that applies that migration.
+func beforeVersionAccepted(t *testing.T) (*Store, func(q string, args ...any), func()) {
+	t.Helper()
 	s := OpenUnmigratedTestStore(t)
 	entries, err := os.ReadDir(MigrationsDirForTests())
 	if err != nil {
@@ -246,16 +246,106 @@ func TestVersionAcceptedMigration(t *testing.T) {
 			}
 		}
 	}
-	if err := s.Migrate(migrationsThrough(t, version-1)); err != nil {
-		t.Fatalf("migrate through %d: %v", version-1, err)
+	through := func(n int) {
+		t.Helper()
+		if err := s.Migrate(migrationsThrough(t, n)); err != nil {
+			t.Fatalf("migrate through %d: %v", n, err)
+		}
 	}
-	db := s.DBForTests()
+	through(version - 1)
 	exec := func(q string, args ...any) {
 		t.Helper()
-		if _, err := db.Exec(q, args...); err != nil {
+		if _, err := s.DBForTests().Exec(q, args...); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
+	return s, exec, func() { t.Helper(); through(version) }
+}
+
+// TestVersionAcceptedMigrationUnloggedWithdrawal: a rule whose withdrawal
+// state_log does not hold is accepted where an accepted spec showed its newest
+// version, or a rule.accepted event followed it, and nowhere else (WL-REQ-1909).
+func TestVersionAcceptedMigrationUnloggedWithdrawal(t *testing.T) {
+	t.Parallel()
+	s, exec, migrate := beforeVersionAccepted(t)
+	exec(`INSERT INTO projects (id, name, key) VALUES ('p1', 'P1', 'P1')`)
+	at := func(minute int) string { return fmt.Sprintf("2026-10-01T10:%02d:00Z", minute) }
+	event := func(id int, typ, payload, when string) {
+		t.Helper()
+		exec(`INSERT INTO events (id, source, external_id, type, payload, received_at) OVERRIDING SYSTEM VALUE
+		      VALUES ($1::bigint, 'cli', $1::bigint::text, $2, $3, $4::timestamptz + interval '400 milliseconds')`, id, typ, payload, when)
+	}
+	// Spec 1 is accepted in minute 10 as its version 2 and is now at version 4.
+	// Spec 2 never left draft. Spec 3 is withdrawn, which only an accepted one is.
+	for id, d := range map[int]struct {
+		status  string
+		version int
+	}{1: {"accepted", 4}, 2: {"draft", 1}, 3: {"withdrawn", 1}} {
+		exec(`INSERT INTO docs (id, project_id, kind, number, slug, title, body, status, version, created_at, updated_at)
+		      OVERRIDING SYSTEM VALUE VALUES ($1::bigint, 'p1', 'spec', $1::bigint, $2, 'D', '', $3, $4, $5::timestamptz, $6::timestamptz)`,
+			id, fmt.Sprintf("d%d", id), d.status, d.version, at(0), at(40))
+	}
+	for v, minute := range []int{5, 10, 20} {
+		exec(`INSERT INTO doc_versions (doc_id, version, body, title, created_at) VALUES (1, $1, '', 'D', $2::timestamptz)`, v+1, at(minute))
+	}
+	event(1, "doc.accept", `{}`, at(10))
+	exec(`INSERT INTO state_log (entity_kind, entity_id, change, event_id, at) VALUES ('doc', '1', '{"field":"status","old":"draft","new":"accepted"}', 1, $1::timestamptz + interval '1 second')`, at(10))
+	event(2, "rule.accepted", `{"rule":"P1-RULE-9"}`, at(30))
+	event(3, "rule.accepted", `{"rule":"P1-RULE-10"}`, at(2))
+
+	type shown struct{ doc, docVersion, version int } // docVersion 0 is the arrangement now
+	rules := []struct {
+		name, status, changes string
+		written               int
+		shown                 []shown
+		want                  string
+	}{
+		{"shown in the version accepted", "withdrawn", "e", 1, []shown{{1, 1, 1}, {1, 2, 1}}, "y"},
+		{"landed in a later version", "superseded", "ee", 15, []shown{{1, 2, 1}, {1, 3, 2}}, "yy"},
+		{"shown now", "withdrawn", "e", 25, []shown{{1, 0, 1}}, "y"},
+		{"shown in a withdrawn spec", "withdrawn", "e", 1, []shown{{3, 0, 1}}, "y"},
+		{"shown, then normalized", "withdrawn", "en", 1, []shown{{1, 2, 1}}, "yy"},
+		{"dropped before the accept", "withdrawn", "e", 1, []shown{{1, 1, 1}}, "n"},
+		{"shown in a draft only", "withdrawn", "e", 1, []shown{{2, 0, 1}}, "n"},
+		{"a newer draft the spec did not show", "withdrawn", "ee", 15, []shown{{1, 2, 1}, {1, 0, 1}}, "yn"},
+		// Rules 9 and 10 are the ones the rule.accepted events name.
+		{"accepted on its own", "withdrawn", "e", 1, nil, "y"},
+		{"an accept before its newest version", "withdrawn", "ee", 5, nil, "yn"},
+		{"in no spec", "withdrawn", "e", 1, nil, "n"},
+	}
+	for i, r := range rules {
+		exec(`INSERT INTO rules (id, project_id, number, status, version) VALUES ($1, 'p1', $1, $2, $3)`, i+1, r.status, len(r.changes))
+		for v, c := range r.changes {
+			exec(`INSERT INTO rule_versions (rule_id, version, heading, body, created_at, change)
+			      VALUES ($1, $2, 'H', '', $3::timestamptz, CASE $4 WHEN 'n' THEN 'normalize' ELSE 'edit' END)`, i+1, v+1, at(r.written), string(c))
+		}
+		for _, a := range r.shown {
+			if a.docVersion == 0 {
+				exec(`INSERT INTO doc_rules (doc_id, position, rule_id, rule_version, depth) VALUES ($1, $2::bigint, $2::bigint, $3, 2)`, a.doc, i+1, a.version)
+			} else {
+				exec(`INSERT INTO doc_rule_versions (doc_id, version, position, rule_id, rule_version, depth) VALUES ($1, $2, $3::bigint, $3::bigint, $4, 2)`, a.doc, a.docVersion, i+1, a.version)
+			}
+		}
+	}
+	migrate()
+	for i, r := range rules {
+		var got string
+		if err := s.DBForTests().QueryRow(
+			`SELECT string_agg(CASE WHEN accepted THEN 'y' ELSE 'n' END, '' ORDER BY version) FROM rule_versions WHERE rule_id = $1`, i+1).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != r.want {
+			t.Errorf("%s: %q, want %q", r.name, got, r.want)
+		}
+	}
+}
+
+// TestVersionAcceptedMigration runs the fill over histories written before the
+// flag existed.
+func TestVersionAcceptedMigration(t *testing.T) {
+	t.Parallel()
+	s, exec, migrate := beforeVersionAccepted(t)
+	db := s.DBForTests()
 	exec(`INSERT INTO projects (id, name, key) VALUES ('p1', 'P1', 'P1')`)
 	// changes is each version's change, oldest first: e(dit) or n(ormalize).
 	// logged is the state_log line of the rule's withdrawal: on the rule, or on
@@ -323,9 +413,7 @@ func TestVersionAcceptedMigration(t *testing.T) {
 		exec(`INSERT INTO doc_versions (doc_id, version, body, title, created_at) VALUES ($1, 1, '', 'D', now())`, i+1)
 	}
 
-	if err := s.Migrate(migrationsThrough(t, version)); err != nil {
-		t.Fatalf("migrate to %d: %v", version, err)
-	}
+	migrate()
 	flags := func(q string, id int) (out string) {
 		t.Helper()
 		if err := db.QueryRow(q, id).Scan(&out); err != nil {

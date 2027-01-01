@@ -82,7 +82,7 @@ func TestRuleVersionsTable(t *testing.T) {
 	})
 	lines := strings.Split(b.String(), "\n")
 	if len(lines) < 3 || !strings.HasPrefix(lines[0], "VERSION") || !strings.HasSuffix(strings.TrimSpace(lines[0]), "ACCEPTED") ||
-		!strings.Contains(lines[1], "Sub") || !strings.HasSuffix(strings.TrimSpace(lines[1]), "no") || !strings.HasSuffix(strings.TrimSpace(lines[2]), "yes") {
+		!strings.Contains(lines[1], "Sub") || !strings.HasSuffix(strings.TrimSpace(lines[1]), " -") || !strings.HasSuffix(strings.TrimSpace(lines[2]), "yes") {
 		t.Errorf("table:\n%s", b.String())
 	}
 }

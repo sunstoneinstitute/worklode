@@ -220,6 +220,114 @@ func TestAcceptRuleBumpsArrangingSpecs(t *testing.T) {
 	}
 }
 
+// TestSpecShowsNewestAcceptedRule: a spec that still stores an older version of a
+// rule, as one does whose rule was accepted before an accept moved the specs,
+// shows the newest accepted version in every read (WL-REQ-1298). A closed spec
+// keeps what it has.
+func TestSpecShowsNewestAcceptedRule(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	ctx := context.Background()
+	spec := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Slug: "a", Body: ruleDocV1, CreatedBy: "stig"})
+	if _, _, err := acceptDoc(t, s, spec.ID, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	setRuleOwner(t, s, "P1", 3, "stig")
+	edit := func(heading, body string) {
+		t.Helper()
+		if err := editRule(t, s, "P1", 3, model.EditRuleInput{Heading: model.Markdown(heading), Body: model.Markdown(body)}, "stig"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit("Two renamed", "C changed.")
+	if _, err := s.AcceptRule(ctx, "P1", 3, model.AcceptRuleInput{}, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	liveHash := func() (h string) {
+		t.Helper()
+		if err := s.db.QueryRow(`SELECT `+liveHashSQL[SubjectDoc]+` FROM docs d WHERE id = $1`, spec.ID).Scan(&h); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	hash := liveHash()
+	if _, err := s.db.Exec(`UPDATE doc_rules SET rule_version = 1 WHERE rule_id = $1`, ruleID(t, s, "P1", 3)); err != nil {
+		t.Fatal(err)
+	}
+
+	shows := func(when string, version, pending int, heading, text string) {
+		t.Helper()
+		d, err := s.GetDoc(ctx, spec.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body := string(d.Body); !strings.Contains(body, heading+" (P1-REQ-3)") && !strings.Contains(body, heading+" {") || !strings.Contains(body, "\n"+text+"\n") {
+			t.Errorf("%s: body does not show %q and %q:\n%s", when, heading, text, body)
+		}
+		v, err := s.GetDocVersion(ctx, spec.ID, d.Version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.Body != string(d.Body) || v.Rules[2].RuleVersion != version {
+			t.Errorf("%s: the current version arranges rule version %d, want %d, with body:\n%s", when, v.Rules[2].RuleVersion, version, v.Body)
+		}
+		secs, err := s.ListDocSections(ctx, spec.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if secs[2].Heading != heading || secs[2].Pending != pending {
+			t.Errorf("%s: section %q pending %d, want %q and %d", when, secs[2].Heading, secs[2].Pending, heading, pending)
+		}
+		r, err := s.GetRule(ctx, "P1", 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := r.ArrangedIn[0].RuleVersion; got != version {
+			t.Errorf("%s: rule is arranged at version %d, want %d", when, got, version)
+		}
+	}
+	shows("accepted", 2, 0, "Two renamed", "C changed.")
+	if got := liveHash(); got != hash {
+		t.Errorf("the index hashes another text than the spec shows")
+	}
+	// A write keeps the text shown and stores its version; the version it
+	// replaces keeps the one it was written with.
+	cur, err := s.GetDoc(ctx, spec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reviseDoc(t, s, spec.ID, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	if err := updateRevision(t, s, spec.ID, strings.Replace(string(cur.Body), "\nA.\n", "\nA changed.\n", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := acceptRevision(t, s, spec.ID, "stig"); err != nil {
+		t.Fatal(err)
+	}
+	if got := arrangementOf(t, s, spec.ID)[2].RuleVersion; got != 2 {
+		t.Errorf("after a write the spec stores rule version %d, want 2", got)
+	}
+	shows("after a write", 2, 0, "Two renamed", "C changed.")
+	old, err := s.GetDocVersion(ctx, spec.ID, cur.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(old.Body, "\nC.\n") || old.Rules[2].RuleVersion != 1 {
+		t.Errorf("the replaced version arranges rule version %d, want 1, with body:\n%s", old.Rules[2].RuleVersion, old.Body)
+	}
+
+	edit("Two renamed", "C drafted.")
+	if _, err := s.db.Exec(`UPDATE doc_rules SET rule_version = 1`); err != nil {
+		t.Fatal(err)
+	}
+	shows("newer draft", 2, 3, "Two renamed", "C changed.")
+	if _, err := s.db.Exec(`UPDATE docs SET status = 'withdrawn'`); err != nil {
+		t.Fatal(err)
+	}
+	shows("withdrawn spec", 1, 3, "Two", "C.")
+}
+
 // TestAcceptRuleSubstantiveGates: a version its author judges substantive
 // marks the accepted plan covering the rule stale. Only when two accepted specs
 // arrange the rule does it request approval on each with a reviewer other than

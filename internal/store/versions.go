@@ -278,7 +278,7 @@ func (s *Store) storedEdgeSet(ctx context.Context, table, where string, args ...
 // and spec headings: from doc_rule_versions when snapshot is set, else from
 // the live doc_rules.
 func (s *Store) docVersionRules(ctx context.Context, id int64, version int, snapshot bool) ([]model.DocVersionRule, error) {
-	table, where, args := "doc_rules", "x.doc_id = $1", []any{id}
+	table, where, args := shownEntriesSQL("doc_rules"), "x.doc_id = $1", []any{id}
 	if snapshot {
 		table, where, args = "doc_rule_versions", "x.doc_id = $1 AND x.version = $2", []any{id, version}
 	}

@@ -545,7 +545,7 @@ func lockDoc(tx *sql.Tx, id int64) (lockedDoc, error) {
 	}
 	d.owner = owner.String
 	if d.kind != "plan" {
-		texts, err := arrangedTexts(context.Background(), tx, "doc_rules", "x.doc_id = $1", id)
+		texts, err := arrangedTexts(context.Background(), tx, shownEntriesSQL("doc_rules"), "x.doc_id = $1", id)
 		if err != nil {
 			return lockedDoc{}, err
 		}
@@ -1215,7 +1215,7 @@ func (s *Store) GetDocVersion(ctx context.Context, id int64, version int) (out m
 			out.Issued = issued.Time.Format(docDateLayout)
 		}
 		out.CreatedAt = out.CreatedAt.UTC()
-		texts, err := arrangedTexts(ctx, s.db, "doc_rules", "x.doc_id = $1", id)
+		texts, err := arrangedTexts(ctx, s.db, shownEntriesSQL("doc_rules"), "x.doc_id = $1", id)
 		if err != nil {
 			return model.DocVersion{}, err
 		}
@@ -1336,7 +1336,7 @@ func (s *Store) ListDocSections(ctx context.Context, docID int64) ([]model.DocSe
 		        CASE WHEN r.status = 'draft' AND r.version > dr.rule_version THEN 'accepted' ELSE coalesce(r.status, '') END,
 		        CASE WHEN r.status = 'draft' AND r.version > dr.rule_version THEN r.version ELSE 0 END
 		   FROM doc_sections s
-		   LEFT JOIN doc_rules dr ON dr.doc_id = s.doc_id AND dr.position = s.position
+		   LEFT JOIN `+shownEntriesSQL("doc_rules")+` dr ON dr.doc_id = s.doc_id AND dr.position = s.position
 		   LEFT JOIN rules r ON r.id = dr.rule_id
 		   LEFT JOIN projects p ON p.id = r.project_id
 		   LEFT JOIN rule_versions v ON v.rule_id = dr.rule_id AND v.version = dr.rule_version

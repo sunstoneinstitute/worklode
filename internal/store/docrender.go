@@ -35,9 +35,31 @@ type arrangedText struct {
 	ruleVersion int
 }
 
-// arrangedTexts reads the entries of table (doc_rules, or doc_rule_versions
-// narrowed to one version by where) with the text each shows, per document
-// id in position order.
+// shownEntriesSQL reads table, doc_rules or the doc_entries view over it, with
+// rule_version as the version the document shows: a live spec shows each rule at
+// its newest accepted version (WL-REQ-1298). moveSpecsToAcceptedRules stores that
+// as a rule is accepted, but a spec that arranged the rule before it did can still
+// store an older one, until a write rebuilds its arrangement. Every read of what a
+// document shows now goes through here. bumpDocVersion reads the table itself, so
+// the version being replaced keeps the rule versions it was written with.
+func shownEntriesSQL(table string) string {
+	anchor := ""
+	if table == "doc_entries" {
+		anchor = ", e.anchor"
+	}
+	return `(SELECT e.doc_id, e.position, e.rule_id, e.heading, e.depth, e.slug` + anchor + `,
+	         CASE WHEN ed.status IN ('draft', 'accepted') AND er.status IN ('draft', 'accepted')
+	              THEN greatest(e.rule_version, (SELECT max(ev.version) FROM rule_versions ev
+	                                              WHERE ev.rule_id = e.rule_id AND ev.accepted))
+	              ELSE e.rule_version END AS rule_version
+	    FROM ` + table + ` e
+	    JOIN docs ed ON ed.id = e.doc_id
+	    LEFT JOIN rules er ON er.id = e.rule_id)`
+}
+
+// arrangedTexts reads the entries of table (shownEntriesSQL's, doc_rules as
+// stored, or doc_rule_versions narrowed to one version by where) with the text
+// each shows, per document id in position order.
 func arrangedTexts(ctx context.Context, q rowQueryer, table, where string, args ...any) (map[int64][]arrangedText, error) {
 	rows, err := q.QueryContext(ctx,
 		`SELECT x.doc_id, coalesce(x.heading, v.heading, ''), coalesce(v.body, ''), x.rule_id IS NOT NULL,
@@ -299,7 +321,7 @@ func renderDocs(ctx context.Context, q rowQueryer, docs ...*model.Doc) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	texts, err := arrangedTexts(ctx, q, "doc_rules", "x.doc_id = ANY($1)", ids)
+	texts, err := arrangedTexts(ctx, q, shownEntriesSQL("doc_rules"), "x.doc_id = ANY($1)", ids)
 	if err != nil {
 		return err
 	}
@@ -336,7 +358,7 @@ func mapRenderedRange(tx *sql.Tx, docID int64, version, start, end int) (model.R
 	if version != current {
 		return model.ReviewAnchor{}, fmt.Errorf("doc %d is at version %d; open threads on the current version: %w", docID, current, ErrInvalidInput)
 	}
-	texts, err := arrangedTexts(context.Background(), tx, "doc_rules", "x.doc_id = $1", docID)
+	texts, err := arrangedTexts(context.Background(), tx, shownEntriesSQL("doc_rules"), "x.doc_id = $1", docID)
 	if err != nil {
 		return model.ReviewAnchor{}, err
 	}

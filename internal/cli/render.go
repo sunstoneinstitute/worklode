@@ -27,12 +27,14 @@ func dash(s string) string {
 	return s
 }
 
-// yesNo renders a flag cell.
-func yesNo(b bool) string {
-	if b {
+// acceptedCell renders a version's accepted flag. The flag is not set on an old
+// version nothing recorded an accept of, so a version without it is not called
+// unaccepted (WL-REQ-1909).
+func acceptedCell(accepted bool) string {
+	if accepted {
 		return "yes"
 	}
-	return "no"
+	return "-"
 }
 
 // DocNumber renders a document's number, or "-" for a plan, which carries

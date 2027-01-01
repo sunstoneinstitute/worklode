@@ -67,7 +67,7 @@ func openRevision(tx *sql.Tx, now time.Time, id int64, body, actorID string) err
 	if _, err := tx.Exec(
 		`INSERT INTO doc_revision_rules (doc_id, position, rule_id, rule_version, heading, depth, slug, anchor, copied_heading, copied_body)
 		 SELECT e.doc_id, e.position, e.rule_id, e.rule_version, e.heading, e.depth, e.slug, e.anchor, v.heading, v.body
-		   FROM doc_entries e LEFT JOIN rule_versions v ON v.rule_id = e.rule_id AND v.version = e.rule_version
+		   FROM `+shownEntriesSQL("doc_entries")+` e LEFT JOIN rule_versions v ON v.rule_id = e.rule_id AND v.version = e.rule_version
 		  WHERE e.doc_id = $1`, id); err != nil {
 		return fmt.Errorf("copy arrangement of doc %d into its revision: %w", id, err)
 	}

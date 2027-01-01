@@ -866,7 +866,7 @@ func writeDocText(tx *sql.Tx, now time.Time, n *normalizer, docID int64, kind, s
 	case kind == "plan" || status == "draft":
 		// UpdateDocBody takes a spec's editable form: the template with its
 		// rules' text filled in.
-		texts, err := arrangedTexts(context.Background(), tx, "doc_rules", "x.doc_id = $1", docID)
+		texts, err := arrangedTexts(context.Background(), tx, shownEntriesSQL("doc_rules"), "x.doc_id = $1", docID)
 		if err != nil {
 			return err
 		}

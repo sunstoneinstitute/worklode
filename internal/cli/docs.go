@@ -505,7 +505,7 @@ func DocVersionsTable(w io.Writer, versions []model.DocVersionSummary) {
 		column{header: "ACCEPTED"},
 	)
 	for _, v := range versions {
-		tbl.add(strconv.Itoa(v.Version), v.Title, dash(v.Issued), LocalTime(v.CreatedAt), dash(v.Change), yesNo(v.Accepted))
+		tbl.add(strconv.Itoa(v.Version), v.Title, dash(v.Issued), LocalTime(v.CreatedAt), dash(v.Change), acceptedCell(v.Accepted))
 	}
 	tbl.flush(w)
 }

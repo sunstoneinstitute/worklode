@@ -179,7 +179,7 @@ var liveHashSQL = map[string]string{
 	SubjectDoc: `md5(d.title || E'\n' || d.body || coalesce((
 	    SELECT string_agg(x.depth || coalesce(x.slug, '') || coalesce(x.rule_id::text, '') || E'\n' ||
 	                      coalesce(x.heading, v.heading) || E'\n' || coalesce(v.body, ''), E'\n' ORDER BY x.position)
-	      FROM doc_rules x LEFT JOIN rule_versions v ON v.rule_id = x.rule_id AND v.version = x.rule_version
+	      FROM ` + shownEntriesSQL("doc_rules") + ` x LEFT JOIN rule_versions v ON v.rule_id = x.rule_id AND v.version = x.rule_version
 	     WHERE x.doc_id = d.id), ''))`,
 	SubjectTask:  `md5(t.kind || E'\n' || t.state || E'\n' || t.title || E'\n' || coalesce(t.body, ''))`,
 	SubjectSkill: `v.content_hash`,
