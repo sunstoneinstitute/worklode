@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -632,6 +633,15 @@ func (s *Store) RecordDecision(ctx context.Context, taskID, key, actorID string,
 			if err != nil {
 				return err
 			}
+			// First, because the first answer may also have assigned the task
+			// or closed it, and that is not what a second person has to know.
+			posed, err := lockDecision(tx, taskID, key)
+			if err != nil {
+				return err
+			}
+			if posed.Answer != nil {
+				return alreadyAnswered(tx, posed)
+			}
 			// Crew membership is checked below, under the lock that keeps it
 			// true until the task is assigned.
 			switch answerBar(state, blocked, assignee, actorID, true) {
@@ -642,12 +652,8 @@ func (s *Store) RecordDecision(ctx context.Context, taskID, key, actorID string,
 			case AnswerBlocked:
 				return fmt.Errorf("task %s is blocked: %w", taskID, ErrInvalidInput)
 			case AnswerAssigned:
-				return fmt.Errorf("task %s: assigned to %s, who decides it; unassign first: %w",
-					taskID, assignee, ErrInvalidInput)
-			}
-			posed, err := lockDecision(tx, taskID, key)
-			if err != nil {
-				return err
+				return plainly(ErrInvalidInput, "%s is assigned to %s, who decides it; unassign it first",
+					taskID, actorName(tx, assignee))
 			}
 			if in.SHA256 != "" && in.SHA256 != DecisionSHA256(posed) {
 				return changed("recorded", "the question")
@@ -719,6 +725,41 @@ func (s *Store) RecordDecision(ctx context.Context, taskID, key, actorID string,
 		return nil, err
 	}
 	return recorded, nil
+}
+
+// alreadyAnswered refuses a second answer to d with who gave the first one, and
+// what it was.
+func alreadyAnswered(tx *sql.Tx, d model.Decision) error {
+	who := "Somebody"
+	if d.DecidedBy != "" {
+		who = actorName(tx, d.DecidedBy)
+	}
+	return plainly(ErrBadTransition, "%s already answered this question, and an answer is final: %s. To ask again, add a new question",
+		who, quoted(answerWords(*d.Answer)))
+}
+
+// answerWords is an answer as people say it, without its notes.
+func answerWords(a model.DecisionAnswer) string {
+	switch {
+	case a.Freetext != "":
+		return a.Freetext
+	case len(a.Picked) > 0:
+		return strings.Join(a.Picked, ", ")
+	}
+	return map[string]string{"yes": "Yes", "no": "No", "unsure": "Not sure"}[a.Value]
+}
+
+// quotedRunes is how much of what somebody wrote a refusal repeats.
+const quotedRunes = 200
+
+// quoted is what somebody wrote, as a sentence repeats it: in quotes, on one
+// line, and cut when it is long.
+func quoted(text string) string {
+	text = strings.Join(strings.Fields(text), " ")
+	if r := []rune(text); len(r) > quotedRunes {
+		text = strings.TrimSpace(string(r[:quotedRunes])) + "…"
+	}
+	return "“" + text + "”"
 }
 
 // applyDecisionInput folds in over base. pose=true builds a fresh row from

@@ -92,6 +92,32 @@ func TestDecisionNoteFollowsTheDecision(t *testing.T) {
 	want("approved", "")
 }
 
+// TestReviewDecisionSHA256: only a review of a document, a task or a pull
+// request says which decision stands on it.
+func TestReviewDecisionSHA256(t *testing.T) {
+	t.Parallel()
+	for _, a := range []Approval{{EntityKind: "deliverable", ReviewKind: "review"}, {EntityKind: "pr", ReviewKind: "impact"}} {
+		if got := ReviewDecisionSHA256(&a); got != "" {
+			t.Errorf("%s %s = %q, want nothing", a.EntityKind, a.ReviewKind, got)
+		}
+	}
+	ada, why, other := "ada", "Cite it", "Cite both"
+	seen := map[string]bool{}
+	for _, a := range []Approval{
+		{State: "awaiting"},
+		{State: "changes_requested", DecisionNote: &why},
+		{State: "changes_requested", ResolvingActor: &ada, DecisionNote: &why},
+		{State: "changes_requested", ResolvingActor: &ada, DecisionNote: &other},
+		{State: "approved", ResolvingActor: &ada, DecisionNote: &other},
+	} {
+		a.EntityKind, a.ReviewKind = "doc", "review"
+		seen[ReviewDecisionSHA256(&a)] = true
+	}
+	if len(seen) != 5 || seen[""] {
+		t.Errorf("five decisions have the hashes %v", seen)
+	}
+}
+
 func approvalRowByID(t *testing.T, tx *sql.Tx, id int64) *model.Approval {
 	t.Helper()
 	a, err := scanApproval(tx.QueryRow(`SELECT `+approvalColumns+` FROM approvals WHERE id = $1`, id))
