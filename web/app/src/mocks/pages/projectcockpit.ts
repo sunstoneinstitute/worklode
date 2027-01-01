@@ -1,4 +1,5 @@
 import { HttpResponse, http } from "msw"
+import { db } from "../db"
 import type { Ok } from "../typed"
 
 type Cockpit = Ok<"/api/v1/projects/{id}/cockpit", "get">
@@ -129,7 +130,8 @@ export function fullCockpit(): Cockpit {
 export const handlers = [
   http.get("/api/v1/projects/:id/cockpit", ({ params }) => {
     if (params.id === "p1") return HttpResponse.json(fullCockpit())
-    if (params.id === "p2") return HttpResponse.json(emptyCockpit("p2", "Data platform", "DP"))
+    const project = db.projects.find((p) => p.id === params.id)
+    if (project) return HttpResponse.json(emptyCockpit(project.id ?? "", project.name ?? "", project.key ?? ""))
     return HttpResponse.json({ error: "project not found" }, { status: 404 })
   }),
 ]

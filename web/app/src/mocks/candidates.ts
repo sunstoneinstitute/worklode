@@ -1,7 +1,7 @@
 import type { components } from "@/api/schema"
 import { type Idea, db, idea } from "./db"
 import { decisionSha, isRepeated, takeAway, withDecision } from "./as-read"
-import { type Approval, Refusal, mustHaveReadDecision, newApproval, nextId, versionMoved } from "./investigation"
+import { type Approval, Refusal, createInvestigation, mustHaveReadDecision, newApproval, nextId, versionMoved } from "./investigation"
 import { PEOPLE, me, nameOf } from "./people"
 
 // Shared ideas on their way to a project: the rules of Selection and Editorial
@@ -470,6 +470,7 @@ function promote(c: Candidate): string {
     ...members.map((m) => ({ actor: m.actor, display_name: nameOf(m.actor!), roles: [m.role ?? "member"], lead: false })),
   ]
   db.summaries[id] = { past_due: [], awaiting_review: [], workloads: [] }
+  createInvestigation(id, proposal.key!, c.task.id!)
   return id
 }
 
