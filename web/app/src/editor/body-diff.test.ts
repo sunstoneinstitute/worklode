@@ -53,6 +53,27 @@ function read(root: Element): string[] {
 }
 const diff = (before: Block[], after: Block[]) => read(show(before, after).root)
 
+test("a list item drawn as HTML is compared as an item, and keeps its number and its neighbours'", () => {
+  const html = (n: number, text: string) => source(`${n}. ${text}`, `<ol start="${n}"><li>${text}</li></ol>`)
+  const numbers = (root: HTMLElement) => [...root.querySelectorAll(".bn-block-content")].map((el) => el.getAttribute("data-number") ?? el.querySelector("ol")?.getAttribute("start"))
+  const before = [nr("Rinse the beaker"), html(2, "Press <kbd>Start</kbd> and wait a minute"), nr("Dry the beaker", { start: 3 })]
+  const { root } = show(before, [nr("Rinse the beaker"), nr("Fill the beaker"), html(3, "Press <kbd>Start</kbd> and wait an hour"), nr("Dry the beaker", { start: 4 })])
+  expect(read(root)).toEqual(["  Rinse the beaker", "+ Fill the beaker", "  Press Start and wait [-a minute-]{+an hour+}", "  Dry the beaker"])
+  expect(numbers(root)).toEqual(["1", "2", "3", "4"])
+  // An item that only got another number did not change
+  const moved = show(before, [nr("Put on gloves"), nr("Rinse the beaker"), html(3, "Press <kbd>Start</kbd> and wait a minute"), nr("Dry the beaker", { start: 4 })])
+  expect(read(moved.root)).toEqual(["+ Put on gloves", "  Rinse the beaker", "  Press Start and wait a minute", "  Dry the beaker"])
+  expect(numbers(moved.root)).toEqual(["1", "2", "3", "4"])
+})
+
+test("a change that words cannot show stands as the old one and the new one, drawn", () => {
+  const html = (tag: string) => source(`Press <${tag}>Start</${tag}>`, `<p>Press <${tag}>Start</${tag}></p>`)
+  const { root, same } = show([html("kbd")], [html("samp")])
+  expect(read(root)).toEqual(["- Press Start", "+ Press Start"])
+  expect(root.querySelector("del kbd, ins samp")).toBeInTheDocument()
+  expect(same).toBe(false)
+})
+
 test("marks whole words, and a rewording around a small word as one change", () => {
   expect(diff([p("Every sample goes through a blank first.")], [p("Each sample goes through a second blank first.")])).toEqual([
     "  [-Every-]{+Each+} sample goes through a{+ second+} blank first.",
@@ -148,7 +169,16 @@ test("a restyled word is marked, a moved anchor is not", () => {
 })
 
 test("Markdown with no block of its own is compared as it is written", () => {
-  expect(diff([source("<b>Dry at 60 degrees</b>")], [source("<b>Dry at 40 degrees</b>")])).toEqual(["  <b>Dry at [-60-]{+40+} degrees</b>"])
+  // As the page shows it, not as it is written
+  expect(diff([source("<b>Dry at 60 degrees</b>")], [source("<b>Dry at 40 degrees</b>")])).toEqual(["  Dry at [-60-]{+40+} degrees"])
+  expect(
+    diff(
+      [source("<details>1", "<details><summary>Why?</summary><p>Salt dries slowly.</p></details>")],
+      [source("<details>1 2", "<details><summary>Why?</summary><p>Salt dries slowly.</p><p>Ask the lab.</p></details>")],
+    ),
+  ).toEqual(["  Why?", "  Salt dries slowly.", "+ Ask the lab."])
+  // What is left out of the page shows as it is written there too
+  expect(diff([source("<!-- dry at 60 -->", "")], [source("<!-- dry at 40 -->", "")])).toEqual(["  <!-- dry at [-60-]{+40+} -->"])
   expect(diff([source("one thing")], [source("another matter")])).toEqual(["- one thing", "+ another matter"])
 })
 
