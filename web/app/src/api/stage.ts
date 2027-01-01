@@ -1,16 +1,17 @@
 import { queryOptions, useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
-import { type Decision, decideApproval } from "./approvals"
+import { type Decision, type ImpactNote, decideApproval, noteApproval } from "./approvals"
 import { api } from "./client"
 import { useAct } from "./intake"
-import { failure, olderVersionOf, queryKeys } from "./queries"
+import { failure, olderVersionOf, queryKeys, useMe, useProject, useProjectCrew } from "./queries"
 import type { components } from "./schema"
+import { isInvestigation } from "@/lib/signoffs"
 
 // An investigation's stages, and its deliverables' versions, sign-offs and
 // publish state (WL-REQ-1602, WL-REQ-1608).
 
 type Schemas = components["schemas"]
 
-const stageKeys = {
+export const stageKeys = {
   stage: (project: string) => [...queryKeys.projects.all, "stage", project] as const,
   versions: (deliverable: string, version: string) => ["deliverables", "versions", deliverable, version] as const,
   gate: (deliverable: string, version: string) => ["deliverables", "gate", deliverable, version] as const,
@@ -29,6 +30,31 @@ export function useProjectStage(project: string, enabled = true) {
       return data
     },
   })
+}
+
+/** A closed project changes no more: nothing on it is offered that would be refused. False until it is known. */
+export function useProjectClosed(project: string) {
+  const staged = isInvestigation(useProject(project).data)
+  return !!useProjectStage(project, staged).data?.closed_at
+}
+
+/**
+ * Whether the viewer may change what a project plans to deliver: its
+ * milestones, deliverables and the states reported by hand. An investigation
+ * leaves that to its Crew and to administrators, until it is closed; any other
+ * project to everybody. An investigation is `locked` until it is known, and
+ * then says `why`. What cannot be read locks nothing: the server decides.
+ */
+export function usePlanLock(id: string): { locked: boolean; why?: "closed" | "crew" } {
+  const me = useMe()
+  const project = useProject(id)
+  const staged = isInvestigation(project.data)
+  const stage = useProjectStage(id, staged)
+  const crew = useProjectCrew(id)
+  if (stage.data?.closed_at) return { locked: true, why: "closed" }
+  if (staged && (stage.isPending || crew.isPending)) return { locked: true }
+  if (!staged || !me.id || me.admin || !crew.data || crew.data.some((m) => m.actor === me.id)) return { locked: false }
+  return { locked: true, why: "crew" }
 }
 
 /**
@@ -114,11 +140,8 @@ export function useDecideVersion() {
   return useAct((decision: Decision) => decideApproval(queryClient, decision), REFRESH)
 }
 
-/** What an upstream change means for the deliverable, for whoever has to answer the question. `revision` is the change the writer read about. */
+/** What an upstream change means for the deliverable, for whoever has to answer the question */
 export function useExplainImpact() {
-  return useAct(async ({ id, ...body }: { id: number; note: string; revision?: string }) => {
-    const { data, error, response } = await api.POST("/api/v1/approvals/{id}/note", { params: { path: { id: String(id) } }, body })
-    if (error) throw failure(error, response)
-    return data
-  }, REFRESH)
+  const queryClient = useQueryClient()
+  return useAct((note: ImpactNote) => noteApproval(queryClient, note), REFRESH)
 }

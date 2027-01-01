@@ -1,7 +1,9 @@
 import type { components } from "@/api/schema"
-import { decidedSince, isOpen, isRepeated, reopen, takeAway, withDecision } from "./as-read"
+import { laneName } from "@/lib/signoffs"
+import { decidedSince, isOpen, isRepeated, reopen, shaOf, takeAway, withDecision } from "./as-read"
 import { db } from "./db"
 import { holds, me, nameOf } from "./people"
+import { byHandFacts, stillAsked } from "./signoffsbyhand"
 
 // The example investigations: what a promoted idea becomes, and the rules its
 // stages, versions and sign-offs follow. Simplified from the server's: the
@@ -62,7 +64,7 @@ const FLOW: { name: string; stage: string; builtOn: string[]; lanes: Lane[] }[] 
 
 export const STAGES = ["research", "report", "story", "distribution"]
 
-interface MockDeliverable {
+export interface MockDeliverable {
   id: string
   name: string
   stage: string
@@ -112,9 +114,16 @@ export function mustHaveReadDecision(a: Approval, input: Schemas["DecideApproval
 }
 
 const NOTE_OUTDATED = "nothing was recorded, because there was another change after you read about this one"
-/** The change a note is about was followed by another one */
-export function noteOutdated(a: Approval) {
-  return Object.assign(new Refusal(409, NOTE_OUTDATED), { changed: a.entity_id })
+const NOTE_OVERTAKEN = "nothing was recorded, because somebody wrote or changed this note after you read it"
+export const NOTE_CHANGED = "somebody wrote or changed the note on what this change means after you read it"
+
+/** The hash of an impact review's note, of the empty text while there is none */
+export const noteSha = (a: Pick<Approval, "note">) => shaOf(a.note ?? "")
+
+/** Why a note is not recorded: its writer has not read the newest change, or somebody else's note. A note has to say what it is about. */
+export function noteUnseen(a: Pick<Approval, "note" | "subject_revision">, input: Schemas["ApprovalNoteInput"]) {
+  if (input.revision !== a.subject_revision) return NOTE_OUTDATED
+  return input.note === a.note || input.note_sha256 === noteSha(a) ? "" : NOTE_OVERTAKEN
 }
 
 let lastId = 1000
@@ -290,7 +299,13 @@ export function gate(inv: Investigation, d: MockDeliverable, asked?: string): Ga
       if (state === "changes_requested") reasons.push(`Changes were asked for by the ${l.role.replaceAll("-", " ")} (${l.lane}).`)
       else if (state !== "approved") reasons.push(`Waiting for the ${l.role.replaceAll("-", " ")} to sign off (${l.lane}).`)
     }
-    for (const a of byHand) reasons.push(`Waiting for ${a.required_role ? `the ${a.required_role.replaceAll("-", " ")}` : "somebody"} to sign off (${a.lane || "added by hand"}).`)
+    for (const a of byHand) {
+      const who = a.required_role ? `the ${a.required_role.replaceAll("-", " ")}` : a.required_actor ? nameOf(a.required_actor) : "somebody"
+      const name = `(${laneName(a.lane) || "added by hand"})`
+      if (a.state === "changes_requested") reasons.push(`Changes were asked for by ${who} ${name}.`)
+      else if (a.state === "rejected") reasons.push(`Turned down by ${who} ${name}. Submit a new version.`)
+      else reasons.push(`Waiting for ${who} to sign off ${name}.`)
+    }
     for (const a of impact) {
       const upstream = a.subject_revision?.split("+")[1]?.split("@") ?? []
       const change = `It is built on ${inv.deliverables.find((x) => x.id === upstream[0])?.name}, which has a new version (${upstream[1]}).`
@@ -302,13 +317,14 @@ export function gate(inv: Investigation, d: MockDeliverable, asked?: string): Ga
   if (version && version === newest && d.live?.version === revision && !signedOff) reasons.push(`${revision} is already live without every sign-off, so it does not count as published.`)
   const allowed = reasons.length === 0
   return {
+    ...byHandFacts(inv, d),
     deliverable: d.id,
     name: d.name,
     version: revision,
     allowed,
     reasons,
     sign_offs: signOffs.map(withDecision),
-    impact: impact.map((a) => ({ ...withDecision(a), decide: act(answerRefusal(inv, d, a)), write_note: act(noteRefusal(inv, d)) })),
+    impact: impact.map((a) => ({ ...withDecision(a), decide: act(answerRefusal(inv, d, a)), write_note: act(noteRefusal(inv, d)), note_sha256: noteSha(a) })),
     published,
     stage: d.stage,
     needs_commit: d.lanes.some((l) => !!l.commit),
@@ -441,10 +457,13 @@ export function submitVersion(inv: Investigation, d: MockDeliverable, input: Sch
   }
   d.versions.push(version)
   withoutQuestions(d, { state: "new version" })
-  for (const l of d.lanes) {
-    const open = d.approvals.find((a) => !isImpact(a) && a.lane === l.lane && isOpen(a))
+  // A sign-off somebody added is asked for again on every version, like the flow's own
+  const added = d.approvals.filter((a) => !isImpact(a) && !d.lanes.some((l) => l.lane === a.lane) && stillAsked(d, a))
+  const lanes = [...d.lanes.map((l) => laneRow(d.id, l, version.revision!)), ...new Map(added.map((a) => [a.lane, a])).values()]
+  for (const { lane, required_role, required_actor, created_by } of lanes) {
+    const open = d.approvals.find((a) => !isImpact(a) && a.lane === lane && isOpen(a))
     if (open) Object.assign(open, { subject_revision: version.revision, state: "awaiting", resolving_actor: null, resolved_at: null, decision_note: null })
-    else d.approvals.push(laneRow(d.id, l, version.revision!))
+    else d.approvals.push(newApproval({ entity_kind: "deliverable", entity_id: d.id, lane, required_role, required_actor, created_by, subject_revision: version.revision }))
   }
   // What builds on it keeps its approvals and gets one question per change
   for (const dependent of inv.deliverables.filter((x) => x.builtOn.includes(d.name))) {
@@ -487,6 +506,7 @@ export function decideVersion(inv: Investigation, d: MockDeliverable, a: Approva
   if (isImpact(a)) {
     const refused = answerRefusal(inv, d, a)
     if (refused) throw new Refusal(refused.startsWith("only someone") ? 403 : 409, refused)
+    if (input.note_sha256 !== noteSha(a)) throw Object.assign(new Refusal(409, `nothing was decided, because ${NOTE_CHANGED}`), { changed: a.entity_id })
   }
   const state = { approve: "approved", request_changes: "changes_requested", reject: "rejected" }[input.verdict ?? ""]
   if (!state) throw new Refusal(422, "verdict must be approve, request_changes or reject")

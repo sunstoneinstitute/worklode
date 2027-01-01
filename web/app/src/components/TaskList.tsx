@@ -3,10 +3,11 @@ import { Link } from "@tanstack/react-router"
 import { useCreateTask, useDeleteTask, useUpdateTask } from "@/api/mutations"
 import { useProjectCockpit, workItems } from "@/api/projectcockpit"
 import { useCrew, useProjects, useTasks } from "@/api/queries"
+import { useProjectClosed } from "@/api/stage"
 import type { Project, Task } from "@/api/types"
 import { TrashIcon } from "@/components/icons"
 import { Button } from "@/components/ui/button"
-import { DataTable, type DataTableColumn, type DataTableUser } from "@/components/ui/data-table"
+import { DataTable, type DataTableColumn, type DataTableUser, ReadOnlyBadge, formatIsoDate, userHandle } from "@/components/ui/data-table"
 import { Input } from "@/components/ui/input"
 import { LoadError, LoadingBlock } from "@/components/ui/load-state"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -32,6 +33,9 @@ const STATE_OPTIONS = [
 // What a task list fetches until its State filter names others: the closed
 // states make up most tasks and most of the response (WL-REQ-1803).
 const OPEN_STATES = ["draft", "ready", "in_progress", "in_review"]
+
+// A closed project keeps its tasks to read, and most of them are done
+const ALL_STATES = STATE_OPTIONS.map((o) => o.value)
 
 const PRIORITY_OPTIONS = [
   { value: "critical", label: "Critical", colorVar: "--color-accent-warn" },
@@ -121,6 +125,22 @@ const OTHER_COLUMNS: DataTableColumn<Task>[] = [
 const COLUMNS = [REF_COLUMN, TITLE_COLUMN, ...OTHER_COLUMNS]
 const EVIDENCED_COLUMNS = COLUMNS.flatMap((column) => (column.key === "state" ? [column, EVIDENCE_COLUMN] : [column]))
 
+/** The same columns without a way to change anything, for a closed project */
+function closedColumns(users: DataTableUser[]): DataTableColumn<Task>[] {
+  const assignee = (task: Task) => {
+    const user = users.find((u) => u.id === task.assignee)
+    return user ? userHandle(user) : task.assignee || "Unassigned"
+  }
+  const badge = (key: "state" | "priority", options: typeof STATE_OPTIONS) => (task: Task) => <ReadOnlyBadge value={task[key] ?? ""} options={options} />
+  const cells: Record<string, (task: Task) => ReactNode> = {
+    assignee,
+    due: (task) => formatIsoDate(task.due ?? ""),
+    state: badge("state", STATE_OPTIONS),
+    priority: badge("priority", PRIORITY_OPTIONS),
+  }
+  return COLUMNS.filter((c) => c.type !== "actions").map((c) => ({ ...c, render: c.render ?? cells[c.key] }))
+}
+
 function getTaskId(task: Task) {
   return task.id ?? ""
 }
@@ -130,7 +150,8 @@ function getTaskId(task: Task) {
  * tasks and new tasks join it. `showProject` adds the Project column and a
  * project picker to the new-task form, for /tasks. `syncWithUrl` keeps
  * sort, filters and search in the URL. `showEvidence` adds how each state
- * is known, for a project's Overview.
+ * is known, for a project's Overview. In a closed project the tasks are
+ * there to read only.
  */
 export function TaskList({
   projectId,
@@ -148,20 +169,27 @@ export function TaskList({
   const createTask = useCreateTask()
   const updateTask = useUpdateTask()
   const deleteTask = useDeleteTask()
+  const closed = useProjectClosed(projectId ?? "")
+  const users = useMemo<DataTableUser[]>(
+    () => (crew.data ?? []).map((c) => ({ id: c.actor ?? "", name: c.display_name || (c.actor ?? "") })),
+    [crew.data],
+  )
   // The Project column exists from the first render, so URL filters on it
   // are never dropped as unknown
   const columns = useMemo(
     () =>
       showProject
         ? [REF_COLUMN, TITLE_COLUMN, projectColumn(projects.data), ...OTHER_COLUMNS]
-        : showEvidence
-          ? EVIDENCED_COLUMNS
-          : COLUMNS,
-    [showProject, showEvidence, projects.data],
+        : closed
+          ? closedColumns(users)
+          : showEvidence
+            ? EVIDENCED_COLUMNS
+            : COLUMNS,
+    [showProject, showEvidence, projects.data, closed, users],
   )
   const urlState = useTableUrlState(columns, { enabled: syncWithUrl })
   const stateFilter = urlState.viewState?.columnFilters.find((f) => f.id === "state")?.value as string[] | undefined
-  const tasks = useTasks({ project: projectId, states: stateFilter?.length ? stateFilter : OPEN_STATES })
+  const tasks = useTasks({ project: projectId, states: stateFilter?.length ? stateFilter : closed ? ALL_STATES : OPEN_STATES })
   const cockpit = useProjectCockpit(projectId ?? "", { enabled: showEvidence }).data
   const rows = useMemo<EvidencedTask[] | undefined>(() => {
     if (!cockpit) return tasks.data
@@ -171,10 +199,6 @@ export function TaskList({
       return { ...task, evidence: category, evidenceSummary: summary }
     })
   }, [tasks.data, cockpit])
-  const users = useMemo<DataTableUser[]>(
-    () => (crew.data ?? []).map((c) => ({ id: c.actor ?? "", name: c.display_name || (c.actor ?? "") })),
-    [crew.data],
-  )
 
   const updateMutate = updateTask.mutate
   const deleteMutate = deleteTask.mutate
@@ -198,13 +222,15 @@ export function TaskList({
       title="Tasks"
       titleAs={syncWithUrl ? "h1" : "h2"}
       // Not while the rows are those of the filter before
-      empty={(filtered) => (tasks.isPlaceholderData ? undefined : filtered ? "No tasks match." : "No open tasks. Filter by state to see the finished ones.")}
+      empty={(filtered) => (tasks.isPlaceholderData ? undefined : filtered ? "No tasks match." : closed ? "This project had no tasks." : "No open tasks. Filter by state to see the finished ones.")}
       {...urlState}
       toolbarActions={
-        <NewTask
-          projects={showProject ? (projects.data ?? []) : undefined}
-          onAdd={(title, project) => createTask.mutateAsync({ title, project: projectId ?? project, kind: "feature", priority: "medium" })}
-        />
+        closed ? null : (
+          <NewTask
+            projects={showProject ? (projects.data ?? []) : undefined}
+            onAdd={(title, project) => createTask.mutateAsync({ title, project: projectId ?? project, kind: "feature", priority: "medium" })}
+          />
+        )
       }
     />
   )
