@@ -13,11 +13,19 @@ import (
 // own spelling, and what DocEntityID's ids agree with.
 var ApprovalEntityKinds = []string{"doc", "deliverable", "task", "pr"}
 
-// ApprovalLaneByHand is the lane of a sign-off somebody asks for on a pull
-// request without naming a lane (WL-REQ-1607). The lane "" is that of the
-// review the GitHub ingest opens with the pull request, and two rows of one
-// lane can never be at the same commit.
+// ApprovalLaneByHand begins the lanes Worklode gives to sign-offs somebody
+// asks for without naming one (WL-REQ-1607), as two rows of one lane can never
+// be at the same version. The first to be asked gets the lane "", and on a
+// pull request, where "" is that of the review the GitHub ingest opens with it,
+// ApprovalLaneByHand itself. Whoever is asked beside them gets
+// "by-hand/role:<role>", "by-hand/person:<actor>" or "by-hand/anybody".
 const ApprovalLaneByHand = "by-hand"
+
+// LaneByHand reports whether lane is one of ApprovalLaneByHand's, which say
+// nothing to a person that the rest of the approval does not.
+func LaneByHand(lane string) bool {
+	return lane == ApprovalLaneByHand || strings.HasPrefix(lane, ApprovalLaneByHand+"/")
+}
 
 // DocEntityID renders the approvals entity_id for a document: "doc:" plus the
 // docs id. Writer and reader share this one spelling, and it stays parseable
@@ -45,8 +53,8 @@ func DocIDFromEntityID(entityID string) (int64, bool) {
 // decision one entity revision is waiting on, or the settled record of one.
 // Lane names the flow requirement the row answers (WL-REQ-118): one revision
 // carries several independent lanes, and the row is unique on lane, so ""
-// is the no-lane row a PR ingest writes, or an ad-hoc request on anything but
-// a pull request (ApprovalLaneByHand). CreatedBy is who put the requirement
+// is the no-lane row a PR ingest writes, or an ad-hoc request that named none
+// (ApprovalLaneByHand has the others). CreatedBy is who put the requirement
 // here, nil for what the ingest or a reviewer list wrote and for rows that
 // predate the column.
 // ReviewKind separates an ordinary review row ("review", the zero value)
@@ -121,6 +129,10 @@ type AwaitingApproval struct {
 	// the empty text while there is none. Writing the note sends it back
 	// (ApprovalNoteInput), and so does deciding (DecideApprovalInput).
 	NoteSHA256 string `json:"note_sha256,omitempty"`
+	// Withdraw says whether the caller may withdraw the row, by the rules the
+	// withdraw route applies; nil on a row nobody can: one the review flow
+	// asks for, an impact review, and one that has been given.
+	Withdraw *ApprovalAct `json:"withdraw,omitempty"`
 	// TextSHA256 is the hash of the document's text as it stands, on an open
 	// approval of a document. A decision sends it back (DecideApprovalInput).
 	TextSHA256 string `json:"text_sha256,omitempty"`
@@ -225,10 +237,11 @@ type ApprovalListResponse struct {
 // "repo#number" for a PR).
 //
 // Role and Actor are optional and mutually exclusive: a lane demands a group
-// or a person, never both. Lane defaults to ApprovalLaneByHand on a pull
-// request and to "", the no-lane row, on anything else. Revision defaults to
-// the current version of a document or deliverable, a pull request's head
-// commit, and a task's updated_at.
+// or a person, never both. A request without a Lane is known by whom it asks:
+// the same role or person again is the sign-off already there, another one gets
+// a lane of its own (ApprovalLaneByHand). Revision defaults to the current
+// version of a document or deliverable, a pull request's head commit, and a
+// task's updated_at.
 type RequireApprovalInput struct {
 	EntityKind string `json:"entity_kind"`
 	EntityID   string `json:"entity_id"`
@@ -293,4 +306,31 @@ type ApprovalNoteInput struct {
 	// When it is given, the note is refused with 409 once somebody else has
 	// written or changed the note.
 	NoteSHA256 string `json:"note_sha256,omitempty"`
+}
+
+// WithdrawApprovalInput is the body of POST /api/v1/approvals/{id}/withdraw.
+// Reason says why the sign-off is no longer needed, and is required.
+type WithdrawApprovalInput struct {
+	Reason string `json:"reason"`
+}
+
+// WithdrawnSignOff is a sign-off somebody added by hand and somebody withdrew
+// again (WL-REQ-1607): what it asked for and how far it was, who withdrew it,
+// and why.
+type WithdrawnSignOff struct {
+	Approval      int64   `json:"approval"`
+	EntityKind    string  `json:"entity_kind"`
+	EntityID      string  `json:"entity_id"`
+	Revision      string  `json:"revision"`
+	Lane          string  `json:"lane"`
+	RequiredRole  *string `json:"required_role,omitempty"`
+	RequiredActor *string `json:"required_actor,omitempty"`
+	RequestedBy   *string `json:"requested_by,omitempty"`
+	// State is where it stood: awaiting, or, once DecidedBy had turned it
+	// down, changes_requested or rejected.
+	State       string    `json:"state"`
+	DecidedBy   *string   `json:"decided_by,omitempty"`
+	WithdrawnBy string    `json:"withdrawn_by"`
+	WithdrawnAt time.Time `json:"withdrawn_at"`
+	Reason      string    `json:"reason"`
 }

@@ -158,6 +158,8 @@ var activityLines = map[string]activityLine{
 	"approval.decided:reopened": {by: "said that {approval} has to be signed off again",
 		plain: "{approval} has to be signed off again"},
 	"approval.withdrawn": {plain: "An approval of {it} is no longer asked for"},
+	"approval.withdrawn:by_hand": {by: "withdrew a sign-off of {approval}",
+		plain: "A sign-off of {approval} was withdrawn"},
 
 	"pull_request.opened":             {by: "opened {pr} for {it}"},
 	"pull_request.reopened":           {by: "reopened {pr} for {it}"},
@@ -537,6 +539,10 @@ func (a *activityEvent) variant() string {
 		}
 	case "idea.finding_recorded":
 		return a.str("kind")
+	case "approval.withdrawn":
+		if a.str("withdrawn", "reason") != "" {
+			return "by_hand"
+		}
 	case "intake.selection_started":
 		if round, _ := a.at("round").(float64); round > 1 {
 			return "again"

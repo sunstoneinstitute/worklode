@@ -279,8 +279,8 @@ func checkReviewSeen(tx *sql.Tx, a *Approval, in DecideInput) error {
 	}
 	e := changed("recorded", what)
 	if a.State != "awaiting" {
-		act := approvalAct{Actor: deref(a.ResolvingActor), ReviewKind: a.ReviewKind, State: a.State,
-			Why: deref(a.DecisionNote)}
+		act := approvalAct{Type: "approval.decided", Actor: deref(a.ResolvingActor), ReviewKind: a.ReviewKind,
+			State: a.State, Why: deref(a.DecisionNote)}
 		e.Why = act.news(tx, in.ActorID, name, "")
 		return e
 	}
@@ -302,6 +302,7 @@ func checkReviewSeen(tx *sql.Tx, a *Approval, in DecideInput) error {
 
 // approvalAct is what somebody did to an approval, as its event tells it.
 type approvalAct struct {
+	Type       string // of the event
 	Actor      string // "" when nobody is known
 	ReviewKind string
 	State      string // what a decision left on the approval, "" for another act
@@ -312,10 +313,10 @@ func loadApprovalAct(tx *sql.Tx, eventID int64) (*approvalAct, error) {
 	var act approvalAct
 	var decision string
 	if err := tx.QueryRow(
-		`SELECT coalesce(payload ->> 'actor', ''), coalesce(payload ->> 'review_kind', ''),
+		`SELECT type, coalesce(payload ->> 'actor', ''), coalesce(payload ->> 'review_kind', ''),
 		        coalesce(payload ->> 'decision', ''), coalesce(payload ->> 'note', payload ->> 'reason', '')
 		   FROM events WHERE id = $1`, eventID).
-		Scan(&act.Actor, &act.ReviewKind, &decision, &act.Why); err != nil {
+		Scan(&act.Type, &act.Actor, &act.ReviewKind, &decision, &act.Why); err != nil {
 		return nil, fmt.Errorf("load the act of event %d: %w", eventID, err)
 	}
 	act.State, _ = DecisionState(decision)
@@ -332,6 +333,8 @@ func (act *approvalAct) news(tx *sql.Tx, reader, name, outcome string) string {
 	}
 	var what string
 	switch {
+	case act.Type == "approval.withdrawn":
+		what = who + " withdrew this sign-off of " + name + unseen
 	case act.State == "":
 		// The one other act that touches approvals is a new version, whose
 		// reason is a note about that version.
@@ -354,7 +357,7 @@ func (act *approvalAct) news(tx *sql.Tx, reader, name, outcome string) string {
 // approvalGone refuses a decision by actorID on approval id, which there is no
 // more: a ChangedError with what took it away, as far as the log says, else an
 // ErrNotFound for a person to read. A withdrawal is logged on what the approval
-// was about (withdrawApproval). One that sent a dossier back is an event of its own
+// was about (logWithdrawal). One that sent a dossier back is an event of its own
 // that names the decision, which is the event before it (withdrawSignOffs).
 func approvalGone(tx *sql.Tx, id int64, actorID string) error {
 	var a Approval
@@ -363,7 +366,8 @@ func approvalGone(tx *sql.Tx, id int64, actorID string) error {
 		`SELECT l.entity_kind, l.entity_id, coalesce(l.change ->> 'lane', ''), coalesce(l.change ->> 'old', ''), l.event_id
 		   FROM state_log l
 		  WHERE l.change ->> 'field' = 'approval' AND l.change ->> 'op' = 'withdraw' AND l.change ->> 'approval' = $1
-		    AND l.entity_kind = 'deliverable'
+		    AND (l.entity_kind = 'deliverable'
+		         OR l.event_id = ANY (ARRAY(SELECT w.id FROM events w WHERE w.type = 'approval.withdrawn')))
 		 UNION ALL
 		 SELECT 'task', w.payload ->> 'task', w.payload ->> 'lane', w.payload ->> 'revision',
 		        (SELECT max(d.id) FROM events d
@@ -387,7 +391,10 @@ func approvalGone(tx *sql.Tx, id int64, actorID string) error {
 		return err
 	}
 	outcome := ", so this sign-off is no longer asked for"
-	if strings.Contains(a.SubjectRevision, "+") { // an impact question names both versions
+	switch {
+	case act.Type == "approval.withdrawn":
+		outcome = ""
+	case strings.Contains(a.SubjectRevision, "+"): // an impact question names both versions
 		outcome = ", so nobody has to answer this question any more"
 	}
 	e := changed("recorded", what)
