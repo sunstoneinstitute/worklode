@@ -28,6 +28,7 @@ import { ProjectCrew } from "@/pages/ProjectCrew"
 import { ProjectDeleted } from "@/pages/ProjectDeleted"
 import { ProjectDocuments } from "@/pages/ProjectDocuments"
 import { ProjectOverview } from "@/pages/ProjectOverview"
+import { ProjectProgress } from "@/pages/ProjectProgress"
 import { ProjectTasks } from "@/pages/ProjectTasks"
 import { Review } from "@/pages/Review"
 import { Rule } from "@/pages/Rule"
@@ -159,6 +160,12 @@ const projectDocumentsRoute = createRoute({
   },
 })
 
+const projectProgressRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "progress",
+  component: ProjectProgress,
+})
+
 const projectTasksRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "tasks",
@@ -215,6 +222,7 @@ export const routeTree = rootRoute.addChildren([
     projectCrewRoute,
     projectDeletedRoute,
     projectDocumentsRoute,
+    projectProgressRoute,
     projectTasksRoute,
     ruleRoute,
     ruleVersionRoute,
