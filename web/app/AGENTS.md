@@ -137,6 +137,12 @@ the file disagree. Add a page to both, and to `spaRoutes` in
 host as the templ cockpit (WL-REQ-1303). Porting a page deletes the templ
 route it replaces in the same change.
 
+A rule, document, task or term has one canonical address
+(`/projects/$projectId/rule/$n` and `/$ver`, WL-REQ-1756), and its Go handler
+answers it before the app does: it resolves the ref, redirects or answers 404,
+and then calls `spaShell`. Such a path is in `spaRoutes` and also in
+`spaViaCanonical`, which keeps `registerSPA` from registering it twice.
+
 `src/layouts/RootLayout.tsx` renders what every page shares: `Header` and
 `MobileMenu`. The root route's loader fetches `/api/v1/whoami` before any
 page renders. A 401 sends the browser to `/auth/login?next=<this page>`;
@@ -167,7 +173,9 @@ writing markup of your own:
   states of a query.
 - `app-link.tsx`: `AppLink` takes a path the server names. It navigates inside
   the app when `routes.json` has the path and is a plain link otherwise.
-  `RefLink` links a bare ref.
+  `/rules/<ref>` and `/<ref>` navigate inside too once the ref's page is in
+  `routes.json` and its project is loaded (`src/lib/ref-path.ts`), so keep
+  handing it those. `RefLink` links a bare ref.
 - `chip.tsx`: `StateChip` for any stored state word, `Chip` for other labels.
 - `scroll-table.tsx`: `ScrollTable`, a read-only table that scrolls inside its
   own box when the window is narrow.
@@ -176,6 +184,37 @@ writing markup of your own:
 - `two-step-button.tsx`: `TwoStepButton`, for every write that is not a form
   (WL-REQ-1337). It asks in place, shows the server's refusal beside the button,
   and draws a write the viewer may not make disabled with its reason.
+
+A page that shows a body reads it with `?as=blocks&reading=true` and gives the
+blocks to `src/editor/BodyView.tsx`. The server then links every reference and
+sends the HTML of what the editor has no block for; those blocks are for
+reading and must never be saved. `view-schema.ts` is what a reader sees of each
+block: a heading's anchor is its `id`, and `BodyView` scrolls to the one in the
+address. `diagrams.ts` draws mermaid blocks. `useBodyComments`
+(`src/editor/use-body-comments.tsx`) gives a body its highlighted threads and
+its comment panel. `src/pages/Rule.tsx` uses all of it.
+
+A page that shows what changed between two versions uses
+`src/components/view/BodyChanges.tsx` (WL-REQ-1912):
+
+- `<BodyChanges before={blocks} after={blocks} />` shows one read-only body with
+  added text green and underlined, and removed text red and struck through. Load
+  both sides with `?as=blocks&reading=true`, from the rule or document, from
+  `/versions/{n}`, or from `/docs/{id}?body=candidate` for an open candidate.
+  Pass `before={null}` when the old text failed to load: the new text then shows
+  with a notice, as it does when the comparison throws. It reads its props once,
+  so give it a `key` that names both versions.
+- `<TextChange before={text} after={text} />` does the same for a heading or a
+  title. Give `Page` a `tabTitle` beside it.
+- `<ChangesSwitch from={n} to={n} newer="Draft" />` switches between the changes
+  and `?view=draft`, the newer text alone. Draw it when the newest version is
+  not accepted and `last_accepted_version` is set. The page reads `view` itself.
+  A route with `validateSearch: coerceSearch` would rewrite `?view=1`, so leave
+  that off.
+
+`src/editor/body-diff.ts` makes the comparison and loads as its own chunk. It
+pairs blocks by the words they share and compares a pair word by word, a table by
+its rows and columns.
 
 One page's own hooks go in `src/api/<feature>.ts` and its mocks in
 `src/mocks/pages/<feature>.ts`, which `src/mocks/all.ts` picks up by itself: it

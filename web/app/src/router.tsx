@@ -30,6 +30,7 @@ import { ProjectDocuments } from "@/pages/ProjectDocuments"
 import { ProjectOverview } from "@/pages/ProjectOverview"
 import { ProjectTasks } from "@/pages/ProjectTasks"
 import { Review } from "@/pages/Review"
+import { Rule } from "@/pages/Rule"
 import { Projects } from "@/pages/Projects"
 import { Tasks } from "@/pages/Tasks"
 
@@ -165,6 +166,19 @@ const projectTasksRoute = createRoute({
   validateSearch: coerceSearch,
 })
 
+// A rule's page, and one of its versions, on the canonical URLs (WL-REQ-1756)
+const ruleRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "rule/$n",
+  component: Rule,
+})
+
+const ruleVersionRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "rule/$n/$ver",
+  component: Rule,
+})
+
 // The body editors, on the canonical URLs (WL-RULE-1306). The literal "rule"
 // wins over $kind, as it does on the server.
 const editBodyRoute = createRoute({
@@ -202,6 +216,8 @@ export const routeTree = rootRoute.addChildren([
     projectDeletedRoute,
     projectDocumentsRoute,
     projectTasksRoute,
+    ruleRoute,
+    ruleVersionRoute,
     editBodyRoute,
     editRuleRoute,
     reviewRoute,

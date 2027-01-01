@@ -282,6 +282,21 @@ func Editable(src string, rules map[string]string) string {
 	return string(d.Bytes())
 }
 
+// PrintRuleRefs is src as an assembled document prints it: each heading
+// anchored at a key of rules shows that rule ref, "## 3. Scope (WL-REQ-12)
+// {#scope}". Every other byte is kept, and src that does not parse is returned
+// unchanged.
+func PrintRuleRefs(src string, rules map[string]string) string {
+	d, err := Parse([]byte(src))
+	if err != nil {
+		return src
+	}
+	for _, sec := range d.Sections {
+		sec.Rule, sec.Ref = "", rules[sec.Anchor]
+	}
+	return string(d.Bytes())
+}
+
 // StripRuleRefs is src with the rule ref removed from every heading, the
 // anchor attribute's and the one a rendered heading prints: the stored form of a body written in the editable form
 // (WL-REQ-1299). Every other byte is kept, and src that does not parse
