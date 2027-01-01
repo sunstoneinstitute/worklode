@@ -111,7 +111,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the approvals in one state, by default the awaiting queue */
+        /** List approvals by state, project and entity, by default the awaiting queue */
         get: {
             parameters: {
                 query?: {
@@ -177,6 +177,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Approval"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -261,7 +270,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Decide an approval: approve, request changes or reject; refused when what it is about is no longer what the caller names */
+        /** Decide an approval: approve, request changes or reject; refused when what it is about, or the decision that stands on it, is no longer what the caller names; the same decision sent again gets the first answer */
         post: {
             parameters: {
                 query?: never;
@@ -330,7 +339,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Write the note on an open impact review */
+        /** Write the note on an open impact review, as the owner of what it is about; refused when the change or the note is no longer what the caller names */
         post: {
             parameters: {
                 query?: never;
@@ -353,6 +362,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Approval"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Conflict */
@@ -11752,6 +11770,7 @@ export interface components {
             created_at?: string;
             created_by?: null | string;
             decision_note?: null | string;
+            decision_sha256?: string;
             entity_id?: string;
             entity_kind?: string;
             exception_authorized_by?: null | string;
@@ -11797,6 +11816,7 @@ export interface components {
             id?: number;
             lane?: string;
             note?: null | string;
+            note_sha256?: string;
             project?: string;
             project_name?: string;
             required_actor?: null | string;
@@ -11823,6 +11843,7 @@ export interface components {
             created_at?: string;
             created_by?: null | string;
             decision_note?: null | string;
+            decision_sha256?: string;
             entity_id?: string;
             entity_kind?: string;
             exception_authorized_by?: null | string;
@@ -11845,6 +11866,8 @@ export interface components {
         };
         ApprovalNoteInput: {
             note?: string;
+            note_sha256?: string;
+            revision?: string;
         };
         ArrangeRuleInput: {
             after?: string;
@@ -11885,6 +11908,7 @@ export interface components {
             id?: number;
             lane?: string;
             note?: null | string;
+            note_sha256?: string;
             project?: string;
             project_name?: string;
             required_actor?: null | string;
@@ -11901,6 +11925,7 @@ export interface components {
             title?: string;
             url?: string;
             waiting_on?: string;
+            write_note?: components["schemas"]["ApprovalAct"];
         };
         BareRule: {
             anchor?: string;
@@ -12294,6 +12319,7 @@ export interface components {
         DecideApprovalInput: {
             decision_sha256?: string;
             note?: string;
+            note_sha256?: string;
             revision?: string;
             text_sha256?: string;
             verdict?: string;

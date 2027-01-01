@@ -94,7 +94,15 @@ func TestImpactDecideByPriorApprover(t *testing.T) {
 	if rr := sessionAPI(t, h, other, "POST", path, in); rr.Code != http.StatusForbidden {
 		t.Fatalf("a non-prior-approver decide = %d, want 403; body %s", rr.Code, rr.Body)
 	}
+	for _, verdict := range []string{"approve", "request_changes", "reject"} {
+		if rr := sessionAPI(t, h, approver, "POST", path, model.DecideApprovalInput{Verdict: verdict, Note: "why"}); rr.Code != http.StatusConflict {
+			t.Errorf("%s before the note = %d, want 409; body %s", verdict, rr.Code, rr.Body.String())
+		}
+	}
 	assertUntouched(t, st, id)
+	if rr := sessionAPI(t, h, other, "POST", fmt.Sprintf("/api/v1/approvals/%d/note", id), model.ApprovalNoteInput{Note: "one column is renamed"}); rr.Code != http.StatusOK {
+		t.Fatalf("note = %d, want 200; body %s", rr.Code, rr.Body.String())
+	}
 
 	if rr := sessionAPI(t, h, approver, "POST", path, in); rr.Code != http.StatusOK {
 		t.Fatalf("prior-approver decide = %d, want 200; body %s", rr.Code, rr.Body)

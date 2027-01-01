@@ -116,7 +116,7 @@ func TestSelfReviewEndsWithItsDecision(t *testing.T) {
 			return ReopenApproval(tx, a.ID)
 		}},
 		{"reopened by an impact decision", "approve", func(t *testing.T, tx *sql.Tx, a *Approval) error {
-			return reopenDependentReview(tx, taskTestNow, a)
+			return reopenDependentReview(tx, a, DecideInput{Now: taskTestNow, EventID: txEventID(t, tx)})
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

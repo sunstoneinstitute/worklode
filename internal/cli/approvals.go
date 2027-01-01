@@ -69,9 +69,10 @@ func ApprovalRender(w io.Writer, a model.Approval) {
 	tw.Flush()
 }
 
-// ApprovalTable prints one row per awaiting approval: the id the cockpit's
-// decide form takes, the entity kind, the reviewer it waits on, the project,
-// how long it has waited, and the title.
+// ApprovalTable prints one row per approval: the id and the revision that
+// `lode approval decide` takes, the entity kind, the lane, the reviewer it
+// waits on, the project, how long it has waited, and the title. The revision is
+// in full, because a decision has to name it exactly.
 //
 // The title comes last and is the wrapping column, as in DocTable: it is the
 // widest value and the one a reader scans for. Who it awaits falls back to
@@ -84,6 +85,8 @@ func ApprovalTable(w io.Writer, rows []model.AwaitingApproval) {
 	cols := []column{
 		column{header: "ID"},
 		column{header: "KIND"},
+		column{header: "LANE"},
+		column{header: "REVISION"},
 		holderColumn("AWAITING"),
 		column{header: "PROJECT"},
 		column{header: "REQUESTED"},
@@ -95,7 +98,7 @@ func ApprovalTable(w io.Writer, rows []model.AwaitingApproval) {
 	}
 	tbl := newTable(cols...)
 	for _, a := range rows {
-		cells := []string{strconv.FormatInt(a.ID, 10), a.EntityKind, approvalAwaits(a),
+		cells := []string{strconv.FormatInt(a.ID, 10), a.EntityKind, dash(a.Lane), dash(a.SubjectRevision), approvalAwaits(a),
 			dash(a.Project), LocalTime(a.CreatedAt), a.Title}
 		if noted {
 			note := ""

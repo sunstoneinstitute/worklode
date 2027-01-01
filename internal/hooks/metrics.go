@@ -46,7 +46,8 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		}, []string{"outcome"}),
 		// approvals counts approval rows the GitHub ingest wrote. action is
 		// one of "opened" (a PR materialized an awaiting row), "resolved" (a
-		// review decided one), "reopened" (a re-request put one back in the
+		// review decided one), "left_open" (a review that may not decide one
+		// left it open), "reopened" (a re-request put one back in the
 		// queue), "rebound" (a synchronize moved an open row's
 		// subject_revision to the new head), "candidate" (a synchronize
 		// after a decided review filed a new awaiting row for the new head),
