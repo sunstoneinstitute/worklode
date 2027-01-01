@@ -187,7 +187,9 @@ writing markup of your own:
   marked `aria-current` only when the caller passes it: a navigation entry does,
   a mention of the open page does not (WL-REQ-331).
   `RefLink` links a bare ref.
-- `chip.tsx`: `StateChip` for any stored state word, `Chip` for other labels.
+- `chip.tsx`: `StateChip` for any stored state word, `EvidenceChip` for how a
+  state is known, `Chip` for other labels.
+- `fact-card.tsx`: `FactCard`, one fact on its own card under a quiet heading.
 - `scroll-table.tsx`: `ScrollTable`, a read-only table that scrolls inside its
   own box when the window is narrow.
 - `filters.tsx`: `FilterSelect` and `SearchBox`, for a list's filters in the URL.
@@ -271,7 +273,11 @@ WL-REQ-1796, WL-REQ-1803), the Documents page (`src/pages/ProjectDocuments.tsx`:
 mutations, WL-REQ-1805) and the Overview, whose `ProjectSummary` card
 (`src/components/ProjectSummary.tsx`, page in `src/pages/ProjectOverview.tsx`)
 reads `GET /api/v1/projects/{id}/summary` through `useProjectSummary`
-(WL-REQ-1797, WL-REQ-1804), and the Ideas pages (`useIdeas`, `useIdea` and
+(WL-REQ-1797, WL-REQ-1804). The Overview's rally and focus
+(`ProjectDirection`), agents (`AgentsAtWork`), decision rail (`DecisionRail`)
+and the task list's Evidence column all read one request,
+`GET /api/v1/projects/{id}/cockpit`, through `useProjectCockpit` in
+`projectcockpit.ts` (WL-REQ-336). `queries.ts` also covers the Ideas pages (`useIdeas`, `useIdea` and
 the idea mutations, WL-REQ-1806). An idea is private to its author until
 `POST /api/v1/ideas/{id}/share` mints its design task in the
 `LODE_INTAKE_PROJECT` project (WL-REQ-1799). The old `/work` routes are deleted, not
