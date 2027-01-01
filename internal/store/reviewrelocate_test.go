@@ -184,7 +184,7 @@ var bodyWriters = map[string]bool{
 // relocates and joins bodyWriters, the way TestOnlyBumpFunctionsWriteVersions
 // holds version writes.
 func TestOnlyRelocatingWritersWriteBodies(t *testing.T) {
-	write := regexp.MustCompile(`(?i)UPDATE docs SET[^;` + "`" + `]*?\bbody\s*=|INSERT INTO rule_versions\b|UPDATE rule_versions\b`)
+	write := regexp.MustCompile(`(?i)UPDATE docs SET[^;` + "`" + `]*?\bbody\s*=|INSERT INTO rule_versions\b|UPDATE rule_versions\b[^;` + "`" + `]*?\bbody\s*=`)
 	funcDecl := regexp.MustCompile(`(?m)^func (?:\([^)]*\) )?(\w+)`)
 	files, err := filepath.Glob("*.go")
 	if err != nil {

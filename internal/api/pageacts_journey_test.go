@@ -1,6 +1,6 @@
 // pageacts_journey_test.go drives the document and task pages' Accept and
-// Publish buttons (WL-901) through a live OIDC session, the way
-// progress_journey_test.go drives the Progress page's writes.
+// Publish buttons (WL-901), and the rule page's Accept, through a live OIDC
+// session, the way progress_journey_test.go drives the Progress page's writes.
 package api_test
 
 import (
@@ -142,9 +142,27 @@ func pageAs(t *testing.T, h http.Handler, path, session string) string {
 	return rr.Body.String()
 }
 
-// TestRulePageAcceptJourney drives the rule page's Accept button: enabled for
-// the owner, disabled for anyone else, refused for a non-owner, and gone once
-// the rule is accepted.
+// apiAs calls a /api/v1 route as the app does: a session cookie, no token,
+// and on a write the headers WL-REQ-1770 asks for.
+func apiAs(t *testing.T, h http.Handler, method, path, session, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if method != http.MethodGet {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Requested-With", "lode-web")
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+	}
+	if session != "" {
+		req.AddCookie(&http.Cookie{Name: "wl_session", Value: session})
+	}
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	return rr
+}
+
+// TestRulePageAcceptJourney drives the rule page's Accept through live
+// sessions: allowed for the owner, refused for anyone else with the reason the
+// page shows, and gone once the rule is accepted.
 func TestRulePageAcceptJourney(t *testing.T) {
 	t.Parallel()
 	st, h, iss := newOIDCServer(t, api.Config{})
@@ -157,57 +175,62 @@ func TestRulePageAcceptJourney(t *testing.T) {
 		"preferred_username": "erin", "name": "Erin",
 		"groups": []string{"user"}, "githubUsername": "erinh",
 	})
-	token, err := st.CreateToken(context.Background(), "dana", "journey token", nil)
-	if err != nil {
-		t.Fatalf("create token for dana: %v", err)
-	}
-	if rr := doReq(t, h, http.MethodPost, "/api/v1/rules", token, model.AddRuleInput{Project: projID, Heading: "Alone", Body: "Text.", Kind: "invariant"}); rr.Code != http.StatusCreated {
+	const rule = "/api/v1/rules/WL-RULE-1"
+	if rr := apiAs(t, h, http.MethodPost, "/api/v1/rules", dana, `{"project":"`+projID+`","heading":"Alone","body":"Text.","kind":"invariant"}`); rr.Code != http.StatusCreated {
 		t.Fatalf("add rule = %d, body %s", rr.Code, rr.Body.String())
 	}
-	page := "/projects/" + projID + "/rule/1"
-	route := page + "/accept"
-
-	body := pageAs(t, h, page, dana)
-	for _, want := range []string{`data-route="` + route + `"`, `data-confirm="Accept WL-RULE-1"`, `src="/assets/act.js`} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("owner's draft rule page lacks %s:\n%s", want, body)
-		}
-	}
-	if strings.Contains(body, "Accept as substantive") {
-		t.Fatalf("a first version's page offers Accept as substantive")
-	}
-	if body := pageAs(t, h, page, erin); strings.Contains(body, `data-route="`+route+`"`) || strings.Contains(body, ">Accept<") {
-		t.Fatalf("non-owner's page should carry no Accept:\n%s", body)
+	accept := func(session string) *model.RuleAccept {
+		t.Helper()
+		var got model.RuleDetail
+		decodeInto(t, apiAs(t, h, http.MethodGet, rule, session, ""), &got)
+		return got.Accept
 	}
 
-	if rr := jsonPost(t, h, route, erin, `{}`); rr.Code != http.StatusForbidden {
+	if got := accept(dana); got == nil || !got.Allowed || got.Substantive {
+		t.Fatalf("owner's first draft = %+v, want allowed, not as substantive", got)
+	}
+	if got := accept(erin); got == nil || got.Allowed || got.Reason != "Only dana, who owns it, can accept this draft." {
+		t.Fatalf("non-owner's read = %+v", got)
+	}
+	if rr := apiAs(t, h, http.MethodPost, rule+"/accept", erin, `{}`); rr.Code != http.StatusForbidden {
 		t.Fatalf("non-owner accept = %d, body %s; want 403", rr.Code, rr.Body.String())
 	}
-	if rr := jsonPost(t, h, route, dana, `{}`); rr.Code != http.StatusOK {
+	// The write gate holds: a session cookie alone, without the app's header, is refused.
+	req := httptest.NewRequest(http.MethodPost, rule+"/accept", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	req.AddCookie(&http.Cookie{Name: "wl_session", Value: dana})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("accept without the app's header = %d, want 403", rec.Code)
+	}
+	if rr := apiAs(t, h, http.MethodPost, rule+"/accept", dana, `{}`); rr.Code != http.StatusOK {
 		t.Fatalf("accept = %d, body %s", rr.Code, rr.Body.String())
 	}
-	if rr := jsonPost(t, h, route, dana, `{}`); rr.Code != http.StatusConflict {
-		t.Fatalf("second accept = %d, body %s; want 409", rr.Code, rr.Body.String())
+	if rr := apiAs(t, h, http.MethodPost, rule+"/accept", dana, `{}`); rr.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("second accept = %d, body %s; want 422", rr.Code, rr.Body.String())
 	}
-	if body := pageAs(t, h, page, dana); strings.Contains(body, `data-route="`+route+`"`) {
-		t.Fatalf("accepted rule page still offers Accept")
+	if got := accept(dana); got != nil {
+		t.Fatalf("an accepted rule still offers accepting: %+v", got)
 	}
 
 	// Accept as substantive on a second version records the judgment.
-	if rr := doReq(t, h, http.MethodPut, "/api/v1/rules/WL-RULE-1", token, model.EditRuleInput{Heading: "Alone", Body: "Text, reworded."}); rr.Code != http.StatusOK {
+	if rr := apiAs(t, h, http.MethodPut, rule, dana, `{"heading":"Alone","body":"Text, reworded."}`); rr.Code != http.StatusOK {
 		t.Fatalf("edit rule = %d, body %s", rr.Code, rr.Body.String())
 	}
-	if body := pageAs(t, h, page, dana); !strings.Contains(body, "Accept as substantive") {
-		t.Fatalf("version 2's draft page lacks Accept as substantive:\n%s", body)
+	if got := accept(dana); got == nil || !got.Allowed || !got.Substantive {
+		t.Fatalf("version 2's draft = %+v, want allowed, also as substantive", got)
 	}
-	if rr := jsonPost(t, h, route, dana, `{"substantive":true}`); rr.Code != http.StatusOK {
+	if rr := apiAs(t, h, http.MethodPost, rule+"/accept", dana, `{"substantive":true}`); rr.Code != http.StatusOK {
 		t.Fatalf("substantive accept = %d, body %s", rr.Code, rr.Body.String())
 	}
 	// No spec arranges the rule, so no approval is owed and no review is
-	// minted (WL-REQ-1929); the event records the gate.
+	// minted (WL-REQ-1929); the event records the gate and who accepted.
 	var judged int
 	if err := st.DBForTests().QueryRow(`SELECT count(*) FROM events
-		WHERE type = 'rule.accepted' AND payload->>'gate' = 'judged' AND NOT payload ? 'review_task'`).Scan(&judged); err != nil {
+		WHERE type = 'rule.accepted' AND payload->>'gate' = 'judged' AND payload->>'actor' = 'dana'
+		  AND NOT payload ? 'review_task'`).Scan(&judged); err != nil {
 		t.Fatal(err)
 	}
 	if judged != 1 {

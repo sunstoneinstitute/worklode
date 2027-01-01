@@ -25,7 +25,8 @@ beforeEach(() => {
   db.tasks.push({ id: "WEB-9", project: "web", kind: "feature", title: "Ninth task", state: "ready", priority: "medium", body: "task text\n" })
 })
 
-const body = () => screen.findByRole("textbox", { name: "Body" })
+// The editor is a textbox, the read-only view a document
+const body = () => screen.findByLabelText("Body")
 type Tiptap = { view: { state: { doc: Parameters<typeof charToPos>[0] } }; commands: { setTextSelection: (r: { from: number; to: number }) => void } }
 
 // Selects characters [from, to) of the body's text, as a drag would

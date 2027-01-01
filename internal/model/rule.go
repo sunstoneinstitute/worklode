@@ -52,6 +52,33 @@ type RuleDetail struct {
 	BlocksBody
 	// FieldAccess names the fields the caller may not change (WL-REQ-1890).
 	FieldAccess FieldAccess `json:"field_access,omitempty"`
+	// Accept is whether the caller may accept the rule's draft, nil when its
+	// newest version is no draft.
+	Accept *RuleAccept `json:"accept,omitempty"`
+	// LastAcceptedVersion is the newest version that was accepted, left out
+	// when none was (WL-REQ-1910).
+	LastAcceptedVersion int `json:"last_accepted_version,omitempty"`
+}
+
+// RuleVersionDetail is the wire form of GET /api/v1/rules/{id}/versions/{n}:
+// the rule as it stood at that version, with its body as blocks on
+// ?as=blocks (WL-REQ-1911).
+type RuleVersionDetail struct {
+	Rule
+	BlocksBody
+	// Accepted is whether this version was accepted (WL-REQ-1909).
+	Accepted bool `json:"accepted"`
+}
+
+// RuleAccept is whether one caller may accept a draft rule (WL-REQ-1296), so
+// a page draws the act without knowing the rule for it.
+type RuleAccept struct {
+	Allowed bool `json:"allowed"`
+	// Reason says why not, empty when Allowed.
+	Reason string `json:"reason,omitempty"`
+	// Substantive is whether the draft may also be accepted as substantive
+	// (WL-REQ-171). A first version changes nothing, so it may not.
+	Substantive bool `json:"substantive"`
 }
 
 // RuleArrangement is one document's placement of a rule.
@@ -76,6 +103,8 @@ type RuleVersion struct {
 	Version   int       `json:"version"`
 	Heading   string    `json:"heading"`
 	CreatedAt time.Time `json:"created_at"`
+	// Accepted is whether the version was accepted (WL-REQ-1909).
+	Accepted bool `json:"accepted"`
 }
 
 // RuleTask is one task a rule governs, as the rule detail lists it.

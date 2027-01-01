@@ -120,5 +120,5 @@ test("termSlug matches the server's", () => {
 test("BodyView shows [[Task|tasks]] as a link reading tasks", async () => {
   await renderWithRouter(<BodyView blocks={[paragraph(run("Many [[Task|tasks]] run"))] as Blocks} />, { path: "/projects/p1/rule/3/edit" })
   expect(screen.getByRole("link", { name: "tasks" })).toHaveAttribute("href", "/projects/p1/term/task")
-  expect(screen.getByRole("textbox", { name: "Body" })).toHaveTextContent("Many tasks run")
+  expect(screen.getByRole("document", { name: "Body" })).toHaveTextContent("Many tasks run")
 })

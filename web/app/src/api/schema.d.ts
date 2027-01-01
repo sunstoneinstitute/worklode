@@ -1194,11 +1194,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a document with its sections, edges and notes; ?as=blocks adds its body as editor blocks */
+        /** Get a document with its sections, edges and notes; ?as=blocks adds its body as editor blocks, and ?body=candidate answers with the open candidate's text */
         get: {
             parameters: {
                 query?: {
                     as?: string;
+                    reading?: boolean;
+                    body?: string;
                 };
                 header?: never;
                 path: {
@@ -2466,10 +2468,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get one version of a document */
+        /** Get one version of a document; ?as=blocks adds its body as editor blocks */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    as?: string;
+                    reading?: boolean;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -6792,11 +6797,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a rule by ref, with its inline references; ?as=blocks adds its body as editor blocks */
+        /** Get a rule by ref, with its inline references and whether the caller may accept its draft; ?as=blocks adds its body as editor blocks */
         get: {
             parameters: {
                 query?: {
                     as?: string;
+                    reading?: boolean;
                 };
                 header?: never;
                 path: {
@@ -7255,10 +7261,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a rule at one of its past versions */
+        /** Get a rule at one of its versions; ?as=blocks adds that version's body as editor blocks */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    as?: string;
+                    reading?: boolean;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -7274,7 +7283,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["Rule"];
+                        "application/json": components["schemas"]["RuleVersionDetail"];
                     };
                 };
                 /** @description Any non-2xx answer */
@@ -7788,6 +7797,7 @@ export interface paths {
             parameters: {
                 query?: {
                     as?: string;
+                    reading?: boolean;
                 };
                 header?: never;
                 path: {
@@ -11014,6 +11024,7 @@ export interface components {
             inline_refs_out?: components["schemas"]["InlineRef"][] | null;
             issued?: string;
             kind?: string;
+            last_accepted_version?: number;
             notes?: components["schemas"]["DocNote"][];
             number?: number;
             owner?: string;
@@ -11178,7 +11189,10 @@ export interface components {
             slug?: string;
         };
         DocVersion: {
+            accepted?: boolean;
+            blocks?: components["schemas"]["EditorBlock"][];
             body?: string;
+            body_sha256?: string;
             /** Format: date-time */
             created_at?: string;
             /** Format: int64 */
@@ -11198,6 +11212,7 @@ export interface components {
             rule_version?: number;
         };
         DocVersionSummary: {
+            accepted?: boolean;
             change?: string;
             /** Format: date-time */
             created_at?: string;
@@ -12311,6 +12326,11 @@ export interface components {
             updated_at?: string;
             version?: number;
         };
+        RuleAccept: {
+            allowed?: boolean;
+            reason?: string;
+            substantive?: boolean;
+        };
         RuleArrangement: {
             anchor?: string;
             depth?: number;
@@ -12334,6 +12354,7 @@ export interface components {
             words?: number;
         };
         RuleDetail: {
+            accept?: components["schemas"]["RuleAccept"];
             arranged_in?: components["schemas"]["RuleArrangement"][] | null;
             blocks?: components["schemas"]["EditorBlock"][];
             body?: string;
@@ -12352,6 +12373,7 @@ export interface components {
             inline_refs_in?: components["schemas"]["InlineRef"][] | null;
             inline_refs_out?: components["schemas"]["InlineRef"][] | null;
             kind?: string;
+            last_accepted_version?: number;
             /** Format: int64 */
             number?: number;
             owner?: string;
@@ -12430,9 +12452,39 @@ export interface components {
             title?: string;
         };
         RuleVersion: {
+            accepted?: boolean;
             /** Format: date-time */
             created_at?: string;
             heading?: string;
+            version?: number;
+        };
+        RuleVersionDetail: {
+            accepted?: boolean;
+            arranged_in?: components["schemas"]["RuleArrangement"][] | null;
+            blocks?: components["schemas"]["EditorBlock"][];
+            body?: string;
+            body_sha256?: string;
+            change?: string;
+            concept_iri?: string;
+            covered_by?: components["schemas"]["RulePlan"][] | null;
+            /** Format: date-time */
+            created_at?: string;
+            edges?: components["schemas"]["RuleEdge"][] | null;
+            governed_tasks?: components["schemas"]["RuleTask"][] | null;
+            heading?: string;
+            /** Format: int64 */
+            id?: number;
+            kind?: string;
+            /** Format: int64 */
+            number?: number;
+            owner?: string;
+            project?: string;
+            project_key?: string;
+            ref?: string;
+            status?: string;
+            tags?: string[] | null;
+            /** Format: date-time */
+            updated_at?: string;
             version?: number;
         };
         SearchHit: {
