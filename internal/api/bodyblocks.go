@@ -31,8 +31,8 @@ func asBlocks(w http.ResponseWriter, p model.BodyParams) (blocks, ok bool) {
 }
 
 // bodyBlocks is body served as blocks; subject is "doc", "rule" or "task".
-func bodyBlocks(subject string, body model.Markdown) (model.BlocksBody, error) {
-	blocks, err := mdblocks.Parse([]byte(body), mdblocks.Subject(subject))
+func bodyBlocks(subject string, body model.Markdown, opts ...mdblocks.Option) (model.BlocksBody, error) {
+	blocks, err := mdblocks.Parse([]byte(body), append(opts, mdblocks.Subject(subject))...)
 	if err != nil {
 		return model.BlocksBody{}, err
 	}
@@ -43,8 +43,11 @@ func bodyBlocks(subject string, body model.Markdown) (model.BlocksBody, error) {
 // ?reading=true its references are links, by the rules the body's HTML is
 // linked with. project is the id of the project the body belongs to.
 func (s *server) readingBlocks(ctx context.Context, p model.BodyParams, subject string, body model.Markdown, project string, inPage map[string]string) (model.BlocksBody, error) {
-	bb, err := bodyBlocks(subject, body)
-	if err != nil || !p.Reading {
+	if !p.Reading {
+		return bodyBlocks(subject, body)
+	}
+	bb, err := bodyBlocks(subject, body, mdblocks.Reading())
+	if err != nil {
 		return bb, err
 	}
 	bb.Blocks = s.mdcache.ReadingBlocks(s.projectKeys(ctx, project).InPage(inPage), string(body), bb.Blocks, subject == "doc")

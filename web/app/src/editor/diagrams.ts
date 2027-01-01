@@ -3,9 +3,10 @@ import type { Mermaid } from "mermaid"
 // Draws the mermaid blocks of a body (view-schema.ts) in the app's palette.
 //
 // The server's policy refuses the <style> element and the style attributes
-// mermaid writes into each SVG, and without them every shape is black. A
-// constructed CSSStyleSheet and element.style are not policed, so the same
-// rules go through those (WL-REQ-1304).
+// mermaid writes, both while it measures the labels and in the SVG it returns.
+// Without them every shape is black and the labels overlap. A constructed
+// CSSStyleSheet and element.style are not policed, so the same rules go through
+// those (WL-REQ-1304).
 
 const sheets = new WeakMap<Element, CSSStyleSheet[]>()
 let serial = 0
@@ -44,22 +45,64 @@ function themeVariables() {
   }
 }
 
-function applyBlockedStyles(el: Element) {
-  if (!("adoptedStyleSheets" in document)) return // an old browser draws it unstyled
-  const own = [...el.querySelectorAll("style")].map((style) => {
-    const sheet = new CSSStyleSheet()
-    sheet.replaceSync(style.textContent)
-    return sheet
-  })
-  for (const styled of el.querySelectorAll<SVGElement>("[style]")) styled.style.cssText = styled.getAttribute("style") ?? ""
-  dropStyles(el)
-  sheets.set(el, own)
-  document.adoptedStyleSheets = [...document.adoptedStyleSheets, ...own]
+const adopt = (own: CSSStyleSheet[]) => (document.adoptedStyleSheets = [...document.adoptedStyleSheets, ...own])
+const unadopt = (own: CSSStyleSheet[]) => (document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => !own.includes(s)))
+
+function sheetOf(css: string) {
+  const sheet = new CSSStyleSheet()
+  sheet.replaceSync(css)
+  return sheet
+}
+
+/**
+ * Renders a diagram to its SVG and the stylesheets it needs, which apply while
+ * mermaid measures too. Mermaid builds its SVG inside `stage`, so the element
+ * that is to take the <style> can be given one that hands it over instead.
+ */
+async function render(mermaid: Mermaid, id: string, code: string) {
+  const own: CSSStyleSheet[] = []
+  const stage = document.createElement("div")
+  Object.assign(stage.style, { position: "fixed", top: "0", left: "0", width: "100%", height: "0", overflow: "hidden", visibility: "hidden" })
+  const watch = (el: Element) => {
+    const take = <T extends Node>(add: (node: T) => T) => (node: T) => {
+      if (node instanceof HTMLStyleElement || node instanceof SVGStyleElement) {
+        const sheet = sheetOf(node.textContent ?? "")
+        own.push(sheet)
+        adopt([sheet])
+        return node
+      }
+      // The stage holds a <div>, and that one the <svg>
+      if (node instanceof HTMLDivElement || node instanceof SVGSVGElement) watch(node)
+      return add(node)
+    }
+    const { insertBefore, appendChild } = el
+    el.insertBefore = ((node: Node, before: Node | null) => take((n) => insertBefore.call(el, n, before))(node)) as typeof insertBefore
+    el.appendChild = take((n) => appendChild.call(el, n)) as typeof appendChild
+  }
+  watch(stage)
+  document.body.append(stage)
+  const { setAttribute } = Element.prototype
+  Element.prototype.setAttribute = function (this: Element, name: string, value: string) {
+    if (name === "style" && "style" in this) (this as HTMLElement).style.cssText = value
+    else setAttribute.call(this, name, value)
+  }
+  try {
+    const { svg } = await mermaid.render(id, code, stage)
+    // Parsed apart from the page, whose policy would refuse its style attributes
+    const drawing = document.importNode(new DOMParser().parseFromString(svg, "text/html").body, true)
+    return { drawing, own }
+  } catch (error) {
+    unadopt(own)
+    throw error
+  } finally {
+    Element.prototype.setAttribute = setAttribute
+    stage.remove()
+  }
 }
 
 function dropStyles(el: Element) {
-  const old = sheets.get(el) ?? []
-  if (old.length) document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => !old.includes(s))
+  const old = sheets.get(el)
+  if (old?.length) unadopt(old)
   sheets.delete(el)
 }
 
@@ -71,15 +114,15 @@ async function draw(mermaid: Mermaid, target: HTMLElement, code: string) {
   try {
     // securityLevel is pinned: a body's label markup is never trusted
     mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "base", themeVariables: themeVariables(), suppressErrorRendering: true })
-    const { svg } = await mermaid.render(id, code)
-    target.innerHTML = svg
+    const { drawing, own } = await render(mermaid, id, code)
+    dropStyles(target)
+    sheets.set(target, own)
+    target.replaceChildren(...drawing.childNodes)
     target.dataset.state = "drawn"
-    applyBlockedStyles(target)
   } catch {
     dropStyles(target)
     target.textContent = "This diagram has a mistake in its source, so it is shown as text."
     target.dataset.state = "failed"
-    document.getElementById(`d${id}`)?.remove()
   }
 }
 

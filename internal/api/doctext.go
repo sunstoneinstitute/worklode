@@ -40,7 +40,7 @@ func (s *server) docText(body string, parts docTextParts) (model.DocText, error)
 	show := func(blocks []model.EditorBlock) []model.EditorBlock {
 		return s.mdcache.ReadingBlocks(parts.keys, body, blocks, true)
 	}
-	blocks, err := mdblocks.Parse([]byte(body), mdblocks.Subject("doc"))
+	blocks, err := mdblocks.Parse([]byte(body), mdblocks.Subject("doc"), mdblocks.Reading())
 	if err != nil {
 		return model.DocText{}, err
 	}
@@ -98,7 +98,7 @@ func (s *server) docTextAmendments(folds []designdoc.Fold, keys mdrender.Project
 			}},
 			{f.Body, func(b []model.EditorBlock) { a.Blocks = b }},
 		} {
-			blocks, err := mdblocks.Parse([]byte(part.md), mdblocks.Subject("rule"))
+			blocks, err := mdblocks.Parse([]byte(part.md), mdblocks.Subject("rule"), mdblocks.Reading())
 			if err != nil {
 				return nil, fmt.Errorf("amending rule %s: %w", f.Rule.Ref, err)
 			}
@@ -163,7 +163,7 @@ func cutAtHeadings(blocks []model.EditorBlock, secs []*designdoc.Section) ([]mod
 // its headings: it reads each section's text on its own.
 func parseEachSection(body string, secs []*designdoc.Section) ([]model.EditorBlock, []sectionBlocks, error) {
 	read := func(from, to int) ([]model.EditorBlock, error) {
-		blocks, err := mdblocks.Parse([]byte(body[from:to]), mdblocks.Subject("doc"))
+		blocks, err := mdblocks.Parse([]byte(body[from:to]), mdblocks.Subject("doc"), mdblocks.Reading())
 		moveBlocks(blocks, from)
 		return blocks, err
 	}

@@ -3,6 +3,7 @@ package mdblocks
 import (
 	"bytes"
 	"maps"
+	"strings"
 
 	emast "github.com/yuin/goldmark-emoji/ast"
 	"github.com/yuin/goldmark/ast"
@@ -114,6 +115,9 @@ func (c *inlineConv) walk(n ast.Node, styles map[string]bool) {
 // run after a dropped backslash starts at the escaped character, so offsets
 // still map. A code span has no escapes.
 func (c *inlineConv) source(t string, at int, styles map[string]bool) {
+	if styles["code"] { // a line break in a code span reads as a space
+		t = strings.ReplaceAll(t, "\n", " ")
+	}
 	from := 0
 	for i := 0; i+1 < len(t) && !styles["code"]; i++ {
 		if t[i] != '\\' || !escapable(t[i+1]) {

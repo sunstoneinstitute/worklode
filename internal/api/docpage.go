@@ -183,7 +183,7 @@ func (s *server) docPage(r *http.Request, d *model.DocDetail, p model.DocPagePar
 		return nil, err
 	}
 	for _, n := range d.Notes {
-		blocks, err := mdblocks.Parse([]byte(n.Body), mdblocks.Subject("task"))
+		blocks, err := mdblocks.Parse([]byte(n.Body), mdblocks.Subject("task"), mdblocks.Reading())
 		if err != nil {
 			return nil, err
 		}

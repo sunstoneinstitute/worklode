@@ -51,6 +51,7 @@ var (
 	preloadAttr  = regexp.MustCompile(`(?i)\A(none|metadata|auto)\z`)
 	checkboxType = regexp.MustCompile(`(?i)\Acheckbox\z`)
 	mediaType    = regexp.MustCompile(`(?i)\A(audio|video|image)/[a-z0-9.+-]{1,64}\z`)
+	listStart    = regexp.MustCompile(`\A[0-9]{1,9}\z`)
 	langTag      = regexp.MustCompile(`\A[a-zA-Z]{1,8}(-[a-zA-Z0-9]{1,8})*\z`)
 	mermaidClass = regexp.MustCompile(`\Amermaid\z`)
 
@@ -231,6 +232,7 @@ func buildPolicy() *bluemonday.Policy {
 	p.AllowAttrs("cite").OnElements("blockquote", "q")
 	p.AllowAttrs("open").Matching(openAttr).OnElements("details")
 	p.AllowLists()
+	p.AllowAttrs("start").Matching(listStart).OnElements("ol")
 	// AllowTables brings two of bluemonday's own match-anything patterns with
 	// it: td/th "nowrap" uses `(?i)|nowrap`, whose empty alternation matches
 	// every value, and "scope" uses an unanchored `(?i)(?:row|col)(?:group)?`,

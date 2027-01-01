@@ -62,7 +62,7 @@ func (s *server) listProjectDecisions(w http.ResponseWriter, r *http.Request) {
 			if field.body == "" {
 				continue
 			}
-			bb, err := bodyBlocks("task", field.body)
+			bb, err := bodyBlocks("task", field.body, mdblocks.Reading())
 			if err != nil {
 				s.mapStoreErr(w, fmt.Errorf("read decision %s/%s: %w", d.Task, d.Key, err))
 				return
