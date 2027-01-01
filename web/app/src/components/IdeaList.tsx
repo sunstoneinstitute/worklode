@@ -4,14 +4,13 @@ import { useDeleteIdea, useShareIdea } from "@/api/mutations"
 import { useCrew, useIdeas, useMe } from "@/api/queries"
 import type { Idea } from "@/api/types"
 import { ForwardIcon, PencilIcon, TrashIcon } from "@/components/icons"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   DataTable,
   type DataTableColumn,
   type DataTableUser,
+  ReadOnlyBadge,
   type SelectOption,
-  badgeStyle,
   formatIsoDate,
   userHandle,
 } from "@/components/ui/data-table"
@@ -22,17 +21,6 @@ import { IDEA_STATUS_OPTIONS, IDEA_TYPE_OPTIONS, STORY_TYPE_OPTIONS } from "@/li
 /** The share confirm's question (WL-REQ-1806): sharing cannot be undone */
 export const SHARE_IDEA_CONFIRM =
   "Share this idea? Everyone will be able to see it in intake, and it cannot be made private again."
-
-function ReadOnlyBadge({ value, options }: { value: string; options: SelectOption[] }) {
-  if (!value) return null
-  const option = options.find((o) => o.value === value)
-  const { className, style } = badgeStyle(option)
-  return (
-    <Badge className={className} style={style}>
-      {option?.label ?? value}
-    </Badge>
-  )
-}
 
 // Every cell is read-only: an idea changes through its form, and leaves
 // private only through Share (WL-REQ-1799)

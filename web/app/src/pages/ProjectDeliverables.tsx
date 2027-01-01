@@ -1,11 +1,16 @@
 import { Link, useParams } from "@tanstack/react-router"
 import { type Deliverable, type Milestone, useDeliverables, useMilestones } from "@/api/planning"
 import { useProject } from "@/api/queries"
+import { usePlanLock, useProjectStage } from "@/api/stage"
 import { DeliverableRow } from "@/components/DeliverableRow"
+import { DeliverableStanding } from "@/components/investigation/DeliverableStanding"
+import { PlanNote } from "@/components/investigation/PlanNote"
 import { Button } from "@/components/ui/button"
+import { HandSignOffs } from "@/components/investigation/HandSignOffs"
 import { Empty, Page, QueryPart, Section } from "@/components/view/page"
 import { RowList } from "@/components/view/row-list"
 import { useHashTarget } from "@/hooks/use-hash-target"
+import { isInvestigation } from "@/lib/signoffs"
 
 const UNATTACHED = "No milestone"
 
@@ -24,6 +29,11 @@ export function ProjectDeliverables() {
   const project = useProject(projectId)
   const deliverables = useDeliverables(projectId)
   const milestones = useMilestones(projectId)
+  const investigation = isInvestigation(project.data)
+  const stage = useProjectStage(projectId, investigation)
+  const { locked } = usePlanLock(projectId)
+  // The version its row shows, which the stage may know before the list does
+  const versionOf = (d: Deliverable) => stage.data?.deliverables?.find((g) => g.deliverable === d.id)?.version || d.version
   const target = useHashTarget(deliverables.isSuccess && milestones.isSuccess)
 
   return (
@@ -31,13 +41,17 @@ export function ProjectDeliverables() {
       title="Deliverables"
       tabTitle={project.data ? `${project.data.name}: Deliverables` : undefined}
       actions={
-        <Button asChild>
-          <Link to="/projects/$projectId/deliverables/new" params={{ projectId }}>
-            Declare a deliverable
-          </Link>
-        </Button>
+        locked ? null : (
+          <Button asChild>
+            <Link to="/projects/$projectId/deliverables/new" params={{ projectId }}>
+              Declare a deliverable
+            </Link>
+          </Button>
+        )
       }
     >
+      <PlanNote projectId={projectId} />
+      {investigation && stage.isError && !stage.data ? <p>The versions and sign-offs could not be read. Reload the page to see them.</p> : null}
       <QueryPart query={deliverables} noun="the deliverables">
         {({ deliverables: rows, reportStates }) =>
           rows.length === 0 ? (
@@ -53,7 +67,9 @@ export function ProjectDeliverables() {
                   const items = (
                     <RowList label={group.id ? `Deliverables of ${group.title}` : list.length > 1 ? `Deliverables with no milestone` : "Deliverables"}>
                       {group.rows.map((d) => (
-                        <DeliverableRow key={d.id} deliverable={d} states={reportStates} marked={d.id === target} />
+                        <DeliverableRow key={d.id} deliverable={d} states={reportStates} marked={d.id === target} readOnly={locked} version={versionOf(d)}>
+                          {stage.data ? <DeliverableStanding projectId={projectId} deliverable={d} stage={stage.data} /> : null}
+                        </DeliverableRow>
                       ))}
                     </RowList>
                   )
@@ -70,6 +86,7 @@ export function ProjectDeliverables() {
           )
         }
       </QueryPart>
+      <HandSignOffs projectId={projectId} />
       <p className="max-w-prose text-text-primary/75">
         A deliverable's state is what was last reported about it. Some reports come by themselves: a data catalogue sends one, or a scheduled check visits the
         deliverable's address. For the rest, people press Report, and the row says User-reported, because nobody has checked it. A deliverable with no report

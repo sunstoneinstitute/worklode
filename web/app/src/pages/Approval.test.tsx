@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { HttpResponse, http } from "msw"
 import { toast } from "sonner"
 import { afterEach, describe, expect, it } from "vitest"
+import { takeAway } from "@/mocks/as-read"
 import { server } from "@/mocks/node"
 import { approvals } from "@/mocks/pages/approvals"
 import { renderApp } from "@/test/render"
@@ -51,6 +52,24 @@ describe("/approvals/$approvalId", () => {
     expect(within(known).getByRole("link", { name: "Launch plan" })).toHaveAttribute("href", "/projects/p1/spec/3")
     expect(gone).toHaveTextContent("pull request acme/gone#1 at version abc")
     expect(within(gone).queryByRole("link")).toBeNull()
+  })
+
+  it("tells the sign-off somebody added by hand from the pull request's own review", async () => {
+    const user = userEvent.setup()
+    const pr = approvals.rows[1]
+    approvals.rows.push({ ...pr, id: 20, state: "approved" })
+    Object.assign(pr, { lane: "by-hand", created_by: "ada", created_by_name: "Ada Lovelace", withdraw: { allowed: true } })
+    server.use(http.post("*/api/v1/approvals/2/withdraw", () => HttpResponse.json({ approval: 2 })))
+    await renderApp("/approvals/2")
+    const [own, added] = within(await section("Decision history")).getAllByRole("listitem")
+    expect(own).not.toHaveTextContent("Added by hand")
+    expect(added).toHaveTextContent("Added by hand")
+    expect(document.body).not.toHaveTextContent("by-hand")
+
+    await user.click(screen.getByRole("button", { name: "Withdraw this sign-off" }))
+    await user.type(screen.getByRole("textbox", { name: "Why is this sign-off no longer needed?" }), "Asked twice.")
+    await user.click(screen.getByRole("button", { name: "Withdraw it" }))
+    expect(await screen.findByText("Withdrew the sign-off of Let the legend wrap")).toBeInTheDocument()
   })
 
   it("offers the author's own decision where the flow permits it", async () => {
@@ -113,6 +132,169 @@ describe("/approvals/$approvalId", () => {
     await user.type(within(decision).getByRole("textbox", { name: "Why does the decision no longer hold?" }), "The header breaks")
     await user.click(within(decision).getByRole("button", { name: "Reopen" }))
     await waitFor(() => expect(approvals.rows[4]).toMatchObject({ state: "changes_requested", decision_note: "The header breaks" }))
+  })
+
+  it("takes no answer to an impact note that somebody changed, shows the new one, and lets the reader decide again", async () => {
+    const user = userEvent.setup()
+    await renderApp("/approvals/5")
+    const decision = within(await section("Decision"))
+    const note = within(await section("Impact note"))
+    const changed = "Nothing was decided, because somebody wrote or changed the note on what this change means after you read it. The page now has the newest version."
+    const holds = async () => {
+      await user.click(decision.getByRole("button", { name: "Confirm decision holds" }))
+      await user.click(decision.getByRole("button", { name: "Confirm" }))
+    }
+    approvals.rows[4].note = "Two columns are read here."
+    await holds()
+    expect(await decision.findByRole("alert")).toHaveTextContent(changed)
+    expect(approvals.rows[4].state).toBe("awaiting")
+    expect(note.getByText("Two columns are read here.", { selector: "blockquote" })).toBeInTheDocument()
+
+    // The other answer keeps its reason
+    await user.click(decision.getByRole("button", { name: "Reopen" }))
+    await user.type(decision.getByRole("textbox"), "The header breaks")
+    approvals.rows[4].note = "Three columns are read here."
+    await user.click(decision.getByRole("button", { name: "Reopen" }))
+    expect(await decision.findByRole("alert")).toHaveTextContent(changed)
+    expect(approvals.rows[4].state).toBe("awaiting")
+    expect(note.getByText("Three columns are read here.", { selector: "blockquote" })).toBeInTheDocument()
+    expect(decision.getByRole("textbox")).toHaveValue("The header breaks")
+    await user.click(decision.getByRole("button", { name: "Cancel" }))
+    await holds()
+    await waitFor(() => expect(approvals.rows[4].state).toBe("approved"))
+  })
+
+  it("takes an answer to the viewer's own impact note, and none to the one that replaced it", async () => {
+    const user = userEvent.setup()
+    const { queryClient } = await renderApp("/approvals/5")
+    const decision = within(await section("Decision"))
+    const note = within(await section("Impact note"))
+    await user.type(note.getByRole("textbox"), " Nothing breaks.")
+    await user.click(note.getByRole("button", { name: "Save note" }))
+    expect(await note.findByText(/Nothing breaks\.$/, { selector: "blockquote" })).toBeInTheDocument()
+    const mine = approvals.rows[4].note
+    const holds = async () => {
+      await user.click(decision.getByRole("button", { name: "Confirm decision holds" }))
+      await user.click(decision.getByRole("button", { name: "Confirm" }))
+    }
+    approvals.rows[4].note = "It does break."
+    await act(() => queryClient.invalidateQueries({ queryKey: ["approvals"] }))
+    expect(await note.findByText("It does break.", { selector: "blockquote" })).toBeInTheDocument()
+    await holds()
+    expect(await decision.findByRole("alert")).toHaveTextContent("somebody wrote or changed the note")
+    expect(approvals.rows[4].state).toBe("awaiting")
+
+    approvals.rows[4].note = mine
+    await act(() => queryClient.invalidateQueries({ queryKey: ["approvals"] }))
+    expect(await note.findByText(/Nothing breaks\.$/, { selector: "blockquote" })).toBeInTheDocument()
+    await holds()
+    await waitFor(() => expect(approvals.rows[4].state).toBe("approved"))
+  })
+
+  it("records no answer to an impact review that somebody else answered first, and says who and what", async () => {
+    const user = userEvent.setup()
+    await renderApp("/approvals/5")
+    const decision = within(await section("Decision"))
+    await user.click(decision.getByRole("button", { name: "Confirm decision holds" }))
+    const row = Object.assign(approvals.rows[4], {
+      state: "changes_requested", decision_note: "The header breaks", resolving_actor: "ada", resolving_actor_name: "Ada Lovelace", resolved_at: "2026-10-20T10:00:00Z",
+    })
+    await user.click(decision.getByRole("button", { name: "Confirm" }))
+    const says = "Nothing was recorded, because Ada Lovelace said after you read it that the approval of acme/site#8 no longer holds: “The header breaks”."
+    expect(await screen.findByText(says, { exact: false })).toBeInTheDocument()
+    expect(row).toMatchObject({ state: "changes_requested", resolving_actor: "ada" })
+    expect(decision.getByText("The header breaks", { selector: "blockquote" })).toBeInTheDocument()
+  })
+
+  it("stays, with the reason and the words, when nobody is asked for it any more", async () => {
+    const user = userEvent.setup()
+    await renderApp("/approvals/5")
+    const decision = within(await section("Decision"))
+    await user.click(decision.getByRole("button", { name: "Reopen" }))
+    await user.type(decision.getByRole("textbox"), "The header breaks")
+    const [row] = approvals.rows.splice(4, 1)
+    takeAway(row, "acme/site#8", { state: "new version" })
+    await user.click(decision.getByRole("button", { name: "Reopen" }))
+    expect(await decision.findByRole("alert")).toHaveTextContent(/^Nothing was recorded, because there is a new version of acme\/site#8, so nobody has to answer this question any more\.$/)
+    expect(decision.getByRole("textbox")).toHaveValue("The header breaks")
+    expect(screen.getByText(/^Nobody is asked for this any more\. This is how it last stood\./)).toBeInTheDocument()
+    expect(within(await section("Impact note")).queryByRole("textbox")).toBeNull()
+
+    await user.click(decision.getByRole("button", { name: "Cancel" }))
+    for (const name of ["Reopen", "Confirm decision holds"]) expect(decision.getByRole("button", { name })).toHaveAttribute("aria-disabled", "true")
+    expect(decision.getByText("Nobody is asked for this any more.")).toBeInTheDocument()
+  })
+
+  it("refuses an impact note about a change its writer has not read, and keeps the words", async () => {
+    const user = userEvent.setup()
+    const sent: unknown[] = []
+    server.events.on("request:start", ({ request }) => {
+      if (request.url.endsWith("/note")) void request.clone().json().then((body) => sent.push(body))
+    })
+    const { queryClient } = await renderApp("/approvals/5")
+    const note = await section("Impact note")
+    const box = within(note).getByRole("textbox")
+    await user.type(box, " Still so.")
+    const before = approvals.rows[4].subject_revision
+    // The change moves on while they write: the server takes the old note away
+    Object.assign(approvals.rows[4], { subject_revision: "c0ffee+acme/pipeline#12@beef", note: undefined })
+    await act(() => queryClient.invalidateQueries({ queryKey: ["approvals"] }))
+    expect(await within(note).findByText("Nobody has written what the change means here.")).toBeInTheDocument()
+    // What was typed is still there, in the same box, and there is no new text to choose
+    expect(box).toBeInTheDocument()
+    expect(box).toHaveValue("The column is ignored here.\nLook at the header. Still so.")
+    expect(within(note).getByRole("status")).toBeEmptyDOMElement()
+
+    await user.click(within(note).getByRole("button", { name: "Save note" }))
+    expect(await within(note).findByRole("alert")).toHaveTextContent("Nothing was recorded, because there was another change after you read about this one. The page now has the newest version.")
+    expect(box).toHaveValue("The column is ignored here.\nLook at the header. Still so.")
+    await user.click(within(note).getByRole("button", { name: "Save note" }))
+    await waitFor(() => expect(within(note).getByText(/Still so\.$/, { selector: "blockquote" })).toBeInTheDocument())
+    expect(sent).toMatchObject([{ revision: before }, { revision: "c0ffee+acme/pipeline#12@beef" }])
+    server.events.removeAllListeners()
+  })
+
+  for (const [what, before] of [["wrote the first", undefined], ["changed the", "The old one."]] as const) {
+    it(`does not replace a note unseen when somebody else ${what} note, and shows both`, async () => {
+      const user = userEvent.setup()
+      approvals.rows[4].note = before
+      await renderApp("/approvals/5")
+      const note = await section("Impact note")
+      const box = within(note).getByRole("textbox")
+      await user.clear(box)
+      await user.type(box, "Mine.")
+      approvals.rows[4].note = "Theirs."
+      await user.click(within(note).getByRole("button", { name: "Save note" }))
+      expect(await within(note).findByRole("alert")).toHaveTextContent(
+        "Nothing was recorded, because somebody wrote or changed this note after you read it. The page now has the newest version.",
+      )
+      expect(approvals.rows[4].note).toBe("Theirs.")
+      expect(within(note).getByText("Theirs.", { selector: "blockquote" })).toBeInTheDocument()
+      expect(box).toHaveValue("Mine.")
+      expect(within(note).getByRole("status")).toHaveTextContent("This was changed while you were writing. The new text is above. Saving yours replaces it.")
+
+      await user.click(within(note).getByRole("button", { name: "Save note" }))
+      expect(await within(note).findByText("Mine.", { selector: "blockquote" })).toBeInTheDocument()
+      expect(within(note).queryByRole("alert")).toBeNull()
+      expect(within(note).getByRole("status")).toBeEmptyDOMElement()
+    })
+  }
+
+  it("keeps a note being typed when somebody else's appears, and follows theirs when nothing was typed", async () => {
+    const user = userEvent.setup()
+    approvals.rows[4].note = undefined
+    const { queryClient } = await renderApp("/approvals/5")
+    const note = await section("Impact note")
+    const box = within(note).getByRole("textbox")
+    approvals.rows[4].note = "Theirs."
+    await act(() => queryClient.invalidateQueries({ queryKey: ["approvals"] }))
+    await waitFor(() => expect(box).toHaveValue("Theirs."))
+    await user.type(box, " And mine.")
+    approvals.rows[4].note = "Theirs, again."
+    await act(() => queryClient.invalidateQueries({ queryKey: ["approvals"] }))
+    expect(await within(note).findByText("Theirs, again.")).toBeInTheDocument()
+    expect(box).toBeInTheDocument()
+    expect(box).toHaveValue("Theirs. And mine.")
   })
 
   describe("when the answer to a write that was recorded is lost", () => {

@@ -4,7 +4,9 @@ import { http, HttpResponse } from "msw"
 import { afterEach, describe, expect, it } from "vitest"
 import type { components } from "@/api/schema"
 import { db } from "@/mocks/db"
+import { investigations } from "@/mocks/investigation"
 import { server } from "@/mocks/node"
+import { seedExampleProject } from "@/mocks/pages/stage"
 import { renderApp } from "@/test/render"
 
 afterEach(() => server.events.removeAllListeners())
@@ -50,6 +52,14 @@ describe("TaskList", () => {
     unmount()
     await renderApp("/tasks?state=abandoned")
     expect(await screen.findByText("No tasks match.")).toBeInTheDocument()
+  })
+
+  it("does not send the reader of a closed project's empty list to a filter that is off already", async () => {
+    seedExampleProject()
+    investigations.get("pfas")!.closed = { at: "2026-12-04T10:00:00Z", by: "ingerid" }
+    db.tasks.length = 0
+    await renderApp("/projects/pfas/tasks")
+    expect(await screen.findByText("This project had no tasks.")).toBeInTheDocument()
   })
 
   it("shows Ref as the first column, linked to the task", async () => {

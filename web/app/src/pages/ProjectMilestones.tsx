@@ -4,7 +4,9 @@ import { toast } from "sonner"
 import { type Milestone, useAddReference, useMilestones } from "@/api/planning"
 import { HttpError, useProject } from "@/api/queries"
 import type { components } from "@/api/schema"
+import { usePlanLock } from "@/api/stage"
 import { DeliverableRow, DeliverableState } from "@/components/DeliverableRow"
+import { PlanNote } from "@/components/investigation/PlanNote"
 import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -27,10 +29,12 @@ export function ProjectMilestones() {
   const { projectId } = useParams({ from: "/projects/$projectId/milestones" })
   const project = useProject(projectId)
   const milestones = useMilestones(projectId, { children: true })
+  const { locked } = usePlanLock(projectId)
   const target = useHashTarget(milestones.isSuccess)
 
   return (
     <Page title="Milestones" tabTitle={project.data ? `${project.data.name}: Milestones` : undefined}>
+      <PlanNote projectId={projectId} />
       <QueryPart query={milestones} noun="the milestones">
         {({ milestones: rows, reportStates }) =>
           rows.length === 0 ? (
@@ -38,7 +42,7 @@ export function ProjectMilestones() {
               No milestones yet. A milestone is an ordered container in this project, holding the work and the deliverables that belong to one step of it.
             </Empty>
           ) : (
-            rows.map((m) => <MilestoneSection key={m.id} milestone={m} states={reportStates} target={target} />)
+            rows.map((m) => <MilestoneSection key={m.id} milestone={m} states={reportStates} target={target} readOnly={locked} />)
           )
         }
       </QueryPart>
@@ -46,7 +50,7 @@ export function ProjectMilestones() {
   )
 }
 
-function MilestoneSection({ milestone: m, states, target }: { milestone: Milestone; states: string[]; target: string }) {
+function MilestoneSection({ milestone: m, states, target, readOnly }: { milestone: Milestone; states: string[]; target: string; readOnly: boolean }) {
   const { tasks_closed = 0, tasks_total = 0, deliverables_live = 0, deliverables_total = 0 } = m.progress ?? {}
   const tasks = m.children?.tasks ?? []
   const deliverables = m.children?.deliverables ?? []
@@ -61,11 +65,11 @@ function MilestoneSection({ milestone: m, states, target }: { milestone: Milesto
       {deliverables.length > 0 ? (
         <RowList label={`${m.title} deliverables`}>
           {deliverables.map((d) => (
-            <DeliverableRow key={d.id} deliverable={d} states={states} marked={d.id === target} />
+            <DeliverableRow key={d.id} deliverable={d} states={states} marked={d.id === target} readOnly={readOnly} />
           ))}
         </RowList>
       ) : null}
-      <References milestone={m} />
+      <References milestone={m} readOnly={readOnly} />
     </Section>
   )
 }
@@ -102,7 +106,7 @@ function TaskTable({ label, tasks }: { label: string; tasks: components["schemas
 }
 
 /** The deliverables this milestone depends on, which may be another project's, and a form to add one */
-function References({ milestone: m }: { milestone: Milestone }) {
+function References({ milestone: m, readOnly }: { milestone: Milestone; readOnly: boolean }) {
   const rows = m.children?.references ?? []
   return (
     <div className="flex flex-col gap-3 pt-2">
@@ -135,7 +139,7 @@ function References({ milestone: m }: { milestone: Milestone }) {
           </Table>
         </div>
       )}
-      <AddReference milestone={m} />
+      {readOnly ? null : <AddReference milestone={m} />}
     </div>
   )
 }

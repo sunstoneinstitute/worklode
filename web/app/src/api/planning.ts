@@ -38,15 +38,20 @@ export function useMilestones(project: string, { children = false }: { children?
   })
 }
 
-/** Files the state a person says a deliverable is in (WL-REQ-118) */
+/**
+ * Files the state a person says a deliverable is in (WL-REQ-118). `version` is
+ * the one on screen: without it the server takes the newest, which the person
+ * may not have seen. A refusal can mean that there is a newer one, so the page
+ * is read again then too.
+ */
 export function useReportDeliverable() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async ({ id, state }: { id: string; state: string }) => {
-      const { error, response } = await api.POST("/api/v1/deliverables/{id}/report", { params: { path: { id } }, body: { state, note: "" } })
+    mutationFn: async ({ id, state, version }: { id: string; state: string; version?: string }) => {
+      const { error, response } = await api.POST("/api/v1/deliverables/{id}/report", { params: { path: { id } }, body: { state, note: "", ...(version ? { version } : {}) } })
       if (error) throw failure(error, response)
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: PROJECTS }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: PROJECTS }),
   })
 }
 

@@ -1,6 +1,6 @@
 import { type Query, type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { api } from "./client"
-import { LostAnswer, failure, isUnanswered, readAgain } from "./queries"
+import { HttpError, LostAnswer, failure, isUnanswered, onceRecorded, readAgain } from "./queries"
 import type { components, paths } from "./schema"
 import { pageSession } from "./session"
 
@@ -129,9 +129,9 @@ function seenLater(queryClient: QueryClient, write: string, { look, shows }: Pro
 
 const LEAVES: Record<Verdict, string> = { approve: "approved", request_changes: "changes_requested", reject: "rejected" }
 
-/** A decision on an approval as it stood on the page: its version, and the text and the decision that the reader saw with it */
+/** A decision on an approval as it stood on the page: its version, and the text, the note and the decision that the reader saw with it */
 export interface Decision {
-  approval: Pick<Approval, "id" | "subject_revision" | "text_sha256" | "decision_sha256" | "resolved_at">
+  approval: Pick<Approval, "id" | "subject_revision" | "text_sha256" | "note_sha256" | "decision_sha256" | "resolved_at">
   verdict: Verdict
   note?: string
 }
@@ -143,10 +143,10 @@ export function decideApproval(queryClient: QueryClient, { approval, verdict, no
   const mine = (now: Row) =>
     now.state === LEAVES[verdict] && now.resolving_actor === pageSession.reader() && (now.decision_note ?? "") === note && now.resolved_at !== approval.resolved_at
   return sendSurely(queryClient, `decide ${id}`, inApproval(id, mine), async () => {
-    const { subject_revision: revision, text_sha256, decision_sha256 } = approval
+    const { subject_revision: revision, text_sha256, note_sha256, decision_sha256 } = approval
     const { data, error, response } = await api.POST("/api/v1/approvals/{id}/decide", {
       params: { path: { id } },
-      body: { verdict, note: note || undefined, revision, text_sha256, decision_sha256 },
+      body: { verdict, note: note || undefined, revision, text_sha256, note_sha256, decision_sha256 },
     })
     if (error) throw failure(error, response)
     return data
@@ -166,16 +166,79 @@ export function useDecideApproval() {
   })
 }
 
-/** Writes the note on an open impact review: what the upstream change means here */
-export function useNoteApproval(id: string) {
+/** The note on an open impact review: what the upstream change means here. `revision` is the change the writer read about, `note_sha256` the note they saw, or that there was none. */
+export type ImpactNote = components["schemas"]["ApprovalNoteInput"] & { id: number }
+
+export function noteApproval(queryClient: QueryClient, { id: number, ...body }: ImpactNote) {
+  const id = String(number)
+  return sendSurely(queryClient, `note ${id}`, inApproval(id, (now) => !!body.note && now.note?.trim() === body.note.trim()), async () => {
+    const { data, error, response } = await api.POST("/api/v1/approvals/{id}/note", { params: { path: { id } }, body })
+    if (error) throw failure(error, response)
+    return data
+  })
+}
+
+export function useNoteApproval() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (note: string) =>
-      sendSurely(queryClient, `note ${id}`, inApproval(id, (now) => now.note?.trim() === note.trim()), async () => {
-        const { data, error, response } = await api.POST("/api/v1/approvals/{id}/note", { params: { path: { id } }, body: { note } })
+    mutationFn: (note: ImpactNote) => noteApproval(queryClient, note),
+    onSettled: (_, error) => readAgain(queryClient, error, [["approvals"]]),
+  })
+}
+
+/**
+ * Asks for one more sign-off on a deliverable, by hand, beside the ones the
+ * review flow asks for. The server answers with the one that is there already
+ * when the name is taken; nothing was added then, so that is a refusal here.
+ */
+export function useAddSignOff() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ deliverable, name, ...who }: { deliverable: string; name: string; role?: string; actor?: string }) => {
+      const mine = (row: Row) =>
+        row.entity_id === deliverable &&
+        row.lane === name &&
+        row.created_by === pageSession.reader() &&
+        (row.required_role ?? "") === (who.role ?? "") &&
+        (row.required_actor ?? "") === (who.actor ?? "")
+      const proof: Proof = {
+        shows: (rows) => rows.some(mine),
+        look: async () => {
+          const { data } = await api.GET("/api/v1/deliverables/{id}/publish-gate", { params: { path: { id: deliverable } } }).catch(() => ({ data: undefined }))
+          return !!data?.sign_offs?.some(mine)
+        },
+      }
+      return sendSurely(queryClient, `add ${name} to ${deliverable}`, proof, async () => {
+        const { data, error, response } = await api.POST("/api/v1/approvals", {
+          body: { entity_kind: "deliverable", entity_id: deliverable, lane: name, ...who },
+        })
+        if (error) throw failure(error, response)
+        if (response.status === 200) throw new HttpError(409, `this deliverable already has a sign-off called “${name}”: choose another name`)
+        return data
+      })
+    },
+    onSettled: (_, error) => readAgain(queryClient, error),
+  })
+}
+
+/**
+ * Withdraws a sign-off that was asked for by hand (WL-REQ-1607). The approval
+ * is gone afterwards, which also tells that a withdrawal without an answer was
+ * recorded. So `onWithdrawn` runs before the page is read again.
+ */
+export function useWithdrawApproval(onWithdrawn?: () => unknown) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id: number, reason }: { id: number; reason: string }) => {
+      const id = String(number)
+      return sendSurely(queryClient, `withdraw ${id}`, { look: async () => (await look(id)) === null }, async () => {
+        const { data, error, response } = await api.POST("/api/v1/approvals/{id}/withdraw", { params: { path: { id } }, body: { reason } })
         if (error) throw failure(error, response)
         return data
-      }),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["approvals"] }),
+      })
+    },
+    onSuccess: () => onWithdrawn?.(),
+    onError: (error) => onceRecorded(error, () => onWithdrawn?.()),
+    onSettled: (_, error) => readAgain(queryClient, error),
   })
 }

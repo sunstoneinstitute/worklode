@@ -35,6 +35,7 @@ const forms: Form[] = [
   { path: "/ideas/idea_000000000005/intake", as: "marit", form: "Editor decision", type: { Note: "Rent matters." }, send: "Approve this version" },
   { path: "/ideas/idea_000000000005/intake", as: "marit", form: "Editor decision", type: { Note: "Too wide." }, send: "Send it back" },
   { path: "/projects/pfas", as: "ingerid", form: "Go back to an earlier stage", type: { "Why does the project go back?": "The data changed." }, send: "Go back to Research" },
+  { path: "/projects/pfas/deliverables", as: "tomas", form: "Add a sign-off", open: "Add a sign-off", pick: { Deliverable: "Dataset / data product" }, type: { Name: "legal", Role: "lawyers" }, send: "Add the sign-off" },
   { path: "/projects/p1/milestones", form: "Publication", type: { "Add a deliverable it depends on": "WL-DEL-1" }, send: "Add" },
 ]
 
