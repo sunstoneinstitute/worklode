@@ -44,12 +44,33 @@ describe("api", () => {
     const { data, error, response } = await api.POST("/api/v1/projects", { body: { name: "Test" } })
     expect(data).toBeUndefined()
     expect(response.status).toBe(502)
+    expect(error).toEqual({ error: "The server could not finish this (error 502), so it is not known whether it was recorded." })
+  })
+
+  it.each([
+    ["internal error", "The server could not finish this (error 500), so it is not known whether it was recorded."],
+    ["github could not be reached", "Github could not be reached. It is not known whether this was recorded."],
+  ])("a write that the server failed at with “%s” is not called refused", async (said, sentence) => {
+    server.use(http.post("/api/v1/projects", () => HttpResponse.json({ error: said }, { status: 500 })))
+    const { error } = await api.POST("/api/v1/projects", { body: { name: "Test" } })
+    expect(error).toEqual({ error: sentence })
+  })
+
+  it("a write without a session was not recorded", async () => {
+    server.use(http.post("/api/v1/projects", () => HttpResponse.json({ error: "unauthorized" }, { status: 401 })))
+    const { error } = await api.POST("/api/v1/projects", { body: { name: "Test" } })
+    expect(error).toEqual({ error: "Your session has ended, so nothing was recorded." })
+  })
+
+  it("a read that the server failed at says so and no more", async () => {
+    server.use(http.get("/api/v1/projects", () => new HttpResponse(null, { status: 502 })))
+    const { error } = await api.GET("/api/v1/projects")
     expect(error).toEqual({ error: "The server cannot answer now (error 502). Try again in a moment." })
   })
 
   it("a write that got no answer has failed, in words", async () => {
     server.use(http.post("/api/v1/projects", () => HttpResponse.error()))
-    await expect(api.POST("/api/v1/projects", { body: { name: "Test" } })).rejects.toThrow("The server did not answer. Check your connection and try again.")
+    await expect(api.POST("/api/v1/projects", { body: { name: "Test" } })).rejects.toThrow("The server did not answer, so it is not known whether this was recorded.")
   })
 
   it("a request the page called off stays as it is", async () => {

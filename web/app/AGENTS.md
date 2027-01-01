@@ -166,8 +166,11 @@ and then calls `spaShell`. Such a path is in `spaRoutes` and also in
 
 `src/layouts/RootLayout.tsx` renders what every page shares: `Header` and
 `MobileMenu`. The root route's loader fetches `/api/v1/whoami` before any
-page renders. A 401 sends the browser to `/auth/login?next=<this page>`;
-any other failure shows `RootError` with Retry.
+page renders. A 401 then sends the browser to `/auth/login?next=<this page>`;
+any other failure shows `RootError` with Retry. Once a page is open, a 401 never
+leads away from it, because that would lose what was typed there.
+`SessionNotice` says in the corner that the session has ended, with a link that
+signs in in a new tab, until an answer shows that there is a session again.
 
 `RootLayout` also imports the jump box (Cmd+K, WL-REQ-1246): `src/jump.js` and
 `src/jump.css`, which `src/jump.test.ts` tests. The box ignores a prevented
@@ -218,7 +221,7 @@ writing markup of your own:
 - `keep-focus.tsx`: `KeepFocus`, around lists whose rows leave when the viewer
   acts on them.
 - `two-step-button.tsx`: `TwoStepButton`, for every write that is not a form
-  (WL-REQ-1337). It asks in place, shows the server's refusal beside the button,
+  (WL-REQ-1337). It asks in place, shows why a write failed beside the button,
   and draws a write the viewer may not make disabled with its reason: hover
   text for a mouse, a line under it for touch and the keyboard. Where the page
   already prints that reason, pass its element's id as `reasonId`.
@@ -237,6 +240,26 @@ What a person types stays on its page until the server has it:
   `ProjectLayout` does this for the project.
 - A form sends with `useSend` (`src/hooks/use-send.ts`), so that two clicks send
   once, and empties itself only when `send` says that the write went through.
+- A form that can leave the page while someone writes in it, such as one in a row
+  that somebody else may decide, gives its text to `useRefusal`
+  (`src/hooks/use-refusal.ts`). The text then stays in the corner, to copy.
+
+A write that failed is one of three things, and the page never says one for
+another. `src/api/client.ts` words them, `isUnanswered` and `isSignedOut` in
+`src/api/queries.ts` tell them apart:
+
+- A 4xx is the server's own no. Only this one is "refused" or "couldn't", with the
+  server's sentence.
+- No answer, or a 5xx. Nobody knows whether the write was recorded, so the page
+  says that. Everything on screen is read again (`lookAgain`), so the reader sees
+  how things stand. `useMutation` does this by itself.
+- A 401. Nothing was recorded. The control stays, and works again once the reader
+  has signed in in another tab.
+
+Show the error where the write was made, with `Why` (`components/view/why.tsx`),
+which adds the way to sign in. A write from a list, or one whose own place may
+be gone, says it in the corner (`src/lib/corner.tsx`): a mutation does so when its
+`meta.act` names what it does ("create the task").
 
 An act by which someone agrees to what they read, such as an accept, an
 approval, an answer or a publish, sends back what the page showed: the version,
@@ -346,10 +369,11 @@ Every read goes through `src/api/`:
   `ErrorResponse` (`{ "error": string }`); a hook throws it as an
   `HttpError` carrying the status.
 - `list-mutations.ts`: optimistic create/update/delete over a `ListResource`
-  (edit shows at once, rolls back on error with a `sonner` toast, refetch
+  (edit shows at once, rolls back on error and says so in the corner, refetch
   after the last overlapping write). Each resource in `mutations.ts` passes
   its own `send`/`remove` callbacks.
-- `query-client.ts`: a failed read is retried once, never on a 4xx.
+- `query-client.ts`: a failed read is retried once, never on a 4xx. A write is
+  sent once, also when the browser says it is offline: it then fails at once.
 - `types.ts`: re-exports of the generated shapes.
 
 `queries.ts` covers only what the ported pages read: Projects, Crew, the

@@ -311,6 +311,19 @@ describe("the acts (WL-REQ-1337, WL-REQ-1783)", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
   })
 
+  it("reads the row again when the answer to a write is lost, and says that nobody knows", async () => {
+    server.use(
+      http.post(`${base}/accept`, () => {
+        mockSpec(1).acts = [{ act: "rally" }]
+        return HttpResponse.error()
+      }),
+    )
+    await openPage()
+    await press("Accept", "Accept WL-SPEC-3", row("WL-SPEC-3"))
+    await waitFor(() => expect(within(row("WL-SPEC-3")).queryByRole("button", { name: "Accept" })).not.toBeInTheDocument())
+    expect(await within(row("WL-SPEC-3")).findByRole("alert")).toHaveTextContent("it is not known whether this was recorded. The page has been read again")
+  })
+
   it("says why a review cannot open, with a link to where that changes", async () => {
     await openPage()
     fireEvent.click(chevron("WL-SPEC-6"))
@@ -427,7 +440,7 @@ describe("live updates (WL-REQ-1339, WL-REQ-1787, WL-REQ-1788)", () => {
     await openPage()
     server.use(http.get(base, () => HttpResponse.json({ error: "sign in" }, { status: 401 })))
     act(() => FakeEventSource.last.onerror?.())
-    expect(await screen.findByRole("link", { name: "Sign in" })).toHaveAttribute("href", expect.stringContaining("/auth/login?next="))
+    expect(await within(screen.getByRole("main")).findByRole("link", { name: "Sign in" })).toHaveAttribute("href", expect.stringContaining("/auth/login?next="))
     expect(screen.getByText("Icon set")).toBeInTheDocument()
     expect(FakeEventSource.opened).toHaveLength(1)
   })
