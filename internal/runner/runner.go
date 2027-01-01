@@ -331,7 +331,8 @@ var ErrHeadMoved = errorString("the branch has moved")
 // ErrConflict means a rebase stopped on a conflict.
 var ErrConflict = errorString("the change conflicts with the default branch")
 
-// ErrTooLate means the run's time is up, so no merge may begin.
+// ErrTooLate means that no merge may begin any more: the run's time is up, or the
+// last look at the run is too old.
 var ErrTooLate = errorString("the run's time is up")
 
 // ErrWorkflowChange means the branch changes something under

@@ -221,8 +221,13 @@ func Decide(f Facts) []Action {
 	started, waiting := p.start(launches)
 	groups = append(groups, started...)
 	slices.SortStableFunc(groups, func(a, b []Action) int { return cmp.Compare(rank(a), rank(b)) })
-	actions := slices.Concat(groups...)
-	return append(actions, p.next(waiting)...)
+	actions := append(slices.Concat(groups...), p.next(waiting)...)
+	for i, act := range actions {
+		if act.Kind == ActPark {
+			actions[i].Hold = p.holds(p.open[slices.IndexFunc(p.open, func(a Attempt) bool { return a.ID == act.AttemptID })])
+		}
+	}
+	return actions
 }
 
 // guarded keeps a mistake in the rules to the one attempt it happens on. The

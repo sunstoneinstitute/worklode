@@ -130,13 +130,9 @@ type attemptState struct {
 	ReviewedSHA string `json:"reviewed_sha,omitempty"`
 	// Reasons are the same, one by one. Told is what the review gate was told, and
 	// Asked the newest request there that an agent began on (reviewgate.go).
-	// Rejected is the commit that a reviewer wants changed, and Overruled is set
-	// once it has merged like that.
-	Reasons   []string `json:"reasons,omitempty"`
-	Told      *told    `json:"told,omitempty"`
-	Asked     *asked   `json:"asked,omitempty"`
-	Rejected  string   `json:"rejected,omitempty"`
-	Overruled bool     `json:"overruled,omitempty"`
+	Reasons []string `json:"reasons,omitempty"`
+	Told    *told    `json:"told,omitempty"`
+	Asked   *asked   `json:"asked,omitempty"`
 	// Stopped is what the meter said when it cut off the last agent.
 	Stopped *stopped `json:"stopped,omitempty"`
 	// Place is where work that is not on the pull request is kept, and PlaceOf
@@ -192,6 +188,8 @@ type attemptState struct {
 	// Before names the workspaces of the agents that another runner lost. What
 	// they did last is in no copy.
 	Before []string `json:"before,omitempty"`
+	// Was is what the server named before this runner told it of a workspace.
+	Was *string `json:"was,omitempty"`
 	// NoRoom is set while an agent on it waits for room on the disk.
 	NoRoom bool `json:"no_room,omitempty"`
 	// Lost is set while the newest work of the last agent is only in one of
@@ -250,7 +248,13 @@ func (st attemptState) doubt() string {
 // lost before that.
 func (st attemptState) mergedNote(number int64, head string) string {
 	out := st.Unseen
-	if s := st.Save; s != nil && s.Agent != 0 && (s.Changed && s.SHA != head && !slices.Contains(s.Was, head) || s.Snapshot != "" || s.Other > 0) {
+	s := st.Save
+	if s == nil || s.Agent == 0 {
+		return out
+	}
+	// An agent that added nothing leaves what the pull request had before it.
+	nothing := !s.Changed || s.SHA == head || slices.Contains(s.Was, head) || !s.Added && slices.Contains(st.Heads, s.SHA)
+	if !nothing || s.Snapshot != "" || s.Other > 0 {
 		out = sentence(out, fmt.Sprintf("#%d has merged, and not all that the last agent did is in it: the rest is on the machine that ran it, %s.", number, hostname()))
 	}
 	return out
@@ -308,8 +312,28 @@ func (st *attemptState) published(a *model.RunAttempt) bool {
 	return st.Save != nil && st.Save.Changed && st.Save.SHA == a.HeadSHA && a.PRNumber != 0
 }
 
-// places names everything of the attempt that is kept off its pull request, or
-// nothing while this runner kept nothing: what the server names then stays.
+// allThere is whether the pull request has everything that was saved.
+func (st *attemptState) allThere(a *model.RunAttempt) bool {
+	return st.Save == nil || ((!st.Save.Changed || st.published(a)) && st.Save.Snapshot == "" && st.Save.Other == 0)
+}
+
+// knows is whether this runner can say what is kept off the pull request. Until it
+// kept something or told the server of a workspace, what the server names stays.
+func (st *attemptState) knows() bool {
+	return st.Place != "" || len(st.Held) > 0 || st.Dropped || st.Was != nil
+}
+
+// beside names what is kept off the pull request once the newest commit is on it. ok
+// is false when that is more than this runner can say now.
+func (st attemptState) beside() (places string, ok bool) {
+	if !st.knows() || st.Save == nil || st.Save.Snapshot != "" || st.Save.Other != 0 {
+		return "", false
+	}
+	st.Place, st.Dropped = "", st.Dropped || st.Place != ""
+	return st.places(), true
+}
+
+// places names everything of the attempt that is kept off its pull request.
 func (st *attemptState) places() string {
 	all := st.Held
 	if st.Place != "" {
@@ -317,13 +341,15 @@ func (st *attemptState) places() string {
 	}
 	if len(all) > 0 || st.Dropped {
 		all = append(slices.Clone(all), st.Before...)
+	} else if st.Was != nil {
+		return *st.Was
 	}
 	return strings.Join(all, " and ")
 }
 
-// lostWorkspace finds what workspaceOf wrote, with the machine's name, in the
-// places that the server names.
-var lostWorkspace = regexp.MustCompile(`the workspace of agent \d+ \(.*?\) on [^\s,]+`)
+// lostWorkspace finds what workspaceOf and inRepository wrote, with the machine's name,
+// in the places that the server names.
+var lostWorkspace = regexp.MustCompile(`the (?:workspace of agent \d+|runner's repository) \(.*?\) on [^\s,]+`)
 
 // result is what the attempt's agents said, for the pull request.
 type result struct {
@@ -546,7 +572,8 @@ func (s *state) forAttempt(a *model.RunAttempt) *attemptState {
 			st.Heads = []string{a.HeadSHA}
 			st.Save = &save{Saved: Saved{SHA: a.HeadSHA, Changed: true}}
 			if n := len(a.Agents); n > 0 && a.State == model.AttemptWorking {
-				st.Behind = a.Agents[n-1].Outcome == model.AgentDone
+				last := a.Agents[n-1]
+				st.Behind = last.Outcome == model.AgentDone && last.SpentMicros > 0 // else it never began (nothingToDo)
 			}
 			switch {
 			case a.State == model.AttemptMerging, a.Earlier != nil && a.Earlier.HeadSHA == a.HeadSHA && !mayHavePushed(a):

@@ -142,6 +142,11 @@ func esc(branch string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(branch, "%", "%25"), "/", "%2F")
 }
 
+// Whereabouts names the repository and the refs in it, for git fetch.
+func (g *GitRepo) Whereabouts(branch string) string {
+	return fmt.Sprintf("%s, refs/worklode/*/%s", g.cfg.Dir, esc(branch))
+}
+
 func workRef(b string) string     { return "refs/worklode/work/" + esc(b) }
 func snapshotRef(b string) string { return "refs/worklode/snapshot/" + esc(b) }
 func pushedRef(b string) string   { return "refs/worklode/pushed/" + esc(b) }

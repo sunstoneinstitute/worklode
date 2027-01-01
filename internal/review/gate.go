@@ -57,8 +57,7 @@ type Change struct {
 	// other reviews that hold some of them, sorted.
 	OpenRequests int
 	OpenIn       []int64
-	// Left is why the rules of an unattended run leave the pull requests, at the
-	// commits they are at, to a person.
+	// Left is why the unattended runs leave the pull requests to a person.
 	Left []string
 	// Agents are the configured reviewer agents. There is one unless the pull
 	// requests are in repositories of several projects, and then all of them
@@ -193,6 +192,30 @@ func (c Change) Rejections() (out []Verdict) {
 		}
 	}
 	return out
+}
+
+// Row says which reviewer agent has asked for changes most often in a row, each time
+// to other commits than before, and how often. Its approval ends a row, and so does
+// whatever a person decides.
+func (c Change) Row() (agent string, times int) {
+	row, at := map[string]int{}, map[string][]model.ReviewHead{}
+	for _, v := range c.Verdicts {
+		switch {
+		case v.Person:
+			clear(row)
+		case v.Approved:
+			delete(row, v.Actor)
+		case row[v.Actor] == 0 || !slices.Equal(at[v.Actor], v.Heads):
+			row[v.Actor]++
+			at[v.Actor] = v.Heads
+		}
+	}
+	for _, a := range c.Agents {
+		if row[a] > times {
+			agent, times = a, row[a]
+		}
+	}
+	return agent, times
 }
 
 // Gate says whether the change may merge (WL-REQ-1777). It is computed on every

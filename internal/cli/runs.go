@@ -455,7 +455,7 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 	var needs, held, goesOn, reviewed []model.RunReportItem
 	for _, i := range rep.NeedsYou {
 		switch {
-		case waitsForReview(i) && i.Gate.State != "needs_person":
+		case waitsForReview(i) && i.Gate.State != "needs_person" && !leftToYou(i.Gate):
 			reviewed = append(reviewed, i)
 		case nextRunTakes(i):
 			goesOn = append(goesOn, i)
@@ -501,7 +501,7 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 			back = back || strings.Contains(advice, sendBack)
 			Fprintf(w, "  %s  %s\n", i.Task, fitTitle(w, i))
 			fmt.Fprintf(w, "      %s\n", wrapAt(w, advice, 6))
-			if said := gateSays(i.Gate); said != "" {
+			if said := gateSaysOf(i); said != "" {
 				used++
 				fmt.Fprintf(w, "      %s\n", wrapAt(w, said, 6))
 			}
@@ -565,6 +565,10 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 		if how := deployNotes(rep.Landed); how != "" {
 			fmt.Fprintf(w, "  %s\n", wrapAt(w, "Deploys: "+how+".", 2))
 		}
+		if ids := changesAsked(rep.Landed, func(g *model.RunGate) bool { return g.Mode == "advisory" }); len(ids) > 0 {
+			fmt.Fprintf(w, "  %s\n", wrapAt(w, "The reviewer asked for changes to "+someIDs(ids, 6)+
+				", which merged all the same: the review gate is only advisory.", 2))
+		}
 	}
 
 	var rest []string
@@ -574,6 +578,14 @@ func RunReportRender(w io.Writer, rep model.RunReport) {
 	if len(goesOn) > 0 {
 		rest = append(rest, fmt.Sprintf("The next run goes on by itself with %s: %s.",
 			count(len(goesOn), "task"), reportIDs(goesOn)))
+	}
+	// Of what is in review, inReview has said it.
+	open := slices.Concat(goesOn, held)
+	if ids := changesAsked(open, func(g *model.RunGate) bool { return !leftToYou(g) }); len(ids) > 0 {
+		rest = append(rest, "The reviewer asked for changes to "+someIDs(ids, 6)+": the next run makes them.")
+	}
+	if ids := changesAsked(open, leftToYou); len(ids) > 0 {
+		rest = append(rest, "The reviewer asked for changes to "+someIDs(ids, 6)+", and no run makes them until a person asks as well.")
 	}
 	// Of a run that is narrowed to named tasks, NotTaken has said it already.
 	if rep.LeftOver > 0 && (len(r.Limits.Tasks) == 0 || r.State != model.RunEnded) {
@@ -597,11 +609,42 @@ func gateSays(g *model.RunGate) string {
 	says := g.Summary
 	if g.State == "needs_person" {
 		says = "a person has to approve it"
+	} else if leftToYou(g) {
+		says += ", and no run makes them until a person asks as well"
 	}
 	if g.Review == 0 {
 		return "Review: " + says + "."
 	}
 	return fmt.Sprintf("Review: %s (lode review show %d).", says, g.Review)
+}
+
+// gateSaysOf is gateSays for a change of the report, which can have merged by now.
+func gateSaysOf(i model.RunReportItem) string {
+	switch g := i.Gate; {
+	case i.Reason != model.ParkDeploy:
+		return gateSays(g)
+	case g != nil && g.Mode == "advisory" && g.State == "rejected" && g.HeadSHA != "":
+		return fmt.Sprintf("The reviewer asked for changes (review %d), and it merged all the same: the review gate is only advisory.", g.Review)
+	}
+	return ""
+}
+
+// leftToYou reports whether a reviewer agent asks for changes that no run makes: the
+// change needs a person, and none has asked for them.
+func leftToYou(g *model.RunGate) bool {
+	return g.State == "rejected" && len(g.NeedsPerson) > 0 &&
+		!slices.ContainsFunc(g.Asked, func(q model.GateRequest) bool { return q.Person })
+}
+
+// changesAsked names the tasks whose review asks for changes and that match is for,
+// with the review that has the words.
+func changesAsked(items []model.RunReportItem, match func(*model.RunGate) bool) (tasks []string) {
+	for _, i := range items {
+		if g := i.Gate; g != nil && g.HeadSHA != "" && g.State == "rejected" && match(g) {
+			tasks = append(tasks, fmt.Sprintf("%s (review %d)", i.Task, g.Review))
+		}
+	}
+	return tasks
 }
 
 // waitsForReview reports whether a finished change waits for nothing but its
@@ -963,6 +1006,9 @@ func parkedAdvice(i model.RunReportItem) string {
 	switch i.Reason {
 	case model.ParkDeploy:
 		lead, do = "It merged, and the deploy to dev failed", either("Look at the deploy of "+pr+" first.", "Look at the deploy to dev first.")
+		if len(i.DeployFailed) > 0 {
+			lead = "Merged, its deploy to " + strings.Join(i.DeployFailed, " and ") + " failed"
+		}
 	case model.ParkReview:
 		lead, note, do = "It needs your review", goesOn, publish
 		if pr != "" && !partly {

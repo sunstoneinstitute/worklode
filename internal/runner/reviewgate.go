@@ -50,15 +50,6 @@ func (r *Runner) gateFacts(ctx context.Context, s *seen) {
 	if s.Gate == nil || s.PR == nil || s.PR.Merged || s.State == model.AttemptMerged || s.foreign {
 		return
 	}
-	if s.HeadSHA != "" && s.Gate.HeadSHA == s.HeadSHA {
-		rejected := ""
-		if s.Gate.State == "rejected" {
-			rejected = s.HeadSHA
-		}
-		if r.st.attempt(&s.RunAttempt).Rejected != rejected {
-			r.sayErr("state", r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Rejected = rejected }))
-		}
-	}
 	if s.Sandbox.Agent != nil || s.unknown != "" {
 		return
 	}
@@ -113,8 +104,8 @@ func (r *Runner) hear(s *seen, got model.RunAttempt, in model.UpdateAttemptInput
 }
 
 // handReasons tells the gate why a person has to approve what the run leaves. An
-// agent's approval is enough only for a change that is finished and that the run's
-// rules would have let merge.
+// agent's approval is enough only for a change that is finished, that the run's rules
+// would have let merge, and that nothing holds which only the run looks at.
 func (r *Runner) handReasons(ctx context.Context, s *seen, reason model.ParkReason) error {
 	if s.Gate == nil || s.HeadSHA == "" || s.PRNumber == 0 || s.State == model.AttemptMerged || s.PR != nil && s.PR.Merged {
 		return nil
@@ -135,6 +126,9 @@ func (r *Runner) handReasons(ctx context.Context, s *seen, reason model.ParkReas
 		// Everybody who may read the pull request can read this, so it does not quote
 		// the note, which can name a place on this machine.
 		why = append([]string{fmt.Sprintf("The run left it to a person (%s).", reason)}, why...)
+	}
+	if s.hold != "" {
+		why = append(why, "Held when the run left it: "+r.cfg.Secrets.Blank(s.hold)+".")
 	}
 	err := r.tell(ctx, s, why)
 	if err != nil && r.enough(fmt.Sprintf("%d reasons", s.ID), err) {
@@ -312,44 +306,21 @@ func both(hub, gate *run.Requests) *run.Requests {
 	return &out
 }
 
-// overrule writes down that a commit merged which a reviewer had wanted changed.
-func (r *Runner) overrule(s *seen) error {
-	if st := r.st.attempt(&s.RunAttempt); s.Gate == nil || s.Gate.Mode != "advisory" || st.Overruled || st.Rejected == "" || st.Rejected != s.HeadSHA {
-		return nil
-	}
-	return r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Overruled = true })
-}
-
-// overruled names the tasks that merged under an advisory gate although a reviewer
-// asked for changes, for the note on the run: whoever wants to enforce the gate
-// reads there what it would have held.
-func overruled(s *state) string {
-	var ids []int64
-	for id, st := range s.Attempts {
-		if st.Overruled {
-			ids = append(ids, id)
-		}
-	}
-	if len(ids) == 0 {
-		return ""
-	}
-	slices.Sort(ids)
-	var tasks []string
-	for _, id := range ids {
-		tasks = append(tasks, s.Attempts[id].Task)
-	}
-	return fmt.Sprintf("The reviewer asked for changes to %s, which merged all the same: the review gate is only advisory.", strings.Join(tasks, ", "))
-}
-
 // askedAgain names a pull request of an earlier run that somebody wants changed in
-// Worklode since the last agent began on it, or nothing.
+// Worklode since the last agent began on it, or nothing. Where a person has to approve
+// it in any case, only what a person asks for counts: a reviewer agent and the runs
+// would go on with each other night after night.
 func askedAgain(p model.RunPullRequest) *model.GateRequest {
 	if p.Gate == nil || p.Gate.HeadSHA != p.HeadSHA {
 		return nil
 	}
-	var since time.Time
-	if p.Gate.AnsweredAt != nil {
-		since = *p.Gate.AnsweredAt
+	g := *p.Gate
+	if len(g.NeedsPerson) > 0 {
+		g.Asked = slices.DeleteFunc(slices.Clone(g.Asked), func(q model.GateRequest) bool { return !q.Person })
 	}
-	return run.NewRequest(p.Gate, since)
+	var since time.Time
+	if g.AnsweredAt != nil {
+		since = *g.AnsweredAt
+	}
+	return run.NewRequest(&g, since)
 }

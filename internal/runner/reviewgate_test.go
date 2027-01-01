@@ -333,6 +333,36 @@ func TestRejectedRightBeforeTheMerge(t *testing.T) {
 	}
 }
 
+// TestAsleepBeforeTheMerge: a machine that sleeps between its last look and the merge
+// merges nothing on what it knew when it wakes up.
+func TestAsleepBeforeTheMerge(t *testing.T) {
+	for _, queue := range []bool{false, true} {
+		n := gateNight(t, "enforce", nil)
+		n.hub.Queue = queue
+		n.untilReady(1)
+		n.server.Approve(1, runnertest.Checker)
+		asleep := false
+		n.calls.Fault = func(_ int, name string) runnertest.Fault {
+			if name == "github.Merge" && !asleep {
+				asleep = true
+				_ = n.clock.Sleep(t.Context(), 20*time.Minute)
+				n.server.Ask(1, runnertest.Checker, "Rename it.")
+			}
+			return runnertest.None
+		}
+		n.until(func() bool { return n.attempt("WL-1").Repairs > 0 })
+		n.untilReady(1)
+		n.server.Approve(1, runnertest.Checker)
+		n.play2()
+		if a := n.attempt("WL-1"); a.State != model.AttemptLanded || a.Repairs != 1 {
+			t.Errorf("queue %t: it came to\n%s", queue, n.story())
+		}
+		if p := n.calls.Problems(); len(p) > 0 {
+			t.Errorf("queue %t: %v", queue, p)
+		}
+	}
+}
+
 // TestRequestIsPaidForOnce kills the runner at every call after somebody has asked
 // for changes. One agent gets the words, whatever happens, and it is paid for once.
 func TestRequestIsPaidForOnce(t *testing.T) {
@@ -572,16 +602,64 @@ func TestWordsNobodyMayRead(t *testing.T) {
 	}
 }
 
-// TestAdvisoryGateOverruled tells the owner what an advisory gate would have held.
-func TestAdvisoryGateOverruled(t *testing.T) {
+// TestAdvisoryGateHoldsNothing: the server's report says what it would have held.
+func TestAdvisoryGateHoldsNothing(t *testing.T) {
 	n := gateNight(t, "advisory", nil)
 	n.hub.Queue = true
 	n.until(func() bool { return n.attempt("WL-1").State == model.AttemptMerging })
 	n.server.Ask(1, runnertest.Checker, "Rename it.")
 	n.play2()
-	r := n.server.Record()
-	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || a.Repairs != 0 || !strings.Contains(r.EndNote, "The reviewer asked for changes to WL-1, which merged all the same") {
-		t.Errorf("the run says %q, and it came to\n%s", r.EndNote, n.story())
+	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || a.Repairs != 0 {
+		t.Errorf("it came to\n%s", n.story())
+	}
+}
+
+// TestAgentThatNeverBegan has done no work that another machine could miss.
+func TestAgentThatNeverBegan(t *testing.T) {
+	n := gateNight(t, "enforce", nil)
+	n.untilReady(1)
+	n.server.Ask(1, runnertest.Checker, "Rename it.")
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		if name == "github.SetDraft" {
+			n.server.Approve(1, runnertest.Checker)
+			n.calls.Fault = nil
+		}
+		return runnertest.None
+	}
+	n.until(func() bool { return n.said("so this agent does not start") })
+	n.gone()
+	n.hub.MergeAs(1)
+	n.play()
+	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || len(a.Agents) != 2 || strings.Contains(a.Note, "its last agent") {
+		t.Errorf("it says %q\n%s", a.Note, n.story())
+	}
+}
+
+// TestUnreadChangeAtTheEnd: the run's time is up, and the runner cannot read the change
+// any more. What it has told the gate of it holds for the hand-over too.
+func TestUnreadChangeAtTheEnd(t *testing.T) {
+	n := gateNight(t, "enforce", func(spec runner.Spec) runnertest.Script {
+		s := good(spec)
+		s.Last = func(dir string) {
+			runnertest.Write(dir, "secret/a.txt", "a")
+			runnertest.CommitAll(dir, "Do "+spec.Task)
+		}
+		return s
+	})
+	n.until(func() bool { return n.hub.PRs() == 1 })
+	n.server.Change(func(r *model.Run) { r.Limits.ExpiresAt = n.clock.Now() })
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		if name == "repo.Diff" {
+			return runnertest.Fail
+		}
+		return runnertest.None
+	}
+	n.r.Close()
+	n.r = nil
+	_ = n.clock.Sleep(t.Context(), 10*time.Minute) // its checks pass
+	n.play()
+	if a := n.attempt("WL-1"); a.ParkReason != model.ParkReview || !strings.Contains(a.Note, "it changes secret/a.txt") {
+		t.Errorf("it is left as %q: %q\n%s", a.ParkReason, a.Note, n.story())
 	}
 }
 
@@ -649,27 +727,43 @@ func TestWaitingForReviewIsTakenUp(t *testing.T) {
 // TestAskedInWorklodeTheNextNight goes on with a pull request of an earlier run
 // that somebody wants changed in Worklode, once.
 func TestAskedInWorklodeTheNextNight(t *testing.T) {
+	byBoth := func(first, second string) func(n *night) {
+		return func(n *night) {
+			n.server.Ask(1, first, "Rename it.")
+			_ = n.clock.Sleep(n.t.Context(), time.Minute)
+			n.server.Ask(1, second, "Rename it.")
+		}
+	}
 	for name, tt := range map[string]struct {
 		mode  string
 		ask   func(n *night)
 		began func(n *night) time.Time
 		want  bool
+		left  string // why a person has to approve it
 	}{
-		"asked":                 {"enforce", func(n *night) { n.server.Ask(1, runnertest.Checker, "Rename it.") }, nil, true},
-		"asked, advisory":       {"advisory", func(n *night) { n.server.Ask(1, runnertest.Checker, "Rename it.") }, nil, true},
-		"asked before the push": {"enforce", func(n *night) { n.server.Ask(1, runnertest.Checker, "Rename it.") }, func(n *night) time.Time { return n.clock.Now() }, false},
-		"approved":              {"enforce", func(n *night) { n.server.Approve(1, runnertest.Checker) }, nil, false},
+		"asked":                 {"enforce", func(n *night) { n.server.Ask(1, runnertest.Checker, "Rename it.") }, nil, true, ""},
+		"asked, advisory":       {"advisory", func(n *night) { n.server.Ask(1, runnertest.Checker, "Rename it.") }, nil, true, ""},
+		"asked before the push": {"enforce", func(n *night) { n.server.Ask(1, runnertest.Checker, "Rename it.") }, func(n *night) time.Time { return n.clock.Now() }, false, ""},
+		"approved":              {"enforce", func(n *night) { n.server.Approve(1, runnertest.Checker) }, nil, false, ""},
 		"somebody else pushed": {"enforce", func(n *night) {
 			n.remote.PushAs(runnertest.Branch("WL-7"), runnertest.Commit{Msg: "Mine"})
 			n.server.Ask(1, runnertest.Checker, "Rename it.")
-		}, nil, false},
+		}, nil, false, ""},
 		"a person's draft": {"enforce", func(n *night) {
 			n.server.Ask(1, runnertest.Checker, "Rename it.")
 			n.hub.Disown(1)
-		}, nil, false},
+		}, nil, false, ""},
+
+		// Runs would repair it night after night, and nobody but a person may land it.
+		"it needs a person, and the agent asks": {"enforce", func(n *night) { n.server.Ask(1, runnertest.Checker, "Rename it.") }, nil, false, "it adds a migration"},
+		"it needs a person, who asks":           {"enforce", func(n *night) { n.server.Ask(1, "ann", "Rename it.") }, nil, true, "it adds a migration"},
+		"it needs a person, and both ask":       {"enforce", byBoth("ann", runnertest.Checker), nil, true, "it adds a migration"},
+		"it needs a person, whose words an agent had": {"enforce", byBoth("ann", runnertest.Checker), func(n *night) time.Time {
+			return n.clock.Now().Add(-time.Minute)
+		}, false, "it adds a migration"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			n := leftBefore(t, "", commits)
+			n := leftBefore(t, tt.left, commits)
 			n.server.Gate = tt.mode
 			told(n)
 			n.hub.Edit(1, func(p *run.PullRequest) { p.ReviewOpen = false })
@@ -686,7 +780,11 @@ func TestAskedInWorklodeTheNextNight(t *testing.T) {
 				}
 				return
 			}
-			if len(got) != 1 || got[0] != "build; checker: Rename it." {
+			want := "build; checker: Rename it."
+			if tt.left != "" {
+				want = "build; ann: Rename it."
+			}
+			if len(got) != 1 || !strings.HasPrefix(got[0], want) {
 				t.Errorf("its agents were told %q:\n%s", got, n.story())
 			}
 			if a := n.attempt("WL-7"); tt.mode == "enforce" && a.ParkReason != model.ParkReview && a.ParkReason != model.ParkWaits || a.NeedsPerson == nil {
@@ -696,6 +794,42 @@ func TestAskedInWorklodeTheNextNight(t *testing.T) {
 				t.Error(p)
 			}
 		})
+	}
+}
+
+// TestHeldByADeploy: no approval lands a change that a failed deploy to dev holds, once
+// the run is over and nobody waits for that deploy any more.
+func TestHeldByADeploy(t *testing.T) {
+	limits := runnertest.Limits()
+	limits.MaxAgents = 3
+	n := newNight(t, limits, func(spec runner.Spec) runnertest.Script {
+		s := commits(spec)
+		s.Takes = map[string]time.Duration{"WL-2": 40 * time.Minute, "WL-3": 45 * time.Minute}[spec.Task]
+		return s
+	}, "WL-1", "WL-2", "WL-3")
+	n.server.Gate = "enforce"
+	told(n)
+	n.hub.Deploys = func(string, int) run.DeployState { return run.DeployFailed }
+	approved := map[int64]bool{}
+	n.start()
+	if err := n.goOn(2000, func() bool {
+		prs, _ := n.hub.Look()
+		for _, p := range prs {
+			if p.Open && !p.Draft && !approved[p.Number] {
+				approved[p.Number] = true
+				n.server.Approve(p.Number, runnertest.Checker)
+			}
+		}
+		return false
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a := n.attempt("WL-3")
+	if a.State != model.AttemptParked || a.Gate.State != "needs_person" || !strings.Contains(strings.Join(*a.NeedsPerson, " "), "deploy to dev of WL-") {
+		t.Errorf("it came to\n%s\nand the gate says %+v", n.story(), a.Gate)
+	}
+	if err := n.clean(); err != nil {
+		t.Error(err)
 	}
 }
 

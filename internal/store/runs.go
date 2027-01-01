@@ -621,7 +621,10 @@ func (s *Store) RunnerBeat(ctx context.Context, runID int64, actorID string, in 
 	if run, err = s.GetRun(ctx, runID); err != nil {
 		return nil, err
 	}
-	if run.PullRequests, err = runPullRequests(ctx, s.db, run); err != nil {
+	if err := s.Tx(ctx, func(tx *sql.Tx) (err error) {
+		run.PullRequests, err = runPullRequests(ctx, tx, run)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	pulls := make([]runPull, len(run.PullRequests))

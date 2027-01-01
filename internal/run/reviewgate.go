@@ -73,6 +73,31 @@ func (p *pass) needsPerson(a Attempt) string {
 	return because("a person has to approve it", cmp.Or(strings.Join(a.Gate.NeedsPerson, ", "), a.Gate.Summary))
 }
 
+// holds says what keeps a change from its merge that nobody looks at once the run has
+// left it, or nothing. Worklode merges what is approved after the run, and knows
+// neither how a deploy to dev went nor what people ask for on GitHub. The order of
+// deploys it knows.
+func (p *pass) holds(a Attempt) (why string) {
+	defer func() {
+		if recover() != nil { // guarded has parked it for that
+			why = "the runner's own rules failed on it"
+		}
+	}()
+	d, pr := p.deploys[a.Repo], a.PR
+	switch {
+	case isMerged(a) || a.PRNumber == 0 && pr == nil:
+	case d != nil:
+		return cmp.Or(p.held(a), d.String()+", so changes go one at a time, and the run does not see to that any more")
+	case p.Down[ServiceGitHub] || pr == nil:
+		return "GitHub could not be asked about it at the end"
+	case pr.ReviewOpen:
+		return reviewOpen
+	case broughtBack(a) && pr.Asked == nil:
+		return "it is not known whether somebody has asked for a change on GitHub since an earlier run finished it"
+	}
+	return ""
+}
+
 // AnsweredAt is when the newest agent on the attempt's task began, of any run. It
 // was given every request there was, so a request is answered unless it is later.
 // The server leaves out an agent of an earlier run that was cut short. So

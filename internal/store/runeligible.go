@@ -314,11 +314,18 @@ const maxPullRequests = 50
 // A run that is narrowed to named tasks needs no answer there. Where there are
 // too many, those come first that the run may go on with, then those whose
 // merge another task waits for, then the newest.
-func runPullRequests(ctx context.Context, q rowsQueryer, run *model.Run) ([]model.RunPullRequest, error) {
+//
+// Its reads have many small parts, and Postgres takes seconds to compile them once
+// it expects many rows: a runner's beat took 15 seconds with 6,000 attempts. So the
+// rest of the transaction goes without.
+func runPullRequests(ctx context.Context, tx *sql.Tx, run *model.Run) ([]model.RunPullRequest, error) {
 	if run.State != model.RunActive {
 		return nil, nil
 	}
-	rows, err := q.QueryContext(ctx,
+	if _, err := tx.ExecContext(ctx, `SET LOCAL jit = off`); err != nil {
+		return nil, fmt.Errorf("read the pull requests that runs left: %w", err)
+	}
+	rows, err := tx.QueryContext(ctx,
 		`SELECT l.task_id, l.repo, l.pr_number, l.branch, l.head_sha, greatest(
 		          (SELECT e.answered_at FROM (SELECT l.task_id, l.id + 1 AS id) a, LATERAL (`+earlierWork+`) e),
 		          (SELECT max(f.started_at) FROM run_attempts f WHERE f.task_id = l.task_id
@@ -348,7 +355,7 @@ func runPullRequests(ctx context.Context, q rowsQueryer, run *model.Run) ([]mode
 		for _, p := range left {
 			all.sentBack = append(all.sentBack, p.Task)
 		}
-		cands, err := runCandidates(ctx, q, all, "")
+		cands, err := runCandidates(ctx, tx, all, "")
 		if err != nil {
 			return nil, err
 		}

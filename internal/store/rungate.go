@@ -43,17 +43,24 @@ func lockPullTasks(ctx context.Context, tx *sql.Tx, repo string, number int64) e
 	return nil
 }
 
-// loadRunReasons fills in what the runs that pushed the commits of each change
-// leave to a person. A commit that no run has judged needs one: its runner is
-// gone, or was cut short before it could say.
+// loadRunReasons fills in what the unattended runs leave to a person of the pull
+// requests of each change. Their last word on the commit it is at counts. When they
+// have not seen that one, because somebody else pushed it or its runner died before
+// it could say so, it is their word on the last commit that they knew. A run that has
+// not said anything leaves it to a person. So does one whose repairs a reviewer agent
+// has used up, over all runs: they would go on night after night.
+//
+// An attempt that has ended without a number can have opened the pull request of its
+// branch, when it has pushed something or its runner is gone (parkAbandoned).
 func loadRunReasons(ctx context.Context, db rowsQueryer, changes []*GateChange) error {
 	of := map[prKey]*GateChange{}
-	repos, numbers, heads := []string{}, []int64{}, []string{}
+	repos, numbers, heads, tasks, branches := []string{}, []int64{}, []string{}, []string{}, []string{}
 	for _, c := range changes {
 		for _, p := range c.Open {
 			if p.HeadSHA != "" {
 				of[p.key()] = c
 				repos, numbers, heads = append(repos, p.Repo), append(numbers, p.Number), append(heads, p.HeadSHA)
+				tasks, branches = append(tasks, p.Task), append(branches, p.branch)
 			}
 		}
 	}
@@ -61,49 +68,41 @@ func loadRunReasons(ctx context.Context, db rowsQueryer, changes []*GateChange) 
 		return nil
 	}
 	rows, err := db.QueryContext(ctx,
-		`SELECT a.repo, a.pr_number, a.run_id, a.needs_person IS NOT NULL, coalesce(a.needs_person, '{}')::text
-		   FROM unnest($1::text[], $2::bigint[], $3::text[]) AS p(repo, number, head)
-		   JOIN run_attempts a ON a.repo = p.repo AND a.pr_number = p.number AND a.head_sha = p.head
-		  ORDER BY a.id`, repos, numbers, heads)
+		`SELECT DISTINCT ON (p.repo, p.number) p.repo, p.number, a.run_id, a.max_repairs, a.needs_person IS NOT NULL, coalesce(a.needs_person, '{}')::text
+		   FROM unnest($1::text[], $2::bigint[], $3::text[], $4::text[], $5::text[]) AS p(repo, number, head, task, branch)
+		   JOIN LATERAL (
+		     SELECT ra.*, ru.max_repairs, first_value(ra.head_sha) OVER (ORDER BY ra.id DESC) AS newest
+		       FROM run_attempts ra JOIN runs ru ON ru.id = ra.run_id
+		      WHERE ra.repo = p.repo AND (ra.pr_number = p.number OR (ra.pr_number = 0 AND ra.task_id = p.task
+		        AND ra.branch = p.branch AND ra.ended_at IS NOT NULL AND (ra.head_sha <> '' OR ra.needs_person IS NOT NULL)))
+		   ) a ON true
+		  ORDER BY p.repo, p.number, a.head_sha = p.head DESC, a.head_sha = a.newest DESC, a.needs_person IS NOT NULL DESC, a.id DESC`, repos, numbers, heads, tasks, branches)
 	if err != nil {
 		return fmt.Errorf("read what runs leave to a person: %w", err)
 	}
-	type said struct {
-		key    prKey
-		run    int64
-		judged bool
-		why    []string
-	}
-	all, err := collectRows(rows, "read what runs leave to a person", func(r rowScanner) (s said, err error) {
-		var why string
-		if err := r.Scan(&s.key.repo, &s.key.number, &s.run, &s.judged, &why); err != nil {
-			return s, err
+	_, err = collectRows(rows, "read what runs leave to a person", func(r rowScanner) (struct{}, error) {
+		var k prKey
+		var run int64
+		var repairs int
+		var judged bool
+		var said string
+		if err := r.Scan(&k.repo, &k.number, &run, &repairs, &judged, &said); err != nil {
+			return struct{}{}, err
 		}
-		s.why, err = scanTextArray(why)
-		return s, err
+		why, err := scanTextArray(said)
+		c := of[k]
+		if !judged {
+			c.Left = append(c.Left, fmt.Sprintf("unattended run %d has not said whether its rules leave it to a person", run))
+		}
+		for _, w := range why {
+			c.Left = append(c.Left, fmt.Sprintf("unattended run %d says: %s", run, w))
+		}
+		if by, times := c.Row(); times > repairs {
+			c.Left = append(c.Left, fmt.Sprintf("%s asked for changes %d times in a row", by, times))
+		}
+		return struct{}{}, err
 	})
-	if err != nil {
-		return err
-	}
-	judged, seen := map[prKey]bool{}, map[string]bool{}
-	for _, s := range all {
-		judged[s.key] = judged[s.key] || s.judged
-		c := of[s.key]
-		for _, why := range s.why {
-			// A later run that goes on with the commit says the same again.
-			if id := s.key.String() + " " + why; !seen[id] {
-				seen[id] = true
-				c.Left = append(c.Left, fmt.Sprintf("unattended run %d says: %s", s.run, why))
-			}
-		}
-	}
-	for _, s := range all {
-		if !judged[s.key] {
-			judged[s.key] = true
-			of[s.key].Left = append(of[s.key].Left, fmt.Sprintf("unattended run %d has not said whether its rules leave it to a person", s.run))
-		}
-	}
-	return nil
+	return err
 }
 
 // runReasons are the reasons of a run as they are stored: one line each, and no
@@ -211,6 +210,42 @@ func (s *Store) runGates(ctx context.Context, pulls []runPull) (map[runPull]*mod
 		}
 		return nil
 	})
+}
+
+// mergedAnyway returns the gate, as it was, of the pull requests that merged although
+// somebody asked for changes to that commit. Their review is closed by now.
+func mergedAnyway(ctx context.Context, db rowsQueryer, pulls []string) (map[prKey]*model.RunGate, error) {
+	merged, err := pullsIn(ctx, db, "merged", `pr.repo || '#' || pr.number = ANY($1)`, pulls)
+	if err != nil || len(merged) == 0 {
+		return nil, err
+	}
+	var changes []*GateChange
+	for _, p := range merged {
+		c := &GateChange{Task: p.Task, PR: model.ReviewHead{Repo: p.Repo, Number: p.Number}}
+		if c.setPulls([]GatePull{p}); !c.Gated() {
+			continue
+		}
+		c.Review, err = scanReviewRow(db.QueryRowContext(ctx, `SELECT `+reviewColumns+` FROM reviews r
+			  WHERE r.subject = 'change' AND (r.task_id = $1 OR (r.pr_repo = $2 AND r.pr_number = $3))
+			  ORDER BY r.id DESC LIMIT 1`, p.Task, p.Repo, p.Number))
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read the last review of %s: %w", c.Subject(), err)
+		}
+		changes = append(changes, c)
+	}
+	if err := loadVerdicts(ctx, db, changes); err != nil {
+		return nil, err
+	}
+	out := map[prKey]*model.RunGate{}
+	for _, c := range changes {
+		if g := c.runGate(c.Open[0]); g.State == "rejected" {
+			out[c.Open[0].key()] = g
+		}
+	}
+	return out, nil
 }
 
 // agentsStarted returns when the newest agent of any run on each task was started.
@@ -347,14 +382,16 @@ func (s *Store) gateLetsMerge(ctx context.Context, tx *sql.Tx, a *runAttempt) er
 }
 
 // landingAsked reports whether Worklode is asking GitHub at this moment to land a
-// pull request of the task, which is locked. A run that took the task up now would
-// hold a change that merges under it. An answer that was lost holds the task no
-// longer than the landing itself.
+// pull request of the task, or one that a run opened for it. The task is locked
+// (lockPullTasks). A run that took it up now would hold a change that merges under
+// it. An answer that was lost holds the task no longer than the landing itself.
 func landingAsked(ctx context.Context, tx *sql.Tx, now time.Time, taskID string) (asked bool, err error) {
 	if err := tx.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM github_pull_requests pr
 		   JOIN review_landings l ON l.repo = pr.repo AND l.pr_number = pr.number AND l.head_sha = pr.head_sha
-		  WHERE pr.task_id = $1 AND pr.state = 'open' AND l.outcome = 'requested' AND l.next_try_at > $2)`,
+		  WHERE pr.state = 'open' AND l.outcome = 'requested' AND l.next_try_at > $2
+		    AND (pr.task_id = $1 OR EXISTS (SELECT 1 FROM run_attempts ra
+		                                     WHERE ra.task_id = $1 AND ra.repo = pr.repo AND ra.pr_number = pr.number)))`,
 		taskID, now.UTC()).Scan(&asked); err != nil {
 		return false, fmt.Errorf("look for a landing of task %s: %w", taskID, err)
 	}

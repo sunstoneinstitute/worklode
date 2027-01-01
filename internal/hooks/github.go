@@ -321,7 +321,10 @@ func (a *applier) applyPullRequest(tx *sql.Tx, eventID int64, repo, action strin
 				SHA string `json:"sha"`
 			} `json:"head"`
 			Base struct {
-				Ref string `json:"ref"`
+				Ref  string `json:"ref"`
+				Repo struct {
+					DefaultBranch string `json:"default_branch"`
+				} `json:"repo"`
 			} `json:"base"`
 			Draft bool `json:"draft"`
 			User  struct {
@@ -386,6 +389,12 @@ func (a *applier) applyPullRequest(tx *sql.Tx, eventID int64, repo, action strin
 	// than living inside the merged/task-correlated branch below.
 	if action == "closed" || action == "dequeued" && fresh {
 		if err := store.SetPRQueued(tx, repo, gh.Number, nil); err != nil {
+			return err
+		}
+	}
+	// The push that brings the commit is a delivery of its own, and can be lost.
+	if action == "closed" && gh.Merged && gh.Base.Ref != "" && gh.Base.Ref == gh.Base.Repo.DefaultBranch {
+		if err := store.AwaitPush(tx, now, repo, gh.Number); err != nil {
 			return err
 		}
 	}
@@ -469,7 +478,8 @@ func (a *applier) applyPullRequest(tx *sql.Tx, eventID int64, repo, action strin
 		// The lease is deliberately left alone: it says a worktree is
 		// occupied, which a merge does not change (WL-REQ-94).
 		// Record the PR's shas as task commits; the resolver advances the
-		// task once (and if) they appear on main via a push event.
+		// task once (and if) they appear on main via a push event, or once
+		// TakeLostPushes takes that for lost.
 		shas := []string{gh.Head.SHA}
 		if gh.MergeCommitSHA != nil {
 			shas = append(shas, *gh.MergeCommitSHA)

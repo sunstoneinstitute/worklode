@@ -3,11 +3,13 @@ package runner_test
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,7 +44,8 @@ const randomNights = 200
 //
 // A night is a seed. RUNNER_TEST_NIGHTS=5000 plays more of them,
 // RUNNER_TEST_SEED=17 plays that one alone and tells its whole story, and both
-// together play so many from that one on.
+// together play so many from that one on. RUNNER_TEST_HEARS=20 has Worklode hear of
+// every push after so many minutes.
 func TestRandomNights(t *testing.T) {
 	first, nights := number(t, "RUNNER_TEST_SEED", 0), number(t, "RUNNER_TEST_NIGHTS", 0)
 	alone := first > 0 && nights == 0
@@ -107,7 +110,7 @@ func TestRandomNights(t *testing.T) {
 var unnamed = strings.NewReplacer("%s", "...", "%q", "...", "%d", "N", "%t", "...")
 
 // number reads a number from the environment.
-func number(t *testing.T, name string, def int) int {
+func number(t testing.TB, name string, def int) int {
 	t.Helper()
 	s := os.Getenv(name)
 	if s == "" {
@@ -146,6 +149,7 @@ type randomNight struct {
 	events   []string
 	broken   []broken
 	call     int // the number of the last one
+	calledAt time.Time
 	landings int // how many are accounted for
 	prs      []runnertest.Shown
 	stop     *reason
@@ -261,6 +265,22 @@ type machine struct {
 	yes    map[string]runner.Yes
 	looked map[string]int // like shown, for a look before a push too
 	frozen bool           // in this pass, between two calls
+}
+
+// turns is whether the process has written down that it makes the pull request of a
+// branch a draft. It can die before it does.
+func (m *machine) turns(branch string) bool {
+	var all struct {
+		Attempts map[string]struct{ Branch, Turning string }
+	}
+	raw, _ := os.ReadFile(filepath.Join(m.dir, "runs", "1", "state.json"))
+	_ = json.Unmarshal(raw, &all)
+	for _, a := range all.Attempts {
+		if a.Branch == branch && a.Turning == "draft" {
+			return true
+		}
+	}
+	return false
 }
 
 func (n *randomNight) String() string {
@@ -648,6 +668,7 @@ func (n *randomNight) passOn(m *machine) (done, killed bool, err error) {
 // one, lets something happen, and says what goes wrong with the call.
 func (n *randomNight) before(name string) runnertest.Fault {
 	n.call++
+	n.calledAt = n.clock.Now()
 	n.look()
 	n.review(name)
 	if d := n.date; d != nil {
@@ -827,7 +848,7 @@ func (n *randomNight) act(what, name string) bool {
 			n.late = n.call + 2 + n.rnd.IntN(20)
 		}
 		// Under one login nobody can tell who was faster.
-		if a.taken, a.unclear = true, n.hub.OneLogin && (name == "github.SetDraft" || !a.turning.IsZero()); !a.unclear {
+		if a.taken, a.unclear = true, n.hub.OneLogin && (name == "github.SetDraft" || !a.turning.IsZero() || n.machine.turns(a.branch)); !a.unclear {
 			a.mind = &reason{since: max(n.call, n.late)}
 		}
 		n.happens("alice makes #%d of %s a draft before %s", p.Number, a.ref, name)
@@ -1205,7 +1226,7 @@ func (n *randomNight) judge() {
 			onBranch := branch[file] == m.text && (slices.Contains(words, a.branch) || at.State != model.AttemptLanded && at.PRNumber != 0)
 			switch {
 			case n.on(a, file) == m.text, inCopy, onDisk, onBranch:
-			case n.moved && !heard[m.agent]:
+			case n.moved && !heard[m.agent] && (strings.Contains(says, workspaceOf(m.agent)) || strings.Contains(says, "the runner's repository ("+m.on.dir)):
 				// The run went on on another machine, and never heard of it.
 			case m.on.gone && at.ParkReason == model.ParkClosed && heard[m.agent] && branch[file] != m.text && !strings.Contains(says, "the machine that ran it"):
 				n.breaks(trueReport, "%s of %s is on a machine that is gone, and the report does not say so: %q", file, a.ref, at.Note)
@@ -1337,10 +1358,13 @@ func (w watchedHub) SetDraft(ctx context.Context, number int64, draft bool) erro
 	if a.opened != nil {
 		n.breaks(seenFirst, "the run changes #%d of %s, which carol opened", number, a.ref)
 	}
-	at := n.clock.Now()
+	was := a.turning
+	if draft {
+		a.turning = n.clock.Now() // also when the runner dies before it sees the answer
+	}
 	err := w.Hub.SetDraft(ctx, number, draft)
-	if draft && !isRefused(err) {
-		a.turning = at
+	if isRefused(err) {
+		a.turning = was
 	}
 	return err
 }
@@ -1429,6 +1453,11 @@ func (w watchedLauncher) Start(ctx context.Context, spec runner.Spec) error {
 			n.begins(spec)
 		}
 	}(len(w.Specs()))
+	if at := n.server.Record().Attempts; !slices.ContainsFunc(at, func(at model.RunAttempt) bool {
+		return at.EndedAt != nil || strings.Contains(at.SavedAt, workspaceOf(spec.Agent.ID))
+	}) {
+		n.breaks(nothingLost, "an agent starts on %s, and the server does not name its workspace", spec.Task)
+	}
 	err := w.Launcher.Start(ctx, spec)
 	if err != nil {
 		return err
@@ -1436,8 +1465,22 @@ func (w watchedLauncher) Start(ctx context.Context, spec runner.Spec) error {
 	if n.stop != nil && w.m.run >= n.stop.since {
 		n.breaks(atTheEnd, "an agent starts on %s, and the run has read that it is stopped", spec.Task)
 	}
-	if !w.m.frozen && !n.clock.Now().Before(n.end) {
+	if !w.m.frozen && !n.calledAt.Before(n.end) { // somebody may do something for a minute before the call goes out
 		n.breaks(atTheEnd, "an agent starts on %s after the run's time", spec.Task)
 	}
 	return nil
 }
+
+// Remove holds it against what the server names: nobody finds a workspace that is gone.
+func (w watchedLauncher) Remove(ctx context.Context, agent int64) error {
+	here := slices.ContainsFunc(w.Specs(), func(s runner.Spec) bool { return s.Agent.ID == agent })
+	for _, at := range w.n.server.Record().Attempts {
+		if here && at.EndedAt == nil && strings.Contains(at.SavedAt, workspaceOf(agent)) {
+			w.n.breaks(nothingLost, "the workspace of agent %d of %s goes, and the server still names it", agent, at.Task)
+		}
+	}
+	return w.Launcher.Remove(ctx, agent)
+}
+
+// workspaceOf begins the place of an agent's workspace.
+func workspaceOf(agent int64) string { return fmt.Sprintf("the workspace of agent %d (", agent) }

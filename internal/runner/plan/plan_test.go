@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -880,10 +881,46 @@ func TestManagedSettings(t *testing.T) {
 	})
 	t.Run("of an organization", func(t *testing.T) {
 		b := newBed(t)
-		b.set(map[string]any{"sent": true})
+		b.set(map[string]any{"sent": map[string]any{"cleanupPeriodDays": 7}})
 		b.wait("it stops", func() bool { return b.h.Plan().Stop != "" })
 		if got := b.h.Plan().Stop; !strings.Contains(got, "An organization has sent") || !strings.Contains(got, "remote-settings.json") {
 			t.Errorf("Stop = %q", got)
+		}
+	})
+	t.Run("nothing of an organization", func(t *testing.T) {
+		b := newBed(t)
+		dir := t.TempDir()
+		sent := filepath.Join(dir, "config", "remote-settings.json")
+		b.must(os.Mkdir(filepath.Dir(sent), 0o700))
+		empty := filepath.Join(dir, "empty.json")
+		b.must(os.WriteFile(empty, []byte("{}"), 0o600))
+		write := func(s string) func() error { return func() error { return os.WriteFile(sent, []byte(s), 0o600) } }
+		for name, c := range map[string]struct {
+			put func() error
+			ok  bool
+		}{
+			"no file":              {func() error { return nil }, true},
+			"an empty object":      {write("{}"), true},
+			"with space around it": {write(" {\n}\n"), true},
+			"a member":             {write(`{"cleanupPeriodDays": 7}`), false},
+			"an empty member":      {write(`{"hooks": {}}`), false},
+			"null":                 {write("null"), false},
+			"a list":               {write("[]"), false},
+			"an empty file":        {write(""), false},
+			"half a file":          {write("{"), false},
+			"more after it":        {write(`{} {"hooks": {}}`), false},
+			"a long file":          {write("{}" + strings.Repeat(" ", 1<<20)), false},
+			"a link":               {func() error { return os.Symlink(empty, sent) }, false},
+			"a link to nothing":    {func() error { return os.Symlink(empty+"2", sent) }, false},
+			"a directory":          {func() error { return os.Mkdir(sent, 0o700) }, false},
+			"a pipe":               {func() error { return syscall.Mkfifo(sent, 0o600) }, false},
+		} {
+			b.must(os.RemoveAll(sent))
+			b.must(c.put())
+			err := SignedIn(t.Context(), Config{Program: b.claude.Program(), Login: b.login, Dir: dir, Managed: filepath.Join(b.dir, "managed")})
+			if (err == nil) != c.ok || err != nil && !strings.Contains(err.Error(), "An organization has sent") {
+				t.Errorf("%s: %v", name, err)
+			}
 		}
 	})
 }

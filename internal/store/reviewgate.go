@@ -40,6 +40,7 @@ type GatePull struct {
 	// atWork is whether an agent of the run is working on it.
 	heldBy int64
 	atWork bool
+	branch string
 }
 
 // landing says why the approved pull request p has not merged yet, or "" when
@@ -157,12 +158,17 @@ const gatePullColumns = `pr.repo, pr.number, coalesce(pr.head_sha, ''), coalesce
 	coalesce(pr.url, ''), coalesce(pr.author, ''), pr.draft, coalesce(pr.task_id, ''),
 	coalesce(p.settings->>'review_gate', 'off'), coalesce(p.settings->>'review_agent', ''), pr.updated_at, pr.queued_at,
 	coalesce(l.op, ''), coalesce(l.outcome, ''), coalesce(l.message, ''), coalesce(l.dropped, ''),
-	coalesce(h.run_id, 0), coalesce(h.state = 'working', false)`
+	coalesce(h.run_id, 0), coalesce(h.state = 'working', false), pr.head_ref`
 
 // gatePulls reads the open pull requests matching where, in the repositories a
 // project has. A repository no project has any more sends no deliveries, so its
 // rows say nothing about now.
 func gatePulls(ctx context.Context, db rowsQueryer, where string, args ...any) ([]GatePull, error) {
+	return pullsIn(ctx, db, "open", where, args...)
+}
+
+// pullsIn reads those in another state.
+func pullsIn(ctx context.Context, db rowsQueryer, state, where string, args ...any) ([]GatePull, error) {
 	rows, err := db.QueryContext(ctx,
 		`SELECT `+gatePullColumns+`
 		   FROM github_pull_requests pr
@@ -170,16 +176,16 @@ func gatePulls(ctx context.Context, db rowsQueryer, where string, args ...any) (
 		   LEFT JOIN review_landings l ON l.repo = pr.repo AND l.pr_number = pr.number
 		        AND l.head_sha = pr.head_sha AND l.base_ref = pr.base_ref
 		   LEFT JOIN LATERAL (`+holdingAttempt+`) h ON true
-		  WHERE pr.state = 'open' AND (`+where+`) ORDER BY pr.repo, pr.number`, args...)
+		  WHERE pr.state = '`+state+`' AND (`+where+`) ORDER BY pr.repo, pr.number`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("read open pull requests: %w", err)
+		return nil, fmt.Errorf("read %s pull requests: %w", state, err)
 	}
-	return collectRows(rows, "read open pull requests", func(r rowScanner) (GatePull, error) {
+	return collectRows(rows, "read "+state+" pull requests", func(r rowScanner) (GatePull, error) {
 		var p GatePull
 		var updated, queued sql.NullTime
 		err := r.Scan(&p.Repo, &p.Number, &p.HeadSHA, &p.BaseRef, &p.Title, &p.URL, &p.Author, &p.Draft, &p.Task,
 			&p.Mode, &p.Agent, &updated, &queued, &p.tried.op, &p.tried.outcome, &p.tried.message, &p.tried.dropped,
-			&p.heldBy, &p.atWork)
+			&p.heldBy, &p.atWork, &p.branch)
 		p.UpdatedAt = updated.Time.UTC()
 		if queued.Valid {
 			t := queued.Time.UTC()
@@ -264,8 +270,8 @@ const threadOnTaskPull = `pr.task_id = r.task_id AND t.repo IN (pr.repo, split_p
 // Worklode knew its task; what that asks for still holds the change. What a person
 // decided or asked for on a pull request goes with it, whichever review they did it
 // in, closed or not: a new task or a new review does not lose it. The reviewer agent
-// reads the change again there. What an unattended run said of a pull request goes
-// with its commit (loadRunReasons).
+// reads the change again there. So does the last word of the unattended runs on a pull
+// request (loadRunReasons).
 func loadVerdicts(ctx context.Context, db rowsQueryer, changes []*GateChange) error {
 	byReview := map[int64]*GateChange{}
 	byPR := map[string][]*GateChange{}
@@ -726,6 +732,10 @@ func OpenGateReview(tx *sql.Tx, now time.Time, c *GateChange, eventID int64) err
 // RefreshGateReview brings a review up to its change: at its newest commit when it
 // is behind, threads left open, and with the state its gate says.
 func RefreshGateReview(tx *sql.Tx, reviewID int64) error {
+	// The second write to the review locks its task, for the foreign key.
+	if _, err := lockReviewTask(tx, reviewID); err != nil {
+		return err
+	}
 	if _, err := lockReview(tx, reviewID); err != nil {
 		return err
 	}

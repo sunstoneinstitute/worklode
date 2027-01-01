@@ -446,6 +446,115 @@ func (n *night) gone() {
 	_ = n.clock.Sleep(n.t.Context(), 31*time.Minute)
 }
 
+// TestPlaceIsNamedBeforeTheStart: when the runner never comes back after a start, the
+// server is the only one who can say where to look for what that agent did.
+func TestPlaceIsNamedBeforeTheStart(t *testing.T) {
+	n := repaired(t, "more.txt", false, nil)
+	named := map[int]string{}
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		if a := n.server.Record().Attempts; name == "launcher.Start" {
+			named[len(a[0].Agents)] = a[0].SavedAt
+		}
+		return runnertest.None
+	}
+	n.untilReady(1)
+	a := n.attempt("WL-1")
+	if len(a.Agents) != 2 || a.SavedAt != "" {
+		t.Errorf("all of it is on the pull request, and the server names %q\n%s", a.SavedAt, n.story())
+	}
+	for i, g := range a.Agents {
+		if want := fmt.Sprintf("the workspace of agent %d (", g.ID); !strings.HasPrefix(named[i+1], want) || strings.Count(named[i+1], "agent") != 1 {
+			t.Errorf("as agent %d starts, the server names %q", g.ID, named[i+1])
+		}
+	}
+}
+
+// TestPlaceOnceTheWorkspaceIsGone: between the end of an agent and the push its work is
+// in the runner's repository only, and the server says so. An agent that added nothing
+// leaves nothing to look for.
+func TestPlaceOnceTheWorkspaceIsGone(t *testing.T) {
+	n := one(t, nil, good)
+	n.until(func() bool { return n.said("its agent is over (done)") })
+	if a := n.attempt("WL-1"); a.HeadSHA != "" || !strings.HasPrefix(a.SavedAt, "the runner's repository (") {
+		t.Errorf("the workspace is gone, and the server names %q\n%s", a.SavedAt, n.story())
+	}
+	n.untilReady(1)
+	if a := n.attempt("WL-1"); a.SavedAt != "" {
+		t.Errorf("all of it is on the pull request, and the server names %q", a.SavedAt)
+	}
+}
+
+// TestPlaceIsNamedAgain: a start is given up because its pull request seems closed, the
+// server takes its workspace back, and that answer is lost. Then the pull request is
+// open after all, and the agent starts in the same pass.
+func TestPlaceIsNamedAgain(t *testing.T) {
+	n := repaired(t, "more.txt", false, nil)
+	open := func(yes bool) { n.hub.Edit(1, func(p *run.PullRequest) { p.Open = yes }) }
+	step, named, failed := 0, "", time.Time{}
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		a := n.server.Record().Attempts
+		switch {
+		case step == 0 && name == "meter.Open" && len(a[0].Agents) == 2:
+			step, failed = 1, n.clock.Now()
+			return runnertest.LoseReply
+		case step == 1 && name == "server.RunnerBeat" && n.clock.Now().Before(failed.Add(6*time.Minute)):
+			return runnertest.Fail // no second try before the next look at GitHub
+		case step == 1 && name == "github.PullRequest":
+			step++
+			open(false)
+		case step == 2 && name == "server.UpdateAttempt":
+			step++
+			open(true)
+			return runnertest.LoseReply
+		case step == 3 && name == "launcher.Start":
+			step++
+			named = a[0].SavedAt
+		}
+		return runnertest.None
+	}
+	n.until(func() bool { return step == 4 })
+	if !strings.HasPrefix(named, "the workspace of agent ") {
+		t.Errorf("as the agent starts, the server names %q\n%s", named, n.story())
+	}
+}
+
+// TestPlaceOfAnEarlierRun stays named while the first agent has saved nothing.
+func TestPlaceOfAnEarlierRun(t *testing.T) {
+	n := one(t, nil, good)
+	n.server.Earlier = &model.EarlierWork{SavedAt: "branch worklode/saved/WL-1-the-task-3"}
+	n.until(func() bool { return len(n.boxes.Specs()) == 1 })
+	a := n.attempt("WL-1")
+	if want := "branch worklode/saved/WL-1-the-task-3, and what its agent did after that in the workspace of agent "; !strings.HasPrefix(a.SavedAt, want) {
+		t.Errorf("the server names %q", a.SavedAt)
+	}
+	n.play2()
+	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || a.SavedAt != "" {
+		t.Errorf("the server names %q\n%s", a.SavedAt, n.story())
+	}
+}
+
+// TestMergedBeforeItsNumberIsKnown: somebody else opens the pull request, pushes to it
+// and merges it while the run cannot read it.
+func TestMergedBeforeItsNumberIsKnown(t *testing.T) {
+	n := one(t, nil, good)
+	branch := runnertest.Branch("WL-1")
+	n.calls.Fault = func(_ int, name string) runnertest.Fault {
+		if name != "github.OpenPullRequest" {
+			return runnertest.None
+		}
+		n.calls.Fault = nil
+		n.hub.OpenAs(branch, "Theirs", false)
+		n.remote.PushAs(branch, runnertest.Commit{Msg: "More", Files: map[string]string{"more.txt": "more"}})
+		return runnertest.LoseReply
+	}
+	n.until(func() bool { return n.calls.Fault == nil })
+	n.hub.MergeAs(1)
+	n.play2()
+	if a := n.attempt("WL-1"); a.State != model.AttemptLanded || a.PRNumber != 1 {
+		t.Errorf("the server names #%d\n%s", a.PRNumber, n.story())
+	}
+}
+
 // TestMachineGoneForGood must not cost the work, nor the truth about the money.
 func TestMachineGoneForGood(t *testing.T) {
 	n := one(t, nil, nil)

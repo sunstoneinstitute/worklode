@@ -152,16 +152,7 @@ func (p *pass) held(a Attempt) string {
 	if d == nil {
 		return ""
 	}
-	names := slices.Clone(d.parked)
-	for _, f := range d.failed {
-		names = append(names, f.Task)
-	}
-	those := "the " + notOnDev + strings.Join(names, " and of ")
-	if len(d.parked) == 0 && !slices.ContainsFunc(d.failed, func(f Attempt) bool { return f.Deploy == DeployFailed }) {
-		those += unconfirmed
-	} else {
-		those += " failed"
-	}
+	those := d.String()
 	switch {
 	case d.trying:
 		return those + ", and nothing merges while it is tried again"
@@ -181,8 +172,20 @@ func (p *pass) held(a Attempt) string {
 	return ""
 }
 
-// held names the tasks between notOnDev and " failed" or unconfirmed, and
-// waitsFor reads them there.
+// String says which deploys failed. waitsFor reads the tasks between notOnDev and
+// " failed" or unconfirmed.
+func (d *deploys) String() string {
+	names := slices.Clone(d.parked)
+	for _, f := range d.failed {
+		names = append(names, f.Task)
+	}
+	those := "the " + notOnDev + strings.Join(names, " and of ")
+	if len(d.parked) == 0 && !slices.ContainsFunc(d.failed, func(f Attempt) bool { return f.Deploy == DeployFailed }) {
+		return those + unconfirmed
+	}
+	return those + " failed"
+}
+
 const (
 	notOnDev    = "deploy to dev of "
 	unconfirmed = " is not confirmed"

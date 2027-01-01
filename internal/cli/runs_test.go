@@ -457,7 +457,7 @@ func TestReportGroupsByWhatHolds(t *testing.T) {
 // says, and puts first what needs the person.
 func TestReportSaysWhoseReview(t *testing.T) {
 	t.Parallel()
-	items := reportItems(8, model.ParkWaits)
+	items := reportItems(9, model.ParkWaits)
 	gate := func(mode, state, summary string) *model.RunGate {
 		return &model.RunGate{ReviewGate: model.ReviewGate{Mode: mode, State: state, Summary: summary}, HeadSHA: "abc", Review: 31}
 	}
@@ -470,10 +470,14 @@ func TestReportSaysWhoseReview(t *testing.T) {
 	items[6].Reason, items[6].Note, items[6].Gate = model.ParkReview, "It changes the CI settings.", gate("enforce", "missing", "Waits for a review by bot")
 	items[7].Reason, items[7].Gate = model.ParkClosed, gate("enforce", "missing", "Worklode knows of no open pull request #107")
 	items[7].Gate.HeadSHA = ""
+	items[8].Gate = gate("enforce", "rejected", "bot asks for changes")
+	items[8].Gate.Asked, items[8].Gate.NeedsPerson = []model.GateRequest{{By: "bot"}}, []string{"bot asked for changes 3 times in a row"}
 	got := renderRun(func(w io.Writer) { RunReportRender(w, model.RunReport{Run: testRun(), NeedsYou: items}) })
-	wantAll(t, got, "0 landed, 3 need you, 3 in review, $41.20",
+	wantAll(t, got, "0 landed, 4 need you, 3 in review, $41.20",
 		"  WL-4  Fix the thing  ($1.50, sunstone/worklode#103)\n      It is finished, and waits for its review. Read #103 and approve it, or send it back.\n"+
 			"      Review: a person has to approve it (lode review show 31).\n",
+		"  WL-9  Fix the thing  ($1.50, sunstone/worklode#108)\n      It is finished, and waits for its review. Read #108 and approve it, or send it back.\n"+
+			"      Review: bot asks for changes, and no run makes them until a person asks as well (lode review show 31).\n",
 		"It needs your review: It changes the CI settings. Merge #106, or send it back.\n      Review: Waits for a review by bot (lode review show 31).\n",
 		"\nFinished, in review: waits for a review by bot: WL-1 (#100), WL-2 (#101); ada asks for changes: WL-3 (#102). "+
 			"Worklode merges what is approved, or the next run does.\n",
@@ -484,6 +488,50 @@ func TestReportSaysWhoseReview(t *testing.T) {
 	r := testRun()
 	r.Attempts = []model.RunAttempt{{Task: "WL-1", State: model.AttemptWaiting, PRNumber: 100, Gate: items[0].Gate}}
 	wantAll(t, renderRun(func(w io.Writer) { RunRender(w, r) }), "\nWL-1: Review: Waits for a review by bot (lode review show 31).\n")
+}
+
+// TestReportSaysWhatWasAskedFor: a request for changes that nothing waits for is in
+// the report as well.
+func TestReportSaysWhatWasAskedFor(t *testing.T) {
+	t.Parallel()
+	gate := func(mode string, needs ...string) *model.RunGate {
+		g := &model.RunGate{ReviewGate: model.ReviewGate{Mode: mode, State: "rejected", Summary: "bot asks for changes", NeedsPerson: needs}, HeadSHA: "abc", Review: 31}
+		g.Asked = []model.GateRequest{{By: "bot"}}
+		return g
+	}
+	landed, open := reportItems(3, model.ParkWaits), reportItems(7, model.ParkWaits)[3:]
+	landed[0].Gate, landed[1].Gate = gate("advisory", "it changes the CI settings"), gate("enforce")
+	open[0].Gate, open[1].Gate = gate("advisory"), gate("advisory", "it changes the CI settings")
+	open[2].Gate, open[2].WaitsFor = gate("enforce"), []model.MergeWait{{Task: "WL-90", State: "ready", Needs: model.NeedsMerge}}
+	broke := reportItems(8, model.ParkDeploy)[7:]
+	broke[0].Gate, broke[0].DeployFailed = gate("advisory", "it changes the CI settings"), []string{"dev"}
+	got := renderRun(func(w io.Writer) {
+		RunReportRender(w, model.RunReport{Run: testRun(), Landed: landed, NeedsYou: append(broke, open...)})
+	})
+	if strings.Contains(got, "Review: ") {
+		t.Errorf("it speaks of the review of a change that has merged:\n%s", got)
+	}
+	wantAll(t, got,
+		"Look at the deploy of #107 first.\n      The reviewer asked for changes (review 31), and it merged all the same: the review gate is only advisory.\n",
+		"\n  The reviewer asked for changes to WL-1 (review 31), which merged all the same: the review gate is only advisory.\n",
+		"The next run goes on by itself with 3 tasks: WL-4, WL-5, WL-7.\n"+
+			"The reviewer asked for changes to WL-4 (review 31), WL-6 (review 31): the next run makes them.\n"+
+			"The reviewer asked for changes to WL-5 (review 31), and no run makes them until a person asks as well.\n")
+}
+
+// TestReportSaysWhatIsNotDeployed: a change that merged and did not get deployed
+// needs the person, whoever merged it.
+func TestReportSaysWhatIsNotDeployed(t *testing.T) {
+	t.Parallel()
+	items := reportItems(3, model.ParkDeploy)
+	items[0].Note, items[0].DeployFailed = "", []string{"dev"}
+	items[1].Note, items[1].DeployFailed = "", []string{"dev", "prod"}
+	items[2].Note, items[2].DeployFailed = "the deploy job failed: no pod came up", []string{"dev"}
+	got := renderRun(func(w io.Writer) { RunReportRender(w, model.RunReport{Run: testRun(), NeedsYou: items}) })
+	wantAll(t, got, "0 landed, 3 need you, $",
+		"      Merged, its deploy to dev failed. Look at the deploy of #100 first.\n",
+		"      Merged, its deploy to dev and prod failed. Look at the deploy of #101 first.\n",
+		"      The deploy job failed: no pod came up. Look at the deploy of #102 first.\n")
 }
 
 // TestReportSaysWhereTheRestIs: a note that was cut is still to be found.

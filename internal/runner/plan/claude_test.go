@@ -1,9 +1,16 @@
 package plan
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -255,6 +262,101 @@ func TestClaudeCode(t *testing.T) {
 			t.Errorf("Stop = %q", got)
 		}
 	})
+	// The program asks for an organization's settings only at the provider's own
+	// address, and writes down the answer.
+	const nothing = `{"type":"error","error":{"type":"not_found_error","message":"Not found"}}`
+	sent := func(settings string) string {
+		return `{"uuid":"11111111-1111-4111-8111-111111111111","checksum":"sha256:0","settings":` + settings + `}`
+	}
+	for _, c := range []struct {
+		name     string
+		settings reply
+		limits   reply // what an organization does not allow
+		stops    bool
+	}{
+		{"no settings, not found", reply{404, nothing}, reply{404, nothing}, false},
+		{"no settings, no content", reply{204, ""}, reply{404, nothing}, false},
+		{"no settings, empty", reply{200, sent("{}")}, reply{200, `{"restrictions":{}}`}, false},
+		{"settings", reply{200, sent(`{"cleanupPeriodDays":7}`)}, reply{404, nothing}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b, p := setup(t)
+			p.others = map[string]reply{"/api/claude_code/settings": c.settings, "/api/claude_code/policy_limits": c.limits}
+			b.h.env = direct(t, p)
+			b.wait("it answers", func() bool { s := b.h.Plan(); return !s.Away || s.Stop != "" })
+			if got := b.h.Plan().Stop; strings.Contains(got, "An organization has sent") != c.stops || c.stops == (got == "") {
+				t.Fatalf("Stop = %q", got)
+			}
+			if c.stops {
+				return
+			}
+			p.follow(call("run", `{"command":"echo 1 >a.txt; git add -A; git commit -qm Add; sleep 30"}`), done)
+			tree := b.agent(5, 5_000_000, "not a script")
+			b.wait("a command runs", func() bool { _, err := os.Stat(filepath.Join(tree, "a.txt")); return err == nil })
+			// The second start finds what the first has written down.
+			b.h.Pause()
+			b.h.Resume()
+			if s := b.ended(5); s.Result == nil {
+				t.Fatalf("it has no result, and Stop = %q", b.h.Plan().Stop)
+			}
+			if got := read(t, filepath.Join(b.dir, "plan", "5", "config", "remote-settings.json")); got != "{}" {
+				t.Errorf("the program wrote %q", got)
+			}
+		})
+	}
+}
+
+// direct has the program take h for the provider's own address, by way of a
+// proxy. It returns the environment for that.
+func direct(t *testing.T, h http.Handler) []string {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const host = "api.anthropic.com"
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	must(err)
+	cert := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{host}, IsCA: true, BasicConstraintsValid: true, NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, cert, cert, key.Public(), key)
+	must(err)
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	must(os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600))
+	srv := httptest.NewUnstartedServer(h)
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect || r.Host != host+":443" {
+			t.Errorf("the program wants to %s %s", r.Method, r.Host)
+			http.Error(w, "no", http.StatusForbidden)
+			return
+		}
+		there, err := net.Dial("tcp", srv.Listener.Addr().String())
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer there.Close()
+		here, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer here.Close()
+		io.WriteString(here, "HTTP/1.1 200 OK\r\n\r\n")
+		go func() { io.Copy(there, here); there.Close() }()
+		io.Copy(here, there)
+	}))
+	t.Cleanup(proxy.Close)
+	return []string{"HTTPS_PROXY=" + proxy.URL, "NODE_EXTRA_CA_CERTS=" + ca}
+}
+
+type reply struct {
+	status int
+	body   string
 }
 
 // provider answers for the model, one step of a script after the other.
@@ -263,9 +365,10 @@ type provider struct {
 	at      string
 	headers map[string]string
 	status  int
-	bare    bool // no word about the plan
-	mute    bool // the same for agents alone
-	breaks  int  // so many answers with tools break off after 6000 bytes of text and a signature as long
+	bare    bool             // no word about the plan
+	mute    bool             // the same for agents alone
+	others  map[string]reply // by path, for what is not for the model
+	breaks  int              // so many answers with tools break off after 6000 bytes of text and a signature as long
 
 	mu     sync.Mutex
 	steps  []string
@@ -302,6 +405,13 @@ func (p *provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if a, ok := p.others[r.URL.Path]; ok {
+		w.Header().Set("Request-Id", "req_011CSHoEeqs5C35K2UUqR7Fy") // without it a 404 is not taken for the provider's
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(a.status)
+		io.WriteString(w, a.body)
+		return
+	}
 	if got := r.Header.Get("Authorization"); r.URL.Path != "/v1/messages" || got != "Bearer "+testLogin {
 		if r.Method != http.MethodHead {
 			p.t.Errorf("%s %s, with a login of %d characters", r.Method, r.URL, len(got))

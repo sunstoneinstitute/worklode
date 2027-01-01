@@ -1576,6 +1576,10 @@ func NewServer(st *store.Store, cfg Config) (http.Handler, http.Handler, error) 
 		// The body lock sweep (WL-REQ-1868), gated like the loops above.
 		go lockSweepLoop(cfg.BackgroundCtx, lockSweepEvery, s.sweepLocks)
 
+		// The merges whose push delivery was lost (WL-RULE-112). It asks GitHub for
+		// nothing, so it runs without the App too.
+		go lockSweepLoop(cfg.BackgroundCtx, cmp.Or(cfg.EventPoll, lostPushEvery), s.takeLostPushes)
+
 		// The OTLP forward loop ((WL-REQ-1236)). Gated like the loops above; with
 		// no upstream configured otlpForward is nil and Run returns at once.
 		go s.otlpForward.Run(cfg.BackgroundCtx)

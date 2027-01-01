@@ -156,11 +156,20 @@ func applyMainPush(tx *sql.Tx, eventID int64, repo string, now time.Time, p push
 			affected[id] = true
 		}
 	}
-	// ResolveDelivery is per-task and reads only repo-level frontiers it
-	// never writes, so the outcome is order-independent; sorting only keeps
-	// the resulting state_log ordering reproducible.
+	return resolveTasks(tx, now, repo, eventID, slices.Collect(maps.Keys(affected)))
+}
+
+// resolveTasks resolves the delivery state of each task and names those that moved
+// on the event: the transitions record no event of their own, so this one is the only
+// record of which tasks it moved, and the Progress page reads it to redraw one cell
+// per landed task (WL-REQ-1339).
+//
+// ResolveDelivery is per-task and reads only repo-level frontiers it never writes, so
+// the outcome is order-independent; sorting only keeps the resulting state_log
+// ordering reproducible.
+func resolveTasks(tx *sql.Tx, now time.Time, repo string, eventID int64, tasks []string) error {
 	var movedIDs []string
-	for _, taskID := range slices.Sorted(maps.Keys(affected)) {
+	for _, taskID := range slices.Compact(slices.Sorted(slices.Values(tasks))) {
 		moved, err := store.ResolveDelivery(tx, now, taskID, repo, eventID)
 		if err != nil {
 			return err
@@ -169,9 +178,6 @@ func applyMainPush(tx *sql.Tx, eventID int64, repo string, now time.Time, p push
 			movedIDs = append(movedIDs, taskID)
 		}
 	}
-	// A push transitions a set of tasks and the transitions record no event
-	// of their own, so this event is the only record of which tasks moved
-	// (WL-REQ-1339).
 	if len(movedIDs) > 0 {
 		return store.MergeEventPayload(tx, eventID, map[string]any{"tasks": movedIDs})
 	}

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -119,8 +120,35 @@ func (s *Store) parkAbandoned(tx *sql.Tx, now time.Time, run *model.Run, a *runA
 	a.Note = "The runner has not been seen since " + seenAt(run) + ". Work it had not pushed is on its machine."
 	if was.State == model.AttemptMerging {
 		a.Note += " The pull request may still be in the merge queue."
+		if err := takeOverOrder(tx, now, &was); err != nil {
+			return err
+		}
 	}
+	// What it pushed last may be there without a word on it (loadRunReasons).
+	var why []string
+	if was.NeedsPerson != nil {
+		why = *was.NeedsPerson
+	}
+	a.NeedsPerson = new(runReasons(append([]string{"Its runner is gone, and may have pushed since."}, why...)))
 	return s.saveAttempt(tx, now, &was, a, eventID)
+}
+
+// takeOverOrder makes the merge that a run has ordered one of Worklode's own, where
+// the review gate is enforced: the loop then takes it back once the change is not
+// approved, and nobody else would. Whether GitHub got the order is not known.
+func takeOverOrder(tx *sql.Tx, now time.Time, a *runAttempt) error {
+	l := GateLanding{Repo: a.Repo, Number: a.PRNumber, HeadSHA: a.HeadSHA}
+	err := tx.QueryRow(`SELECT coalesce(pr.base_ref, '') FROM github_pull_requests pr
+		  JOIN project_repos m ON m.repo = pr.repo JOIN projects p ON p.id = m.project_id
+		 WHERE pr.repo = $1 AND pr.number = $2 AND pr.state = 'open' AND p.settings->>'review_gate' = 'enforce'`,
+		l.Repo, l.Number).Scan(&l.BaseRef)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the order to merge %s: %w", l.key(), err)
+	}
+	return writeLanding(tx, now, l, "enqueue", "requested", "", &now)
 }
 
 func seenAt(r *model.Run) string {

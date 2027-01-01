@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -155,6 +157,10 @@ func managedDir() string {
 
 // unmanaged refuses a machine, or an account, on which somebody else's settings
 // come before ours. The program itself does not say that it found some.
+//
+// Of an account it does not see all. Claude Code 2.1.358 writes down what an
+// organization sent only when that needs nobody's consent. Hooks, helpers and
+// variables do. It obeys those too in a start like ours, and keeps no file.
 func unmanaged(dir, configDir string) error {
 	in, err := os.ReadDir(dir)
 	switch {
@@ -165,10 +171,30 @@ func unmanaged(dir, configDir string) error {
 			filepath.Join(dir, in[0].Name()) + ". Take them away, or let the runner work on another machine"}
 	}
 	name := filepath.Join(configDir, "remote-settings.json")
-	if _, err := os.Lstat(name); !missing(err) {
+	if !nothingSent(name) {
 		return &refused{"An organization has sent Claude Code settings with this login, which come before the runner's and could start programs here: " + name}
 	}
 	return nil
+}
+
+// nothingSent reports whether the file in which the program keeps an
+// organization's settings has none. With a token it asks for them at each start,
+// and writes an empty object when it hears that there are none. A file that
+// cannot be read counts as settings.
+func nothingSent(name string) bool {
+	// Not through a link, and a pipe must not hold up the night.
+	f, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return missing(err)
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	const most = 1 << 10 // of nothing but an empty object
+	b, err := io.ReadAll(io.LimitReader(f, most+1))
+	var sent map[string]json.RawMessage
+	return err == nil && len(b) <= most && json.Unmarshal(b, &sent) == nil && sent != nil && len(sent) == 0
 }
 
 // hide keeps the address of the account out of what others read. With a login

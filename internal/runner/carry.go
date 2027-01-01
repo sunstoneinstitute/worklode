@@ -33,6 +33,7 @@ import (
 //	         6. write down that it has started
 //	settle   1. kill the sandbox, and wait until nothing of it runs
 //	         2. export its work, save it in the runner's repository, write down what it said
+//	            and tell the server where that is, because its workspace goes
 //	         3. push the saved work, when nobody will go on with it
 //	         4. close the meter, and write the final spend down
 //	         5. tell the server the outcome and the final spend, which frees the rest
@@ -247,6 +248,7 @@ func (r *Runner) carry(ctx context.Context, s *seen, act run.Action) (err error)
 		}
 		return r.moveTo(ctx, s, act.State, act.Note)
 	case run.ActPark:
+		s.hold = act.Hold
 		return r.park(ctx, s, act.Park, act.Note)
 	}
 	return fmt.Errorf("the rules asked for %q, which this runner does not know", act.Kind)
@@ -339,6 +341,9 @@ func (r *Runner) settle(ctx context.Context, s *seen, outcome model.AgentOutcome
 		}); err != nil {
 			return err
 		}
+	}
+	if err := r.tellSaved(ctx, s, agent.ID); err != nil && (!refused(err) || !r.failed(fmt.Sprintf("%d saved", s.ID), refusals, refusedAfter)) {
+		return err
 	}
 	spent, unknown, err := r.closeMeter(agent)
 	if err != nil {
@@ -518,7 +523,7 @@ func (r *Runner) clear(ctx context.Context, a model.RunAttempt, open bool, box S
 			}
 			place = r.localPlace(ctx, a)
 		}
-		if place != "" && place != a.SavedAt {
+		if st := r.st.attempt(&a); place != a.SavedAt && (place != "" || st.knows()) {
 			s, in := &seen{Attempt: run.Attempt{RunAttempt: a}}, model.UpdateAttemptInput{SavedAt: &place}
 			if more := r.st.attempt(&a).secretNote(a.Note); more != "" {
 				note := sentence(more, a.Note)
@@ -602,6 +607,9 @@ func (r *Runner) publish(ctx context.Context, s *seen) error {
 	r.forget(s.ID)
 	waiting := model.AttemptWaiting
 	in := model.UpdateAttemptInput{State: &waiting, HeadSHA: &st.Save.SHA, PRNumber: &pr.Number, NeedsPerson: r.reasonsOf(s, st.Save.SHA)}
+	if rest, ok := st.beside(); ok && rest != s.SavedAt {
+		in.SavedAt = &rest // the copy on GitHub is older now, and goes with the rest at the end
+	}
 	if err := r.patch(ctx, s, in); err != nil {
 		return err
 	}
@@ -620,7 +628,10 @@ func (r *Runner) push(ctx context.Context, s *seen, sha string) (number int64, e
 			// It is tried again for a while. Until then the work must not be on
 			// this machine alone.
 			place, kerr := r.keepElsewhere(ctx, &s.RunAttempt)
-			r.sayErr(fmt.Sprintf("keep %d", s.ID), errors.Join(kerr, r.tellPlace(ctx, s, place)))
+			if kerr == nil {
+				kerr = r.tellPlace(ctx, s, place)
+			}
+			r.sayErr(fmt.Sprintf("keep %d", s.ID), kerr)
 		}
 	}()
 	if err := r.lookBehind(ctx, s); err != nil {
@@ -788,8 +799,14 @@ func (r *Runner) merge(ctx context.Context, s *seen, head string) error {
 			return nil
 		}
 	}
+	// What this look says may be old by the time GitHub is asked: a machine can sleep
+	// in between, and somebody asks for a change or stops the run meanwhile.
+	until := r.cfg.Now().Add(r.cfg.StepTimeout)
 	if ok, err := r.mayStart(ctx, s.ID); err != nil || !ok {
 		return err
+	}
+	if end := r.current().Limits.ExpiresAt; !end.IsZero() && end.Before(until) {
+		until = end
 	}
 	if cur := r.current(); !cur.Limits.MayMerge {
 		return errors.New("this run may not merge")
@@ -805,13 +822,17 @@ func (r *Runner) merge(ctx context.Context, s *seen, head string) error {
 	r.forget(s.ID)
 	mctx, over := r.starting(ctx)
 	sctx, cancel := r.step(mctx)
-	err := r.cfg.GitHub.Merge(sctx, s.PR.Number, head, r.current().Limits.ExpiresAt)
+	err := r.cfg.GitHub.Merge(sctx, s.PR.Number, head, until)
 	cancel()
 	over()
 	if refused(err) || errors.Is(err, ErrHeadMoved) { // so nothing merges it
 		err = errors.Join(err, r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Ordered = "" }))
 	}
 	if errors.Is(err, ErrTooLate) {
+		if !r.timeUp() {
+			r.say(s.Task, "it took too long since the last look. Looking again before the merge.")
+			return nil
+		}
 		return err
 	}
 	if errors.Is(err, ErrHeadMoved) {
@@ -936,6 +957,10 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 	if (to == model.AttemptMerged || to == model.AttemptLanded) && s.PR != nil && s.PR.MergeSHA != "" && s.PR.MergeSHA != s.MergeSHA {
 		in.MergeSHA = &s.PR.MergeSHA
 	}
+	if to == model.AttemptMerged && s.PRNumber == 0 && s.PR != nil && s.PR.Number != 0 {
+		s.PRNumber = s.PR.Number // it merged before the run knew its number
+		in.PRNumber = &s.PR.Number
+	}
 	if to == model.AttemptMerging || to == model.AttemptMerged {
 		// In these states the server counts the last push as looked behind.
 		err := r.lookBehind(ctx, s)
@@ -957,9 +982,6 @@ func (r *Runner) moveTo(ctx context.Context, s *seen, to model.AttemptState, not
 		}
 		note = sentence(r.st.attempt(&s.RunAttempt).mergedNote(s.PRNumber, s.HeadSHA), note)
 		in.Note = &note
-		if err := r.overrule(s); err != nil {
-			return err
-		}
 	}
 	if to == model.AttemptLanded {
 		// Files the agent left uncommitted are not in what merged.
@@ -1098,9 +1120,9 @@ func (r *Runner) keepRest(ctx context.Context, s *seen) (*string, error) {
 		return &place
 	}
 	published := st.published(&s.RunAttempt)
-	if st.Save == nil || ((published || !st.Save.Changed) && st.Save.Snapshot == "" && st.Save.Other == 0) {
+	if st.allThere(&s.RunAttempt) {
 		switch {
-		case st.Place == "" && len(st.Held) == 0 && !st.Dropped:
+		case !st.knows():
 			return nil, nil // another machine's copy may be named already, and stays
 		case st.Place != "" && published:
 			sctx, cancel := r.step(ctx)
@@ -1146,11 +1168,13 @@ func (r *Runner) copyOut(ctx context.Context, a model.RunAttempt, agent int64) {
 	defer over()
 	ctx, cancel := context.WithTimeout(ctx, copyPatience)
 	defer cancel()
+	if st := r.st.attempt(&a); st.allThere(&a) {
+		return // the server was told of the workspace before the agent began
+	}
 	key := fmt.Sprintf("copy %d", a.ID)
 	place, err := r.pushCopy(ctx, &a)
-	if err == nil && place != "" {
-		place += ", and what its agent did after that in " + r.workspaceOf(agent)
-		err = r.tellPlace(ctx, &seen{Attempt: run.Attempt{RunAttempt: a}}, place)
+	if err == nil {
+		err = r.tellPlace(ctx, &seen{Attempt: run.Attempt{RunAttempt: a}}, r.withWorkspace(place, agent))
 	}
 	if err != nil && ctx.Err() == nil {
 		r.sayErr(key, fmt.Errorf("%s: copy its unfinished work to GitHub: %w", a.Task, err))
@@ -1163,10 +1187,81 @@ func (r *Runner) copyOut(ctx context.Context, a model.RunAttempt, agent int64) {
 func (r *Runner) tellPlace(ctx context.Context, s *seen, place string) error {
 	var up bool
 	r.set(func() { up = r.health[run.ServiceWorklode].fails == 0 })
-	if place == "" || place == s.SavedAt || !up {
+	if st := r.st.attempt(&s.RunAttempt); place == s.SavedAt || place == "" && !st.knows() || !up {
 		return nil
 	}
 	return r.patch(ctx, s, model.UpdateAttemptInput{SavedAt: &place})
+}
+
+// tellWorkspace names the workspace of an agent that is about to begin, beside what is
+// kept already. If this runner never comes back, nobody else knows where that work is.
+func (r *Runner) tellWorkspace(ctx context.Context, s *seen, agent int64) error {
+	st := r.st.attempt(&s.RunAttempt)
+	if !st.knows() {
+		was := s.SavedAt
+		if err := r.st.updateAttempt(&s.RunAttempt, func(st *attemptState) { st.Was = &was }); err != nil {
+			return err
+		}
+		st.Was = &was
+	}
+	place, ok := "", false
+	if st.published(&s.RunAttempt) {
+		place, ok = st.beside()
+	}
+	if !ok {
+		place = st.places()
+	}
+	if e := s.Earlier; place == "" && e != nil && (s.HeadSHA == "" || s.HeadSHA == e.HeadSHA) {
+		place = e.SavedAt // it goes on from there
+	}
+	// Also when the server seems to say so already: an answer in this pass can have
+	// been lost.
+	place = r.withWorkspace(place, agent)
+	return r.patch(ctx, s, model.UpdateAttemptInput{SavedAt: &place})
+}
+
+// tellSaved names where the work of an agent is once its workspace is gone: until the
+// push, in the runner's repository.
+func (r *Runner) tellSaved(ctx context.Context, s *seen, agent int64) error {
+	st := r.st.attempt(&s.RunAttempt)
+	if l, known := r.st.launch(agent); !known || l.Keep || !strings.Contains(s.SavedAt, r.workspaceOf(agent)) {
+		return nil // it stays, or was never named
+	}
+	if st.allThere(&s.RunAttempt) {
+		st.Place = ""
+	} else {
+		st.Place = r.inRepository(s.Branch)
+	}
+	place := st.places()
+	return r.patch(ctx, s, model.UpdateAttemptInput{SavedAt: &place})
+}
+
+// Whereabouts is implemented by a Repo that can say where on this machine it keeps the
+// work of a branch.
+type Whereabouts interface {
+	Whereabouts(branch string) string
+}
+
+// inRepository is where on this machine the work of a branch is.
+func (r *Runner) inRepository(branch string) string {
+	at := r.cfg.StateDir + ", branch " + branch
+	if w, ok := r.cfg.Repo.(Whereabouts); ok {
+		at = w.Whereabouts(branch)
+	}
+	return fmt.Sprintf("the runner's repository (%s) on %s", at, hostname())
+}
+
+// withWorkspace is a place and the workspace of an agent that goes on from there.
+func (r *Runner) withWorkspace(place string, agent int64) string {
+	const afterThat = ", and what its agent did after that in "
+	switch at := r.workspaceOf(agent); {
+	case place == "":
+		return at
+	case copyIn(place) == "" || strings.Contains(place, afterThat):
+		return place + " and " + at
+	default:
+		return place + afterThat + at
+	}
 }
 
 // keepElsewhere pushes the attempt's saved work under a name of its own, and
@@ -1186,7 +1281,7 @@ func (r *Runner) keepElsewhere(ctx context.Context, a *model.RunAttempt) (string
 func (r *Runner) pushCopy(ctx context.Context, a *model.RunAttempt) (string, error) {
 	st := r.st.attempt(a)
 	// What is on the pull request needs no copy, and neither does no work.
-	if st.Save == nil || ((!st.Save.Changed || st.published(a)) && st.Save.Snapshot == "" && st.Save.Other == 0) {
+	if st.allThere(a) {
 		return st.places(), nil
 	}
 	if st.Place != "" && st.PlaceOf == st.Save.key() {
@@ -1251,7 +1346,7 @@ func (r *Runner) localPlace(ctx context.Context, a model.RunAttempt) string {
 	place, err := r.pack(ctx, &a)
 	if err != nil {
 		r.sayErr(a.Task+" pack", err)
-		place = fmt.Sprintf("the runner's repository on %s (%s), branch %s", hostname(), r.cfg.StateDir, a.Branch)
+		place = r.inRepository(a.Branch)
 	}
 	st.Place = place
 	return st.places()
@@ -1289,7 +1384,7 @@ func (r *Runner) words(why string) (out string) {
 			full = fmt.Sprintf("The disk of %s was too full to start an agent, first at %s and last at %s.",
 				hostname(), s.Full.From.UTC().Format("15:04"), s.Full.To.UTC().Format("15:04 UTC"))
 		}
-		out = sentence(append(slices.Clone(s.First), why, full, overruled(s), stuckNote(s.Stuck))...)
+		out = sentence(append(slices.Clone(s.First), why, full, stuckNote(s.Stuck))...)
 	})
 	return out
 }
