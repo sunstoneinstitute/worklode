@@ -216,7 +216,7 @@ export function useOptions(url: string | undefined) {
 
 export const projectCrewKey = queryKeys.projects.crew
 
-async function fetchProjectCrew(id: string) {
+export async function fetchProjectCrew(id: string) {
   const { data, error, response } = await api.GET("/api/v1/projects/{id}/participants", {
     params: { path: { id } },
   })

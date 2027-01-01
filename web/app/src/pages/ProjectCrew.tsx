@@ -1,231 +1,223 @@
-import { type FormEvent, useState } from "react"
+import { useState } from "react"
 import { useParams } from "@tanstack/react-router"
-import { useAddCrewMember, useCancelLeadHandoff, useRemoveCrewMember, useRequestLeadHandoff } from "@/api/mutations"
-import { useCrew, useLeadHandoff, useProject, useProjectCrew } from "@/api/queries"
-import { TrashIcon } from "@/components/icons"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { DataTable, type DataTableColumn } from "@/components/ui/data-table"
-import { Input } from "@/components/ui/input"
-import { LoadError, LoadingBlock } from "@/components/ui/load-state"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Main } from "@/components/view/main"
-import { Why } from "@/components/view/why"
-import { usePageTitle } from "@/hooks/use-page-title"
-import { useSend } from "@/hooks/use-send"
+import { useContributors, useCrewHistory, useInvitations } from "@/api/crew"
+import { useAddCrewMember, useRemoveCrewMember } from "@/api/mutations"
+import { useLeadHandoff, useMe, useProject, useProjectCrew } from "@/api/queries"
+import { useProjectClosed } from "@/api/stage"
+import type { components } from "@/api/schema"
+import { Invitations, Outsiders } from "@/components/crew/Invitations"
+import { AskForHandoff, PendingHandoff } from "@/components/crew/LeadHandoff"
+import { LazyDetails } from "@/components/investigation/LazyDetails"
+import { Moment } from "@/components/investigation/Moment"
+import { ActForm, PersonField, SelectField } from "@/components/investigation/fields"
+import { Chip } from "@/components/view/chip"
+import { KeepRefusals } from "@/components/view/kept-refusal"
+import { Empty, Page, QueryPart, Section } from "@/components/view/page"
+import { TwoStepButton } from "@/components/view/two-step-button"
+import { CREW_ROLES, crewRoleLabel, list } from "@/lib/investigation"
+import { isInvestigation } from "@/lib/signoffs"
 
-type Row = { actor: string; name: string; roles: string; lead: boolean }
+type Member = components["schemas"]["CrewMember"]
 
-function getRowId(row: Row) {
-  return row.actor
-}
+/** What the roster lists among a deputy's roles; the page marks the person instead */
+const DEPUTY_ROLE = "acting-lead"
 
-/** A project's Crew roster: who is on it, and adding and removing members (WL-REQ-1802) */
+/**
+ * A project's Crew (WL-REQ-1802, WL-REQ-1605): who is on it and in which
+ * roles, who leads, who is the deputy and how the lead moves, who is invited
+ * but cannot sign in yet, and who helps from outside. A closed project's Crew
+ * stays to read.
+ */
 export function ProjectCrew() {
   const { projectId } = useParams({ from: "/projects/$projectId/crew" })
   const project = useProject(projectId)
-  usePageTitle(project.data ? `${project.data.name}: Crew` : undefined)
   const roster = useProjectCrew(projectId)
-  const handoff = useLeadHandoff(projectId)
-  const remove = useRemoveCrewMember(projectId)
+  const closed = useProjectClosed(projectId)
+  return (
+    <Page title="Crew" tabTitle={project.data?.name ? `${project.data.name}: Crew` : undefined}>
+      {closed ? <p className="rounded-card bg-surface p-5">This project is closed. Its Crew stays here to read, and nobody can join or leave any more.</p> : null}
+      <QueryPart query={roster} noun="the Crew">
+        {(crew) => <Roster projectId={projectId} crew={crew} closed={closed} staged={isInvestigation(project.data)} />}
+      </QueryPart>
+      <LazyDetails title="What changed on the Crew">{() => <History projectId={projectId} />}</LazyDetails>
+    </Page>
+  )
+}
 
-  const columns: DataTableColumn<Row>[] = [
-    { key: "name", label: "Name", type: "text", width: "w-70", filterable: false },
-    { key: "roles", label: "Roles", type: "text", filterable: false },
-    {
-      key: "lead",
-      label: "Lead",
-      type: "custom",
-      width: "w-30",
-      sortable: false,
-      filterable: false,
-      render: (row) => (row.lead ? <Badge>Lead</Badge> : null),
-    },
-    {
-      key: "actions",
-      label: "",
-      type: "actions",
-      actions: [
-        {
-          id: "remove",
-          label: "Remove",
-          icon: <TrashIcon size={18} />,
-          variant: "destructive",
-          confirm: (row) => `Remove ${row.name} from the Crew?`,
-          when: (row) => !row.lead,
-          onSelect: (_row, { removeRow }) => removeRow(),
-        },
-      ],
-    },
-  ]
-
-  let content
-  if (roster.isPending) content = <LoadingBlock label="Loading crew" className="h-64" />
-  else if (!roster.data) content = <LoadError message="Couldn't load the Crew." onRetry={() => void roster.refetch()} />
-  else {
-    const rows: Row[] = roster.data.map((m) => ({
-      actor: m.actor ?? "",
-      name: m.display_name || (m.actor ?? ""),
-      roles: (m.roles ?? []).join(", "),
-      lead: m.lead ?? false,
-    }))
-    content = (
-      <>
-        {remove.isError && (
-          <p role="alert" className="mb-5 rounded-card bg-surface p-5 text-sm text-destructive">
-            <Why error={remove.error} />
-          </p>
-        )}
-        {handoff.data ? (
-          <PendingHandoff projectId={projectId} handoff={handoff.data} rows={rows} />
+function Roster({ projectId, crew, closed, staged }: { projectId: string; crew: Member[]; closed: boolean; staged: boolean }) {
+  const me = useMe()
+  const handoff = useLeadHandoff(projectId).data
+  const invitations = useInvitations(projectId).data ?? []
+  const lead = crew.find((m) => m.lead)
+  const deputy = crew.find((m) => m.deputy)
+  // An investigation's Crew decides who joins it, and its lead who the deputy is; elsewhere anyone may
+  const inCharge = !staged || !me.id || !!me.admin
+  const readOnly = closed || !(inCharge || crew.some((m) => m.actor === me.id))
+  const picksDeputy = inCharge || (!!lead && lead.actor === me.id)
+  // The lead first, then by name
+  const members = [...crew].sort((a, b) => Number(b.lead) - Number(a.lead) || nameOf(a).localeCompare(nameOf(b)))
+  return (
+    <>
+      <KeepRefusals>{handoff && !closed ? <PendingHandoff projectId={projectId} handoff={handoff} left={!crew.some((m) => m.actor === handoff.to)} /> : null}</KeepRefusals>
+      <Section title="Who is on it" count={crew.length}>
+        {readOnly && !closed ? (
+          <p className="text-text-primary/75">Only the people on this Crew change it. Ask {crew.length ? list(lead ? [nameOf(lead)] : ["one of them"]) : "an administrator"} to add you.</p>
+        ) : null}
+        {crew.length && !lead && !closed ? <p className="font-medium">Nobody leads this project yet. Add the lead below: only they move it from stage to stage.</p> : null}
+        {crew.length ? (
+          <KeepRefusals>
+            <ul aria-label="Crew members" className="flex flex-col rounded-card bg-surface px-5">
+              {members.map((m) => (
+                <MemberRow
+                  key={m.actor}
+                  projectId={projectId}
+                  member={m}
+                  removable={!readOnly && !m.lead && (!m.deputy || picksDeputy || m.actor === me.id)}
+                />
+              ))}
+            </ul>
+          </KeepRefusals>
         ) : (
-          rows.some((r) => r.lead) && <RequestHandoff projectId={projectId} rows={rows} />
+          <Empty>No Crew yet. Add the lead first.</Empty>
         )}
-        <DataTable
-          columns={columns}
-          data={rows}
-          getRowId={getRowId}
-          onRemoveRow={(actor) => remove.mutate(actor)}
-          title="Crew"
-          titleAs="h1"
-          toolbarActions={<AddCrewMember projectId={projectId} members={rows.map((r) => r.actor)} />}
-        />
-        {rows.length === 0 && <p className="p-5 text-sm text-text-primary">No Crew yet</p>}
-      </>
-    )
-  }
-
-  return <Main className="p-5 pt-8 lg:p-page">{content}</Main>
-}
-
-function AddCrewMember({ projectId, members }: { projectId: string; members: string[] }) {
-  const crew = useCrew()
-  const add = useAddCrewMember(projectId)
-  const [actor, setActor] = useState("")
-  const [role, setRole] = useState("")
-  const [lead, setLead] = useState(false)
-  const { sending, send } = useSend()
-  const candidates = (crew.data ?? []).filter((c) => c.actor && !members.includes(c.actor))
-  // Nobody can be chosen who has joined meanwhile, also by an Add whose answer got lost
-  const chosen = members.includes(actor) ? "" : actor
-
-  async function submit(event: FormEvent) {
-    event.preventDefault()
-    if (!(await send(() => add.mutateAsync({ actor, role, lead })))) return
-    setActor("")
-    setRole("")
-    setLead(false)
-  }
-
-  return (
-    <form onSubmit={(event) => void submit(event)} aria-busy={sending} className="flex flex-wrap items-center gap-2.5">
-      <Select value={chosen} onValueChange={setActor}>
-        <SelectTrigger aria-label="Person" className="w-48">
-          <SelectValue placeholder="Person" />
-        </SelectTrigger>
-        <SelectContent>
-          {candidates.map((c) => (
-            <SelectItem key={c.actor} value={c.actor ?? ""}>
-              {c.display_name || c.actor}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <Input aria-label="Role" placeholder="Role, if not member" value={role} readOnly={sending} onChange={(e) => setRole(e.target.value)} className="w-44" />
-      <label className="flex items-center gap-1.5 text-sm text-text-primary">
-        <input type="checkbox" checked={lead} onChange={(e) => setLead(e.target.checked)} />
-        Lead
-      </label>
-      <Button type="submit" size="sm" disabled={!chosen || sending}>
-        Add
-      </Button>
-      {add.isError && (
-        <span role="alert" className="text-sm text-destructive">
-          <Why error={add.error} />
-        </span>
-      )}
-    </form>
+        {deputy && !closed ? (
+          <p>
+            {nameOf(deputy)} is the deputy, and can do everything {lead ? nameOf(lead) : "the lead"} can: move the project from stage to stage, and close it.
+          </p>
+        ) : null}
+        <KeepRefusals>{lead && !handoff && !readOnly ? <AskForHandoff projectId={projectId} crew={crew} lead={lead.actor ?? ""} /> : null}</KeepRefusals>
+      </Section>
+      <KeepRefusals>{readOnly ? null : <AddMember projectId={projectId} crew={crew} offerDeputy={picksDeputy && !!lead && !deputy} />}</KeepRefusals>
+      <KeepRefusals>
+        <Invitations projectId={projectId} invitations={invitations.filter((i) => i.email)} readOnly={readOnly} />
+      </KeepRefusals>
+      <KeepRefusals>
+        <Outsiders projectId={projectId} people={invitations.filter((i) => !i.email)} readOnly={readOnly} />
+      </KeepRefusals>
+      <AlsoWorked projectId={projectId} crew={crew} />
+    </>
   )
 }
 
-type Handoff = NonNullable<ReturnType<typeof useLeadHandoff>["data"]>
-
-function nameOf(rows: Row[], actor: string) {
-  return rows.find((r) => r.actor === actor)?.name || actor
+function nameOf(m: Member) {
+  return m.display_name || (m.actor ?? "")
 }
 
-/**
- * The pending lead-handoff ceremony (WL-REQ-1605): from → to, the steps
- * already recorded, and Cancel. Accepting and authorizing are web-session
- * acts with no API route, so this page cannot record them.
- */
-function PendingHandoff({ projectId, handoff, rows }: { projectId: string; handoff: Handoff; rows: Row[] }) {
-  const cancel = useCancelLeadHandoff(projectId)
-  const crew = useCrew()
-  // Whoever authorises need not be on this project's Crew
-  const name = (actor: string) => crew.data?.find((c) => c.actor === actor)?.display_name || nameOf(rows, actor)
-  const from = nameOf(rows, handoff.from ?? "")
-  const to = nameOf(rows, handoff.to ?? "")
-  const done = [
-    handoff.outgoing_accepted_at && `${from} accepted`,
-    handoff.incoming_accepted_at && `${to} accepted`,
-    handoff.editor_authorized_by && `${name(handoff.editor_authorized_by)} authorised it as editor`,
-    handoff.science_lead_authorized_by && `${name(handoff.science_lead_authorized_by)} authorised it as science lead`,
-  ].filter(Boolean)
+function MemberRow({ projectId, member, removable }: { projectId: string; member: Member; removable: boolean }) {
+  const remove = useRemoveCrewMember(projectId)
   return (
-    <section aria-label="Pending lead handoff" className="mb-5 rounded-card bg-surface p-5 text-sm text-text-primary">
-      <p className="font-medium">
-        {to} is to take over as lead from {from}
-      </p>
-      <p className="mt-1.5">{done.length ? done.join(", ") : "Neither of them has accepted yet."}</p>
-      <div className="mt-2.5 flex items-center gap-2.5">
-        <Button size="sm" variant="outline" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
-          Cancel handoff
-        </Button>
-        {cancel.isError && (
-          <span role="alert" className="text-destructive">
-            {cancel.error.message}
-          </span>
-        )}
+    <li className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-t border-divider-line/25 py-3 first:border-t-0">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <p className="flex flex-wrap items-center gap-2">
+          <span className="font-medium wrap-anywhere">{nameOf(member)}</span>
+          {member.lead ? <Chip tone="info">Lead</Chip> : null}
+          {member.deputy ? <Chip>Deputy</Chip> : null}
+        </p>
+        <p className="text-text-primary/75">{(member.roles ?? []).filter((r) => r !== DEPUTY_ROLE).map(crewRoleLabel).join(", ")}</p>
       </div>
-    </section>
+      {!removable ? null : (
+        <TwoStepButton variant="outline" confirm={`Remove ${nameOf(member)} from the Crew`} onConfirm={() => remove.mutateAsync(member.actor ?? "")}>
+          Remove
+        </TwoStepButton>
+      )}
+    </li>
   )
 }
 
-/** Asks for the lead to move to another Crew member; the move waits for the ceremony */
-function RequestHandoff({ projectId, rows }: { projectId: string; rows: Row[] }) {
-  const request = useRequestLeadHandoff(projectId)
-  const [to, setTo] = useState("")
-  const candidates = rows.filter((r) => !r.lead)
-
-  function submit(event: FormEvent) {
-    event.preventDefault()
-    request.mutate(to, { onSuccess: () => setTo("") })
-  }
-
+/** Puts a signed-in person on the Crew, or gives someone on it one more role */
+function AddMember({ projectId, crew, offerDeputy }: { projectId: string; crew: Member[]; offerDeputy: boolean }) {
+  const add = useAddCrewMember(projectId)
+  const leadless = !crew.some((m) => m.lead)
+  const [actor, setActor] = useState("")
+  const [role, setRole] = useState("member")
+  const [lead, setLead] = useState(false)
+  const [deputy, setDeputy] = useState(false)
+  const [checked, setChecked] = useState(false)
+  const member = crew.find((m) => m.actor === actor)
+  const has = !!member?.roles?.includes(role)
+  const asDeputy = offerDeputy && !member?.lead
   return (
-    <form aria-label="Hand off lead" onSubmit={submit} className="mb-5 flex flex-wrap items-center gap-2.5 text-sm">
-      <span className="text-text-primary">Hand off lead to</span>
-      <Select value={to} onValueChange={setTo}>
-        <SelectTrigger aria-label="New lead" className="w-48">
-          <SelectValue placeholder="Crew member" />
-        </SelectTrigger>
-        <SelectContent>
-          {candidates.map((c) => (
-            <SelectItem key={c.actor} value={c.actor}>
-              {c.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <Button type="submit" size="sm" disabled={!to || request.isPending}>
-        Request
-      </Button>
-      {request.isError && (
-        <span role="alert" className="text-destructive">
-          {request.error.message}
-        </span>
-      )}
-    </form>
+    <Section title="Add someone">
+      <div className="max-w-xl">
+        <ActForm
+          label="Add someone to the Crew"
+          submit={member ? "Add this role" : "Add to the Crew"}
+          pending={add.isPending}
+          onSubmit={() => {
+            setChecked(true)
+            if (!actor || has) return
+            return add.mutateAsync({ actor, role, lead: leadless && lead, ...(asDeputy && deputy ? { deputy } : {}) }).then(() => {
+              setActor("")
+              setRole("member")
+              setLead(false)
+              setDeputy(false)
+              setChecked(false)
+            })
+          }}
+        >
+          <p>Someone who is on the Crew already gets one more role.</p>
+          <div className="grid gap-4 md:grid-cols-2">
+            <PersonField
+              label="Person"
+              value={actor}
+              onChange={setActor}
+              error={checked && !actor ? "Pick who joins the Crew." : undefined}
+            />
+            <SelectField
+              label="Role"
+              value={role}
+              onChange={setRole}
+              options={CREW_ROLES}
+              error={checked && has && member ? `${nameOf(member)} already has this role. Pick another one.` : undefined}
+            />
+          </div>
+          {leadless ? <Tick label="They lead the project" checked={lead} onChange={setLead} /> : null}
+          {asDeputy ? <Tick label="They are the lead's deputy, and can do everything the lead can" checked={deputy} onChange={setDeputy} /> : null}
+        </ActForm>
+      </div>
+    </Section>
+  )
+}
+
+function Tick({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <label className="flex w-fit cursor-pointer items-center gap-2">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-4 shrink-0 accent-primary dark:accent-highlight" />
+      {label}
+    </label>
+  )
+}
+
+/** People who had tasks here and are not on the Crew any more: their work still counts */
+function AlsoWorked({ projectId, crew }: { projectId: string; crew: Member[] }) {
+  const people = (useContributors(projectId).data ?? []).filter((c) => !crew.some((m) => m.actor === c.actor))
+  if (!people.length) return null
+  return (
+    <Section title="Also worked on it" count={people.length}>
+      <p>
+        {list(people.map((c) => `${c.display_name || c.actor} (${c.tasks} ${c.tasks === 1 ? "task" : "tasks"})`))}. They had tasks in this project and are not on its Crew.
+      </p>
+    </Section>
+  )
+}
+
+/** Who joined, left and led */
+function History({ projectId }: { projectId: string }) {
+  return (
+    <QueryPart query={useCrewHistory(projectId)} noun="the changes">
+      {(entries) =>
+        entries.length ? (
+          <ol className="flex flex-col gap-2">
+            {entries.map((e) => (
+              <li key={e.event}>
+                {e.text}, <Moment value={e.at} />
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <Empty>Nothing has changed yet.</Empty>
+        )
+      }
+    </QueryPart>
   )
 }

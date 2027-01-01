@@ -43,7 +43,7 @@ export function useRemoveCrewMember(projectId: string) {
 
 /**
  * Requests a handoff of the project's lead (WL-REQ-1605), then refetches the
- * roster. Accepting and authorizing have no API route: they are web-session acts.
+ * roster. Accepting it and standing in for the lead are in crew.ts.
  */
 export function useRequestLeadHandoff(projectId: string) {
   const queryClient = useQueryClient()
