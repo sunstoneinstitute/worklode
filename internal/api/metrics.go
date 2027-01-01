@@ -1297,59 +1297,6 @@ func (s *server) observeProbeReport(state, result string) {
 	s.probeReports.WithLabelValues(state, result).Inc()
 }
 
-// projectActivityOutcomes bounds worklode_project_activity_reads_total's
-// outcome label.
-var projectActivityOutcomes = []string{"entries", "empty"}
-
-// projectActivityKindLabels bounds its kind label: every filter value, and
-// "all" for none.
-func projectActivityKindLabels() []string {
-	labels := []string{"all"}
-	for _, k := range activityKinds {
-		labels = append(labels, k.value)
-	}
-	return labels
-}
-
-// observeProjectActivity counts one served page of n entries. Nil-safe.
-func (s *server) observeProjectActivity(kind string, n int) {
-	if s.projectActivityReads == nil {
-		return
-	}
-	outcome := "entries"
-	if n == 0 {
-		outcome = "empty"
-	}
-	s.projectActivityReads.WithLabelValues(firstNonEmpty(kind, "all"), outcome).Inc()
-}
-
-// deliveryListFilters and deliveryListOutcomes bound
-// worklode_delivery_lists_total's two labels.
-var (
-	deliveryListFilters  = []string{"none", "project", "state", "both"}
-	deliveryListOutcomes = []string{"entries", "empty"}
-)
-
-// observeDeliveryList counts one served list of n deliverables. Nil-safe.
-func (s *server) observeDeliveryList(p model.DeliveryListParams, n int) {
-	if s.deliveryLists == nil {
-		return
-	}
-	filter, outcome := "none", "entries"
-	switch {
-	case p.Project != "" && p.State != "":
-		filter = "both"
-	case p.Project != "":
-		filter = "project"
-	case p.State != "":
-		filter = "state"
-	}
-	if n == 0 {
-		outcome = "empty"
-	}
-	s.deliveryLists.WithLabelValues(filter, outcome).Inc()
-}
-
 // deliverableReportSources and deliverableReportOutcomes bound
 // worklode_deliverable_reports_total's two labels: the two surfaces a person
 // reports from, and what came of the attempt.

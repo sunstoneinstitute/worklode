@@ -10,7 +10,7 @@ import (
 func (s *server) jump(w http.ResponseWriter, r *http.Request) {
 	var p model.JumpParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	stage, entries, err := s.st.Jump(r.Context(), actorIDFrom(r), p.Q)

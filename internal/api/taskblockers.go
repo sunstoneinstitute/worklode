@@ -28,7 +28,7 @@ func (s *server) getTaskBlockers(w http.ResponseWriter, r *http.Request) {
 func (s *server) getBlockers(w http.ResponseWriter, r *http.Request) {
 	var p model.BlockersParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	trees, err := s.st.BlockerForest(r.Context(), p.Project)

@@ -223,7 +223,7 @@ func (s *server) withProjectKey(ctx context.Context, d model.Doc) model.Doc {
 func (s *server) listDocs(w http.ResponseWriter, r *http.Request) {
 	var p model.DocListParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	sel, err := docSelectorFrom(p)
@@ -296,7 +296,7 @@ func (s *server) listDocs(w http.ResponseWriter, r *http.Request) {
 func (s *server) resolveDocRef(w http.ResponseWriter, r *http.Request) {
 	var p model.DocResolveParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	ref := strings.TrimSpace(p.Ref)
@@ -332,7 +332,7 @@ func (s *server) resolveDocRef(w http.ResponseWriter, r *http.Request) {
 func (s *server) lintDocs(w http.ResponseWriter, r *http.Request) {
 	var p model.DocLintParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	findings, err := s.st.LintDocs(r.Context(), p.Project)
@@ -380,7 +380,7 @@ func (s *server) resolveExternalCovers(w http.ResponseWriter, r *http.Request) {
 func (s *server) listCorpusSections(w http.ResponseWriter, r *http.Request) {
 	var p model.DocSectionsParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	rows, err := s.st.ListCorpusSections(r.Context(), p.Project, p.Number)
@@ -590,7 +590,7 @@ func (s *server) getDoc(w http.ResponseWriter, r *http.Request) {
 	}
 	var q model.DocBodyParams
 	if err := readQuery(r, &q); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	p := model.BodyParams{As: q.As, Reading: q.Reading}
@@ -718,7 +718,7 @@ func (s *server) getDocVersion(w http.ResponseWriter, r *http.Request) {
 	}
 	var p model.BodyParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	wantBlocks, ok := asBlocks(w, p)
@@ -762,7 +762,7 @@ func (s *server) listDocReferrers(w http.ResponseWriter, r *http.Request) {
 	}
 	var p model.DocReferrersParams
 	if err := readQuery(r, &p); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeBodyErr(w, err)
 		return
 	}
 	if p.Anchor == "" {
