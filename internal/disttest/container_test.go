@@ -10,7 +10,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// The server and watcher ship as separate images from one Dockerfile, so the
+// The server, watcher and reviewer ship as separate images from one Dockerfile, so the
 // entry points and the migration binary the deployment invokes are contracts
 // between files that nothing else compiles together.
 
@@ -28,6 +28,9 @@ func TestContainerTargets(t *testing.T) {
 	assertStageRuntime(t, targets["watcher"], []string{
 		"COPY --from=build /lode-watch /lode-watch",
 	}, "ENTRYPOINT [\"/lode-watch\"]")
+	assertStageRuntime(t, targets["reviewer"], []string{
+		"COPY --from=build /lode /usr/local/bin/lode",
+	}, "ENTRYPOINT [\"lode\", \"review\", \"serve\"]")
 }
 
 func TestContainerRuntimeMappings(t *testing.T) {
@@ -55,9 +58,9 @@ func TestContainerRuntimeMappings(t *testing.T) {
 	assertContainer(t, deployment.Spec.Template.Spec.InitContainers, "migrate", []string{"/lode-migrate", "--migrations-path", "/migrations"})
 }
 
-// The release workflow must build both targets; without the watcher step the
-// split is invisible outside the Dockerfile.
-func TestImageWorkflowBuildsBothTargets(t *testing.T) {
+// The release workflow must build every target; without its own step a split is
+// invisible outside the Dockerfile.
+func TestImageWorkflowBuildsEveryTarget(t *testing.T) {
 	var workflow struct {
 		Jobs map[string]struct {
 			Steps []workflowStep `yaml:"steps"`
@@ -65,8 +68,9 @@ func TestImageWorkflowBuildsBothTargets(t *testing.T) {
 	}
 	readYAML(t, filepath.Join(".github", "workflows", "_build-image.yml"), &workflow)
 	want := map[string]string{
-		"server":  "${{ steps.tags.outputs.list }}",
-		"watcher": "${{ steps.tags.outputs.watcher-list }}",
+		"server":   "${{ steps.tags.outputs.list }}",
+		"watcher":  "${{ steps.tags.outputs.watcher-list }}",
+		"reviewer": "${{ steps.tags.outputs.reviewer-list }}",
 	}
 	got := map[string]string{}
 	for _, step := range workflow.Jobs["build"].Steps {

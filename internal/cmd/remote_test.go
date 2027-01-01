@@ -23,6 +23,7 @@ var wantLocal = map[string]bool{
 	"work next":   true, "next": true, "work resume": true, "work status": true,
 	"status": true, "work submit": true, "work block": true, "work listen": true,
 	"secret pack": true, "review exec": true, "review import": true, "project resolve": true,
+	"review check": true, "review serve": true,
 	// Local except in a stated case (the lode.remote-when annotation):
 	"doc rename": true, "rule rename": true, "task rename": true, // remote with --no-files
 	"milestone rename": true, "deliverable rename": true, // and no --rewrite-main or --rewrite-prs
