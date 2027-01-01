@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { http, HttpResponse } from "msw"
 import { afterEach, describe, expect, it } from "vitest"
@@ -135,6 +135,19 @@ describe("/ideas/$ideaId/intake", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
     expect(await within(screen.getByRole("region", { name: "Pitch" })).findByText("A shorter pitch.")).toBeInTheDocument()
+  })
+
+  it("opens each idea on its pitch, with no form left open from the one before", async () => {
+    const user = userEvent.setup()
+    db.ideas.push({ ...db.ideas.find((i) => i.id === MINE)!, id: "idea_000000000009", title: "Another of mine" })
+    const { router, queryClient } = await renderApp(`/ideas/${MINE}/intake`)
+    queryClient.setQueryData(["ideas", "detail", "idea_000000000009"], db.ideas.at(-1))
+    await user.click(await screen.findByRole("button", { name: "Edit pitch" }))
+    await user.type(within(await screen.findByRole("dialog", { name: "Edit idea" })).getByLabelText("Idea"), "Meant for the first")
+    await act(() => router.navigate({ to: "/ideas/$ideaId/intake", params: { ideaId: "idea_000000000009" }, ignoreBlocker: true }))
+    expect(await screen.findByRole("heading", { name: "Another of mine" })).toBeInTheDocument()
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    expect(screen.queryByDisplayValue(/Meant for the first/)).not.toBeInTheDocument()
   })
 
   it("has no Edit pitch on another actor's idea", async () => {

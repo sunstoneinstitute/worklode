@@ -132,8 +132,9 @@ function followProgress(
       }
       if (error instanceof HttpError && (error.status === 403 || error.status === 404)) {
         // The project is gone, or no longer this reader's: the layout says so
+        // once it has nothing older to show
         close()
-        void queryClient.invalidateQueries({ queryKey: queryKeys.projects.detail(project) })
+        void queryClient.resetQueries({ queryKey: queryKeys.projects.detail(project) })
         return
       }
       if (!source) onStatus("reconnecting")

@@ -1,10 +1,9 @@
 import { useNavigate, useParams } from "@tanstack/react-router"
-import { HttpError, useIdea } from "@/api/queries"
+import { useIdea } from "@/api/queries"
 import { IdeaForm } from "@/components/IdeaForm"
-import { LoadError, LoadingBlock } from "@/components/ui/load-state"
 import { Main } from "@/components/view/main"
+import { QueryPage } from "@/components/view/page"
 import { usePageTitle } from "@/hooks/use-page-title"
-import { NotFound } from "@/pages/NotFound"
 
 /** Edits one of the caller's ideas, read fresh from its own route (WL-REQ-1810) */
 export function EditIdea() {
@@ -14,18 +13,15 @@ export function EditIdea() {
   usePageTitle(idea.data ? `Edit idea: ${idea.data.title}` : undefined)
   const backToIdeas = () => void navigate({ to: "/ideas" })
 
-  if (idea.isError && idea.error instanceof HttpError && idea.error.status === 404) return <NotFound />
   return (
     <div className="min-h-screen bg-background pt-13 lg:pt-19">
-      <Main className="p-5 pt-8 lg:p-page">
-        {idea.isPending ? (
-          <LoadingBlock label="Loading idea" className="h-80" />
-        ) : idea.isError ? (
-          <LoadError message="Couldn't load the idea." onRetry={() => void idea.refetch()} />
-        ) : (
-          <IdeaForm key={ideaId} idea={idea.data} onDone={backToIdeas} onClose={backToIdeas} />
+      <QueryPage query={idea} noun="the idea">
+        {(data) => (
+          <Main className="p-5 pt-8 lg:p-page">
+            <IdeaForm key={ideaId} idea={data} onDone={backToIdeas} onClose={backToIdeas} />
+          </Main>
         )}
-      </Main>
+      </QueryPage>
     </div>
   )
 }

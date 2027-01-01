@@ -1,5 +1,6 @@
 import "@testing-library/jest-dom/vitest"
 import { configure } from "@testing-library/react"
+import { toast } from "sonner"
 import { afterAll, afterEach, beforeAll } from "vitest"
 import { resetMocks } from "@/mocks/all"
 import { server } from "@/mocks/node"
@@ -14,7 +15,11 @@ afterEach(() => {
   server.resetHandlers()
   resetMocks()
 })
-afterAll(() => server.close())
+afterAll(async () => {
+  server.close()
+  // sonner removes a closed toast 200 ms later and never cancels that timer, which fails the file if its window is gone
+  if (toast.getHistory().length) await new Promise((done) => setTimeout(done, 250))
+})
 
 // Mock ResizeObserver for cmdk and other libraries
 globalThis.ResizeObserver = class ResizeObserver {

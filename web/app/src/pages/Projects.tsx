@@ -47,8 +47,7 @@ export function Projects() {
 
   let content
   if (projects.isPending) content = <LoadingBlock label="Loading projects" className="h-64" />
-  else if (projects.isError)
-    content = <LoadError message="Couldn't load projects." onRetry={() => void projects.refetch()} />
+  else if (!projects.data) content = <LoadError message="Couldn't load projects." onRetry={() => void projects.refetch()} />
   else {
     const rows: Row[] = projects.data.map((project) => ({
       id: project.id ?? "",
