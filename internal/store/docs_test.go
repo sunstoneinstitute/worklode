@@ -466,6 +466,25 @@ func TestDocSchemaDuplicateProjectKindNumberViolatesUnique(t *testing.T) {
 	}
 }
 
+// TestDocsBySlug: a link to a file finds the live documents with its name.
+func TestDocsBySlug(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	spec := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Number: 25, Slug: "025-x", Body: specBody, CreatedBy: "stig"})
+	gone := mustCreateDoc(t, s, DocInput{Project: "p1", Kind: "spec", Number: 26, Slug: "026-x", Body: specBody, CreatedBy: "stig"})
+	if err := deleteDoc(t, s, gone.ID, "stig", "imported twice"); err != nil {
+		t.Fatalf("DeleteDoc: %v", err)
+	}
+	got, err := s.DocsBySlug(t.Context(), []string{"025-x", "026-x", "027-x"})
+	if err != nil {
+		t.Fatalf("DocsBySlug: %v", err)
+	}
+	want := []model.Doc{{ID: spec.ID, Project: "p1", Kind: "spec", Number: 25, Slug: "025-x"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("documents = %+v, want %+v", got, want)
+	}
+}
+
 // TestDocUpdateBodyDraftSpec: a draft spec's body is editable and its
 // sections are rebuilt from the new source.
 func TestDocUpdateBodyDraftSpec(t *testing.T) {

@@ -108,6 +108,7 @@ type ProjectKeys struct {
 	set         map[string]struct{}
 	home        string            // the project a bare corpus number is scoped to; "" when unknown
 	inPage      map[string]string // rule ref → section anchor of the spec being rendered; see InPage
+	files       map[string]string // a Markdown file's name → its document's page; see Files
 	fingerprint string
 }
 

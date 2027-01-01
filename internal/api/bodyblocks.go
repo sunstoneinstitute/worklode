@@ -31,8 +31,8 @@ func asBlocks(w http.ResponseWriter, p model.BodyParams) (blocks, ok bool) {
 }
 
 // bodyBlocks is body served as blocks; subject is "doc", "rule" or "task".
-func bodyBlocks(subject string, body model.Markdown) (model.BlocksBody, error) {
-	blocks, err := mdblocks.Parse([]byte(body), mdblocks.Subject(subject))
+func bodyBlocks(subject string, body model.Markdown, opts ...mdblocks.Option) (model.BlocksBody, error) {
+	blocks, err := mdblocks.Parse([]byte(body), append(opts, mdblocks.Subject(subject))...)
 	if err != nil {
 		return model.BlocksBody{}, err
 	}
@@ -43,11 +43,15 @@ func bodyBlocks(subject string, body model.Markdown) (model.BlocksBody, error) {
 // ?reading=true its references are links, by the rules the body's HTML is
 // linked with. project is the id of the project the body belongs to.
 func (s *server) readingBlocks(ctx context.Context, p model.BodyParams, subject string, body model.Markdown, project string, inPage map[string]string) (model.BlocksBody, error) {
-	bb, err := bodyBlocks(subject, body)
-	if err != nil || !p.Reading {
+	if !p.Reading {
+		return bodyBlocks(subject, body)
+	}
+	bb, err := bodyBlocks(subject, body, mdblocks.Reading())
+	if err != nil {
 		return bb, err
 	}
-	bb.Blocks = s.mdcache.ReadingBlocks(s.projectKeys(ctx, project).InPage(inPage), string(body), bb.Blocks, subject == "doc")
+	keys := s.withFiles(ctx, s.projectKeys(ctx, project).InPage(inPage), string(body))
+	bb.Blocks = s.mdcache.ReadingBlocks(keys, string(body), bb.Blocks, subject == "doc")
 	return bb, nil
 }
 
@@ -86,6 +90,36 @@ func (s *server) projectKeys(ctx context.Context, home string) mdrender.ProjectK
 		}
 	}
 	return mdrender.NewProjectKeys(keys).For(homeKey)
+}
+
+// withFiles is keys with the page of each Markdown file body links to: the live
+// document whose slug is the file's name, in the body's own project first, else
+// the only one that has it. A name no document has, or documents that cannot be
+// read, leave the link as text.
+func (s *server) withFiles(ctx context.Context, keys mdrender.ProjectKeys, body string) mdrender.ProjectKeys {
+	names := mdrender.FileNames(body)
+	if len(names) == 0 {
+		return keys
+	}
+	docs, err := s.st.DocsBySlug(ctx, names)
+	if err != nil {
+		s.log.Warn("rendering without links to documents by file name: unreadable", "err", err)
+		return keys
+	}
+	pages, elsewhere := map[string]string{}, map[string][]string{}
+	for _, d := range s.withProjectKeys(ctx, docs) {
+		if keys.Home() != "" && d.ProjectKey == keys.Home() {
+			pages[d.Slug] = docPath(d)
+		} else {
+			elsewhere[d.Slug] = append(elsewhere[d.Slug], docPath(d))
+		}
+	}
+	for slug, paths := range elsewhere {
+		if pages[slug] == "" && len(paths) == 1 {
+			pages[slug] = paths[0]
+		}
+	}
+	return keys.Files(pages)
 }
 
 // blocksMarkdown converts a blocks write to the Markdown the write path

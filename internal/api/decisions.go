@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/sunstoneinstitute/worklode/internal/mdblocks"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
@@ -62,12 +63,12 @@ func (s *server) listProjectDecisions(w http.ResponseWriter, r *http.Request) {
 			if field.body == "" {
 				continue
 			}
-			bb, err := bodyBlocks("task", field.body)
+			bb, err := bodyBlocks("task", field.body, mdblocks.Reading())
 			if err != nil {
 				s.mapStoreErr(w, fmt.Errorf("read decision %s/%s: %w", d.Task, d.Key, err))
 				return
 			}
-			*field.blocks = s.mdcache.ReadingBlocks(keys, string(field.body), bb.Blocks, false)
+			*field.blocks = s.mdcache.ReadingBlocks(s.withFiles(r.Context(), keys, string(field.body)), string(field.body), bb.Blocks, false)
 		}
 		out = append(out, d)
 	}

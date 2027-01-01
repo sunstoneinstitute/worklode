@@ -1118,6 +1118,22 @@ func (s *Store) ListDocs(ctx context.Context, f DocFilter) ([]model.Doc, error) 
 	return docs, renderDocList(ctx, s.db, docs)
 }
 
+// DocsBySlug returns the live documents of every project with one of slugs, in
+// no order. Only what a link to them needs is set: the id, the project, the
+// kind, the number (0 for none) and the slug.
+func (s *Store) DocsBySlug(ctx context.Context, slugs []string) ([]model.Doc, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, project_id, kind, coalesce(number, 0), slug FROM docs WHERE deleted_at IS NULL AND slug = ANY($1)`, slugs)
+	if err != nil {
+		return nil, fmt.Errorf("docs by slug: %w", err)
+	}
+	return collectRows(rows, "docs by slug", func(row rowScanner) (model.Doc, error) {
+		var d model.Doc
+		err := row.Scan(&d.ID, &d.Project, &d.Kind, &d.Number, &d.Slug)
+		return d, err
+	})
+}
+
 // GeneratedDocs returns the live documents taskID wrote (WL-REQ-177), oldest
 // first, each with the review tasks minted about it (WL-RULE-179). Empty
 // for a task that wrote none.

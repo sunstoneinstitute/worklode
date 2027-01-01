@@ -106,7 +106,7 @@ func (s *server) getDocVersionPage(w http.ResponseWriter, r *http.Request) {
 	}
 	// A reference to a rule goes to that rule's page, not to this version's
 	// section: the section shows how the rule was then.
-	text, err := s.docText(v.Body, docTextParts{keys: keys, title: v.Title, rules: rules})
+	text, err := s.docText(ctx, v.Body, docTextParts{keys: keys, title: v.Title, rules: rules})
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
@@ -183,12 +183,12 @@ func (s *server) docPage(r *http.Request, d *model.DocDetail, p model.DocPagePar
 		return nil, err
 	}
 	for _, n := range d.Notes {
-		blocks, err := mdblocks.Parse([]byte(n.Body), mdblocks.Subject("task"))
+		blocks, err := mdblocks.Parse([]byte(n.Body), mdblocks.Subject("task"), mdblocks.Reading())
 		if err != nil {
 			return nil, err
 		}
 		// Not a document's text: a note mints no anchors of its own.
-		page.Notes = append(page.Notes, model.DocPageNote{DocNote: n, Blocks: s.mdcache.ReadingBlocks(keys, string(n.Body), blocks, false)})
+		page.Notes = append(page.Notes, model.DocPageNote{DocNote: n, Blocks: s.mdcache.ReadingBlocks(s.withFiles(ctx, keys, string(n.Body)), string(n.Body), blocks, false)})
 	}
 	if page.Versions, err = s.st.ListDocVersions(ctx, d.ID); err != nil {
 		s.log.Warn("document page without its versions: unreadable", "doc", d.ID, "err", err)
@@ -231,7 +231,7 @@ func (s *server) docPageText(ctx context.Context, d *model.DocDetail, body strin
 			rule.Draft = 0
 			parts.rules[anchor] = rule
 		}
-		return s.docText(body, parts)
+		return s.docText(ctx, body, parts)
 	}
 	parts.title = string(d.Title)
 	var foldErr error
@@ -239,7 +239,7 @@ func (s *server) docPageText(ctx context.Context, d *model.DocDetail, body strin
 		s.log.Warn("document page from its stored text: amendments unreadable", "doc", d.ID, "err", foldErr)
 	}
 	parts.tasks = s.planTasks(ctx, d)
-	text, err := s.docText(body, parts)
+	text, err := s.docText(ctx, body, parts)
 	text.Folded, text.FoldFailed = foldErr == nil, foldErr != nil
 	return text, err
 }

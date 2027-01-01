@@ -36,11 +36,12 @@ type docTextParts struct {
 
 // docText is body, a document's stored text, cut at its headings. A block's
 // offsets count into body.
-func (s *server) docText(body string, parts docTextParts) (model.DocText, error) {
+func (s *server) docText(ctx context.Context, body string, parts docTextParts) (model.DocText, error) {
+	keys := s.withFiles(ctx, parts.keys, body)
 	show := func(blocks []model.EditorBlock) []model.EditorBlock {
-		return s.mdcache.ReadingBlocks(parts.keys, body, blocks, true)
+		return s.mdcache.ReadingBlocks(keys, body, blocks, true)
 	}
-	blocks, err := mdblocks.Parse([]byte(body), mdblocks.Subject("doc"))
+	blocks, err := mdblocks.Parse([]byte(body), mdblocks.Subject("doc"), mdblocks.Reading())
 	if err != nil {
 		return model.DocText{}, err
 	}
@@ -69,7 +70,7 @@ func (s *server) docText(body string, parts docTextParts) (model.DocText, error)
 		}
 		row.Heading = show([]model.EditorBlock{headingBlock(sec, secs[i].heading, row.Rule)})[0].Content
 		if f, ok := parts.folds[sec.Anchor]; ok && sec.Anchor != "" {
-			if row.Amendments, err = s.docTextAmendments(f.Amendments, parts.keys); err != nil {
+			if row.Amendments, err = s.docTextAmendments(ctx, f.Amendments, parts.keys); err != nil {
 				return model.DocText{}, err
 			}
 			for _, r := range f.Pending {
@@ -83,7 +84,7 @@ func (s *server) docText(body string, parts docTextParts) (model.DocText, error)
 
 // docTextAmendments is folds as blocks. An amending rule's own headings are
 // bold lines already, so they do not join the document's outline.
-func (s *server) docTextAmendments(folds []designdoc.Fold, keys mdrender.ProjectKeys) ([]model.DocTextAmendment, error) {
+func (s *server) docTextAmendments(ctx context.Context, folds []designdoc.Fold, keys mdrender.ProjectKeys) ([]model.DocTextAmendment, error) {
 	var out []model.DocTextAmendment
 	for _, f := range folds {
 		a := model.DocTextAmendment{DocTextAmender: docTextAmender(f.Rule)}
@@ -98,17 +99,17 @@ func (s *server) docTextAmendments(folds []designdoc.Fold, keys mdrender.Project
 			}},
 			{f.Body, func(b []model.EditorBlock) { a.Blocks = b }},
 		} {
-			blocks, err := mdblocks.Parse([]byte(part.md), mdblocks.Subject("rule"))
+			blocks, err := mdblocks.Parse([]byte(part.md), mdblocks.Subject("rule"), mdblocks.Reading())
 			if err != nil {
 				return nil, fmt.Errorf("amending rule %s: %w", f.Rule.Ref, err)
 			}
-			part.set(s.mdcache.ReadingBlocks(keys, part.md, blocks, false))
+			part.set(s.mdcache.ReadingBlocks(s.withFiles(ctx, keys, part.md), part.md, blocks, false))
 		}
 		if a.Heading == nil {
 			a.Heading = []model.InlineContent{{Type: "text", Text: f.Heading}}
 		}
 		var err error
-		if a.Amendments, err = s.docTextAmendments(f.Nested, keys); err != nil {
+		if a.Amendments, err = s.docTextAmendments(ctx, f.Nested, keys); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -163,7 +164,7 @@ func cutAtHeadings(blocks []model.EditorBlock, secs []*designdoc.Section) ([]mod
 // its headings: it reads each section's text on its own.
 func parseEachSection(body string, secs []*designdoc.Section) ([]model.EditorBlock, []sectionBlocks, error) {
 	read := func(from, to int) ([]model.EditorBlock, error) {
-		blocks, err := mdblocks.Parse([]byte(body[from:to]), mdblocks.Subject("doc"))
+		blocks, err := mdblocks.Parse([]byte(body[from:to]), mdblocks.Subject("doc"), mdblocks.Reading())
 		moveBlocks(blocks, from)
 		return blocks, err
 	}
