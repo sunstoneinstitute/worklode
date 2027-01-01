@@ -150,7 +150,8 @@ SPA shell (WL-REQ-1303). What the paths do not say:
 - `/projects/$projectId` is the Overview, and `/projects/$projectId/progress`
   the Progress page (WL-REQ-1339).
 - `/intake` lists the shared ideas and `/ideas/$ideaId/intake` takes one to a
-  project. A project that came from an idea shows its stage on its Overview.
+  project. A project that came from an idea shows its stage and sign-offs on its
+  Overview.
 - `/docs` holds every project's documents and `/deliveries` every project's
   deliverables (`GET /api/v1/deliverables`; no bar destination, `/projects`
   links it).
@@ -308,7 +309,9 @@ again or closes it:
   `KeepRefusals` (`src/components/view/kept-refusal.tsx`) around it, and the
   focus moves there. Without one it goes to the corner of the window
   (`src/lib/corner.tsx`). Put `KeepRefusals` around acts that somebody else's act
-  can take off the page: `NextStep` has one. Do not key such an act by a stage.
+  can take off the page: `NextStep` and a deliverable's card have one. Do not key
+  such an act by a version or a stage. Give `TwoStepButton` the version as
+  `subject`.
 - A write from a list, or any other without a place for its error, says it in the
   corner: a mutation does so when its `meta.act` names what it does ("create the
   task"). Give a mutation one or the other, so that no failure is said twice.
@@ -341,9 +344,9 @@ text a reader accepts is the one they read. The document and rule pages also ren
 every 30 seconds under a key of its own and offers Reload when it has changed
 (WL-REQ-1997). The `mark` of `docPageRead` and `ruleRead` says what counts as a
 change. A row about a text that is read elsewhere sends what it first showed, which
-`src/hooks/use-as-read.ts` keeps. The page of an idea shows the thing itself and
-is read again under its reader, so it holds the decision instead (`useSeenVersion`)
-until the reader says that they read the change.
+`src/hooks/use-as-read.ts` keeps. The pages of an idea and of a deliverable show
+the thing itself and are read again under their reader, so they hold the decision
+instead (`useSeenVersion`) until the reader says that they read the change.
 
 Every decision on an approval goes through `decideApproval`
 (`src/api/approvals.ts`), whatever it is about. It takes the approval as the page
@@ -483,16 +486,17 @@ design's meetings band. Page code from the
 
 ### From an idea to a closed project
 
-Three pages carry an idea to a closed project (WL-REQ-1609,
-WL-REQ-1602). Their shared parts are in
+Three pages carry an idea to a published, closed project (WL-REQ-1609,
+WL-REQ-1602, WL-REQ-1608). Their shared parts are in
 `src/components/investigation/`.
 
 - `/intake` (`src/pages/Intake.tsx`): every shared idea by where it stands.
 - `/ideas/$ideaId/intake` (`src/pages/IdeaIntake.tsx`): one idea's dossier. It
   opens on `IntakeNext`, which says who acts next and holds the act itself.
 - A project's Overview: `ProjectStages` over the page, and `ProjectPath`, the
-  next step and the stages so far, beside the summary card. Both render for a
-  story project only (`isInvestigation` in `src/lib/signoffs.ts`).
+  next step and the deliverables with their versions and sign-offs, beside the
+  summary card. Both render for a story project only (`isInvestigation` in
+  `src/lib/signoffs.ts`).
 
 Rules they share:
 
@@ -514,7 +518,15 @@ Rules they share:
 - A link somebody typed in is a `WebLink`, which opens a new tab, so nothing
   typed on the page is lost.
 - Versions, stages, roles and events get their words in
-  `src/lib/investigation.ts`. The exact id stays beside them.
+  `src/lib/investigation.ts` and `src/lib/signoffs.ts`. The exact id stays
+  beside them.
+- What the server knows, a page does not guess: the publish gate says in which
+  stage a deliverable's versions come in, whether they must be a commit, what
+  has to be submitted or signed off before its first version
+  (`submit_blocked`, WL-REQ-1994), and what changed when a sign-off opened
+  again.
+- Every version comes with an https link. Those from before that rule may have
+  none, so a page shows the link only when there is one.
 
 MSW answers `/api/v1/*` with dummy data in `pnpm dev`
 (`src/mocks/browser.ts`) and in tests (`src/mocks/node.ts`). `pnpm dev` shows

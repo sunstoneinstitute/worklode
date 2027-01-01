@@ -86,6 +86,7 @@ describe("a page that is read again, first without success", () => {
     ...forms.filter((f) => Object.keys(f.type).length),
     { path: "/ideas/idea_000000000005/intake", as: "ingerid", form: "Change the project plan", open: "Change the plan", type: { "Project name": " in the Alps" }, send: "" },
     { path: "/ideas/idea_000000000005/intake", as: "ingerid", form: "Add a source", open: "Add source", type: { Title: "Glacier atlas" }, send: "" },
+    { path: "/projects/pfas", as: "tomas", form: "New version of Dataset / data product", open: "Submit a new version", type: { "What changed?": "Two wells more." }, send: "" },
   ]
   it.each(written)("$path keeps what is typed in: $form", async (f) => {
     const { form, queryClient } = await fill(userEvent.setup(), f)
