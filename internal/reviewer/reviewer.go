@@ -91,15 +91,21 @@ type Related struct{ Repo, Title, Diff string }
 
 // Options choose how the agents run. The zero value is what ships. Model and
 // Effort are the reader's, Weigher and WeighEffort the weigher's. A model is one
-// of apiModels, or else a name Claude Code knows.
+// of apiModels, the same with codexPrefix to run it through Codex, or else a name
+// Claude Code knows.
 type Options struct {
 	Model       string
 	Effort      string
 	Weigher     string
 	WeighEffort string
-	// Bin is the Claude Code binary, default "claude" on PATH.
-	Bin     string
-	Timeout time.Duration
+	// Bin is the Claude Code binary, default "claude" on PATH, and CodexBin the
+	// Codex one, default "codex".
+	Bin, CodexBin string
+	// TreeTools is the command, up to the directory, that serves the file tools to
+	// Codex. The default is this program's `review
+	// serve` with TreeFlag.
+	TreeTools []string
+	Timeout   time.Duration
 	// Spent is told what each agent cost in dollars, also when it failed.
 	Spent func(usd float64)
 }
@@ -138,7 +144,7 @@ func Review(ctx context.Context, c Change, o Options) (*Report, error) {
 	}
 	o.Model, o.Effort = cmp.Or(o.Model, defaultModel), cmp.Or(o.Effort, defaultEffort)
 	o.Weigher, o.WeighEffort = cmp.Or(o.Weigher, weighModel), cmp.Or(o.WeighEffort, weighEffort)
-	o.Bin, o.Timeout = cmp.Or(o.Bin, "claude"), cmp.Or(o.Timeout, defaultTimeout)
+	o.Bin, o.CodexBin, o.Timeout = cmp.Or(o.Bin, "claude"), cmp.Or(o.CodexBin, "codex"), cmp.Or(o.Timeout, defaultTimeout)
 	f := filepath.Join(c.Tree, filepath.FromSlash(diffFile))
 	if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
 		return nil, fmt.Errorf("write the diff: %w", err)

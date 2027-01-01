@@ -33,7 +33,9 @@ work is not reviewed.
 
 By default another vendor's model reads the change, with the API key in
 OPENAI_API_KEY, and Claude weighs what it found, through Claude Code, which must
-be installed and signed in. With --model sonnet Claude does both. An agent
+be installed and signed in. With --model codex:gpt-6.2-sol the same model reads
+through Codex, which must be installed and signed in, and uses its ChatGPT plan
+instead of the key. With --model sonnet Claude does both. An agent
 reads an exported copy of --head and can neither run commands nor reach your
 checkout. Exits non-zero when it asks for changes.`,
 		Args: cobra.NoArgs,

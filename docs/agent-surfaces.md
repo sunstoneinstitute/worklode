@@ -335,6 +335,16 @@ API instead, with the key in `OPENAI_API_KEY`. That table also holds their
 prices, which only feed `cost_usd` and `--monthly-limit`: correct them when the
 vendor changes them, and add a model there with a benchmark result.
 
+`codex:` before an OpenAI model of that table, as in `--model codex:gpt-6.2-sol`,
+runs it through Codex, which must be installed and signed in
+(`codex login`, `codex login --device-auth` without a browser, or
+`CODEX_ACCESS_TOKEN` with a ChatGPT Business or Enterprise workspace). Its use
+then counts against the ChatGPT plan, and `cost_usd` says what it would have cost
+over the API. Codex runs in an empty directory without its shell, web search or
+configuration. It reads the change through the hidden `--tree-tools <directory>`
+of `lode review serve`, which only serves the same file tools over MCP. A used-up
+plan fails the review with Codex's own message.
+
 `lode review check [--base <ref>] [--head <ref>] [--json]` reviews a local range
 and prints the verdict. It needs no server and posts nothing. `--json` prints
 `{"verdict", "summary", "findings": [{"file", "line", "deleted", "title",

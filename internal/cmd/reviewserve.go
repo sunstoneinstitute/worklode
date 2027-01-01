@@ -46,7 +46,7 @@ func newReviewServeCmd() *cobra.Command {
 	var once bool
 	var jobs int
 	var limit float64
-	var cloneURL, cache string
+	var cloneURL, cache, tree string
 	cmd := &cobra.Command{
 		Use:         "serve [--once] [--jobs <n>]",
 		Annotations: local(),
@@ -66,6 +66,9 @@ With --monthly-limit it starts no review once this month's reviews have cost tha
 much. Those changes keep waiting, and a person can decide them.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if tree != "" {
+				return reviewer.ServeTree(cmd.Context(), tree)
+			}
 			c, err := newAPIClient(cmd)
 			if err != nil {
 				return err
@@ -107,6 +110,12 @@ much. Those changes keep waiting, and a person can decide them.`,
 	cmd.Flags().StringVar(&cloneURL, "clone-url", "https://github.com/{repo}.git", "where to fetch a repository from")
 	cmd.Flags().StringVar(&cache, "cache", "", "directory for the fetched repositories (default in the user cache)")
 	pathFlag(cmd, "cache", false)
+	// Codex starts this to read the tree under review. Nobody types it.
+	cmd.Flags().StringVar(&tree, reviewer.TreeFlag, "", "only serve the reviewer's file tools for this directory, over MCP on standard input and output")
+	pathFlag(cmd, reviewer.TreeFlag, false)
+	if err := cmd.Flags().MarkHidden(reviewer.TreeFlag); err != nil {
+		panic(err)
+	}
 	addReviewerFlags(cmd, &o)
 	return cmd
 }

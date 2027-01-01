@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/sunstoneinstitute/worklode/internal/secrets"
@@ -40,12 +41,13 @@ func agentArgs(o Options, system, schema string) []string {
 	}
 }
 
-// agentEnv drops every credential but the agent's own.
-func agentEnv(environ []string) []string {
+// agentEnv drops every credential but the agent's own, whose names start with one
+// of own.
+func agentEnv(environ []string, own ...string) []string {
 	var out []string
 	for _, kv := range environ {
 		name, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(name, "ANTHROPIC_") || strings.HasPrefix(name, "CLAUDE") || !secrets.CredentialShaped(name) {
+		if slices.ContainsFunc(own, func(p string) bool { return strings.HasPrefix(name, p) }) || !secrets.CredentialShaped(name) {
 			out = append(out, kv)
 		}
 	}
@@ -65,11 +67,14 @@ func runAgent(ctx context.Context, o Options, dir, system, prompt, schema string
 			o.Spent(ans.cost)
 		}
 	}()
+	if name, ok := strings.CutPrefix(o.Model, codexPrefix); ok {
+		return runCodex(ctx, name, o, dir, system, prompt, schema)
+	}
 	if m, ok := apiModels[o.Model]; ok {
 		return runAPI(ctx, m, o, dir, system, prompt, schema)
 	}
 	cmd := exec.CommandContext(ctx, o.Bin, agentArgs(o, system, schema)...)
-	cmd.Dir, cmd.Env = dir, agentEnv(os.Environ())
+	cmd.Dir, cmd.Env = dir, agentEnv(os.Environ(), "ANTHROPIC_", "CLAUDE")
 	cmd.Stdin = strings.NewReader(prompt)
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
