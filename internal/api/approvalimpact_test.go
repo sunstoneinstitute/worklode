@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -189,6 +190,7 @@ func TestImpactNoteComesFirst(t *testing.T) {
 		e.want(http.StatusCreated, "POST", "/api/v1/projects/heat/participants", e.admin,
 			map[string]any{"actor": who, "role": "member", "deputy": deputy}, nil)
 	}
+	e.enter("research")
 	e.submit(dataset, "d1")
 	e.submit(analysis, commit(1))
 	e.signOff(analysis, "v1")
@@ -211,23 +213,27 @@ func TestImpactNoteComesFirst(t *testing.T) {
 		t.Helper()
 		var g model.PublishGate
 		decodeInto(t, sessionAPI(t, h, session[who], "GET", "/api/v1/deliverables/"+e.id[methodology]+"/publish-gate", nil), &g)
+		var ps model.ProjectStage
+		decodeInto(t, sessionAPI(t, h, session[who], "GET", "/api/v1/projects/heat/stage", nil), &ps)
+		stage := ps.Deliverables[slices.IndexFunc(ps.Deliverables, func(g model.PublishGate) bool { return g.Name == methodology })]
 		queue, _ := approvalQueue(t, h, session[who], "")
 		page := approvalPage(t, h, session[who], q.ID)
 		for read, act := range map[string]*model.ApprovalAct{
 			"the approval": page.WriteNote, "the queue": queue[q.ID].WriteNote,
-			"the gate": g.Impact[0].WriteNote,
+			"the gate": g.Impact[0].WriteNote, "the stage": stage.Impact[0].WriteNote,
 		} {
 			if act == nil || act.Allowed != (reason == "") || act.Reason != reason {
 				t.Errorf("%s tells %s %+v, want %q", read, who, act, reason)
 			}
 		}
-		for read, sha := range map[string]string{"the approval": page.NoteSHA256, "the gate": g.Impact[0].NoteSHA256} {
+		for read, sha := range map[string]string{"the approval": page.NoteSHA256, "the gate": g.Impact[0].NoteSHA256, "the stage": stage.Impact[0].NoteSHA256} {
 			if sha != store.NoteSHA256(&page.Approval) {
 				t.Errorf("%s gives the note's hash as %q", read, sha)
 			}
 		}
-		if *g.Impact[0].Decide != *page.Decide {
-			t.Errorf("deciding, for %s: the gate says %+v, the approval %+v", who, g.Impact[0].Decide, page.Decide)
+		if *g.Impact[0].Decide != *page.Decide || *stage.Impact[0].Decide != *page.Decide {
+			t.Errorf("deciding, for %s: the gate says %+v, the stage %+v, the approval %+v",
+				who, g.Impact[0].Decide, stage.Impact[0].Decide, page.Decide)
 		}
 		if turn := map[bool]string{true: "you", false: "someone_else"}[reason == ""]; page.Note == nil && (page.WaitingOn != turn || queue[q.ID].WaitingOn != turn) {
 			t.Errorf("before the note it waits on %q for %s, in the queue on %q; want %q", page.WaitingOn, who, queue[q.ID].WaitingOn, turn)

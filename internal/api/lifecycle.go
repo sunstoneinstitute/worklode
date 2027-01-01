@@ -243,6 +243,9 @@ func (s *server) finishTaskWith(w http.ResponseWriter, r *http.Request, eventTyp
 	err := s.recordEvent(r.Context(), "cli", eventType, payload,
 		func(tx *sql.Tx, eventID int64) error {
 			now := s.st.Now()
+			if err := store.RefuseStageTask(tx, id); err != nil {
+				return err
+			}
 			if err := transition(tx, now, id, eventID); err != nil {
 				return err
 			}

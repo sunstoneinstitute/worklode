@@ -183,6 +183,21 @@ var reportedRevisionSQL = `CASE
 	`LEAST(e.occurred_at + CASE WHEN e.occurred_at = date_trunc('second', e.occurred_at)
 	                            THEN interval '999999 microseconds' ELSE interval '0' END, (SELECT ev.received_at FROM events ev WHERE ev.id = e.event_id))`) + `, e.version) END`
 
+// PublishGates answers the publish gate for the current version of every
+// deliverable of a project, in the flow's order; deliverables the flow does
+// not name follow in creation order.
+func PublishGates(q queryer, projectID string) ([]model.PublishGate, error) {
+	p, err := loadSignOffs(q, projectID)
+	if err != nil {
+		return nil, err
+	}
+	gates := make([]model.PublishGate, len(p.deliverables))
+	for i, d := range p.deliverables {
+		gates[i] = p.gate(d, d.Version)
+	}
+	return gates, nil
+}
+
 // PublishGateFor answers the publish gate for one version of a deliverable:
 // a revision or an exact ref, "" for the current version.
 func PublishGateFor(q queryer, deliverableID, version string) (*model.PublishGate, error) {
@@ -500,9 +515,9 @@ const (
 // signed off, gets the question whether that still holds. Nothing else
 // changes.
 //
-// Only the Crew submits, while the project is open, and a first version once
-// everything the deliverable is built on has a version whose sign-offs are
-// complete (WL-REQ-1994).
+// Only the Crew submits, while the project is open, from the stage the flow
+// names, and its first version once everything the deliverable is built on has
+// a version whose sign-offs are complete (WL-REQ-1994).
 func SubmitVersion(tx *sql.Tx, now time.Time, eventID int64, deliverableID, actorID string,
 	in model.SubmitVersionInput) (*model.DeliverableVersion, error) {
 	d, err := lockFlowDeliverable(tx, deliverableID)
@@ -517,6 +532,9 @@ func SubmitVersion(tx *sql.Tx, now time.Time, eventID int64, deliverableID, acto
 		return nil, err
 	}
 	if in, err = checkVersionInput(d.lanes, in); err != nil {
+		return nil, err
+	}
+	if err := requireStageFor(tx, d); err != nil {
 		return nil, err
 	}
 	builtOn, err := builtOnVersions(tx, d)
@@ -601,6 +619,24 @@ func checkVersionInput(lanes []model.ApprovalRequirement, in model.SubmitVersion
 		return in, fmt.Errorf("%w: the address must be a full one that starts with https://", ErrInvalidInput)
 	}
 	return in, nil
+}
+
+// requireStageFor refuses a version before the project reached the stage the
+// flow gives the deliverable. A deliverable the flow does not name has none.
+func requireStageFor(tx *sql.Tx, d *flowSubject) error {
+	fd, _ := flowDeliverable(d.snap.Flow, d.name)
+	if fd == nil {
+		return nil
+	}
+	stage, err := currentStage(tx, d.project)
+	if err != nil {
+		return err
+	}
+	if slices.Index(model.Stages, stage) >= slices.Index(model.Stages, fd.Stage) {
+		return nil
+	}
+	return fmt.Errorf("%w: %s takes versions once the project is in the %s stage; the project lead starts it",
+		ErrProcess, d.name, fd.Stage)
 }
 
 // deliverablesNamed lists a project's deliverables called name, with their
