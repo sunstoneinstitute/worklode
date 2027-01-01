@@ -1236,3 +1236,46 @@ func TestEventsOfATypeSkipTheRest(t *testing.T) {
 		t.Errorf("oldest first after an id: %+v, %v", events, err)
 	}
 }
+
+// TestEventsOfAProjectSkipTheRest: the events of one project are read through
+// the index on what payloads name, in a project of many tasks too.
+func TestEventsOfAProjectSkipTheRest(t *testing.T) {
+	t.Parallel()
+	s := OpenTestStore(t)
+	if _, err := s.db.Exec(`
+		INSERT INTO projects (id, name, key) VALUES ('busy', 'Busy', 'BUSY'), ('quiet', 'Quiet', 'QUIET');
+		INSERT INTO tasks (id, project_id, title, priority, kind, state, created_at, updated_at)
+		SELECT upper(p) || '-' || i, p, 'T', 'medium', 'feature', 'ready', now(), now()
+		  FROM unnest(ARRAY['busy', 'quiet']) p, generate_series(1, 300) i;
+		INSERT INTO events (source, external_id, type, payload, received_at)
+		SELECT 'cli', 'fill-' || i, 'task.updated',
+		       jsonb_build_object('task', CASE WHEN i <= 3 THEN 'QUIET-' ELSE 'BUSY-' END || (1 + i % 300), 'text', repeat('x', 200)), now()
+		  FROM generate_series(1, 30000) i`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`VACUUM ANALYZE events, tasks`); err != nil {
+		t.Fatal(err)
+	}
+	AwaitCommitHorizon(t, s)
+
+	f := EventFilter{Latest: true, Project: "quiet"}
+	query, args := listEventsSQL(f)
+	rows, err := s.db.Query(`EXPLAIN `+query, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := scanColumn[string](rows, "plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := strings.Join(plan, "\n"); !strings.Contains(text, "events_subjects_idx") || strings.Contains(text, "Seq Scan on events") {
+		t.Errorf("a project's events are not read through their index:\n%s", text)
+	}
+	events, err := s.ListEvents(t.Context(), f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 3 || events[0].ID != 3 || events[2].ID != 1 {
+		t.Errorf("the quiet project's events = %+v, want 3, 2 and 1", events)
+	}
+}

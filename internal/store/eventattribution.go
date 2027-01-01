@@ -78,6 +78,19 @@ func readEventKey(payload []byte) eventKey {
 	return eventKey{}
 }
 
+// projectSubjects lists what the events of a project can name, each in the form
+// the SQL function event_subjects gives it: one branch for each of readEventKey's
+// kinds, matched the way the readers below do. project is an SQL
+// expression.
+func projectSubjects(project string) string {
+	return `SELECT 'task:' || id FROM tasks WHERE project_id = ` + project + `
+		UNION ALL SELECT 'doc:' || id FROM docs WHERE project_id = ` + project + `
+		UNION ALL SELECT 'doc:' || ` + docIRIExpr + ` FROM docs WHERE project_id = ` + project + `
+		UNION ALL SELECT 'rule:' || p.key || '-' || r.number FROM rules r JOIN projects p ON p.id = r.project_id WHERE p.id = ` + project + `
+		UNION ALL SELECT 'idea:' || i.id FROM ideas i JOIN tasks t ON t.id = i.task WHERE t.project_id = ` + project + `
+		UNION ALL SELECT 'project:' || ` + project + `::text`
+}
+
 // AttributeEventToApproval adds to the event of an act on an approval which
 // project it is in, the task or document that is up for approval, and that
 // thing as people call it. A pull request goes by its task. Like

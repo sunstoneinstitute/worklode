@@ -165,9 +165,9 @@ func TestProjectActivityOfDeleted(t *testing.T) {
 	}
 }
 
-// TestProjectActivityPages pages across another project's events: a page
-// examines ten times its limit, so it can come back short with a next_before,
-// and the pages together hold each event once.
+// TestProjectActivityPages pages across another project's events: however many
+// of those lie between two of the project's, no page comes back empty before
+// the last one, and the pages together hold each event once.
 func TestProjectActivityPages(t *testing.T) {
 	t.Parallel()
 	st, h, token := newTestServer(t)
@@ -192,7 +192,7 @@ func TestProjectActivityPages(t *testing.T) {
 	awaitActivity(t, h, token, "proj1", "?limit=200", len(want))
 	var got []int64
 	var before int64
-	pages, short := 0, 0
+	pages := 0
 	for {
 		page := projectActivity(t, h, token, "proj1", fmt.Sprintf("?limit=1&before=%d", before))
 		if len(page.Entries) > 1 {
@@ -205,15 +205,48 @@ func TestProjectActivityPages(t *testing.T) {
 			break
 		}
 		if len(page.Entries) == 0 {
-			short++
+			t.Errorf("the page below %d is empty and says there is more", before)
 		}
 		before = page.NextBefore
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("paged ids = %v, want %v", got, want)
 	}
-	if short == 0 {
-		t.Error("no page came back short: a page is to stop after ten times its limit")
+}
+
+// TestProjectActivityOfAQuietProject: the last events of a project are its
+// activity, however much has happened elsewhere since (the first page examines
+// 500 of the whole log's events), under the kind filter too.
+func TestProjectActivityOfAQuietProject(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	ctx := context.Background()
+	createProject(t, st, "proj1")
+	createProject(t, st, "other")
+	task := createTaskViaAPI(t, h, token, map[string]any{"project": "proj1", "title": "Ship it", "priority": "high", "kind": "feature"})["id"].(string)
+	record := func(ext, typ, payload string) {
+		t.Helper()
+		if _, _, err := st.RecordEvent(ctx, "cli", ext, typ, []byte(payload), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record("quiet", "milestone.created", `{"project":"proj1","title":"Beta"}`)
+	for i := range 620 {
+		record(fmt.Sprint("busy-", i), "milestone.created", `{"project":"other","title":"M"}`)
+	}
+	awaitActivity(t, h, token, "other", "?limit=200", 200)
+
+	got := projectActivity(t, h, token, "proj1", "")
+	var lines []string
+	for _, e := range got.Entries {
+		lines = append(lines, sentence(e))
+	}
+	want := []string{"The milestone “Beta” was added", "Alice created " + task + " Ship it"}
+	if !slices.Equal(lines, want) || got.NextBefore != 0 {
+		t.Errorf("entries = %q, next_before %d; want %q and none", lines, got.NextBefore, want)
+	}
+	if got := projectActivity(t, h, token, "proj1", "?kind=project"); len(got.Entries) != 1 || got.NextBefore != 0 {
+		t.Errorf("kind=project = %+v, want the milestone alone", got)
 	}
 }
 
