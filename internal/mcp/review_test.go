@@ -11,7 +11,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
-const approvalInstruction = "Ask the user with your question tool (e.g. AskUserQuestion), offering these choices and an optional note. In a voice conversation, read the approval and the choices and wait for the verdict. Then call approval_decide with that verdict and confirmed=true."
+const approvalInstruction = "Ask the user with your question tool (e.g. AskUserQuestion), offering these choices. Ask why when they request changes or reject, and pass the reason as the note; a note is optional when they approve. In a voice conversation, read the approval and the choices and wait for the verdict. Then call approval_decide with that verdict and confirmed=true."
 
 func TestReviewTools(t *testing.T) {
 	f := newFixture(t)
@@ -60,6 +60,14 @@ func TestReviewTools(t *testing.T) {
 	}
 	if s := state(id); s != "awaiting" {
 		t.Fatalf("unconfirmed verdict left %q", s)
+	}
+
+	// Sending it back without a reason decides nothing and asks for one.
+	if res := call(t, bob, "approval_decide", map[string]any{"id": id, "verdict": "request changes", "confirmed": true}); !res.IsError || !strings.Contains(text(res, 0), "Ask the user why") {
+		t.Fatalf("decide without a reason = %+v", res.Content)
+	}
+	if s := state(id); s != "awaiting" {
+		t.Fatalf("verdict without a reason left %q", s)
 	}
 
 	// The confirmed verdict decides it.
@@ -173,7 +181,7 @@ func TestApprovalDecideChangesRequested(t *testing.T) {
 	}
 	decide := func(id int64, verdict string) {
 		t.Helper()
-		if res := call(t, bob, "approval_decide", map[string]any{"id": id, "verdict": verdict, "confirmed": true}); res.IsError {
+		if res := call(t, bob, "approval_decide", map[string]any{"id": id, "verdict": verdict, "note": "why", "confirmed": true}); res.IsError {
 			t.Fatalf("approval_decide %d %s = %s", id, verdict, text(res, 0))
 		}
 	}

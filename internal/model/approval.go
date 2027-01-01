@@ -67,6 +67,10 @@ type Approval struct {
 	CreatedAt             time.Time  `json:"created_at"`
 	CreatedBy             *string    `json:"created_by,omitempty"`
 	ResolvedAt            *time.Time `json:"resolved_at,omitempty"`
+	// DecisionNote is why the decider decided so (WL-REQ-1847), apart from the
+	// impact note above. A later decision on the row replaces it; the
+	// approval.decided event keeps each one.
+	DecisionNote *string `json:"decision_note,omitempty"`
 }
 
 // AwaitingApproval is one row of the awaiting queue: the approval plus what a
@@ -88,6 +92,68 @@ type AwaitingApproval struct {
 	Project           string  `json:"project,omitempty"`
 	ProjectName       string  `json:"project_name,omitempty"`
 	RequiredActorName *string `json:"required_actor_name,omitempty"`
+	// WaitingOn is who the row waits on, from the caller's side (WL-REQ-1765):
+	// one of ApprovalWaitingOn. "" once the row is decided.
+	WaitingOn string `json:"waiting_on,omitempty"`
+	// Decide says whether the caller may decide the row now, by the same rules
+	// the decide route applies (WL-REQ-1766).
+	Decide *ApprovalAct `json:"decide,omitempty"`
+}
+
+// ApprovalAct says whether the caller may take one act on an approval. Reason
+// is the refusal the act would get, set only when Allowed is false.
+// SelfReview is true when taking it records that the author reviewed their
+// own work (exception_authorized_by).
+type ApprovalAct struct {
+	Allowed    bool   `json:"allowed"`
+	Reason     string `json:"reason,omitempty"`
+	SelfReview bool   `json:"self_review,omitempty"`
+}
+
+// ApprovalWaitingOn are the values of AwaitingApproval.WaitingOn: the caller,
+// nobody named, or somebody else.
+var ApprovalWaitingOn = []string{"you", "nobody", "someone_else"}
+
+// ApprovalDetail is the response of GET /api/v1/approvals/{id}
+// (WL-REQ-1766): one approval, the entity it governs, its decision history
+// and the references its revision recorded.
+type ApprovalDetail struct {
+	AwaitingApproval
+	// CreatedByName, ResolvingActorName and ExceptionAuthorizedByName are the
+	// display names of the actors those fields name.
+	CreatedByName             string `json:"created_by_name,omitempty"`
+	ResolvingActorName        string `json:"resolving_actor_name,omitempty"`
+	ExceptionAuthorizedByName string `json:"exception_authorized_by_name,omitempty"`
+	// DecisionSource is where the decision was made: "web", "cli" (the API,
+	// the CLI and MCP) or "github". "" when there is none, or none on record.
+	DecisionSource string `json:"decision_source,omitempty"`
+	// FlowName and FlowRev are the review flow the project is stamped with.
+	FlowName string `json:"flow_name,omitempty"`
+	FlowRev  string `json:"flow_rev,omitempty"`
+	// CompareURL is GitHub's diff from the last decided revision of a pull
+	// request to this one, "" when nothing was decided before.
+	CompareURL string `json:"compare_url,omitempty"`
+	// WriteNote says whether the caller may write the impact note, nil on an
+	// ordinary review.
+	WriteNote *ApprovalAct `json:"write_note,omitempty"`
+	// History is every approval of the entity, newest first, this one
+	// included.
+	History  []ApprovalHistoryEntry `json:"history"`
+	Governed []GovernedReference    `json:"governed"`
+}
+
+// ApprovalHistoryEntry is one approval in an entity's decision history.
+type ApprovalHistoryEntry struct {
+	Approval
+	ResolvingActorName string `json:"resolving_actor_name,omitempty"`
+}
+
+// GovernedReference is one entity, at one revision, that an approval's own
+// revision refers to (WL-REQ-124).
+type GovernedReference struct {
+	Kind     string `json:"kind"`
+	ID       string `json:"id"`
+	Revision string `json:"revision"`
 }
 
 // ApprovalStates are the approvals table's state values. Awaiting and
@@ -98,6 +164,11 @@ var ApprovalStates = []string{"awaiting", "changes_requested", "approved", "reje
 type ApprovalListParams struct {
 	// State is one of ApprovalStates; omitted for awaiting.
 	State string `query:"state,omitempty"`
+	// Project, EntityKind and EntityID narrow the list to one project or one
+	// entity.
+	Project    string `query:"project,omitempty"`
+	EntityKind string `query:"entity_kind,omitempty"`
+	EntityID   string `query:"entity_id,omitempty"`
 }
 
 // ApprovalListResponse is the response body of GET /api/v1/approvals.
@@ -136,9 +207,16 @@ type SetDocReviewersInput struct {
 }
 
 // DecideApprovalInput is the body of POST /api/v1/approvals/{id}/decide
-// (WL-REQ-1608). Verdict is approve, request_changes or reject. Note is
-// optional and is recorded on the decision's event.
+// (WL-REQ-1608). Verdict is approve, request_changes or reject. Note says why:
+// required to request changes or reject, optional to approve (WL-REQ-1847).
 type DecideApprovalInput struct {
 	Verdict string `json:"verdict"`
 	Note    string `json:"note,omitempty"`
+}
+
+// ApprovalNoteInput is the body of POST /api/v1/approvals/{id}/note: what an
+// upstream change means for the entity an open impact review governs
+// (WL-REQ-124).
+type ApprovalNoteInput struct {
+	Note Markdown `json:"note"`
 }

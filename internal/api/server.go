@@ -1107,7 +1107,9 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 
 	r.api("GET /api/v1/approvals", s.listApprovals)
 	r.api("POST /api/v1/approvals", s.requireApproval)
+	r.api("GET /api/v1/approvals/{id}", s.getApproval)
 	r.api("POST /api/v1/approvals/{id}/decide", s.decideApprovalAPI)
+	r.api("POST /api/v1/approvals/{id}/note", s.noteApprovalAPI)
 
 	r.api("GET /api/v1/skills", s.listSkills)
 	r.api("GET /api/v1/skills/{name}", s.getSkill)

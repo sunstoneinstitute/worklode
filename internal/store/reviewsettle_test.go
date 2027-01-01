@@ -39,7 +39,7 @@ func decideLane(t *testing.T, s *Store, docID int64, lane, decision string) {
 		if err != nil {
 			return err
 		}
-		_, err = DecideApproval(tx, DecideInput{ApprovalID: a.ID, Decision: decision, ActorID: lane, Now: s.Now()})
+		_, err = DecideApproval(tx, DecideInput{ApprovalID: a.ID, Decision: decision, ActorID: lane, Note: "why", Now: s.Now()})
 		return err
 	}); err != nil {
 		t.Fatalf("%s by %s on doc %d: %v", decision, lane, docID, err)
