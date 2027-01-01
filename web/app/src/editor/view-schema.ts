@@ -22,6 +22,11 @@ function fillHtml(dom: HTMLElement, html: string) {
   dom.innerHTML = html
   // One item of a list stands among the items the editor has blocks for (index.css)
   if (dom.childElementCount === 1 && dom.firstElementChild!.matches("ul, ol") && dom.firstElementChild!.childElementCount === 1) dom.classList.add("bn-item")
+  for (const box of dom.querySelectorAll('li input[type="checkbox"]')) {
+    const text = box.closest("li")!.cloneNode(true) as HTMLElement
+    for (const nested of text.querySelectorAll("ul, ol")) nested.remove()
+    box.ariaLabel = text.textContent!.replace(/\s+/g, " ").trim()
+  }
   for (const table of dom.querySelectorAll("table")) {
     const box = document.createElement("div")
     box.className = "bn-table-box"

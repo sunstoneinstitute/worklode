@@ -33,6 +33,16 @@ test("Markdown the editor has no block for shows as the server rendered it", asy
   expect(screen.getByText("<div>raw</div>")).toBeInTheDocument()
 })
 
+test("a checkbox is named by its item, drawn as a block or as HTML", async () => {
+  await show([
+    { type: "checkListItem", props: { checked: true }, content: text("Order the cake"), children: [{ type: "checkListItem", content: text("Ask for candles") }] },
+    { type: "source", props: { markdown: "- [ ] …", html: '<ul><li><input type="checkbox" disabled=""> Press <kbd>Enter</kbd>\n<ul><li><input type="checkbox" disabled=""> Twice</li></ul></li></ul>' } },
+  ])
+  const names = screen.getAllByRole("checkbox").map((box) => box.ariaLabel ?? document.getElementById(box.getAttribute("aria-labelledby")!)?.textContent)
+  expect(names).toEqual(["Order the cake", "Ask for candles", "Press Enter", "Twice"])
+  expect(screen.getByRole("checkbox", { name: "Order the cake" })).toBeChecked()
+})
+
 test("one list item drawn as HTML is set as the items around it, and a table in HTML has a box to scroll in", async () => {
   await show([
     { type: "source", props: { markdown: "1. …", html: '<ol start="2"><li>Two</li></ol>' } },
