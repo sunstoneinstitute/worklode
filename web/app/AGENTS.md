@@ -496,8 +496,8 @@ design's meetings band. Page code from the
 
 ### From an idea to a closed project
 
-Three pages carry an idea to a published, closed project (WL-REQ-1609,
-WL-REQ-1602, WL-REQ-1608). Their shared parts are in
+Four pages carry an idea to a published, closed project (WL-REQ-1609,
+WL-REQ-1602, WL-REQ-1608, WL-REQ-1605). Their shared parts are in
 `src/components/investigation/`.
 
 - `/intake` (`src/pages/Intake.tsx`): every shared idea by where it stands.
@@ -507,6 +507,9 @@ WL-REQ-1602, WL-REQ-1608). Their shared parts are in
   next step and the deliverables with their versions and sign-offs, beside the
   summary card. Both render for a story project only (`isInvestigation` in
   `src/lib/signoffs.ts`).
+- `/projects/$projectId/crew`: the Crew and its deputy, invitations,
+  contributors from outside (an invitation without an email) and the lead
+  handoff.
 
 Rules they share:
 
