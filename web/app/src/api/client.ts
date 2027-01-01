@@ -1,7 +1,7 @@
 import createClient, { type Middleware } from "openapi-fetch"
 import { asSentence } from "@/lib/sentence"
 import { pageSession } from "./session"
-import type { components, paths } from "./schema"
+import type { paths } from "./schema"
 
 const isWrite = (request: Request) => request.method !== "GET" && request.method !== "HEAD"
 
@@ -44,7 +44,10 @@ const watchSession: Middleware = {
     if (response.status === 401) pageSession.refused(number, { asked: schemaPath === WHOAMI })
     if (!response.ok) return
     if (schemaPath === WHOAMI) {
-      const { id = "" } = (await response.clone().json()) as components["schemas"]["WhoAmI"]
+      const said: unknown = await response.clone().json()
+      const id = said && typeof said === "object" && "id" in said ? said.id : undefined
+      // Not our server's answer: it always names somebody, "" on an instance without sign-in
+      if (typeof id !== "string") return new Response(JSON.stringify({ error: wordless(502) }), { status: 502, headers: { "Content-Type": "application/json" } })
       // The page is being loaded again for somebody else: this answer never arrives on it
       if (!pageSession.isFor(id)) await new Promise(() => {})
     } else if (isForAnyone(request, schemaPath)) return // whoever that is
