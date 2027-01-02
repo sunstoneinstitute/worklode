@@ -63,6 +63,9 @@ func SubmitReviewerRound(tx *sql.Tx, now time.Time, reviewID int64, in model.Rev
 		return nil, fmt.Errorf("client %q is not crit, web, cli or agent: %w", in.Client, ErrInvalidInput)
 	}
 	ctx := context.Background()
+	if err := lockReviewedDoc(tx, reviewID); err != nil {
+		return nil, err
+	}
 	taskState, err := lockReviewTask(tx, reviewID)
 	if err != nil {
 		return nil, err
@@ -278,6 +281,21 @@ func lockReviewTask(tx *sql.Tx, reviewID int64) (string, error) {
 		return "", fmt.Errorf("lock task of review %d: %w", reviewID, err)
 	}
 	return state, nil
+}
+
+// lockReviewedDoc locks the document a review is of, if it is of one. AcceptDoc
+// holds the document when it closes the review, so a verdict, which may accept
+// the document (WL-REQ-1659), takes them in the same order.
+func lockReviewedDoc(tx *sql.Tx, reviewID int64) error {
+	var doc int64
+	err := tx.QueryRow(`SELECT doc_id FROM reviews WHERE id = $1 AND doc_id IS NOT NULL`, reviewID).Scan(&doc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read document of review %d: %w", reviewID, err)
+	}
+	return LockDocForAccept(tx, doc)
 }
 
 // checkReviewer refuses a verdict on a change from somebody who may not decide it

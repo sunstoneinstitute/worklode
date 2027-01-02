@@ -235,63 +235,73 @@ func (s *Store) RecordEventWithID(
 	payloadFor func(eventID int64) ([]byte, error),
 	apply func(tx *sql.Tx, eventID int64) error,
 ) (id int64, inserted bool, err error) {
+	err = s.Tx(ctx, func(tx *sql.Tx) error {
+		id, inserted, err = s.RecordEventWithIDTx(ctx, tx, source, externalID, typ, payloadFor, apply)
+		return err
+	})
+	if err != nil {
+		return 0, false, err
+	}
+	return id, inserted, nil
+}
+
+// RecordEventWithIDTx is RecordEventWithID inside the caller's transaction, for
+// an event that commits with another one.
+func (s *Store) RecordEventWithIDTx(
+	ctx context.Context, tx *sql.Tx,
+	source, externalID, typ string,
+	payloadFor func(eventID int64) ([]byte, error),
+	apply func(tx *sql.Tx, eventID int64) error,
+) (id int64, inserted bool, err error) {
 	if payloadFor == nil {
 		return 0, false, fmt.Errorf("record event with id: payloadFor must not be nil")
 	}
-	txErr := s.Tx(ctx, func(tx *sql.Tx) error {
-		receivedAt := s.nowFn().UTC()
+	receivedAt := s.nowFn().UTC()
 
-		var reservedID int64
-		if err := tx.QueryRowContext(ctx,
-			`SELECT nextval(pg_get_serial_sequence('events', 'id'))`,
-		).Scan(&reservedID); err != nil {
-			return fmt.Errorf("reserve event id: %w", err)
-		}
-
-		payload, err := payloadFor(reservedID)
-		if err != nil {
-			return fmt.Errorf("build payload for event %d: %w", reservedID, err)
-		}
-
-		// With DO NOTHING, RETURNING yields no row on conflict, so
-		// sql.ErrNoRows means the event was already recorded. The
-		// reserved sequence value is burned in that case — fine,
-		// offsets are positions, not counts (WL-RULE-179).
-		scanErr := tx.QueryRowContext(ctx,
-			`INSERT INTO events (id, source, external_id, type, payload, received_at)
-			 OVERRIDING SYSTEM VALUE
-			 VALUES ($1, $2, $3, $4, $5, $6)
-			 ON CONFLICT (source, external_id) DO NOTHING
-			 RETURNING id`,
-			reservedID, source, externalID, typ, payload, receivedAt,
-		).Scan(&id)
-		if errors.Is(scanErr, sql.ErrNoRows) {
-			existing, lookupErr := recordedEventID(ctx, tx, source, externalID)
-			if lookupErr != nil {
-				return lookupErr
-			}
-			id, inserted = existing, false
-			return nil
-		}
-		if scanErr != nil {
-			return fmt.Errorf("insert event: %w", scanErr)
-		}
-		inserted = true
-		if err := s.refuseClosedAct(tx, source, typ, payload); err != nil {
-			return err
-		}
-
-		if apply != nil {
-			if err := apply(tx, id); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if txErr != nil {
-		return 0, false, txErr
+	var reservedID int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT nextval(pg_get_serial_sequence('events', 'id'))`,
+	).Scan(&reservedID); err != nil {
+		return 0, false, fmt.Errorf("reserve event id: %w", err)
 	}
-	return id, inserted, nil
+
+	payload, err := payloadFor(reservedID)
+	if err != nil {
+		return 0, false, fmt.Errorf("build payload for event %d: %w", reservedID, err)
+	}
+
+	// With DO NOTHING, RETURNING yields no row on conflict, so
+	// sql.ErrNoRows means the event was already recorded. The
+	// reserved sequence value is burned in that case — fine,
+	// offsets are positions, not counts (WL-RULE-179).
+	scanErr := tx.QueryRowContext(ctx,
+		`INSERT INTO events (id, source, external_id, type, payload, received_at)
+		 OVERRIDING SYSTEM VALUE
+		 VALUES ($1, $2, $3, $4, $5, $6)
+		 ON CONFLICT (source, external_id) DO NOTHING
+		 RETURNING id`,
+		reservedID, source, externalID, typ, payload, receivedAt,
+	).Scan(&id)
+	if errors.Is(scanErr, sql.ErrNoRows) {
+		existing, lookupErr := recordedEventID(ctx, tx, source, externalID)
+		if lookupErr != nil {
+			return 0, false, lookupErr
+		}
+		return existing, false, nil
+	}
+	if scanErr != nil {
+		return 0, false, fmt.Errorf("insert event: %w", scanErr)
+	}
+	if err := s.refuseClosedAct(tx, source, typ, payload); err != nil {
+		return 0, false, err
+	}
+
+	if apply != nil {
+		if err := apply(tx, id); err != nil {
+			return 0, false, err
+		}
+	}
+	return id, true, nil
 }
 
 // SetEventPayload rewrites the payload of an event from inside the same

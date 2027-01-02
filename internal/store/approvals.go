@@ -628,7 +628,8 @@ var movedByADecision = []error{ErrApprovalResolved, ErrProcess, ErrStaleRevision
 //
 // The row is locked FOR UPDATE, so two concurrent decisions serialize and the
 // second sees the resolved state rather than overwriting it: ResolveApproval
-// itself has no state guard.
+// itself has no state guard. What the approval is about is locked before the row
+// (lockApprovalSubject), the order the other writers take.
 func DecideApproval(tx *sql.Tx, in DecideInput) (*Approval, error) {
 	state, ok := DecisionState(in.Decision)
 	if !ok {

@@ -23,7 +23,7 @@ const (
 
 // baseProperties are allowed in every domain-event payload.
 var baseProperties = []string{
-	"@context", "@type", "@id", "prov:atTime", "prov:wasAssociatedWith", "wl:subject",
+	"@context", "@type", "@id", "prov:atTime", "prov:wasAssociatedWith", "prov:wasInformedBy", "wl:subject",
 }
 
 // payloadProperties maps each event type to its additional allowed payload

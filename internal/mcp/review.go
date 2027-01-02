@@ -301,5 +301,8 @@ func (s *server) decide(ctx context.Context, c *cli.Client, row model.AwaitingAp
 	if got.PromotedTo != "" {
 		answer += fmt.Sprintf(" It created project %s.", got.PromotedTo)
 	}
+	if s := cli.AcceptanceSentence(got.Acceptance); s != "" {
+		answer += " " + s
+	}
 	return say(answer, nil), nil
 }

@@ -294,6 +294,10 @@ type SetDocReviewersInput struct {
 // only when its caller saw that one. The decision is refused with a 409 when
 // one of them has changed since; the same decision by the same person is not,
 // and gets the answer it got the first time. A field left out is not checked.
+//
+// On a spec, TextSHA256 may also be the accept.sha256 of its page, which covers
+// the newer drafts of its rules. The last approval of a draft accepts those
+// drafts with it only when it names that hash (WL-REQ-1659).
 type DecideApprovalInput struct {
 	Verdict string `json:"verdict"`
 	Note    string `json:"note,omitempty"`
@@ -312,6 +316,17 @@ type DecideApprovalInput struct {
 type DecideApprovalResponse struct {
 	Approval
 	PromotedTo string `json:"promoted_to,omitempty"`
+	// Acceptance is set when this was the last approval a submitted draft waited
+	// for, which accepts the document in the same act (WL-REQ-1659). The approval
+	// stands either way.
+	Acceptance *DocAcceptance `json:"acceptance,omitempty"`
+}
+
+// DocAcceptance says whether the last approval of a document accepted it.
+// Reason is why not, set only when Accepted is false.
+type DocAcceptance struct {
+	Accepted bool   `json:"accepted"`
+	Reason   string `json:"reason,omitempty"`
 }
 
 // ApprovalNoteInput is the body of POST /api/v1/approvals/{id}/note: what an

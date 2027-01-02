@@ -279,7 +279,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Decide an approval: approve, request changes or reject; refused when what it is about, or the decision that stands on it, is no longer what the caller names; the same decision sent again gets the first answer */
+        /** Decide an approval: approve, request changes or reject; refused when what it is about, or the decision that stands on it, is no longer what the caller names; the same decision sent again gets the first answer. The last approval of a submitted draft also accepts the document */
         post: {
             parameters: {
                 query?: never;
@@ -13507,6 +13507,7 @@ export interface components {
             verdict?: string;
         };
         DecideApprovalResponse: {
+            acceptance?: components["schemas"]["DocAcceptance"];
             /** Format: date-time */
             created_at?: string;
             created_by?: null | string;
@@ -13745,6 +13746,10 @@ export interface components {
             drafts?: string[];
             reason?: string;
             sha256?: string;
+        };
+        DocAcceptance: {
+            accepted?: boolean;
+            reason?: string;
         };
         DocAct: {
             allowed?: boolean;

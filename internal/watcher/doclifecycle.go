@@ -202,9 +202,9 @@ func evaluatePatched(in Input) []Action {
 func reviewBody(in Input) string {
 	return fmt.Sprintf(`Review %s (%s, version %d).
 
-Closing this task is the review outcome. Accepting the document is a
-separate, deliberate act — %s — which this task does not perform.`,
-		in.DocRef, in.DocIRI, in.Version, "`lode doc accept`")
+Decide the open approval on this version (%s). The last approval accepts
+the document (WL-REQ-1659), and this task then completes on its own.`,
+		in.DocRef, in.DocIRI, in.Version, "`lode approval list`, `lode approval decide`")
 }
 
 // PlanningTitle is the title of the planning task WL-REQ-109 mints when a

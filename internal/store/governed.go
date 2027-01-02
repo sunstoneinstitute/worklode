@@ -76,11 +76,12 @@ func flowSnapshot(raw []byte) (*model.ApprovalFlowSnapshot, error) {
 	return &snap, nil
 }
 
-// lockApprovalSubject locks what an approval on the editorial path is about,
-// before the approval row itself. Every writer on this path locks in one
-// order (project, then task or deliverable, then approvals), so a decision
-// and a new fact cannot pass each other. Any other approval locks nothing
-// here. ErrProjectClosed, with the project locked, on a deliverable of a
+// lockApprovalSubject locks what an approval on the editorial path or of a
+// document is about, before the approval row itself. Every writer on these
+// paths locks in one order (project, then task, deliverable, or document and
+// its rules, then approvals), so a decision and a new fact cannot pass each
+// other, and the later of two decisions on a document knows that it is the last
+// (DraftSettledBy). Any other approval locks nothing here. ErrProjectClosed, with the project locked, on a deliverable of a
 // closed project.
 func lockApprovalSubject(tx *sql.Tx, approvalID int64) error {
 	var kind, id, lane string
@@ -98,6 +99,10 @@ func lockApprovalSubject(tx *sql.Tx, approvalID int64) error {
 	case kind == "deliverable":
 		if _, err := lockFlowDeliverable(tx, id); !errors.Is(err, ErrNotFound) {
 			return err
+		}
+	case kind == "doc":
+		if doc, ok := model.DocIDFromEntityID(id); ok {
+			return LockDocForAccept(tx, doc)
 		}
 	}
 	return nil
