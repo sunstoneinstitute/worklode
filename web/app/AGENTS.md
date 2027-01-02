@@ -398,6 +398,8 @@ While rules of a spec have drafts, the page has three views, `?view=published`,
 `drafts` and `changes` (WL-REQ-1924), and `revision` for an open candidate. The
 server picks the one that opens and builds its text: `page.view` says which it
 is, `page.drafts` lists the drafts and whether the reader may accept some.
+`compare.on_request` says that the server does not open a spec on its candidate
+(`LODE_SPEC_OPEN_CANDIDATE=never`), so the page links to it as Candidate.
 `SpecDrafts.tsx` holds the notice and the accept (WL-REQ-1925), which sends each
 draft's version and hash as read; a 409 names the rules that changed since.
 Comments count into the stored text, so the views with other text take none.

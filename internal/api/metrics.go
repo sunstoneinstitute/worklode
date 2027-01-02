@@ -468,6 +468,8 @@ func (s *server) initMetrics(reg prometheus.Registerer) {
 		s.githubCalls, s.mergeStatusPosts, s.probeReports, s.deliverableReports, s.projectActivityReads, s.deliveryLists, s.planBudgetChecks,
 		s.deliverableVersions, s.publishGates,
 		s.projectDocumentWrites, s.ideaWrites, s.intakeFlow, s.jumpCompletions)
+	s.planMeasures = newOutcomeCounter(reg, "worklode_plan_measures_total",
+		"Plan texts measured against the token budget while they are edited (WL-REQ-172), by what a save would get. Saves count in worklode_plan_budget_checks_total.", planBudgetCheckOutcomes)
 	s.stageTransitions = newOutcomeCounter(reg, "worklode_stage_transitions_total",
 		"Attempts to enter a stage of an investigation (WL-REQ-1602).", stageActOutcomes)
 	s.projectCloses = newOutcomeCounter(reg, "worklode_project_closes_total",

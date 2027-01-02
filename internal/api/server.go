@@ -148,6 +148,13 @@ type Config struct {
 	PlanTokensSoft string `env:"LODE_PLAN_TOKENS_SOFT"`
 	PlanTokensHard string `env:"LODE_PLAN_TOKENS_HARD"`
 
+	// SpecOpenCandidate is what the page of a spec with an open candidate
+	// revision opens on (WL-REQ-1926): always, the default, is the candidate's
+	// changes, and never is the accepted text, with a link to the candidate.
+	// An address that names a view keeps showing it. Any other value fails the
+	// boot.
+	SpecOpenCandidate string `env:"LODE_SPEC_OPEN_CANDIDATE"`
+
 	// OTLPUpstream is the cluster otel-gateway base URL the ingest route
 	// relays each stored log batch to, and OTLPUpstreamToken the bearer it
 	// presents (WL-REQ-1236). Both empty disables forwarding, which is the
@@ -412,6 +419,10 @@ type server struct {
 	// A project's plan_tokens_soft/plan_tokens_hard setting overrides either
 	// bound per call (planBudgetFor).
 	planSoft, planHard int
+
+	// candidateOnRequest says a spec does not open on its open candidate
+	// revision, parsed from cfg.SpecOpenCandidate at boot.
+	candidateOnRequest bool
 
 	// flows is the effective approval-flow set, read once at boot from the
 	// embedded defaults plus cfg.ApprovalFlowsDir. Instance configuration, so
@@ -752,6 +763,10 @@ type server struct {
 	// observePlanBudgetCheck. Only plan bodies are checked, so a spec/ADR
 	// write never contributes a data point.
 	planBudgetChecks *prometheus.CounterVec
+
+	// planMeasures counts the plan texts measured while they are edited, by
+	// outcome. Pre-seeded with the same outcomes.
+	planMeasures *outcomeCounter
 }
 
 // intakeProject returns the project shared ideas go to (WL-REQ-1799), and
@@ -1012,6 +1027,7 @@ func (s *server) registerAPI(r *router, reg prometheus.Registerer) {
 	r.api("GET /api/v1/projects/{id}/terms", s.listTerms)
 	r.api("GET /api/v1/projects/{id}/terms/{slug}", s.getTerm)
 	r.api("PUT /api/v1/docs/{id}/body", s.updateDocBody)
+	r.api("POST /api/v1/docs/{id}/body/measure", s.measureBody)
 	r.api("POST /api/v1/docs/{id}/patch", s.patchDoc)
 	r.api("PUT /api/v1/docs/{id}/edges", s.replaceDocEdges)
 	r.api("POST /api/v1/docs/{id}/edges", s.linkDocEdge)
@@ -1355,6 +1371,10 @@ func NewServer(st *store.Store, cfg Config) (http.Handler, http.Handler, error) 
 		return nil, nil, err
 	}
 	s.planSoft, s.planHard = planSoft, planHard
+
+	if s.candidateOnRequest, err = candidateOnRequest(cfg); err != nil {
+		return nil, nil, err
+	}
 
 	if cfg.QueryEmbeddingURL != "" && cfg.EmbeddingURL == "" {
 		return nil, nil, fmt.Errorf("LODE_QUERY_EMBEDDING_URL requires LODE_EMBEDDING_URL")

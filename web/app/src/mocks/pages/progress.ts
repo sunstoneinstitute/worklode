@@ -1,5 +1,6 @@
 import { HttpResponse, http } from "msw"
 import type { ProgressPlan, ProgressSpec, ProgressUserStory, ProjectProgress } from "@/api/progress"
+import { refuseChanged } from "../as-read"
 import type { Ok } from "../typed"
 
 /** The dummy Progress page. The server derives all of it; here it is written out. */
@@ -231,11 +232,13 @@ export const handlers = [
   }),
 
   http.post(`${base}/accept`, async ({ request }) => {
-    const { doc } = (await request.json()) as { doc: number }
+    const { doc, version, sha256 } = (await request.json()) as { doc: number; version?: number; sha256?: string }
     const target: ProgressSpec | ProgressPlan | undefined = mockSpecs()
       .flatMap((spec): (ProgressSpec | ProgressPlan)[] => [spec, ...(spec.plans ?? [])])
       .find((each) => each.doc === doc)
     if (!target) return missing()
+    const offer = target.acts?.find(({ act }) => act === "accept")
+    if (offer?.version !== version || offer?.sha256 !== sha256) return refuseChanged("accepted", target.ref ?? "")
     target.status = "accepted"
     target.acts = target.acts?.filter(({ act }) => act !== "accept")
     emit(mockSpecs().filter((spec) => spec === target || spec.plans?.some((plan) => plan === target)).map((spec) => spec.doc ?? 0))

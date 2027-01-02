@@ -1851,6 +1851,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/docs/{id}/body/measure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Measure a body that is being edited against its project's length budget, storing nothing */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["MeasureBodyInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BodyMeasure"];
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Any non-2xx answer */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/docs/{id}/edges": {
         parameters: {
             query?: never;
@@ -6829,7 +6889,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create the planning task for a spec with an unplanned requirement */
+        /** Create the planning task for a spec that has something unplanned */
         post: {
             parameters: {
                 query?: never;
@@ -12949,6 +13009,7 @@ export interface components {
             lane?: string;
             note?: null | string;
             note_sha256?: string;
+            pr_state?: string;
             project?: string;
             project_name?: string;
             required_actor?: null | string;
@@ -13128,6 +13189,12 @@ export interface components {
             kind?: string;
             session?: string;
             subject_id?: string;
+        };
+        BodyMeasure: {
+            hard?: number;
+            outcome?: string;
+            soft?: number;
+            tokens?: number;
         };
         Brief: {
             blobs?: components["schemas"]["TaskBlob"][] | null;
@@ -13773,6 +13840,7 @@ export interface components {
         DocCompare: {
             candidate?: boolean;
             from?: number;
+            on_request?: boolean;
             to?: number;
         };
         DocDetail: {
@@ -13925,6 +13993,7 @@ export interface components {
             relations?: components["schemas"]["DocRelations"];
             reviewers?: string[];
             reviewers_awaiting?: string[];
+            reviews?: components["schemas"]["DocReview"][];
             slug?: string;
             status?: string;
             text?: components["schemas"]["DocText"];
@@ -14002,6 +14071,18 @@ export interface components {
         DocRelations: {
             in?: components["schemas"]["DocRelation"][];
             out?: components["schemas"]["DocRelation"][];
+        };
+        DocReview: {
+            /** Format: int64 */
+            approval?: number;
+            /** Format: date-time */
+            at?: null | string;
+            by?: string;
+            note?: string;
+            older?: boolean;
+            reviewer?: string;
+            state?: string;
+            version?: string;
         };
         DocRevision: {
             body?: string;
@@ -14721,6 +14802,9 @@ export interface components {
             lock?: components["schemas"]["BodyLock"];
             reason?: string;
         };
+        MeasureBodyInput: {
+            blocks?: components["schemas"]["EditorBlock"][] | null;
+        };
         MergeReport: {
             repo?: string;
             results?: components["schemas"]["MergeResult"][] | null;
@@ -14915,6 +14999,8 @@ export interface components {
         ProgressAcceptInput: {
             /** Format: int64 */
             doc?: number;
+            sha256?: string;
+            version?: number;
         };
         ProgressAcceptResponse: {
             /** Format: int64 */
@@ -14968,6 +15054,8 @@ export interface components {
             act?: string;
             link?: components["schemas"]["SentencePart"];
             reason?: string;
+            sha256?: string;
+            version?: number;
         };
         ProgressPR: {
             /** Format: int64 */
@@ -15043,6 +15131,7 @@ export interface components {
             sections?: components["schemas"]["ProgressSection"][] | null;
             status?: string;
             title?: string;
+            unplanned_sections?: number;
             /** Format: date-time */
             updated_at?: string;
             url?: string;

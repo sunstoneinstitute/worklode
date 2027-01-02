@@ -30,7 +30,7 @@ const GROUPS: Record<string, { label: string; meaning: string }> = {
   planning: { label: "Needs planning", meaning: "Somebody has to write or accept a plan." },
   no_record: { label: "No execution record", meaning: "A plan is accepted but has no tasks. The work may be done all the same." },
   built: { label: "Built", meaning: "Nothing left to do." },
-  no_requirements: { label: "No requirements", meaning: "Nothing in them to build, so the figures above leave them out." },
+  no_requirements: { label: "No requirements", meaning: "The figures above count requirements, so they leave these out." },
   no_user_story: { label: "No user story", meaning: "Requirements that refine no user story. The four figures above leave this row out." },
 }
 
@@ -135,6 +135,7 @@ function ProgressBody({
                     touch={touches[row.doc ?? 0]}
                     touches={open.has(id) ? touches : undefined}
                     acts={acts}
+                    loading={ready !== by}
                     onToggle={toggle}
                     onGoToPlan={goToPlan}
                   />

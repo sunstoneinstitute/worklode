@@ -132,6 +132,10 @@ function seed(): DocPage[] {
       updated_at: at(4),
       reviewers: ["bob", "stig"],
       reviewers_awaiting: ["stig"],
+      reviews: [
+        { reviewer: "bob", state: "approved", version: "1", approval: 30, by: "bob", at: at(4) },
+        { reviewer: "stig", state: "awaiting", version: "1", approval: 31 },
+      ],
       body: PARTY_BODY,
       path: "/projects/p1/plan/7",
       edit_path: "/projects/p1/plan/7/edit",
@@ -151,10 +155,10 @@ function seed(): DocPage[] {
 }
 
 /** Opens a candidate revision of the spec, which its page then shows as changes */
-export function openCandidate() {
+export function openCandidate({ onRequest }: { onRequest?: boolean } = {}) {
   Object.assign(docPages[0], {
     candidate: { created_by: "bob", created_at: at(3), accept: { allowed: true } },
-    compare: { from: 2, to: 3, candidate: true },
+    compare: { from: 2, to: 3, candidate: true, on_request: onRequest },
   })
 }
 
@@ -206,7 +210,7 @@ function hashed(page: DocPage): DocPage {
 function inView(stored: DocPage, asked: string | null): DocPage {
   const page = hashed(stored)
   const known = asked === "revision" ? page.compare : asked === "drafts" || asked === "changes" ? page.drafts : undefined
-  const view = asked ? (known ? asked : "published") : ((page.drafts ? opensOn : undefined) ?? (page.compare ? "revision" : "published"))
+  const view = asked ? (known ? asked : "published") : ((page.drafts ? opensOn : undefined) ?? (page.compare && !page.compare.on_request ? "revision" : "published"))
   if (view !== "drafts") return { ...page, view }
   const sections = page.text?.sections?.map((section) => {
     if (!page.drafts?.rules?.some(({ rule }) => rule === section.rule?.ref)) return section
@@ -324,10 +328,13 @@ export const handlers = [
   http.post("/api/v1/approvals/:id/decide", async ({ params, request }) => {
     const page = docPages.find((p) => p.approvals?.some((a) => a.id === Number(params.id)))
     if (!page) return undefined
-    const { text_sha256, decision_sha256 } = (await request.clone().json()) as components["schemas"]["DecideApprovalInput"]
+    const { text_sha256, decision_sha256, verdict, note } = (await request.clone().json()) as components["schemas"]["DecideApprovalInput"]
     if (decision_sha256 !== shaOf("none yet") || text_sha256 !== shaOf(page.body)) return refuseChanged("decided", page.ref!)
     page.approvals = page.approvals?.filter((a) => a.id !== Number(params.id))
-    page.reviewers_awaiting = []
+    page.reviewers_awaiting = verdict === "approve" ? [] : page.reviewers_awaiting
+    const review = page.reviews?.find((r) => r.approval === Number(params.id))
+    const state = { approve: "approved", request_changes: "changes_requested", reject: "rejected" }[verdict!]
+    if (review) Object.assign(review, { state, by: review.reviewer, at: at(5), note })
     return ok()
   }),
 ]

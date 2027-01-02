@@ -1,6 +1,6 @@
 // planbudget.go: the plan document token budget (S6, S19) — a soft warning
 // and a hard refusal on a plan body's size, checked by createDoc and
-// updateDocBody (docs.go), with a per-project override in projects.settings
+// updateDocBody (docs.go) and told to an editor beforehand (measureBody), with a per-project override in projects.settings
 // (internal/store/projectsettings.go).
 package api
 
@@ -8,9 +8,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strconv"
 	"unicode/utf8"
 
+	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
@@ -118,6 +120,63 @@ func (s *server) planBudgetAfter(ctx context.Context, projectID string, patch ma
 	return soft, hard, nil
 }
 
+// planBudgetOutcome is what a save of a plan of n tokens gets.
+func planBudgetOutcome(n, soft, hard int) string {
+	switch {
+	case n > hard:
+		return planBudgetCheckRefused
+	case n > soft:
+		return planBudgetCheckWarn
+	}
+	return planBudgetCheckOK
+}
+
+// measureBody handles POST /api/v1/docs/{id}/body/measure: how long the text in
+// an editor is and what a save of it would get, so its writer hears of a limit
+// while they write. It stores nothing.
+func (s *server) measureBody(w http.ResponseWriter, r *http.Request) {
+	id, ok := docID(w, r)
+	if !ok {
+		return
+	}
+	var in model.MeasureBodyInput
+	if err := readJSON(w, r, &in); err != nil {
+		writeBodyErr(w, err)
+		return
+	}
+	d, err := s.st.GetDoc(r.Context(), id)
+	if err != nil {
+		s.mapStoreErr(w, err)
+		return
+	}
+	body, ok := blocksMarkdown(w, false, in.Blocks)
+	if !ok {
+		return
+	}
+	out := model.BodyMeasure{Tokens: planTokens(string(body)), Outcome: planBudgetCheckOK}
+	if d.Kind == "plan" {
+		if out.Soft, out.Hard, err = s.planBudgetFor(r.Context(), d.Project); err != nil {
+			s.mapStoreErr(w, err)
+			return
+		}
+		out.Outcome = planBudgetOutcome(out.Tokens, out.Soft, out.Hard)
+		s.planMeasures.observe(out.Outcome)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// planbudgetRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.
+var planbudgetRouteDocs = map[string]routeDoc{
+	"POST /api/v1/docs/{id}/body/measure": {
+		summary: "Measure a body that is being edited against its project's length budget, storing nothing",
+		request: model.MeasureBodyInput{},
+		responses: map[int]any{
+			http.StatusOK:                  model.BodyMeasure{},
+			http.StatusUnprocessableEntity: model.ErrorResponse{},
+		},
+	},
+}
+
 // checkPlanBudget refuses a plan body over the hard ceiling and returns the
 // soft warning when over the soft one. Only plan bodies are measured; every
 // other kind returns no warnings and no error, and observes no metric — a
@@ -132,12 +191,12 @@ func (s *server) checkPlanBudget(ctx context.Context, kind, projectID, body stri
 		return nil, err
 	}
 	n := planTokens(body)
-	if n > hard {
+	switch planBudgetOutcome(n, soft, hard) {
+	case planBudgetCheckRefused:
 		s.observePlanBudgetCheck(planBudgetCheckRefused)
 		return nil, fmt.Errorf("plan body is about %d tokens, over the hard ceiling of %d (12 S19); split it (lode:splitting-specs-into-plans): %w",
 			n, hard, store.ErrInvalidInput)
-	}
-	if n > soft {
+	case planBudgetCheckWarn:
 		s.observePlanBudgetCheck(planBudgetCheckWarn)
 		warnings = append(warnings, fmt.Sprintf("plan body is about %d tokens, over the soft budget of %d (12 S19); consider splitting it", n, soft))
 		return warnings, nil

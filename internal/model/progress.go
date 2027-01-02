@@ -38,6 +38,11 @@ type ProgressOffer struct {
 	// Link is where the reader sees to Reason: in few words what is in the
 	// way, and its page. Nil when there is no such page.
 	Link *SentencePart `json:"link,omitempty"`
+	// Version and SHA256 are on an accept the reader may take: the document's
+	// version and the hash of the text the accept puts into force, which the page
+	// sends back as AcceptDocInput (WL-REQ-1925).
+	Version int    `json:"version,omitempty"`
+	SHA256  string `json:"sha256,omitempty"`
 }
 
 // RallyBand is one rally reduced to what a fixed-height bar can show. The
@@ -121,7 +126,10 @@ type ProgressSpec struct {
 	Group        string            `json:"group"`
 	Next         ProgressAct       `json:"next"`
 	Sections     []ProgressSection `json:"sections"`
-	Plans        []ProgressPlan    `json:"plans"`
+	// UnplannedSections is how many sections a spec has that arranges no rule
+	// yet: with no requirement to list, this is what Plan is offered for.
+	UnplannedSections int            `json:"unplanned_sections,omitempty"`
+	Plans             []ProgressPlan `json:"plans"`
 	// Counts are the open tasks of the covering plans per stall reason, in
 	// WL-REQ-1962's order. Unlike SpecProgress.Counts, it holds tasks only.
 	Counts []ProgressSlice `json:"counts"`
@@ -226,11 +234,12 @@ type ProgressMerge struct {
 }
 
 // ProgressAcceptInput is the body POST /api/v1/projects/{id}/progress/accept takes
-// (WL-REQ-1783): the document to accept, and nothing else. The acting actor is
-// the session's, never the body's (WL-REQ-1338 rule 6), and the write gate
-// refuses a body that names one.
+// (WL-REQ-1783): the document to accept, and the version and text the page
+// showed it at. The acting actor is the session's, never the body's
+// (WL-REQ-1338 rule 6), and the write gate refuses a body that names one.
 type ProgressAcceptInput struct {
 	Doc int64 `json:"doc"`
+	AcceptDocInput
 }
 
 // ProgressAcceptResponse is the reply to POST /api/v1/projects/{id}/progress/accept

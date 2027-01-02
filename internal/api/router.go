@@ -325,6 +325,7 @@ var routeGuards = map[string]routeGuard{
 	"DELETE /api/v1/locks/{kind}/{id}":      guarded(permDocWrite),
 	"POST /api/v1/locks/{kind}/{id}/unlock": guarded(permDocWrite),
 	"PUT /api/v1/docs/{id}/body":            guardedAny(permDocWrite),
+	"POST /api/v1/docs/{id}/body/measure":   guarded(permDocWrite),
 	"POST /api/v1/docs/{id}/patch":          guardedAny(permDocWrite),
 	"PUT /api/v1/docs/{id}/edges":           guarded(permDocImport),
 	"POST /api/v1/docs/{id}/edges":          guardedAny(permDocWrite),

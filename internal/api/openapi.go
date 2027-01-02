@@ -66,7 +66,7 @@ var routeDocs = mergeRouteDocs(
 	timelineRouteDocs, summaryRouteDocs, projectDocumentRouteDocs, projectActivityRouteDocs,
 	ideaRouteDocs, intakeRouteDocs, signoffRouteDocs, stageRouteDocs,
 	homeRouteDocs, morningbriefRouteDocs, inboxRouteDocs,
-	ideaFindingRouteDocs, inlinerefsRouteDocs, renameRouteDocs, bodylocksRouteDocs, bodyblocksRouteDocs,
+	ideaFindingRouteDocs, inlinerefsRouteDocs, renameRouteDocs, bodylocksRouteDocs, bodyblocksRouteDocs, planbudgetRouteDocs,
 )
 
 // openapiRouteDocs documents the routes this file's handlers serve; see routeDoc in openapi.go.

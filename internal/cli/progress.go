@@ -98,7 +98,7 @@ var progressGroupHelp = map[string]string{
 	"no_record": "the record is missing, not the work",
 	"built":     "nothing to do",
 
-	progress.NoRequirements: "nothing in it to build",
+	progress.NoRequirements: "no requirement to count",
 	progress.NoUserStory:    "requirements no user story asks for",
 }
 

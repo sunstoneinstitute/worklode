@@ -85,14 +85,15 @@ func (s *server) deriveProgress(ctx context.Context, project *store.Project, sub
 	if sub.Via != authToken {
 		var docs []int64
 		var owners []string
+		var drafts []bool
 		addPlans := func(plans []model.ProgressPlan) {
 			for _, plan := range plans {
-				docs, owners = append(docs, plan.Doc), append(owners, plan.Owner)
+				docs, owners, drafts = append(docs, plan.Doc), append(owners, plan.Owner), append(drafts, plan.Status == "draft")
 			}
 		}
 		for _, g := range p.Groups {
 			for _, spec := range g.Specs {
-				docs, owners = append(docs, spec.Doc), append(owners, spec.Owner)
+				docs, owners, drafts = append(docs, spec.Doc), append(owners, spec.Owner), append(drafts, spec.Status == "draft")
 				addPlans(spec.Plans)
 			}
 			for _, us := range g.UserStories {
@@ -107,7 +108,18 @@ func (s *server) deriveProgress(ctx context.Context, project *store.Project, sub
 		if err != nil {
 			return model.ProjectProgress{}, err
 		}
-		s.offerProgressActs(&p, sub, standings, names)
+		// Only the owner may accept a draft, so only theirs need their texts read.
+		var mine []int64
+		for i, doc := range docs {
+			if sub.Via == authSession && owners[i] == sub.ActorID && drafts[i] {
+				mine = append(mine, doc)
+			}
+		}
+		texts, err := s.st.AcceptTexts(ctx, mine)
+		if err != nil {
+			return model.ProjectProgress{}, err
+		}
+		s.offerProgressActs(&p, sub, standings, names, texts)
 	}
 	return p, nil
 }
@@ -226,8 +238,9 @@ func (s *server) getProgressSummary(w http.ResponseWriter, r *http.Request) {
 // offerProgressActs puts on p every act the page offers sub, each with the
 // reason sub may not take it. The write routes hold the same gates; this only
 // lets the page say no before a click does. standings are by document id,
-// names the owners' display names by actor id.
-func (s *server) offerProgressActs(p *model.ProjectProgress, sub Subject, standings map[int64]store.ReviewStanding, names map[string]string) {
+// names the owners' display names by actor id, texts what an accept is about, by
+// document id, for the documents sub may accept.
+func (s *server) offerProgressActs(p *model.ProjectProgress, sub Subject, standings map[int64]store.ReviewStanding, names map[string]string, texts map[int64]model.AcceptDocInput) {
 	viewer := ""
 	if sub.Via == authSession {
 		viewer = sub.ActorID
@@ -237,6 +250,13 @@ func (s *server) offerProgressActs(p *model.ProjectProgress, sub Subject, standi
 		o := model.ProgressOffer{Act: act}
 		if viewer == "" {
 			o.Reason = "sign in to " + to
+		}
+		return o
+	}
+	accept := func(doc int64, ref, owner string) model.ProgressOffer {
+		o := offerAccept(ref, owner, names[owner], viewer)
+		if o.Reason == "" {
+			o.Version, o.SHA256 = texts[doc].Version, texts[doc].SHA256
 		}
 		return o
 	}
@@ -258,7 +278,7 @@ func (s *server) offerProgressActs(p *model.ProjectProgress, sub Subject, standi
 			plan := &plans[j]
 			plan.Acts = nil
 			if plan.State == "draft" {
-				plan.Acts = append(plan.Acts, offerAccept(plan.Ref, plan.Owner, names[plan.Owner], viewer))
+				plan.Acts = append(plan.Acts, accept(plan.Doc, plan.Ref, plan.Owner))
 			}
 			plan.Acts = append(plan.Acts, review(plan.Doc, plan.Ref, plan.URL))
 			for k := range plan.Tasks {
@@ -280,11 +300,11 @@ func (s *server) offerProgressActs(p *model.ProjectProgress, sub Subject, standi
 			// A draft spec is accepted from its row the way a draft plan is
 			// from its line; an accepted one has nothing to accept.
 			if spec.Status == "draft" {
-				spec.Acts = append(spec.Acts, offerAccept(spec.Ref, spec.Owner, names[spec.Owner], viewer))
+				spec.Acts = append(spec.Acts, accept(spec.Doc, spec.Ref, spec.Owner))
 			}
 			// An open planning task is drawn as a link instead: minting a
 			// second is not an act the page offers.
-			if spec.PlanningTask == "" && progressHasUnplanned(*spec) {
+			if spec.PlanningTask == "" && progress.OwesPlan(*spec) {
 				spec.Acts = append(spec.Acts, signedIn("plan", "create a planning task"))
 			}
 			// A spec with nothing outstanding is a no-op the route answers
@@ -317,12 +337,6 @@ func offerAccept(ref, owner, name, viewer string) model.ProgressOffer {
 		o.Reason = ref + " is owned by " + cmp.Or(name, owner)
 	}
 	return o
-}
-
-// progressHasUnplanned reports a requirement no plan covers (WL-REQ-1335): what
-// Plan is offered on, and what its route checks before it mints.
-func progressHasUnplanned(spec model.ProgressSpec) bool {
-	return slices.ContainsFunc(spec.Sections, func(sec model.ProgressSection) bool { return sec.State == "unplanned" })
 }
 
 // hasSpecs says whether the web app offers the project's Progress page. It is
@@ -478,8 +492,10 @@ func (s *server) progressAccept(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	accepted, minted, inserted, err := s.emitDocAccepted(ctx, doc, sub.ActorID, model.AcceptDocInput{})
+	accepted, minted, inserted, err := s.emitDocAccepted(ctx, doc, sub.ActorID, body.AcceptDocInput)
 	switch {
+	// A ChangedError goes to mapStoreErr below, which names what changed.
+	//
 	// The backbone refused the state, not the actor: the depth gate, a plan
 	// that will not parse, or a document that left draft between the check
 	// above and the row lock. WL-REQ-1338 rule 4 makes that a 409 here rather than
@@ -528,8 +544,8 @@ func progressWriteOutcome(err error) string {
 // The guard runs before anything else: an open design task about the spec is
 // returned as the answer, with existing true, so a second click on a stale
 // page mints nothing (WL-REQ-1338 rule 7). Only then does the route check what the
-// button is offered on — an unplanned requirement — and refuse a spec that has
-// none with a 409.
+// button is offered on — an unplanned requirement, or a spec with no rule yet —
+// and refuse any other spec with a 409.
 func (s *server) progressPlan(w http.ResponseWriter, r *http.Request) {
 	var body model.ProgressPlanInput
 	sub, projectID, ok := s.beginProgressWrite(w, r, "plan", &body)
@@ -615,14 +631,14 @@ func (s *server) progressSpec(ctx context.Context, projectID string, doc int64) 
 	return nil, nil
 }
 
-// specHasUnplanned reports whether the spec still has a requirement no
-// plan covers (WL-REQ-1335) — WL-REQ-1783's condition for offering the Plan button.
+// specHasUnplanned reports whether the spec still has something no plan
+// covers (WL-REQ-1335) — WL-REQ-1783's condition for offering the Plan button.
 func (s *server) specHasUnplanned(ctx context.Context, projectID string, doc int64) (bool, error) {
 	spec, err := s.progressSpec(ctx, projectID, doc)
 	if err != nil || spec == nil {
 		return false, err
 	}
-	return progressHasUnplanned(*spec), nil
+	return progress.OwesPlan(*spec), nil
 }
 
 // mintPlanningTask creates WL-RULE-179's planning task about doc inside tx —
@@ -1106,7 +1122,7 @@ var progressRouteDocs = map[string]routeDoc{
 	"POST /api/v1/projects/{id}/progress/accept": progressWriteDoc(
 		"Accept a draft spec or plan as its owner", model.ProgressAcceptInput{}, model.ProgressAcceptResponse{}),
 	"POST /api/v1/projects/{id}/progress/plan": progressWriteDoc(
-		"Create the planning task for a spec with an unplanned requirement", model.ProgressPlanInput{}, model.ProgressPlanResponse{}),
+		"Create the planning task for a spec that has something unplanned", model.ProgressPlanInput{}, model.ProgressPlanResponse{}),
 	"POST /api/v1/projects/{id}/progress/rally/add": progressWriteDoc(
 		"Add a spec's remaining work to the project's draft rally", model.ProgressRallyAddInput{}, model.ProgressRallyAddResponse{}),
 	"POST /api/v1/projects/{id}/progress/rally/confirm": {

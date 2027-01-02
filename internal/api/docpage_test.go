@@ -6,6 +6,7 @@ package api_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"github.com/sunstoneinstitute/worklode/internal/cli"
 	"github.com/sunstoneinstitute/worklode/internal/model"
 	"github.com/sunstoneinstitute/worklode/internal/ns"
+	"github.com/sunstoneinstitute/worklode/internal/store"
 )
 
 // TestListDocsNamesEachPage: a list row carries its citable ref and the page to
@@ -444,6 +446,79 @@ func TestDocPageShowsReviewState(t *testing.T) {
 	}
 }
 
+// TestDocPageSaysHowEachReviewerStands: an answer counts for the version it was
+// given on, one that is no approval never reads as one, and its note is on the
+// page.
+func TestDocPageSaysHowEachReviewerStands(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	for _, actor := range []string{"ann", "bob", "cat"} {
+		if err := st.CreateActor(t.Context(), actor, "human", actor, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := draftSpecForReview(t, h, token, "proj", "025-documents-in-the-backbone", 25)
+	reviewers := []string{"ann", "bob", "cat"}
+	setReviewers(t, h, token, d.ID, reviewers)
+	stands := func() []string {
+		t.Helper()
+		var out []string
+		for _, r := range readDocPage(t, h, token, "/projects/proj/spec/25").Reviews {
+			out = append(out, fmt.Sprintf("%s:%s v%s older=%v by %s: %s", r.Reviewer, r.State, r.Version, r.Older, r.By, r.Note))
+		}
+		return out
+	}
+	want := func(when string, want ...string) {
+		t.Helper()
+		if got := stands(); !slices.Equal(got, want) {
+			t.Errorf("%s:\n got %q\nwant %q", when, got, want)
+		}
+	}
+	const unasked = ": v older=false by : "
+	want("before anybody is asked", "ann"+unasked, "bob"+unasked, "cat"+unasked)
+
+	if rr := doReq(t, h, "POST", docPath(d.ID, "/request-approval"), token, nil); rr.Code != http.StatusOK {
+		t.Fatalf("request approval = %d %s", rr.Code, rr.Body)
+	}
+	seedAwaitingApprovalRow(t, st, "doc", store.DocEntityID(d.ID), "1", "") // what a submission asks for
+	answer := func(lane, state, by, note string) {
+		t.Helper()
+		if err := st.Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.Exec(`UPDATE approvals SET state = $2, resolving_actor = $3, decision_note = nullif($4, ''), resolved_at = now() WHERE lane = $1`, lane, state, by, note)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answer("ann", "approved", "ann", "")
+	answer("bob", "changes_requested", "bob", "Say when.")
+	answer("", "rejected", "cat", "Not ours to do.")
+	want("once they have answered",
+		"ann:approved v1 older=false by ann: ", "bob:changes_requested v1 older=false by bob: Say when.",
+		"cat:awaiting v1 older=false by : ", ":rejected v1 older=false by cat: Not ours to do.")
+
+	setVersion := func(version int, status string) {
+		t.Helper()
+		if err := st.Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.Exec(`UPDATE docs SET version = $2, status = $3 WHERE id = $1`, d.ID, version, status)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setVersion(2, "draft")
+	want("on a newer version",
+		"ann:approved v1 older=true by ann: ", "bob:changes_requested v1 older=true by bob: Say when.",
+		"cat:awaiting v1 older=true by : ", ":rejected v1 older=true by cat: Not ours to do.")
+	if rr := doReq(t, h, "POST", docPath(d.ID, "/request-approval"), token, nil); rr.Code != http.StatusOK {
+		t.Fatalf("request approval again = %d %s", rr.Code, rr.Body)
+	}
+	setVersion(2, "accepted")
+	want("asked again, and accepted since",
+		"ann:awaiting v2 older=false by : ", "bob:awaiting v2 older=false by : ", "cat:awaiting v2 older=false by : ")
+}
+
 // TestDocPageNamesMintedTasks: a plan page's task headings carry the id of the
 // task that declaration minted, so a reader does not have to match titles by
 // hand. The source view stays the stored text.
@@ -605,6 +680,45 @@ func TestDocPageActsOnlyOnDraft(t *testing.T) {
 		if a := readDocPage(t, h, token, "/projects/proj/spec/25").Accept; a != nil {
 			t.Errorf("a %s document offers Accept: %+v", status, a)
 		}
+	}
+}
+
+// TestDocPageOpensOnTheCandidate: LODE_SPEC_OPEN_CANDIDATE decides what a spec
+// with an open candidate opens on, and an address that names a view shows it
+// whatever the setting.
+func TestDocPageOpensOnTheCandidate(t *testing.T) {
+	t.Parallel()
+	for setting, opens := range map[string]string{"": "revision", "always": "revision", "never": "published"} {
+		t.Run("set to "+setting, func(t *testing.T) {
+			t.Parallel()
+			st, h, token := newTestServerWithConfig(t, api.Config{WebOpen: true, SpecOpenCandidate: setting})
+			createProject(t, st, "proj")
+			d := acceptedSpec(t, h, token, "proj", "025-documents-in-the-backbone", 25)
+			if rr := doReq(t, h, "POST", docPath(d.ID, "/revise"), token, nil); rr.Code/100 != 2 {
+				t.Fatalf("open a candidate = %d, body %s", rr.Code, rr.Body)
+			}
+			const at = "/projects/proj/spec/25"
+			for asked, want := range map[string]string{"": opens, "?view=revision": "revision", "?view=published": "published"} {
+				page := readDocPage(t, h, token, at+asked)
+				if page.View != want {
+					t.Errorf("%q shows %s, want %s", asked, page.View, want)
+				}
+				if c := page.Compare; c == nil || !c.Candidate || c.OnRequest != (opens == "published") {
+					t.Errorf("%q compares %+v", asked, c)
+				}
+			}
+		})
+	}
+}
+
+// TestSpecOpenCandidateIsRefused: a value the server does not know stops it
+// from starting, and the message names the variable and what it takes.
+func TestSpecOpenCandidateIsRefused(t *testing.T) {
+	t.Parallel()
+	st := store.OpenTestStore(t)
+	_, _, err := api.NewServer(st, api.Config{SpecOpenCandidate: "sometimes"})
+	if err == nil || !strings.Contains(err.Error(), `LODE_SPEC_OPEN_CANDIDATE: want always or never, got "sometimes"`) {
+		t.Errorf("err = %v", err)
 	}
 }
 

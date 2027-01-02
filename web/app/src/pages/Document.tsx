@@ -5,6 +5,7 @@ import { type AcceptedDrafts, type DocAddress, type DocPage, type DocShown, docP
 import { ChangeNotice } from "@/components/ChangeNotice"
 import { DocApprovals } from "@/components/document/DocApprovals"
 import { DocChanges } from "@/components/document/DocChanges"
+import { DocReviews } from "@/components/document/DocReviews"
 import { SectionList, Text } from "@/components/document/SectionList"
 import { AcceptDrafts, AlsoAccepts, DraftsNotice, DraftsOutcome, andDrafts } from "@/components/document/SpecDrafts"
 import { NUMBER, ruleAnchor, useDocAddress, versionsPath } from "@/components/document/use-doc-address"
@@ -159,7 +160,10 @@ function Candidate({ page }: { page: DocPage }) {
 function Review({ page }: { page: DocPage }) {
   const accept = useAcceptDoc(page)
   const publish = usePublishTasks(page)
-  const reviewers = page.reviewers ?? []
+  const reviews = page.reviews ?? []
+  const assigned = reviews.some(({ reviewer }) => reviewer)
+  // Who asked for changes still has to approve, though nothing here waits for them to
+  const objected = reviews.some(({ state, older }) => state === "changes_requested" && !older)
   const approvals = page.approvals ?? []
   const toPublish = page.publish?.tasks ?? []
   const drafts = `${toPublish.length} draft ${toPublish.length === 1 ? "task" : "tasks"}`
@@ -198,21 +202,9 @@ function Review({ page }: { page: DocPage }) {
           </ShortList>
         </div>
       ) : null}
-      {reviewers.length === 0 ? (
-        <Empty>No reviewers assigned.{approvals.length === 0 ? " No approvals open." : null}</Empty>
-      ) : (
-        <ul aria-label="Reviewers" className="flex flex-wrap items-center gap-x-5 gap-y-2">
-          <li aria-hidden="true" className="text-text-primary/60">
-            Reviewers
-          </li>
-          {reviewers.map((reviewer) => (
-            <li key={reviewer} className="flex items-center gap-2">
-              <People ids={[reviewer]} /> {page.reviewers_awaiting?.includes(reviewer) ? <Chip tone="warn">awaiting</Chip> : <Chip tone="good">reviewed</Chip>}
-            </li>
-          ))}
-        </ul>
-      )}
-      {approvals.length > 0 ? <DocApprovals approvals={approvals} /> : reviewers.length > 0 ? <Empty>No approvals open.</Empty> : null}
+      {assigned ? null : <Empty>No reviewers assigned.{approvals.length === 0 && !objected ? " No approvals open." : null}</Empty>}
+      <DocReviews reviews={reviews} />
+      {approvals.length > 0 ? <DocApprovals approvals={approvals} /> : assigned && !objected ? <Empty>No approvals open.</Empty> : null}
     </Section>
   )
 }
@@ -373,8 +365,8 @@ function BodyMode({ page }: { page: DocPage }) {
         </>
       ) : (
         <>
-          {compare ? mode("Changes", view === "revision", {}) : null}
-          {mode("With amendments", view === "published" && !source, compare ? { body: "text" } : {})}
+          {compare?.on_request ? mode("Candidate", view === "revision", { view: "revision" }) : compare ? mode("Changes", view === "revision", {}) : null}
+          {mode("With amendments", view === "published" && !source, compare && !compare.on_request ? { body: "text" } : {})}
         </>
       )}
       {mode("Stored source", view === "published" && source, { body: "source" })}

@@ -131,7 +131,9 @@ func (s *Store) progressDocs(ctx context.Context, projectID string, specs []int6
 func (s *Store) progressSpecDocs(ctx context.Context, projectID string, specs []int64) (map[int64]*progress.Spec, error) {
 	query := `
 SELECT d.id, coalesce(d.number, 0), d.title, d.status, d.updated_at,
-       coalesce(p.key, ''), coalesce(d.owner, '')
+       coalesce(p.key, ''), coalesce(d.owner, ''),
+       CASE WHEN EXISTS (SELECT 1 FROM doc_rules x WHERE x.doc_id = d.id AND x.rule_id IS NOT NULL) THEN 0
+            ELSE (SELECT count(*) FROM doc_sections sec WHERE sec.doc_id = d.id) END
   FROM docs d
   JOIN projects p ON p.id = d.project_id
  WHERE d.project_id = $1 AND d.kind = 'spec' AND d.deleted_at IS NULL
@@ -151,14 +153,15 @@ SELECT d.id, coalesce(d.number, 0), d.title, d.status, d.updated_at,
 	for rows.Next() {
 		var d model.Doc
 		var status, owner string
+		var noRuleSections int
 		if err := rows.Scan(&d.ID, &d.Number, &d.Title, &status, &d.UpdatedAt,
-			&d.ProjectKey, &owner); err != nil {
+			&d.ProjectKey, &owner, &noRuleSections); err != nil {
 			return nil, fmt.Errorf("scan progress spec: %w", err)
 		}
 		d.Kind = "spec"
 		out[d.ID] = &progress.Spec{
 			Doc: d.ID, Ref: d.FormatRef(), Title: string(d.Title), Updated: d.UpdatedAt,
-			Status: status, Owner: owner,
+			Status: status, Owner: owner, NoRuleSections: noRuleSections,
 		}
 	}
 	if err := rows.Err(); err != nil {

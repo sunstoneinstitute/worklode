@@ -20,6 +20,8 @@ import { BodyView } from "./BodyView"
 import { CommentPanel } from "./CommentPanel"
 import { ConflictPane } from "./ConflictPane"
 import { LockedDialog } from "./LockedDialog"
+import { LockedNote } from "./LockedNote"
+import { PlanLength, usePlanLength } from "./PlanLength"
 import { sha256Hex } from "./bytes"
 import { type BodyComments, type SelectionAnchor, openRanges } from "./threads"
 import { LOST_REASON, useBodyLock } from "./use-body-lock"
@@ -94,6 +96,9 @@ function BodyEditPage({
   // The blocks held when the lock was lost, captured on the transition
   const [kept, setKept] = useState<EditorBlock[] | null>(null)
   if (lost !== (kept !== null)) setKept(lost ? current.current : null)
+  const { length, measure } = usePlanLength(loaded.docKind === "plan" ? loaded.lockId : undefined)
+  // The text an editor starts with: as loaded, from a draft, or newer
+  useEffect(() => measure(current.current, 0), [measure, base.key])
   const guard = useLeaveGuard({ dirty, onClose: () => browser.assign(viewHref) })
   const editable = lock.status === "held" && !spec
   // Threads on the body (WL-REQ-1317)
@@ -149,11 +154,24 @@ function BodyEditPage({
     if (lock.status === "lost") lock.retry()
   }
 
-  async function takeTheirs() {
+  /** Puts the text as it is stored now in the editor; false when it could not be read */
+  async function showStored() {
     const fresh = await reload()
-    if (!fresh) return
+    if (!fresh) return false
     current.current = fresh.blocks
     setBase((b) => ({ blocks: fresh.blocks, sha: fresh.body_sha256, key: b.key + 1 }))
+    return true
+  }
+
+  /** Takes a lock that is free again. Whoever held it may have saved a newer text, so that is read first. */
+  async function startEditing() {
+    if (!dirty) await showStored()
+    setDialog(true)
+    if (lock.status === "locked") lock.retry()
+  }
+
+  async function takeTheirs() {
+    if (!(await showStored())) return
     setDirty(false)
     setConflict(null)
     draft.clear()
@@ -179,8 +197,9 @@ function BodyEditPage({
           Close
         </Button>
       </div>
+      {loaded.docKind === "plan" && <PlanLength length={length} />}
       {spec && <p className="text-sm">A spec's text changes through its rules, so this is read-only.</p>}
-      {lock.status === "locked" && !dialog && <p role="status">Read only: someone else is editing this.</p>}
+      {lock.status === "locked" && !dialog && <LockedNote lock={lock.lock} held="Read only: someone else is editing this." onEdit={() => void startEditing()} />}
       {lock.status === "lost" && (
         <div role="status" className="flex flex-wrap items-center gap-4">
           <p>
@@ -223,6 +242,7 @@ function BodyEditPage({
           onChange={(blocks) => {
             current.current = blocks as unknown as EditorBlock[]
             setDirty(true)
+            measure(current.current)
             if (lock.status === "held") lock.touch()
           }}
         />
@@ -239,12 +259,10 @@ function BodyEditPage({
           kind={target.kind}
           id={loaded.lockId}
           lock={lock.lock}
+          onUnlocked={lock.freed}
           onClose={() => setDialog(false)}
           onReadOnly={() => setDialog(false)}
-          onGoToDocument={() => {
-            setDialog(true)
-            lock.retry()
-          }}
+          onGoToDocument={() => void startEditing()}
         />
       )}
       <UnsavedChangesDialog

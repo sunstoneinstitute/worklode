@@ -12,19 +12,21 @@ const FILLED = `${BUTTON} border border-button-bg bg-button-bg text-button-text 
 const OUTLINED = `${BUTTON} border border-text-primary hover:bg-text-primary hover:text-background dark:hover:border-highlight dark:hover:bg-highlight dark:hover:text-text-dark`
 const TITLE = "text-center text-lg font-medium md:text-xl"
 
-type Step = "locked" | "confirm" | "unlocked"
+type Step = "locked" | "confirm"
 
 /**
  * What opening a locked body shows: who is editing it, then OK or Read
  * only, and Unlock when the server says this user may (`can_unlock`).
- * Unlock asks first, then says "Unlocked." with Go to document. Mount it
- * per use: it starts on the locked step.
+ * Unlock asks first. Once `lock` has no holder, whoever freed it, the dialog
+ * says "Unlocked." with Go to document. Mount it per use: it starts on the
+ * locked step.
  */
 export function LockedDialog({
   open,
   kind,
   id,
   lock,
+  onUnlocked,
   onClose,
   onReadOnly,
   onGoToDocument,
@@ -33,6 +35,8 @@ export function LockedDialog({
   kind: LockKind
   id: string
   lock: BodyLock
+  /** The viewer's Unlock went through */
+  onUnlocked: () => void
   onClose: () => void
   onReadOnly: () => void
   onGoToDocument: () => void
@@ -48,7 +52,8 @@ export function LockedDialog({
     setUnlocking(true)
     try {
       await unlockBody(kind, id)
-      setStep("unlocked")
+      setStep("locked")
+      onUnlocked()
     } catch (error) {
       tellFailure("unlock it", error as Error)
     } finally {
@@ -70,7 +75,7 @@ export function LockedDialog({
           }}
           className="fixed top-1/2 left-1/2 z-50 flex min-h-89 w-[calc(100%-2.5rem)] max-w-185 -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center gap-7.5 rounded-panel bg-background px-panel py-16 text-text-primary shadow-lg shadow-primary/10 outline-none"
         >
-          {step === "locked" && (
+          {holder && step === "locked" && (
             <>
               <DialogTitle className={TITLE}>Locked: this is being edited by {name}.</DialogTitle>
               <DialogDescription className="sr-only">Choose how to continue.</DialogDescription>
@@ -89,7 +94,7 @@ export function LockedDialog({
               </div>
             </>
           )}
-          {step === "confirm" && (
+          {holder && step === "confirm" && (
             <>
               <DialogTitle className={TITLE}>Unlock this?</DialogTitle>
               <DialogDescription className="-mt-4 text-center text-sm">
@@ -105,7 +110,7 @@ export function LockedDialog({
               </div>
             </>
           )}
-          {step === "unlocked" && (
+          {!holder && (
             <>
               <DialogTitle className={TITLE}>Unlocked.</DialogTitle>
               <DialogDescription className="sr-only">It is free to edit.</DialogDescription>

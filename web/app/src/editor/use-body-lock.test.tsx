@@ -37,6 +37,7 @@ function Harness({ onBeforeRelease }: { onBeforeRelease?: () => void }) {
           kind="rule"
           id="7"
           lock={lock.lock}
+          onUnlocked={lock.freed}
           onClose={() => setDialog(false)}
           onReadOnly={() => setDialog(false)}
           onGoToDocument={lock.retry}
@@ -78,6 +79,22 @@ test("Unlock shows when the caller may, asks first, and frees the lock", async (
   await userEvent.click(screen.getByRole("button", { name: "Go to document" }))
   await waitFor(() => expect(status()).toHaveTextContent("held"))
   expect(screen.getByRole("textbox", { name: "Body" })).toHaveAttribute("contenteditable", "true")
+})
+
+test("looks whether the lock is free while somebody else holds it, and says who holds it next", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+  db.crew.push({ actor: "u2", display_name: "Bea Ortiz" }, { actor: "u3", display_name: "Cem Kaya" })
+  db.locks.set("rule:7", { holder: "u2", can_unlock: false })
+  await renderWithRouter(<Harness />)
+  await screen.findByRole("dialog", { name: /being edited by Bea Ortiz/ })
+  db.locks.set("rule:7", { holder: "u3", can_unlock: false })
+  await vi.advanceTimersByTimeAsync(10_000)
+  await screen.findByRole("dialog", { name: /being edited by Cem Kaya/ })
+  db.locks.end("rule:7", { reason: "released", by: "u3" })
+  await vi.advanceTimersByTimeAsync(10_000)
+  await screen.findByRole("dialog", { name: "Unlocked." })
+  await userEvent.click(screen.getByRole("button", { name: "Go to document" }))
+  await waitFor(() => expect(status()).toHaveTextContent("held"))
 })
 
 test("a check-in at 60 s carries dirty after typing, and a 409 loses the lock", async () => {

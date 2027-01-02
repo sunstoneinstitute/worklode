@@ -68,6 +68,9 @@ services:
       # defaults (32000, 64000).
       LODE_PLAN_TOKENS_SOFT: ${LODE_PLAN_TOKENS_SOFT:-}
       LODE_PLAN_TOKENS_HARD: ${LODE_PLAN_TOKENS_HARD:-}
+      # What a spec with an open candidate revision opens on: always (the
+      # default) the candidate, never the accepted text (WL-REQ-1926).
+      LODE_SPEC_OPEN_CANDIDATE: ${LODE_SPEC_OPEN_CANDIDATE:-}
       LODE_SKILL_SOURCES: ${LODE_SKILL_SOURCES:-}
       LODE_EMBEDDING_URL: ${LODE_EMBEDDING_URL:-}
       LODE_EMBEDDING_MODEL: ${LODE_EMBEDDING_MODEL:-}

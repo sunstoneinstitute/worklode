@@ -435,3 +435,33 @@ func TestNoteApprovalAPI(t *testing.T) {
 		t.Errorf("note on a decided review = %d, want 409", rr.Code)
 	}
 }
+
+// TestApprovalPageOfAMergedPullRequest: an open approval of a pull request that
+// is merged or closed is in no queue (WL-663), and its page says why.
+func TestApprovalPageOfAMergedPullRequest(t *testing.T) {
+	t.Parallel()
+	st, h, iss := newOIDCServer(t, api.Config{})
+	session := sessionFor(t, h, iss, map[string]any{"preferred_username": "dana", "name": "Dana", "groups": []string{"user"}})
+	seeded := seedAwaitingPRApproval(t, st, "acme/site#7", "Let the legend wrap")
+	rows, _ := approvalQueue(t, h, session, "")
+	var id int64
+	for id = range rows {
+	}
+	if got := approvalPage(t, h, session, id).PRState; id == 0 || got != "" {
+		t.Fatalf("approval %d of an open pull request says %q", id, got)
+	}
+	for _, state := range []string{"merged", "closed"} {
+		if err := st.Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.Exec(`UPDATE github_pull_requests SET state = $1 WHERE repo = 'acme/site' AND number = 7`, state)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if rows, _ := approvalQueue(t, h, session, ""); len(rows) != 0 {
+			t.Errorf("the queue lists an approval of a %s pull request: %+v", state, rows)
+		}
+		if got := approvalPage(t, h, session, id).PRState; got != state {
+			t.Errorf("the page of %+v says %q, want %s", seeded, got, state)
+		}
+	}
+}

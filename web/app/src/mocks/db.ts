@@ -100,6 +100,8 @@ function seed() {
   const intakeConfigured: boolean = true
   // Body locks by "kind:id" (GET/POST/PUT/DELETE /api/v1/locks/{kind}/{id})
   const locks = new MockLocks()
+  // How long a plan may be (WL-REQ-172)
+  const planBudget = { soft: 32_000, hard: 64_000 }
   // Review threads on documents and rules (WL-REQ-1322)
   const threads: ReviewThread[] = []
   // Reviews (WL-REQ-1322): an open review of a p1 spec and one of a p2 spec, and guides by review id
@@ -108,7 +110,7 @@ function seed() {
     { id: 2, subject: "doc", doc: 4, project: "p2", subject_ref: "DP-SPEC-1", subject_title: "Glacier schema", subject_url: "/projects/p2/spec/1", state: "open", base_ref: "1", round: 0, opened_by: "bob", opened_by_name: "Bob", opened_at: new Date().toISOString(), reviewers: ["ada"], reviewer_names: ["Ada Lovelace"], rounds: [], threads: [] },
   ]
   const guides: Record<number, ReviewGuide> = {}
-  return { reviews, guides, threads, me, projects, crew, participants, leadHandoffs, tasks, summaries, docs, rules, documents, ideas, litmusTests, preResearch, intakeConfigured, locks }
+  return { reviews, guides, threads, me, projects, crew, participants, leadHandoffs, tasks, summaries, docs, rules, documents, ideas, litmusTests, preResearch, intakeConfigured, locks, planBudget }
 }
 
 type BodyLock = Ok<"/api/v1/locks/{kind}/{id}", "get">

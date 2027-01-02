@@ -247,6 +247,13 @@ export async function takeBodyLock(kind: LockKind, id: string): Promise<{ ok: tr
   throw failure(error as ErrorResponse, response)
 }
 
+/** The lock as it stands, with no holder when it is free */
+export async function readBodyLock(kind: LockKind, id: string): Promise<BodyLock> {
+  const { data, error, response } = await api.GET("/api/v1/locks/{kind}/{id}", { params: { path: { kind, id } } })
+  if (error) throw failure(error, response)
+  return data
+}
+
 /** Checks a session in; a 409 means the session has ended */
 export async function checkInBodyLock(
   kind: LockKind,
@@ -298,6 +305,15 @@ export async function saveBody(target: BodyTarget, subject: BodySubject, input: 
     return { ok: false, lock: error as BodyLock }
   }
   throw failure(error as ErrorResponse, response)
+}
+
+export type BodyMeasure = components["schemas"]["BodyMeasure"]
+
+/** How long a document's text in an editor is, and what a save of it would get */
+export async function measureBody(id: string, blocks: components["schemas"]["EditorBlock"][]): Promise<BodyMeasure> {
+  const { data, error, response } = await api.POST("/api/v1/docs/{id}/body/measure", { params: { path: { id } }, body: { blocks } })
+  if (error) throw failure(error, response)
+  return data
 }
 
 export type FormSubmitResult = { ok: true } | { ok: false; conflict: BodyConflict } | { ok: false; lock: BodyLock }

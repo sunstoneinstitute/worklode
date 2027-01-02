@@ -43,6 +43,10 @@ func TestRallyMembers(t *testing.T) {
 		spec: model.ProgressSpec{Sections: unplanned},
 		want: Members{NeedsPlanning: true},
 	}, {
+		name: "plan: a spec with no rule yet",
+		spec: model.ProgressSpec{UnplannedSections: 2},
+		want: Members{NeedsPlanning: true},
+	}, {
 		name: "plan: the open planning task is the member, nothing to mint",
 		spec: model.ProgressSpec{Sections: unplanned, PlanningTask: "WL-9"},
 		want: Members{Execute: []string{"WL-9"}},

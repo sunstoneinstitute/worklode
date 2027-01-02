@@ -168,7 +168,9 @@ func (s *server) docPage(r *http.Request, d *model.DocDetail, p model.DocPagePar
 	if d.Number != 0 && d.Tombstone == nil && d.Kind != "spec" {
 		page.EditPath = page.Path + "/edit"
 	}
-	page.Compare = docCompare(d)
+	if page.Compare = docCompare(d); page.Compare != nil {
+		page.Compare.OnRequest = page.Compare.Candidate && s.candidateOnRequest
+	}
 	page.Drafts = docDrafts(d, drafts, projects, actorIDFrom(r))
 	page.View = docView(p, page, actorIDFrom(r))
 	body := string(d.Doc.Body)
@@ -197,11 +199,25 @@ func (s *server) docPage(r *http.Request, d *model.DocDetail, p model.DocPagePar
 	for i := range page.Approvals {
 		page.Approvals[i].TextSHA256 = store.TextSHA256(string(d.Doc.Body)) // the text beside them
 	}
+	page.Reviews = s.docReviews(ctx, d.Doc)
 	if d.Kind != "spec" {
 		draftsText = string(d.Doc.Body)
 	}
 	s.docActs(ctx, page, d, draftsText, actorIDFrom(r))
 	return page, nil
+}
+
+// candidateOnRequest reads LODE_SPEC_OPEN_CANDIDATE: whether a spec's page shows
+// an open candidate revision only when asked to. It opens on it unless set to
+// never.
+func candidateOnRequest(cfg Config) (bool, error) {
+	switch cfg.SpecOpenCandidate {
+	case "", "always":
+		return false, nil
+	case "never":
+		return true, nil
+	}
+	return false, fmt.Errorf("LODE_SPEC_OPEN_CANDIDATE: want always or never, got %q", cfg.SpecOpenCandidate)
 }
 
 // docCompare is the comparison of d's unaccepted text, nil when its text is
@@ -271,6 +287,45 @@ func (s *server) docApprovals(r *http.Request, docID int64) []model.AwaitingAppr
 		return nil
 	}
 	return rows
+}
+
+// docReviews is how d's reviewers stand, and what others object to. An
+// objection in another lane to an older version is over once d is accepted.
+func (s *server) docReviews(ctx context.Context, d model.Doc) []model.DocReview {
+	rows, err := s.st.ListApprovalsForEntityCtx(ctx, "doc", store.DocEntityID(d.ID))
+	if err != nil {
+		s.log.Warn("document page without its reviews: unreadable", "doc", d.ID, "err", err)
+		return nil
+	}
+	newest := map[string]model.DocReview{}
+	var others []model.DocReview
+	for _, a := range rows { // newest first
+		if _, seen := newest[a.Lane]; seen || a.ReviewKind == "impact" {
+			continue
+		}
+		review := model.DocReview{
+			State: a.State, Version: a.SubjectRevision, Older: a.SubjectRevision != strconv.Itoa(d.Version),
+			Approval: a.ID, At: a.ResolvedAt,
+		}
+		if a.ResolvingActor != nil {
+			review.By = *a.ResolvingActor
+		}
+		if a.DecisionNote != nil {
+			review.Note = *a.DecisionNote
+		}
+		newest[a.Lane] = review
+		if (a.State == "changes_requested" || a.State == "rejected") &&
+			!slices.Contains(d.Reviewers, a.Lane) && (!review.Older || d.Status == "draft") {
+			others = append(others, review)
+		}
+	}
+	reviews := make([]model.DocReview, 0, len(d.Reviewers)+len(others))
+	for _, reviewer := range d.Reviewers {
+		review := newest[reviewer]
+		review.Reviewer = reviewer
+		reviews = append(reviews, review)
+	}
+	return append(reviews, others...)
 }
 
 // docActs sets what viewer may do to the document, "" being no one. text is the
