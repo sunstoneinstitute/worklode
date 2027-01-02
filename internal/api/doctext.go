@@ -19,13 +19,14 @@ import (
 // amendment beside the section they belong to without reading Markdown.
 
 // docTextParts is what docText puts beside the stored text of a document. The
-// zero value shows the text alone, as the stored source is shown.
+// zero value shows the text alone.
 type docTextParts struct {
 	// keys link the text's references.
 	keys mdrender.ProjectKeys
 	// title is the document's title: a first heading that only repeats it is
-	// left out.
-	title string
+	// left out, unless stored is set.
+	title  string
+	stored bool
 	// rules is the rule each section shows, folds what amends it, both by the
 	// section's anchor.
 	rules map[string]model.DocTextRule
@@ -36,18 +37,29 @@ type docTextParts struct {
 
 // docText is body, a document's stored text, cut at its headings. A block's
 // offsets count into body.
-func (s *server) docText(body string, parts docTextParts) (model.DocText, error) {
+func (s *server) docText(ctx context.Context, body string, parts docTextParts) (model.DocText, error) {
+	keys := s.withFiles(ctx, parts.keys, body)
 	show := func(blocks []model.EditorBlock) []model.EditorBlock {
-		return s.mdcache.ReadingBlocks(parts.keys, body, blocks, true)
+		return s.mdcache.ReadingBlocks(keys, body, blocks, true)
 	}
-	blocks, err := mdblocks.Parse([]byte(body), mdblocks.Subject("doc"))
+	var out model.DocText
+	var title model.EditorBlock
+	if parts.title != "" {
+		var err error
+		if title, err = titleBlock(parts.title); err != nil {
+			return out, err
+		}
+		out.Title = s.mdcache.ReadingBlocks(keys, "", []model.EditorBlock{title}, true)[0].Content
+	}
+	blocks, err := mdblocks.Parse([]byte(body), mdblocks.Subject("doc"), mdblocks.Reading())
 	if err != nil {
 		return model.DocText{}, err
 	}
 	doc, err := designdoc.Parse([]byte(body))
 	if err != nil {
 		// A header no reader can parse. The text is still worth reading.
-		return model.DocText{Preamble: show(blocks)}, nil //nolint:nilerr
+		out.Preamble = show(blocks)
+		return out, nil //nolint:nilerr
 	}
 	pre, secs, ok := cutAtHeadings(blocks, doc.Sections)
 	if !ok {
@@ -55,10 +67,10 @@ func (s *server) docText(body string, parts docTextParts) (model.DocText, error)
 			return model.DocText{}, err
 		}
 	}
-	if len(pre) > 0 && parts.title != "" && repeatsTitle(pre[0], parts.title) {
+	if len(pre) > 0 && parts.title != "" && !parts.stored && repeatsTitle(pre[0], title) {
 		pre = pre[1:]
 	}
-	out := model.DocText{Preamble: show(pre)}
+	out.Preamble = show(pre)
 	for i, sec := range doc.Sections {
 		row := model.DocTextSection{Anchor: sec.Anchor, Level: sec.Level, BodyStart: sec.BodyStart, Blocks: show(secs[i].blocks)}
 		if rule, ok := parts.rules[sec.Anchor]; ok && sec.Anchor != "" {
@@ -69,7 +81,7 @@ func (s *server) docText(body string, parts docTextParts) (model.DocText, error)
 		}
 		row.Heading = show([]model.EditorBlock{headingBlock(sec, secs[i].heading, row.Rule)})[0].Content
 		if f, ok := parts.folds[sec.Anchor]; ok && sec.Anchor != "" {
-			if row.Amendments, err = s.docTextAmendments(f.Amendments, parts.keys); err != nil {
+			if row.Amendments, err = s.docTextAmendments(ctx, f.Amendments, parts.keys); err != nil {
 				return model.DocText{}, err
 			}
 			for _, r := range f.Pending {
@@ -83,7 +95,7 @@ func (s *server) docText(body string, parts docTextParts) (model.DocText, error)
 
 // docTextAmendments is folds as blocks. An amending rule's own headings are
 // bold lines already, so they do not join the document's outline.
-func (s *server) docTextAmendments(folds []designdoc.Fold, keys mdrender.ProjectKeys) ([]model.DocTextAmendment, error) {
+func (s *server) docTextAmendments(ctx context.Context, folds []designdoc.Fold, keys mdrender.ProjectKeys) ([]model.DocTextAmendment, error) {
 	var out []model.DocTextAmendment
 	for _, f := range folds {
 		a := model.DocTextAmendment{DocTextAmender: docTextAmender(f.Rule)}
@@ -98,17 +110,17 @@ func (s *server) docTextAmendments(folds []designdoc.Fold, keys mdrender.Project
 			}},
 			{f.Body, func(b []model.EditorBlock) { a.Blocks = b }},
 		} {
-			blocks, err := mdblocks.Parse([]byte(part.md), mdblocks.Subject("rule"))
+			blocks, err := mdblocks.Parse([]byte(part.md), mdblocks.Subject("rule"), mdblocks.Reading())
 			if err != nil {
 				return nil, fmt.Errorf("amending rule %s: %w", f.Rule.Ref, err)
 			}
-			part.set(s.mdcache.ReadingBlocks(keys, part.md, blocks, false))
+			part.set(s.mdcache.ReadingBlocks(s.withFiles(ctx, keys, part.md), part.md, blocks, false))
 		}
 		if a.Heading == nil {
 			a.Heading = []model.InlineContent{{Type: "text", Text: f.Heading}}
 		}
 		var err error
-		if a.Amendments, err = s.docTextAmendments(f.Nested, keys); err != nil {
+		if a.Amendments, err = s.docTextAmendments(ctx, f.Nested, keys); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -163,7 +175,7 @@ func cutAtHeadings(blocks []model.EditorBlock, secs []*designdoc.Section) ([]mod
 // its headings: it reads each section's text on its own.
 func parseEachSection(body string, secs []*designdoc.Section) ([]model.EditorBlock, []sectionBlocks, error) {
 	read := func(from, to int) ([]model.EditorBlock, error) {
-		blocks, err := mdblocks.Parse([]byte(body[from:to]), mdblocks.Subject("doc"))
+		blocks, err := mdblocks.Parse([]byte(body[from:to]), mdblocks.Subject("doc"), mdblocks.Reading())
 		moveBlocks(blocks, from)
 		return blocks, err
 	}
@@ -241,17 +253,35 @@ func headingBlock(sec *designdoc.Section, b *model.EditorBlock, rule *model.DocT
 	return out
 }
 
-// repeatsTitle reports whether b is a top heading that says title and no more.
-func repeatsTitle(b model.EditorBlock, title string) bool {
-	var p struct{ Level int }
-	if b.Type != "heading" || json.Unmarshal(b.Props, &p) != nil || p.Level != 1 {
-		return false
+// titleBlock is a document's title, the Markdown of its first heading, as a
+// heading block.
+func titleBlock(title string) (model.EditorBlock, error) {
+	blocks, err := mdblocks.Parse([]byte("# "+title), mdblocks.Reading())
+	if err != nil {
+		return model.EditorBlock{}, err
 	}
+	if len(blocks) == 1 && blocks[0].Type == "heading" {
+		return blocks[0], nil
+	}
+	return model.EditorBlock{Type: "heading", Content: []model.InlineContent{{Type: "text", Text: title}}}, nil
+}
+
+// repeatsTitle reports whether b is a top heading that says title and no more.
+func repeatsTitle(b, title model.EditorBlock) bool {
+	var p struct{ Level int }
+	return b.Type == "heading" && json.Unmarshal(b.Props, &p) == nil && p.Level == 1 && plainText(b) == plainText(title)
+}
+
+// plainText is the text of b's own runs.
+func plainText(b model.EditorBlock) string {
 	var text strings.Builder
 	for _, r := range b.Content {
 		text.WriteString(r.Text)
+		for _, in := range r.Content {
+			text.WriteString(in.Text)
+		}
 	}
-	return strings.TrimSpace(text.String()) == strings.TrimSpace(title)
+	return strings.TrimSpace(text.String())
 }
 
 // ruleFetcher reads rules from the store for a fold.

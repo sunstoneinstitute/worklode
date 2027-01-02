@@ -13301,6 +13301,11 @@ export interface components {
             title?: string;
             url?: string;
         };
+        CodeColour: {
+            class?: string;
+            end?: number;
+            start?: number;
+        };
         CompleteTaskInput: {
             message?: string;
         };
@@ -14058,6 +14063,7 @@ export interface components {
             folded?: boolean;
             preamble?: components["schemas"]["EditorBlock"][];
             sections?: components["schemas"]["DocTextSection"][];
+            title?: components["schemas"]["InlineContent"][];
         };
         DocTextAmender: {
             arranged_at?: string;
@@ -14204,6 +14210,7 @@ export interface components {
         };
         EditorBlock: {
             children?: components["schemas"]["EditorBlock"][];
+            colours?: components["schemas"]["CodeColour"][];
             content?: components["schemas"]["InlineContent"][] | components["schemas"]["TableContent"];
             id?: string;
             props?: unknown;

@@ -86,6 +86,13 @@ export const bytesToSelection = (blocks: Block[], bytes: Bytes): Selection | nul
   return from === null || to === null ? null : { from, to }
 }
 
+/** `end`, or the end of the entity (&lt;) it falls inside: a page shows one character for it, so a selection takes all of it */
+export const pastEntity = (body: Uint8Array, end: number): number => {
+  const text = (from: number, to: number) => String.fromCharCode(...body.subarray(Math.max(0, from), to))
+  const rest = /^[#a-zA-Z0-9]*;/.exec(text(end, end + 33))
+  return rest && /&[#a-zA-Z0-9]*$/.test(text(end - 33, end)) ? end + rest[0].length : end
+}
+
 /** Hex SHA-256 of a body's UTF-8 bytes: the server's body_sha256 */
 export async function sha256Hex(body: string): Promise<string> {
   const sum = await crypto.subtle.digest("SHA-256", utf8.encode(body))

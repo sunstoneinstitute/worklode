@@ -16,7 +16,7 @@ type Metrics struct {
 // three are closed sets fixed at compile time; none ever carries a task id, a
 // body or anything else an author controls.
 var (
-	bodyKinds      = []string{kindTask, kindDoc}
+	bodyKinds      = []string{kindTask, kindDoc, kindCode}
 	lookupResults  = []string{"hit", "miss"}
 	renderOutcomes = []string{outcomeOK, outcomeOversize, outcomeFallback}
 )
@@ -26,11 +26,11 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	m := &Metrics{
 		lookups: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "worklode_mdrender_cache_lookups_total",
-			Help: "Body render cache lookups, by body kind (task, doc) and result (hit, miss).",
+			Help: "Body render cache lookups, by kind (task and doc bodies, and code for a code block's colours) and result (hit, miss).",
 		}, []string{"kind", "result"}),
 		renders: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "worklode_mdrender_renders_total",
-			Help: "Body renders actually performed, by body kind (task, doc) and outcome (ok, oversize, fallback). A cache hit performs none.",
+			Help: "Body renders actually performed, by kind (task and doc bodies, and code for a code block's colours) and outcome (ok, oversize, fallback). A cache hit performs none.",
 		}, []string{"kind", "outcome"}),
 		evictions: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "worklode_mdrender_cache_evictions_total",

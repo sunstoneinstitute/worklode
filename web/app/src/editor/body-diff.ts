@@ -5,6 +5,7 @@ import { Plugin } from "prosemirror-state"
 import { Decoration, DecorationSet } from "prosemirror-view"
 import type { Blocks } from "./BodyEditor"
 import type { ViewEditor } from "./BodyView"
+import { codeColours } from "./code-colours"
 import { viewOptions } from "./view-schema"
 
 // The changes between two versions of a body as one read-only document
@@ -254,14 +255,46 @@ const children = (node: Node | null | undefined) => (node ? [...node.content.con
 // A block's id is new in every load, so it tells nothing apart
 const keyOf = (node: Node) => JSON.stringify(node, (name, value) => (name === "id" ? undefined : value))
 
-// A table the editor cannot edit, such as one with aligned columns, is read as
-// the table the server rendered
-function sourceTable(content: Node, editor: Editor): Node | undefined {
-  const html = String(content.attrs.html ?? "").trim()
-  if (content.type.name !== "source" || !html.startsWith("<table")) return undefined
-  const blocks = editor.tryParseHTMLToBlocks(html)
-  const table = blocks.length === 1 ? blockToNode(blocks[0] as never, content.type.schema).firstChild : undefined
-  return table?.type.name === "table" ? table : undefined
+const NUMBERED_HTML = /^\s*<ol(?: start="(\d+)")?>/
+/** The number of a numbered item the server drew, such as one that holds a key press */
+const drawnNumber = (html: unknown) => {
+  const list = NUMBERED_HTML.exec(String(html ?? ""))
+  return list ? Number(list[1] ?? 1) : undefined
+}
+
+/** Blocks whose numbered items start anew only where a list does, so an item that got another number is the same item */
+function withoutStarts(blocks: Blocks): Blocks {
+  return blocks.map((block, i) => {
+    const before = blocks[i - 1]
+    const props = { ...block.props } as Record<string, unknown>
+    if (block.type === "numberedListItem" && (before?.type === "numberedListItem" || drawnNumber((before?.props as Record<string, unknown>)?.html))) delete props.start
+    return { ...block, props, ...(block.children ? { children: withoutStarts(block.children as Blocks) } : {}) } as Blocks[number]
+  })
+}
+
+const plain = (text: string | null) => (text ?? "").replace(/\s+/g, "")
+const textIn = (blocks: Node[]) => blocks.map((block) => block.textContent).join("")
+
+/** What the server drew for Markdown the editor has no block for, as blocks: undefined when they do not hold all its text */
+function drawnBlocks(html: string, schema: Schema, editor: Editor): Node[] | undefined {
+  const blocks = editor.tryParseHTMLToBlocks(html).map((block) => blockToNode(block as never, schema))
+  const page = new DOMParser().parseFromString(html, "text/html").body.textContent
+  return blocks.length && plain(textIn(blocks)) === plain(page) ? blocks : undefined
+}
+
+/** Two versions of such Markdown. A change that words cannot show stands as the old one and the new one. */
+function mergeSource(before: Node, after: Node, editor: Editor): Node[] {
+  const html = String(after.firstChild!.attrs.html)
+  // An item's number is counted, so it is no change of the item
+  const old = String(before.firstChild!.attrs.html).replace(NUMBERED_HTML, NUMBERED_HTML.exec(html)?.[0] ?? "$&")
+  if (old === html) return [after]
+  const [oldBlocks, blocks] = [old, html].map((one) => drawnBlocks(one, after.type.schema, editor))
+  if (oldBlocks && blocks) {
+    const single = oldBlocks.length === 1 && blocks.length === 1 && oldBlocks[0].firstChild!.type === blocks[0].firstChild!.type
+    const merged = single ? mergeBlock(oldBlocks[0], blocks[0], editor) : mergeBlocks(oldBlocks, blocks, editor)
+    if (merged.some(isChanged)) return merged
+  }
+  return [whole(before, DELETED), whole(after, INSERTED)]
 }
 
 const textOf = (block: Node) => {
@@ -279,27 +312,26 @@ function mergeBlocks(before: Node[], after: Node[], editor: Editor): Node[] {
     if (a.isLeaf && a.type.name !== "source") return a.eq(b) ? 1 : 0
     return textSimilarity(weights[0][i], weights[1][j])
   }
-  return fillGaps(shared(before.map(keyOf), after.map(keyOf)), before.length, after.length, (a, b) => pairSimilar(a, b, similarity)).map(([i, j]) =>
+  return fillGaps(shared(before.map(keyOf), after.map(keyOf)), before.length, after.length, (a, b) => pairSimilar(a, b, similarity)).flatMap(([i, j]) =>
     i === undefined ? whole(after[j!], INSERTED) : j === undefined ? whole(before[i], DELETED) : mergeBlock(before[i], after[j], editor),
   )
 }
 
-function mergeBlock(before: Node, after: Node, editor: Editor): Node {
-  if (keyOf(before) === keyOf(after)) return after
+function mergeBlock(before: Node, after: Node, editor: Editor): Node[] {
+  if (keyOf(before) === keyOf(after)) return [after]
   const { schema } = after.type
-  let [old, content] = [before.firstChild!, after.firstChild!]
-  const [oldTable, table] = [sourceTable(old, editor), sourceTable(content, editor)]
-  if (oldTable && table) [old, content] = [oldTable, table]
+  const [old, content] = [before.firstChild!, after.firstChild!]
+  if (content.type.name === "source" && old.attrs.html && content.attrs.html) return mergeSource(before, after, editor)
   let merged = content
   if (content.type.name === "table") merged = mergeTable(old, content)
-  // Markdown with no block of its own is compared as it is written
+  // Markdown the page leaves out, such as a comment, shows there as it is written
   else if (content.type.name === "source" && old.attrs.markdown !== content.attrs.markdown)
     merged = schema.nodes.codeBlock.create({ language: "markdown" }, mergeInline(...([old, content].map((n) => Fragment.from(schema.text(n.attrs.markdown))) as [Fragment, Fragment])))
   else if (content.inlineContent) merged = content.copy(mergeInline(old.content, content.content))
   const note = noteOf(old, content)
   if (note) merged = mark(merged, CHANGED, { block: true, note })
   const nested = mergeBlocks(children(before.maybeChild(1)), children(after.maybeChild(1)), editor)
-  return after.copy(Fragment.fromArray(nested.length ? [merged, schema.nodes.blockGroup.create(null, nested)] : [merged]))
+  return [after.copy(Fragment.fromArray(nested.length ? [merged, schema.nodes.blockGroup.create(null, nested)] : [merged]))]
 }
 
 // ---- Tables ----
@@ -484,9 +516,11 @@ function decorate(doc: Node, rules: ComparedRule[]): DecorationSet {
     group.forEach((block, offset) => {
       const kind = wholeKind(block)
       const item = block.firstChild!
-      const next = (n: number) => (item.type.name === "numberedListItem" ? (n || (item.attrs.start ?? 1) - 1) + 1 : 0)
-      if (kind !== INSERTED) old = next(old)
-      if (kind !== DELETED) now = next(now)
+      // The server has counted the item it drew, in the version it is from
+      const drawn = drawnNumber(item.attrs.html)
+      const next = (n: number, own: boolean) => (drawn ? (own || !n ? drawn : n + 1) : item.type.name === "numberedListItem" ? (n || (item.attrs.start ?? 1) - 1) + 1 : 0)
+      if (kind !== INSERTED) old = next(old, kind === DELETED)
+      if (kind !== DELETED) now = next(now, true)
       if (item.type.name !== "numberedListItem") return
       const from = groupPos + 1 + offset + 1
       out.push(Decoration.node(from, from + item.nodeSize, { "data-number": String(kind === DELETED ? old : now) }))
@@ -506,10 +540,10 @@ function decorations(rules: ComparedRule[]) {
 
 // ---- The editor ----
 
-const extension = (rules: ComparedRule[]) => () => ({
+const extension = (rules: ComparedRule[], colours: Plugin) => () => ({
   key: "bodyChanges",
   tiptapExtensions: [changeMark(INSERTED, "ins"), changeMark(DELETED, "del"), changeMark(CHANGED, "span")],
-  prosemirrorPlugins: [decorations(rules)],
+  prosemirrorPlugins: [decorations(rules), colours],
 })
 
 /**
@@ -519,9 +553,9 @@ const extension = (rules: ComparedRule[]) => () => ({
  * `rules` are the ones the text shows, each found by the ref in its heading.
  */
 export function createChangesEditor(before: Blocks, after: Blocks, rules: ComparedRule[] = []): { editor: ViewEditor; same: boolean; sections: SectionChange[] } {
-  const editor = BlockNoteEditor.create({ ...viewOptions, extensions: [extension(rules)] })
+  const editor = BlockNoteEditor.create({ ...viewOptions, extensions: [extension(rules, codeColours(before, after))] })
   const schema: Schema = editor.pmSchema
-  const nodes = (blocks: Blocks) => blocks.map((block) => blockToNode(block as never, schema))
+  const nodes = (blocks: Blocks) => withoutStarts(blocks).map((block) => blockToNode(block as never, schema))
   const merged = withIds(mergeBlocks(nodes(before), nodes(after), editor))
   if (merged.length) editor.transact((tr) => tr.replaceWith(0, tr.doc.content.size, schema.nodes.blockGroup.create(null, merged)))
   const sections = stretches(merged).map(({ to, from, heading, change }) => {

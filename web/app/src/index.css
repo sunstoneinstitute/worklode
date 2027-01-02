@@ -149,6 +149,14 @@
     --added: color-mix(in srgb, var(--color-accent-success) 60%, var(--color-text-primary));
     --removed: color-mix(in srgb, var(--color-accent-warn) 60%, var(--color-text-primary));
 
+    /* Syntax colours, each at 4.5:1 or more on --muted */
+    --code-keyword: #7a1fa2;
+    --code-type: #0b5c8a;
+    --code-function: #1c4fb8;
+    --code-string: #1b6b3a;
+    --code-number: #9a3b00;
+    --code-comment: #55606e;
+
     --background: var(--color-background);
     --foreground: var(--color-text-primary);
     --card: var(--color-surface);
@@ -240,6 +248,13 @@
     --badge-fill-opacity: 22%;
     --badge-text-hue: 50%;
     --badge-text-base: #ffffff;
+
+    --code-keyword: #d6b3ff;
+    --code-type: #7fd1f5;
+    --code-function: #9dc1ff;
+    --code-string: #8fdcae;
+    --code-number: #ffbe8a;
+    --code-comment: #b6c0cf;
 
     --background: var(--color-background);
     --foreground: var(--color-text-primary);
@@ -615,7 +630,7 @@ body[data-scroll-locked] {
   font-size: var(--text-base);
 }
 /* BlockNote spaces blocks for editing; paragraphs read better apart */
-.bn-view .bn-block-group > .bn-block-outer:not(:first-child):not(:has(> .bn-block > [data-content-type$="ListItem"])) {
+.bn-view .bn-block-group > .bn-block-outer:not(:first-child):not(:has(> .bn-block > [data-content-type$="ListItem"], > .bn-block > * > .bn-item)) {
   margin-top: calc(var(--spacing) * 2);
 }
 .bn-view.bn-container .bn-block-group .bn-block-group .bn-block-outer:not([data-prev-depth-changed])::before {
@@ -657,11 +672,26 @@ body[data-scroll-locked] {
 .bn-view :is([data-content-type="table"], .bn-html) table {
   table-layout: auto;
 }
+.bn-view .bn-table-box {
+  overflow-x: auto;
+}
+.bn-view :is(.tableWrapper, .bn-table-box, pre):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.bn-view.bn-container blockquote {
+  color: var(--muted-foreground);
+}
+/* A long word in a quote or a callout breaks: nothing but these boxes scrolls */
+.bn-view .bn-block-content > :is(blockquote, .bn-callout) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .bn-view :is([data-content-type="table"], .bn-html) :is(th, td) {
   word-break: normal;
   overflow-wrap: normal;
 }
-.bn-view.bn-root .bn-block-content[data-content-type="codeBlock"] {
+.bn-container.bn-root .bn-block-content[data-content-type="codeBlock"] {
   background: var(--muted);
   color: var(--foreground);
 }
@@ -671,6 +701,45 @@ body[data-scroll-locked] {
 .bn-view .bn-block-content[data-content-type="codeBlock"] pre {
   padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
   font-size: 0.9em;
+}
+/* Code keeps its lines, which a box drawing is made of, and scrolls */
+.bn-root .bn-block-content[data-content-type="codeBlock"] pre > .bn-inline-content {
+  white-space: pre;
+}
+/* Syntax colours (code-colours.ts and the server's HTML). Chroma's names for a
+   kind of token, each colour at 4.5:1 or more on --muted (WL-RULE-335). */
+.bn-root :is(.hl-c, .hl-ch, .hl-cm, .hl-c1, .hl-cs, .hl-cp, .hl-cpf) {
+  color: var(--code-comment);
+  font-style: italic;
+}
+.bn-root :is(.hl-k, .hl-kc, .hl-kd, .hl-kn, .hl-kp, .hl-kr) {
+  color: var(--code-keyword);
+}
+.bn-root :is(.hl-kt, .hl-nb, .hl-bp, .hl-nc, .hl-nn, .hl-ne, .hl-no, .hl-na) {
+  color: var(--code-type);
+}
+.bn-root :is(.hl-nf, .hl-fm, .hl-nd, .hl-nt) {
+  color: var(--code-function);
+}
+.bn-root :is(.hl-l, .hl-ld, .hl-s, .hl-sa, .hl-sb, .hl-sc, .hl-dl, .hl-sd, .hl-s2, .hl-se, .hl-sh, .hl-si, .hl-sx, .hl-sr, .hl-s1, .hl-ss) {
+  color: var(--code-string);
+}
+.bn-root :is(.hl-m, .hl-mb, .hl-mf, .hl-mh, .hl-mi, .hl-il, .hl-mo) {
+  color: var(--code-number);
+}
+.bn-root .hl-gi {
+  color: var(--added);
+}
+.bn-root .hl-gd {
+  color: var(--removed);
+}
+/* In a comparison the colours say what changed */
+.bn-changes :is(ins, del) [class^="hl-"] {
+  color: inherit;
+}
+.bn-view pre.scroll-hint {
+  --scroll-cover: var(--muted);
+  border-radius: inherit;
 }
 /* Read-only text has no selected block; the library marks a first block it holds no caret in */
 .bn-view.bn-container .ProseMirror-selectednode > ::after {
@@ -704,6 +773,10 @@ body[data-scroll-locked] {
   max-width: 100%;
   height: auto;
 }
+/* Mermaid gives a label at the end of a line less height than its letters need */
+.bn-view :is(.bn-drawing, pre.mermaid) foreignObject {
+  overflow: visible;
+}
 /* Markdown the editor has no block for, as the server rendered it */
 .bn-html {
   display: flow-root;
@@ -711,26 +784,58 @@ body[data-scroll-locked] {
   min-width: 0;
   overflow-x: auto;
 }
-.bn-html > * + * {
+.bn-html > * + *,
+.bn-html li > * + :not(ul, ol) {
   margin-top: calc(var(--spacing) * 3);
 }
+.bn-html :is(p, li, dl, blockquote):not(:has(pre, table)) {
+  max-width: 75ch;
+}
+/* A list as BlockNote draws the items around it: its marker in the first 24 pixels */
 .bn-html :is(ul, ol) {
-  padding-inline-start: calc(var(--spacing) * 6);
-}
-.bn-html ul {
-  list-style: disc;
-}
-.bn-html ol {
-  list-style: decimal;
-}
-.bn-html ul:has(input[type="checkbox"]) {
+  --marker: "•";
   list-style: none;
+}
+.bn-html :is(ul, ol) ul {
+  --marker: "◦";
+}
+.bn-html :is(ul, ol) :is(ul, ol) ul {
+  --marker: "▪\FE0E";
+}
+.bn-view .bn-html li {
+  position: relative;
+  padding-inline-start: 24px;
+}
+.bn-view .bn-html :is(li + li, li li) {
+  padding-block-start: 6px;
+}
+.bn-html li::before {
+  position: absolute;
+  inset-inline-start: 0;
+  min-width: 24px;
+  padding-inline-end: 4px;
+  text-align: center;
+  content: var(--marker);
+}
+.bn-html ol > li::before {
+  content: counter(list-item) ".";
+}
+.bn-html li:has(> input[type="checkbox"], > p:first-child > input[type="checkbox"]:first-child)::before {
+  content: none;
+}
+.bn-html li input[type="checkbox"]:first-child {
+  position: absolute;
+  inset-inline-start: 4px;
+  width: 12px;
+  height: 24px;
 }
 .bn-html a {
   text-decoration: underline;
 }
-.bn-html :is(code, pre, kbd, samp) {
+:is(.bn-view.bn-container, .bn-html) :is(code, pre, kbd, samp) {
   font-family: var(--font-mono);
+}
+.bn-html :is(pre, kbd, samp) {
   font-size: 0.9em;
 }
 .bn-html pre:not(.mermaid) {
@@ -802,7 +907,7 @@ body[data-scroll-locked] {
 .bn-changes :is(.bn-inserted-block, .bn-deleted-block) :is(img, svg, video) {
   opacity: 0.6;
 }
-.bn-changes .bn-block-group > :is(ins, del):not(:first-child):not(:has(> .bn-block-outer > .bn-block > [data-content-type$="ListItem"])) {
+.bn-changes .bn-block-group > :is(ins, del):not(:first-child):not(:has(> .bn-block-outer > .bn-block > [data-content-type$="ListItem"], > .bn-block-outer > .bn-block > * > .bn-item)) {
   margin-top: calc(var(--spacing) * 2);
 }
 .bn-changes .bn-block-outer[id] {

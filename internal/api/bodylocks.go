@@ -180,7 +180,7 @@ func (s *server) mapSaveErr(w http.ResponseWriter, r *http.Request, err error) {
 		}
 		s.st.BodySaveConflict(moved.Kind, "moved")
 		writeJSON(w, http.StatusConflict, model.BodyConflict{
-			Kind: moved.Kind, ID: moved.ID, BodySHA256: bb.BodySHA256, Body: moved.Body, Blocks: bb.Blocks,
+			Kind: moved.Kind, ID: moved.ID, BodySHA256: bb.BodySHA256, Body: moved.Body, Blocks: s.mdcache.Coloured(bb.Blocks),
 		})
 	case errors.As(err, &held):
 		owner, oerr := s.st.LockSubjectOwner(r.Context(), held.Lock.Kind, held.Lock.SubjectID)

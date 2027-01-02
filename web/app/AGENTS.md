@@ -378,7 +378,11 @@ blocks to `src/editor/BodyView.tsx`. The server then links every reference and
 sends the HTML of what the editor has no block for; those blocks are for
 reading and must never be saved. `view-schema.ts` is what a reader sees of each
 block: a heading's anchor is its `id`, and `BodyView` scrolls to the one in the
-address. `diagrams.ts` draws mermaid blocks. `useBodyComments`
+address. A table or a code block wider than its box is a Tab stop that scrolls
+(`scroll-boxes.ts`), so nothing else in a body may widen the page. `diagrams.ts`
+draws mermaid blocks. Syntax colours come from the server with each code block
+(`internal/mdrender/highlight.go`), and `code-colours.ts` shows them in the view
+and the editor without touching the document. `useBodyComments`
 (`src/editor/use-body-comments.tsx`) gives a body its highlighted threads and
 its comment panel. `src/pages/Rule.tsx` uses all of it.
 
@@ -427,7 +431,8 @@ A page that shows what changed between two versions uses
 
 `src/editor/body-diff.ts` makes the comparison and loads as its own chunk. It
 pairs blocks by the words they share and compares a pair word by word, a table by
-its rows and columns. It also cuts the result at its headings and says of each
+its rows and columns. What the editor has no block for is compared as the server
+drew it, never as Markdown. It also cuts the result at its headings and says of each
 section whether it changed; one that only got a new number does not count.
 
 `src/components/approval/` holds the parts every page with approvals shares:

@@ -22,3 +22,8 @@ export function InlineText({ runs }: { runs: Run[] }): ReactNode {
     )
   })
 }
+
+/** A document's title with its references as links, or as plain text from a server that sends no runs */
+export function DocTitle({ runs, title }: { runs?: Run[]; title?: string }): ReactNode {
+  return runs?.length ? <InlineText runs={runs} /> : title
+}

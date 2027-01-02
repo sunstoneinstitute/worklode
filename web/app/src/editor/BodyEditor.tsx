@@ -23,6 +23,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useHtmlDark } from "@/hooks/use-dark-mode"
+import { codeColours } from "./code-colours"
 import { schema, styleSpecs } from "./schema"
 import { type BodyComments, threadHighlights, useThreadMarks } from "./threads"
 
@@ -165,7 +166,7 @@ export function useBodyEditor(blocks: Blocks) {
     _tiptapOptions: { enablePasteRules: false },
     initialContent: blocks.length ? blocks : undefined,
     domAttributes: { editor: { "aria-label": "Body" } },
-    extensions: [() => ({ key: "threadHighlights", prosemirrorPlugins: [threadHighlights] })],
+    extensions: [() => ({ key: "threadHighlights", prosemirrorPlugins: [threadHighlights, codeColours(blocks)] })],
   })
 }
 

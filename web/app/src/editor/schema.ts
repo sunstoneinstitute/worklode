@@ -59,7 +59,23 @@ export const styleSpecs = {
   code: createStyleSpecFromTipTapMark(defaultStyleSpecs.code.implementation.mark.extend({ excludes: "" }), "boolean"),
 }
 
-const { paragraph, bulletListItem, numberedListItem, checkListItem, table, codeBlock, quote, image } = defaultBlockSpecs
+const { paragraph, bulletListItem, numberedListItem, table, codeBlock, quote, image } = defaultBlockSpecs
+
+// BlockNote's checkbox has no name: the item's text gives it one (WL-RULE-335)
+type Render = (this: unknown, ...args: unknown[]) => { dom: ParentNode; contentDOM?: HTMLElement }
+const checkListItem = {
+  ...defaultBlockSpecs.checkListItem,
+  implementation: {
+    ...defaultBlockSpecs.checkListItem.implementation,
+    render(this: unknown, ...args: unknown[]) {
+      const item = (defaultBlockSpecs.checkListItem.implementation.render as unknown as Render).apply(this, args)
+      item.contentDOM!.id = `item-${++items}`
+      item.dom.querySelector("input")!.setAttribute("aria-labelledby", item.contentDOM!.id)
+      return item
+    },
+  },
+} as unknown as typeof defaultBlockSpecs.checkListItem
+let items = 0
 
 export const schema = BlockNoteSchema.create({
   blockSpecs: {

@@ -3,7 +3,7 @@ import type { BlockNoteEditor } from "@blocknote/core"
 import { Plugin, PluginKey } from "prosemirror-state"
 import { Decoration, DecorationSet } from "prosemirror-view"
 import type { ReviewThread, ThreadSubject } from "@/api/queries"
-import { type Block, bytesToSelection, selectionToBytes } from "./bytes"
+import { type Block, bytesToSelection, pastEntity, selectionToBytes } from "./bytes"
 
 // Thread highlights and thread anchors in the body editor (WL-REQ-1317). A
 // highlight is a ProseMirror decoration, never a mark, so it never enters the
@@ -135,6 +135,8 @@ export function useThreadMarks(editor: Editor, comments: BodyComments | undefine
     if (selection.empty || !doc.eq(loaded.current)) return onSelect(null)
     const bytes = selectionToBytes(comments.source, { from: posToChar(doc, selection.from), to: posToChar(doc, selection.to) })
     if (!bytes || bytes.start >= bytes.end) return onSelect(null)
-    onSelect({ ...bytes, quote: fromUtf8.decode(utf8.encode(comments.body).slice(bytes.start, bytes.end)) })
+    const body = utf8.encode(comments.body)
+    const end = pastEntity(body, bytes.end)
+    onSelect({ start: bytes.start, end, quote: fromUtf8.decode(body.slice(bytes.start, end)) })
   }
 }

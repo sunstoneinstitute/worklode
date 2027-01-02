@@ -117,6 +117,9 @@ type DocText struct {
 	// stored text.
 	Folded     bool `json:"folded"`
 	FoldFailed bool `json:"fold_failed,omitempty"`
+	// Title is the document's title with its references as links. Its offsets
+	// count into nothing.
+	Title []InlineContent `json:"title,omitempty"`
 	// Preamble is the text above the first heading.
 	Preamble []EditorBlock    `json:"preamble,omitempty"`
 	Sections []DocTextSection `json:"sections,omitempty"`

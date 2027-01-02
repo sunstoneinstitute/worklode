@@ -639,3 +639,31 @@ func TestDocPageCandidate(t *testing.T) {
 		t.Errorf("another reader's candidate = %+v", c)
 	}
 }
+
+// TestDocPageLinksItsTitle: the page shows a title once, above the text, with
+// its references as links, as the first heading of the text has them.
+func TestDocPageLinksItsTitle(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": "T", "priority": "medium", "kind": "chore"})
+	acceptedSpec(t, h, token, "proj", "025-documents", 25)
+	const body = "# Carry out WL-SPEC-25 with `lode` after WL-1\n\nText.\n"
+	createDocViaAPI(t, h, token, model.CreateDocInput{Project: "proj", Kind: "plan", Slug: "a-plan", Body: body})
+
+	const want = "Carry out [WL-SPEC-25](/WL-SPEC-25) with lode after [WL-1](/tasks/WL-1)"
+	page := readDocPage(t, h, token, "/projects/proj/plan/1")
+	if got := linked(page.Text.Title); got != want {
+		t.Errorf("the page's title is %q, want %q", got, want)
+	}
+	if len(page.Text.Preamble) != 1 {
+		t.Errorf("the text above the sections is %+v, want it without the title", page.Text.Preamble)
+	}
+	source := readDocPage(t, h, token, "/projects/proj/plan/1?body=source")
+	if got := linked(source.Text.Title); got != want || len(source.Text.Preamble) != 2 {
+		t.Errorf("the stored source has the title %q over %d blocks, want %q over 2", got, len(source.Text.Preamble), want)
+	}
+	if got := linked(readDocVersion(t, h, token, "/projects/proj/plan/1", 1).Text.Title); got != want {
+		t.Errorf("the version's title is %q, want %q", got, want)
+	}
+}

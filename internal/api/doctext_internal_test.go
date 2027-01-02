@@ -14,7 +14,7 @@ import (
 // mdcache is the shape a test-built *server carries.
 func readText(t *testing.T, body string, parts docTextParts) model.DocText {
 	t.Helper()
-	text, err := (&server{log: slog.Default()}).docText(body, parts)
+	text, err := (&server{log: slog.Default()}).docText(t.Context(), body, parts)
 	if err != nil {
 		t.Fatal(err)
 	}

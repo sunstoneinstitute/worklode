@@ -169,6 +169,16 @@ func TestBrowser(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create spec: %v", err)
 	}
+	code := "`" + long("code", 200) + "`"
+	if _, _, err := alice.CreateDoc(ctx, model.CreateDocInput{
+		Project: "long", Kind: "plan", Number: 1, Slug: "shapes", Owner: "long",
+		Body: model.Markdown("# Shapes\n\n> Quoted " + code + "\n\n::: {.callout-note}\nNoted " + code + "\n:::\n\n" +
+			"- [ ] Plain task\n- [x] Task <kbd>T</kbd>\n\n1. Plain\n2. Key <kbd>K</kbd>\n3. Last\n\n" +
+			"```\n" + long("line", 200) + "\n```\n\n| A | B |\n|---|---|\n| " + code + " | b |\n\n| A | B |\n|---|---|\n| " + code + " <kbd>K</kbd> | b |\n\n```mermaid\nflowchart LR\n  A[A box with a label of several words] -->|and a line with one| B{Is it held?}\n```\n\n" +
+			"```python\n@wraps\nclass Lamp(int):\n    def glow(self, n=12): return \"on\"  # note\n```\n\n```diff\n-old\n+new\n```\n\n<details><summary>More</summary>\n\n```go\nreturn 12 // note\n```\n\n</details>\n"),
+	}); err != nil {
+		t.Fatalf("create plan: %v", err)
+	}
 	task, _, err := alice.CreateTask(ctx, model.CreateTaskInput{Project: "long", Title: model.Markdown(long("Task", 200)), Body: "Text", Priority: "high", Kind: "feature"})
 	if err != nil {
 		t.Fatalf("create task: %v", err)
@@ -206,6 +216,7 @@ func TestBrowser(t *testing.T) {
 			{"/tasks/" + task.ID, "Personrheinufer"},
 			{"/projects/long/spec/1", "Rulerheinufer"},
 			{"/projects/long/rule/1", "Rulerheinufer"},
+			{"/projects/long/plan/1", "Quoted coderheinufer"},
 		} {
 			p.open(base + page.path)
 			p.see("main", page.shows)
@@ -213,6 +224,30 @@ func TestBrowser(t *testing.T) {
 				t.Errorf("%s in the %s theme at 320px:\n%s", page.path, theme, found)
 			}
 		}
+	}
+
+	// The items of a list stand in line, whether the editor has a block for
+	// them or the server drew them, and what scrolls is a stop for Tab.
+	p.open(base + "/projects/long/plan/1")
+	for want, script := range map[string]string{
+		"1": `new Set([...["Plain task", "Task", "Plain", "Key", "Last"]].map((text) => {
+			const texts = document.createTreeWalker(document.querySelector(".bn-view"), NodeFilter.SHOW_TEXT)
+			const range = document.createRange()
+			while (texts.nextNode()) if (texts.currentNode.data.trim() === text) { range.selectNode(texts.currentNode); break }
+			return Math.round(range.getBoundingClientRect().left)
+		})).size`,
+		// Measured with the styles they are drawn with, labels fit their shapes
+		// (WL-REQ-1304). noErrors reports a style the policy blocks.
+		"true": `[...document.querySelectorAll(".bn-drawing .node")].every((node) => {
+			const [shape, label] = [".label-container", "foreignObject > *"].map((part) => node.querySelector(part).getBoundingClientRect())
+			return Math.abs(shape.left + shape.right - label.left - label.right) < 2 && Math.abs(shape.top + shape.bottom - label.top - label.bottom) < 2
+		}) && document.querySelectorAll(".bn-drawing .node").length === 2`,
+		// The theme loop above measures each colour against what is behind it
+		"comment function inserted keyword number string removed type": `["comment.hl-c1", "function.hl-nf", "inserted.hl-gi", "keyword.hl-k", "number.hl-mi", "string.hl-s2", "removed.hl-gd", "type.hl-nc"]
+			.filter((part) => document.querySelector(".bn-view pre " + part.slice(part.indexOf(".")))).map((part) => part.split(".")[0]).join(" ")`,
+		"Code, Table, Table, Code": `[...document.querySelectorAll(".bn-view [tabindex='0'][role=group]")].map((box) => box.ariaLabel).join(", ")`,
+	} {
+		p.until("the plan shows "+want, func() bool { return p.eval(script) == want })
 	}
 
 	// 9. When somebody changes a document behind its open page, the page says so

@@ -110,12 +110,23 @@ var (
 // Option configures Parse.
 type Option func(*config)
 
-type config struct{ subject string }
+type config struct {
+	subject string
+	reading bool
+}
 
 // Subject names the body's subject: "doc", "rule" or "task". Heading
 // attributes are read in document and rule bodies only; elsewhere, and when
 // no subject is given, `{#id}` stays heading text.
 func Subject(s string) Option { return func(c *config) { c.subject = s } }
+
+// Reading asks for blocks that are only shown, never saved. A code span over
+// more than one line, which a save would move to one, is then text like any
+// other, and not what makes its block source.
+func Reading() Option { return func(c *config) { c.reading = true } }
+
+// readLines is the attribute Reading puts on a code span.
+const readLines = "reading"
 
 // parse returns md's top-level blocks, before Parse checks what a save keeps.
 func parse(md []byte, opts ...Option) ([]model.EditorBlock, error) {
@@ -128,6 +139,14 @@ func parse(md []byte, opts ...Option) ([]model.EditorBlock, error) {
 		p = attrParser
 	}
 	doc := p.Parse(text.NewReader(md))
+	if c.reading {
+		_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+			if entering && n.Kind() == ast.KindCodeSpan {
+				n.SetAttributeString(readLines, true)
+			}
+			return ast.WalkContinue, nil
+		})
+	}
 	return blocks(md, doc.FirstChild()), nil
 }
 
@@ -400,6 +419,9 @@ func inProfile(src []byte, n ast.Node, cell bool) bool {
 		case *ast.RawHTML:
 			ok = cell && isBr(src, c) // a hard break
 		case *ast.CodeSpan:
+			if _, reading := c.AttributeString(readLines); reading {
+				break
+			}
 			first, last := c.FirstChild(), c.LastChild()
 			if first != nil && bytes.ContainsAny(src[first.(*ast.Text).Segment.Start:last.(*ast.Text).Segment.Stop], "\n") {
 				ok = false // a code span over more than one line

@@ -1,14 +1,21 @@
 package mdrender
 
 import (
+	"encoding/json"
+	"html/template"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+	"time"
+	"unicode/utf16"
 
 	"github.com/alecthomas/chroma/v2"
 	chromahtml "github.com/alecthomas/chroma/v2/formatters/html"
 	"github.com/alecthomas/chroma/v2/lexers"
 	highlighting "github.com/yuin/goldmark-highlighting/v2"
+
+	"github.com/sunstoneinstitute/worklode/internal/model"
 )
 
 // classPrefix namespaces every class Chroma emits. Chroma's own names are one
@@ -99,4 +106,111 @@ func init() {
 		Lexer:  js,
 		config: &chroma.Config{Name: "HuJSON", Aliases: []string{"hujson"}, Filenames: []string{"*.hujson"}},
 	})
+}
+
+// Coloured is blocks with the syntax colours of every code block in them,
+// children included. It colours as a fence in a body's HTML is coloured, by the
+// language the block names and never by a guess. blocks is left as it was.
+func (c *Cache) Coloured(blocks []model.EditorBlock) []model.EditorBlock {
+	if blocks == nil {
+		return nil
+	}
+	out := slices.Clone(blocks)
+	for i := range out {
+		if out[i].Type == "codeBlock" {
+			out[i].Colours = c.colours(out[i])
+		}
+		out[i].Children = c.Coloured(out[i].Children)
+	}
+	return out
+}
+
+// colours are the syntax colours of one code block, from the cache when it has
+// them.
+func (c *Cache) colours(b model.EditorBlock) []model.CodeColour {
+	var p struct {
+		Language string `json:"language"`
+	}
+	_ = json.Unmarshal(b.Props, &p) // no props is no language
+	if p.Language == "" {
+		return nil
+	}
+	var text strings.Builder
+	for _, run := range b.Content {
+		text.WriteString(run.Text)
+	}
+	if c == nil {
+		return codeColours(p.Language, text.String())
+	}
+	if text.Len() > maxColoured {
+		c.metrics.render(kindCode, outcomeOversize)
+		return nil
+	}
+	var out []model.CodeColour
+	key := keyOf(kindCode, ProjectKeys{}, p.Language+"\x00"+text.String())
+	if kept, ok := c.get(key); ok {
+		c.metrics.lookup(kindCode, "hit")
+		_ = json.Unmarshal([]byte(kept), &out) // put below
+		return out
+	}
+	c.metrics.lookup(kindCode, "miss")
+	c.metrics.render(kindCode, outcomeOK)
+	out = codeColours(p.Language, text.String())
+	if kept, err := json.Marshal(out); err == nil {
+		c.put(key, template.HTML(kept))
+	}
+	return out
+}
+
+// maxColoured is the longest code, in bytes, that gets colours. Each token is
+// an element on the page, and a block of some ten thousand of them is slow to
+// open.
+const maxColoured = 32 << 10
+
+// maxColouring ends the colouring of code a lexer is slow on.
+const maxColouring = 200 * time.Millisecond
+
+func codeColours(language, code string) []model.CodeColour {
+	lexer := lexers.Get(language)
+	if lexer == nil || len(code) > maxColoured {
+		return nil
+	}
+	// The default options would make a line break of \r\n one character
+	next, err := chroma.Coalesce(lexer).Tokenise(&chroma.TokeniseOptions{State: "root"}, code)
+	if err != nil {
+		return nil
+	}
+	var out []model.CodeColour
+	start := time.Now()
+	at, bytes := 0, 0
+	for token := next(); token != chroma.EOF; token = next() {
+		if time.Since(start) > maxColouring {
+			return nil
+		}
+		// Some lexers end the code with a line break of their own
+		value := token.Value[:min(len(token.Value), len(code)-bytes)]
+		bytes += len(value)
+		end := at
+		for _, r := range value {
+			end += utf16.RuneLen(r)
+		}
+		if hasColour(token.Type) && end > at {
+			out = append(out, model.CodeColour{Class: chroma.StandardTypes[token.Type], Start: at, End: end})
+		}
+		at = end
+	}
+	return out
+}
+
+// hasColour says whether the app's stylesheet has a colour for a kind of token
+// (web/app/src/index.css). Names and punctuation are most of any code, and
+// plain.
+func hasColour(t chroma.TokenType) bool {
+	switch t {
+	case chroma.NameBuiltin, chroma.NameBuiltinPseudo, chroma.NameClass, chroma.NameException, chroma.NameConstant, chroma.NameAttribute, chroma.NameNamespace,
+		chroma.NameFunction, chroma.NameFunctionMagic, chroma.NameDecorator, chroma.NameTag,
+		chroma.GenericInserted, chroma.GenericDeleted:
+		return true
+	}
+	return t.InCategory(chroma.Keyword) || t.InCategory(chroma.Comment) || t.InCategory(chroma.Literal)
 }

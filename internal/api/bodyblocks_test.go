@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -199,5 +200,94 @@ func TestShortTableRowSaves(t *testing.T) {
 	decodeInto(t, doReq(t, h, http.MethodGet, "/api/v1/tasks/WL-1?as=blocks", token, nil), &read)
 	if len(read.Blocks) != 1 || read.Blocks[0].Type != "table" {
 		t.Fatalf("blocks = %+v, want one table", read.Blocks)
+	}
+}
+
+// linked is runs as text, with each link as [text](address).
+func linked(runs []model.InlineContent) string {
+	var b strings.Builder
+	for _, r := range runs {
+		if r.Type == "link" {
+			b.WriteString("[" + linked(r.Content) + "](" + r.Href + ")")
+		} else {
+			b.WriteString(r.Text)
+		}
+	}
+	return b.String()
+}
+
+// TestFileLinksGoToDocuments: on each page that shows a body, a link to a
+// Markdown file goes to the document with that name: the one in the body's own
+// project, or else the only one. Any other is text.
+func TestFileLinksGoToDocuments(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	seedProjectWithKey(t, st, "OTH")
+	seedProjectWithKey(t, st, "THI")
+	for _, d := range []struct{ project, slug string }{
+		{"proj", "both"}, {"oth", "both"}, {"oth", "elsewhere"}, {"oth", "twice"}, {"thi", "twice"},
+	} {
+		createDocViaAPI(t, h, token, model.CreateDocInput{Project: d.project, Kind: "plan", Slug: d.slug, Body: "# P\n\nText.\n"})
+	}
+	const (
+		body = "[a](../both.md) [b](elsewhere.md#sec-1) [c](twice.md) [d](nowhere.md)\n"
+		want = "[a](/projects/proj/plan/1) [b](/projects/oth/plan/2#sec-1) c (twice.md) d (nowhere.md)"
+	)
+	createDocViaAPI(t, h, token, model.CreateDocInput{Project: "proj", Kind: "plan", Slug: "links", Body: "# Links\n\n" + body})
+	page := readDocPage(t, h, token, "/projects/proj/plan/2")
+	if got := linked(page.Text.Preamble[0].Content); got != want {
+		t.Errorf("a plan shows %s, want %s", got, want)
+	}
+
+	task := createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": "T", "priority": "medium", "kind": "chore", "body": body})
+	rule := doReq(t, h, http.MethodPost, "/api/v1/rules", token, model.AddRuleInput{Project: "proj", Heading: "R", Body: body, Kind: "invariant"})
+	var r model.Rule
+	decodeInto(t, rule, &r)
+	for _, path := range []string{"/api/v1/tasks/" + task["id"].(string), "/api/v1/rules/" + r.Ref} {
+		var got model.BlocksBody
+		decodeInto(t, doReq(t, h, http.MethodGet, path+"?as=blocks&reading=true", token, nil), &got)
+		if len(got.Blocks) != 1 || linked(got.Blocks[0].Content) != want {
+			t.Errorf("%s shows %+v, want %s", path, got.Blocks, want)
+		}
+		// An editor gets the address as it is written
+		var edit model.BlocksBody
+		decodeInto(t, doReq(t, h, http.MethodGet, path+"?as=blocks", token, nil), &edit)
+		if got := edit.Blocks[0].Content[0].Href; got != "../both.md" {
+			t.Errorf("%s gives an editor the address %s", path, got)
+		}
+	}
+}
+
+// TestCodeHasColours: a page and the editor get the syntax colours of a code
+// block, and blocks saved with them store the Markdown they were read from.
+func TestCodeHasColours(t *testing.T) {
+	t.Parallel()
+	st, h, token := newTestServer(t)
+	createProject(t, st, "proj")
+	const body = "A list:\n\n- One\n\n  ```go\n  return 12\n  ```\n\n```\nreturn 12\n```\n"
+	task := createTaskViaAPI(t, h, token, map[string]any{"project": "proj", "title": "T", "priority": "medium", "kind": "chore", "body": body})
+	path := "/api/v1/tasks/" + task["id"].(string)
+	want := []model.CodeColour{{Class: "k", Start: 0, End: 6}, {Class: "mi", Start: 7, End: 9}}
+	var got struct {
+		model.BlocksBody
+		Body string `json:"body"`
+	}
+	for _, query := range []string{"?as=blocks&reading=true", "?as=blocks"} {
+		decodeInto(t, doReq(t, h, http.MethodGet, path+query, token, nil), &got)
+		if code := got.Blocks[1].Children[0]; !slices.Equal(code.Colours, want) {
+			t.Errorf("%s: the colours are %+v, want %+v", query, code.Colours, want)
+		}
+		if got.Blocks[2].Colours != nil {
+			t.Errorf("%s: code with no language has the colours %+v", query, got.Blocks[2].Colours)
+		}
+	}
+	rec := doReq(t, h, http.MethodPatch, path, token, map[string]any{"blocks": got.Blocks})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save: %d %s", rec.Code, rec.Body)
+	}
+	decodeInto(t, doReq(t, h, http.MethodGet, path, token, nil), &got)
+	if got.Body != body {
+		t.Errorf("saving the blocks as they came stores %q, want %q", got.Body, body)
 	}
 }
