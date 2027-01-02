@@ -457,27 +457,29 @@ func TestDocPatch(t *testing.T) {
 
 	// 2. The gate: accepting a document its reviewers still owe a decision on
 	// is refused, naming both of them. Each reviewer then decides their own
-	// lane through the web app's decision route, and the accept lands.
+	// lane through the web app's decision route, and the last one accepts the
+	// spec (WL-REQ-1659).
 	clientErr(t, func() error { _, _, err := author.AcceptDoc(ctx, doc.ID); return err }(),
 		"accept before either reviewer approved", reviewers[0], reviewers[1])
 
-	for _, r := range reviewers {
+	for i, r := range reviewers {
 		code, body := decideAs(t, srv.URL, sessions[r], lanes[r].ID, "approve")
-		if code != http.StatusOK {
-			t.Fatalf("%s approving lane %d: status = %d, want 200; body %s",
-				r, lanes[r].ID, code, body)
+		last := i == len(reviewers)-1
+		if code != http.StatusOK || strings.Contains(body, `"acceptance":{"accepted":true}`) != last {
+			t.Fatalf("%s approving lane %d: status = %d, want 200 and the spec accepted %t; body %s",
+				r, lanes[r].ID, code, last, body)
 		}
 	}
 	if got := docLanes(t, ctx, admin, doc.ID); len(got) != 0 {
 		t.Fatalf("awaiting lanes after both approvals = %s, want none", describeLanes(got))
 	}
-	accepted, _, err := author.AcceptDoc(ctx, doc.ID)
+	accepted, _, err := author.GetDoc(ctx, doc.ID)
 	if err != nil {
-		t.Fatalf("accept the spec once both reviewers approved: %v", err)
+		t.Fatalf("read the spec once both reviewers approved: %v", err)
 	}
-	if accepted.Doc.Status != "accepted" || accepted.Doc.Version != 1 {
-		t.Fatalf("accepted doc = status %q version %d, want accepted version 1",
-			accepted.Doc.Status, accepted.Doc.Version)
+	if accepted.Status != "accepted" || accepted.Version != 1 {
+		t.Fatalf("spec after both approvals = status %q version %d, want accepted version 1",
+			accepted.Status, accepted.Version)
 	}
 
 	// The review task the submit minted completes on its own once the document

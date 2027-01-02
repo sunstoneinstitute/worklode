@@ -522,6 +522,9 @@ const errGroupsStale = "your group membership was last synced more than 24 hours
 // actor as the decider. A task-scoped token never reaches it (routeGuards).
 // A token subject deciding a role-gated row must have had its groups synced
 // within store.GroupsFreshFor; a session subject is fresh by construction.
+//
+// The last approval of a submitted draft also accepts the document
+// (WL-REQ-1659), and the response says how that went.
 func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var req model.DecideApprovalInput
@@ -579,6 +582,7 @@ func (s *server) decideApprovalAPI(w http.ResponseWriter, r *http.Request) {
 // not written again and gets the answer it got the first time.
 func (s *server) recordDecision(ctx context.Context, source string, sub Subject,
 	id int64, decision string, req model.DecideApprovalInput) (out model.DecideApprovalResponse, err error) {
+	var accept approvalAcceptance
 	err = s.recordEvent(ctx, source, "approval.decided", map[string]any{
 		"approval_id": id, "decision": decision, "actor": sub.ActorID, "note": req.Note, "revision": req.Revision,
 	}, func(tx *sql.Tx, eventID int64) error {
@@ -605,15 +609,22 @@ func (s *server) recordDecision(ctx context.Context, source string, sub Subject,
 			return err
 		}
 		out.Approval = *decided
-		out.PromotedTo, err = store.AfterGovernedDecision(tx, decided, in)
+		if out.PromotedTo, err = store.AfterGovernedDecision(tx, decided, in); err != nil {
+			return err
+		}
+		accept, err = s.acceptOnLastApproval(ctx, tx, decided, req.TextSHA256, eventID)
+		out.Acceptance = accept.out
 		return err
 	})
 	s.observeApprovalDecision(decision, approvalDecisionOutcome(err))
 	if again := (*store.AlreadyDecidedError)(nil); errors.As(err, &again) {
-		return model.DecideApprovalResponse{Approval: *again.Approval, PromotedTo: again.PromotedTo}, nil
+		out = model.DecideApprovalResponse{Approval: *again.Approval, PromotedTo: again.PromotedTo}
+		out.Acceptance, err = s.st.DecidedAcceptance(ctx, id)
+		return out, err
 	}
 	if err == nil {
 		s.observeEditorialDecision(&out.Approval, out.PromotedTo)
+		s.countAcceptance(accept)
 	}
 	return out, err
 }
@@ -723,7 +734,7 @@ var approvalRouteDocs = map[string]routeDoc{
 		},
 	},
 	"POST /api/v1/approvals/{id}/decide": {
-		summary:   "Decide an approval: approve, request changes or reject; refused when what it is about, or the decision that stands on it, is no longer what the caller names; the same decision sent again gets the first answer",
+		summary:   "Decide an approval: approve, request changes or reject; refused when what it is about, or the decision that stands on it, is no longer what the caller names; the same decision sent again gets the first answer. The last approval of a submitted draft also accepts the document",
 		request:   model.DecideApprovalInput{},
 		responses: map[int]any{http.StatusOK: model.DecideApprovalResponse{}, http.StatusConflict: model.ErrorResponse{}, http.StatusUnprocessableEntity: model.ErrorResponse{}},
 	},

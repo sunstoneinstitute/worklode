@@ -40,7 +40,7 @@ lode doc revise <ref>                        # open a candidate revision on an a
 lode doc revise <ref> --file <file>          # update the open candidate's body
 lode doc revise <ref> --accept               # land the candidate as the doc's next version
 lode doc revise <ref> --discard              # withdraw it unlanded: owner or its author
-lode doc submit <ref>                        # mints the review task
+lode doc submit <ref>                        # mints the review task; the last approval then accepts it
 lode doc accept <ref>                        # owner-gated; a plan's accept mints its tasks
 lode doc set owner <actor> <ref>             # owner-gated; move one document to another owner
 lode doc transfer --from <actor> --to <actor>  # move every document one actor owns
@@ -599,5 +599,11 @@ WL-SPEC-77, as implemented by the document store.
   The `doc-lifecycle` subscriber turns each into one task (`review` on
   submission, `design` to decompose the spec on acceptance, both carrying
   `about_doc`, suppressed while an open task of that kind already
-  references the document): nothing here reviews, accepts or plans
-  anything — `lode doc accept` stays the manual, owner-gated commit it was.
+  references the document): the subscriber reviews, accepts and plans
+  nothing.
+- **Submitting states that the owner wants the document accepted**
+  (WL-REQ-1659). When the owner submitted the version, its last approval
+  accepts it, which mints a plan's tasks. If accepting fails, the
+  approval stands, the document stays draft, and the review task says why.
+  `lode doc accept` is for a draft nobody has to approve, and for after such a
+  failure.

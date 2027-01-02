@@ -178,3 +178,36 @@ func TestApprovalWithdraw(t *testing.T) {
 		t.Error("withdrawing it twice succeeded")
 	}
 }
+
+// TestApprovalDecideSaysTheDocumentWasAccepted: the last approval of a submitted
+// plan accepts it, or says why it could not (WL-REQ-1659).
+func TestApprovalDecideSaysTheDocumentWasAccepted(t *testing.T) {
+	_, c := lifecycleTestServer(t)
+	setupProject(t, c)
+	for _, tc := range []struct{ slug, body, want string }{
+		{"good", docPlanMintBody, "so the document is now accepted."},
+		{"bad", "# No tasks\n\nNothing to do.\n", "but the document was not accepted: "},
+	} {
+		if _, err := runLode(t, "doc", "add", "--project", "proj", "--kind", "plan", "--slug", tc.slug, "--file", writeDocFile(t, tc.body)); err != nil {
+			t.Fatalf("doc add %s: %v", tc.slug, err)
+		}
+		id, err := resolveDocID(context.Background(), c, tc.slug)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runLode(t, "doc", "submit", tc.slug); err != nil {
+			t.Fatalf("doc submit %s: %v", tc.slug, err)
+		}
+		a, _, err := c.RequireApproval(context.Background(), model.RequireApprovalInput{EntityKind: "doc", EntityID: model.DocEntityID(id)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := runLode(t, "approval", "decide", strconv.FormatInt(a.ID, 10), "--verdict", "approve")
+		if err != nil {
+			t.Fatalf("approval decide: %v\noutput: %s", err, out)
+		}
+		if !strings.Contains(out, "approved") || !strings.Contains(out, tc.want) {
+			t.Errorf("%s: output = %q, want it to say %q", tc.slug, out, tc.want)
+		}
+	}
+}

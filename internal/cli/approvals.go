@@ -39,9 +39,10 @@ func (c *Client) RequireApproval(ctx context.Context, in model.RequireApprovalIn
 }
 
 // DecideApproval calls POST /api/v1/approvals/{id}/decide (WL-REQ-1608) and
-// returns the decided row, and the project the decision created. A token whose
-// group sync is over 24 hours old is refused on a role-gated row with a 403
-// saying to log in again.
+// returns the decided row, the project the decision created, and what became of
+// the document when this was the last approval it waited for (WL-REQ-1659). A
+// token whose group sync is over 24 hours old is refused on a role-gated row with
+// a 403 saying to log in again.
 func (c *Client) DecideApproval(ctx context.Context, id int64, in model.DecideApprovalInput) (model.DecideApprovalResponse, []byte, error) {
 	return doJSON[model.DecideApprovalResponse](ctx, c, http.MethodPost,
 		"/api/v1/approvals/"+strconv.FormatInt(id, 10)+"/decide", in, "approval")
@@ -78,12 +79,28 @@ func ApprovalRender(w io.Writer, a model.Approval) {
 	tw.Flush()
 }
 
-// ApprovalDecisionRender writes a decided approval, and the project the
-// decision created when it created one.
+// AcceptanceSentence says what the last approval of a document did to it, "" for
+// a decision that was not the last one.
+func AcceptanceSentence(a *model.DocAcceptance) string {
+	switch {
+	case a == nil:
+		return ""
+	case a.Accepted:
+		return "That was the last approval, so the document is now accepted."
+	}
+	return "That was the last approval, but the document was not accepted: " + strings.TrimSuffix(a.Reason, ".") + "."
+}
+
+// ApprovalDecisionRender writes a decided approval, the project the decision
+// created when it created one, and, after the last approval of a submitted
+// draft, whether that accepted the document.
 func ApprovalDecisionRender(w io.Writer, d model.DecideApprovalResponse) {
 	ApprovalRender(w, d.Approval)
 	if d.PromotedTo != "" {
 		fmt.Fprintf(w, "created project %s\n", d.PromotedTo)
+	}
+	if s := AcceptanceSentence(d.Acceptance); s != "" {
+		fmt.Fprintln(w, s)
 	}
 }
 

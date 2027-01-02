@@ -30,7 +30,7 @@ type TodoItem struct {
 // The item types of WL-REQ-191's table.
 const (
 	TodoUnplanned  = "unplanned"  // no plan covers the section
-	TodoPlanDraft  = "plan-draft" // a draft plan covers it: a human must accept
+	TodoPlanDraft  = "plan-draft" // a draft plan covers it: it waits for its last approval or its owner
 	TodoUnexecuted = "unexecuted" // covering plan accepted, task absent or open
 	TodoBlocked    = "blocked"    // covering plan accepted, a required plan is not discharged
 )
@@ -343,7 +343,7 @@ func (w *todoWalk) emitSection(docRef string, sec SectionMeta) bool {
 		switch plan.Status {
 		case "draft":
 			w.emitPlan(docRef, sec, plan, TodoPlanDraft,
-				"plan is draft: accepting it is a human act (WL-REQ-1659)")
+				"plan is draft: the last approval after lode doc submit accepts it, or its owner does with lode doc accept (WL-REQ-1659)")
 		case "accepted":
 			w.emitAcceptedPlan(docRef, sec, plan)
 		}

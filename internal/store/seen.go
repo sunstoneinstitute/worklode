@@ -162,9 +162,11 @@ func (rd ruleDraft) checkSeen(in model.AcceptRuleInput) error {
 // checkApprovalSeen refuses a decision on a, locked, unless it still asks about
 // the revision in names, the document it is about still has the text in names,
 // and an impact review still has the note in names, which is what its decision
-// judges. An open approval of a pull request moves to each new commit
-// (DesignateRevision); one of a document keeps its version while the document's
-// text moves on. Whoever writes a note takes the same locks (lockImpactReview).
+// judges. A spec's text may also be named with the newest drafts of its rules in
+// place, which is what accepting it puts into force. An open approval of a pull
+// request moves to each new commit (DesignateRevision); one of a document keeps
+// its version while the document's text moves on. Whoever writes a note takes
+// the same locks (lockImpactReview).
 func checkApprovalSeen(tx *sql.Tx, a *Approval, in DecideInput) error {
 	if in.Revision != "" && in.Revision != a.SubjectRevision {
 		e := changed("decided", a.EntityID)
@@ -191,6 +193,15 @@ func checkApprovalSeen(tx *sql.Tx, a *Approval, in DecideInput) error {
 	}
 	if sameSHA(in.TextSHA256, string(d.Body)) {
 		return nil
+	}
+	if d.Kind != "plan" {
+		_, text, err := readDocDrafts(context.Background(), tx, id)
+		if err != nil {
+			return err
+		}
+		if sameSHA(in.TextSHA256, text) {
+			return nil
+		}
 	}
 	return docChanged(tx, "decided", id)
 }

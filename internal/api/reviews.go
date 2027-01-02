@@ -335,7 +335,9 @@ func (s *server) ruleThreads(w http.ResponseWriter, r *http.Request) {
 // verdict is a reviewer round; one with base_ref and no verdict is an author
 // round (WL-REQ-1323). client defaults to cli; the store refuses a value
 // outside the WL-REQ-1322 CHECK with 422. A verdict on pull request heads that
-// moved since is a 409, and nothing of the round is kept (WL-REQ-1777).
+// moved since is a 409, and nothing of the round is kept (WL-REQ-1777). A verdict
+// that is the last approval of a submitted draft also accepts the document, as
+// it does on the decide route, and the review comes back closed (WL-REQ-1659).
 func (s *server) submitRound(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathInt64(w, r, "id")
 	if !ok || !s.allowReview(w, r, id, permTaskWrite) {
@@ -372,6 +374,7 @@ func (s *server) submitRound(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.st.Now()
 	var rev *model.Review
+	var accept approvalAcceptance
 	if err := s.recordReviewEvent(w, r, "review.round_submitted", map[string]any{"review": id}, req,
 		func(tx *sql.Tx, eventID int64) (err error) {
 			if req.Verdict == "" {
@@ -379,6 +382,17 @@ func (s *server) submitRound(w http.ResponseWriter, r *http.Request) {
 			} else {
 				rev, err = store.SubmitReviewerRound(tx, now, id, req, by, eventID)
 			}
+			// A task-scoped token may not decide an approval or accept a document
+			// on their own routes, so its verdict does not accept one here.
+			if err != nil || rev.Doc == 0 || req.Verdict != "approved" || by.TaskToken {
+				return err
+			}
+			lane, err := store.ApprovalByKey(tx, "doc", store.DocEntityID(rev.Doc), rev.BaseRef, by.Actor)
+			if err != nil {
+				return err
+			}
+			// A round names a version and no hash, so it covers no newer drafts.
+			accept, err = s.acceptOnLastApproval(r.Context(), tx, lane, "", eventID)
 			return err
 		}); err != nil {
 		if req.Verdict != "" {
@@ -392,6 +406,15 @@ func (s *server) submitRound(w http.ResponseWriter, r *http.Request) {
 			s.reviewMetrics.RoundRefused(reason)
 		}
 		return
+	}
+	s.countAcceptance(accept)
+	if accept.out != nil && accept.out.Accepted {
+		closed, err := s.st.GetReview(r.Context(), id)
+		if err != nil {
+			s.mapStoreErr(w, err)
+			return
+		}
+		rev = closed
 	}
 	if rev.IsChange() {
 		s.kickReviewGate()

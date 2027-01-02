@@ -55,6 +55,9 @@ type DocumentAccepted struct {
 	At       time.Time
 	Version  int
 	From, To string // wlc: status curies
+	// InformedBy is the event of the approval this acceptance followed from, 0
+	// when the owner accepted it directly (WL-REQ-1659).
+	InformedBy int64
 }
 
 func (e DocumentAccepted) EventType() string { return TypeDocumentAccepted }
@@ -64,13 +67,17 @@ func (e DocumentAccepted) ExternalID() string {
 }
 
 func (e DocumentAccepted) Properties() map[string]any {
-	return map[string]any{
+	props := map[string]any{
 		"prov:atTime":            e.At.UTC().Format(time.RFC3339),
 		"prov:wasAssociatedWith": iri.CURIE(iri.Agent(e.Actor)),
 		"wl:subject":             e.Doc,
 		"wl:fromStatus":          e.From,
 		"wl:toStatus":            e.To,
 	}
+	if e.InformedBy != 0 {
+		props["prov:wasInformedBy"] = iri.CURIE(iri.Event(e.InformedBy))
+	}
+	return props
 }
 
 // Emit validates ev's payload against the generated property set and
@@ -78,12 +85,25 @@ func (e DocumentAccepted) Properties() map[string]any {
 // seam every other write uses (WL-RULE-179: an event that could commit without
 // its change is a log that lies).
 func Emit(ctx context.Context, st *store.Store, source string, ev DomainEvent,
+	apply func(tx *sql.Tx, eventID int64) error) (id int64, inserted bool, err error) {
+	err = st.Tx(ctx, func(tx *sql.Tx) error {
+		id, inserted, err = EmitTx(ctx, st, tx, source, ev, apply)
+		return err
+	})
+	if err != nil {
+		return 0, false, err
+	}
+	return id, inserted, nil
+}
+
+// EmitTx is Emit inside the caller's transaction.
+func EmitTx(ctx context.Context, st *store.Store, tx *sql.Tx, source string, ev DomainEvent,
 	apply func(tx *sql.Tx, eventID int64) error) (int64, bool, error) {
 	props := ev.Properties()
 	if err := validatePayload(ev.EventType(), keysOf(props)); err != nil {
 		return 0, false, err
 	}
-	return st.RecordEventWithID(ctx, source, ev.ExternalID(), ev.EventType(),
+	return st.RecordEventWithIDTx(ctx, tx, source, ev.ExternalID(), ev.EventType(),
 		func(id int64) ([]byte, error) {
 			full := make(map[string]any, len(props)+3)
 			for k, v := range props {

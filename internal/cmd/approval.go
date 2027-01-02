@@ -221,7 +221,10 @@ func newApprovalDecideCmd() *cobra.Command {
 			"prints it, and the decision is refused when another one is waiting. An\n" +
 			"editorial or deliverable sign-off needs it.\n\n" +
 			"Deciding a row that needs a group requires a login within the last\n" +
-			"24 hours: run `lode login` if refused.",
+			"24 hours: run `lode login` if refused.\n\n" +
+			"The last approval of a submitted draft also accepts the document, which\n" +
+			"mints a plan's tasks (WL-REQ-1659). The output says so, or why the\n" +
+			"document could not be accepted.",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: awaitingApprovalIDs,
 		RunE: func(cmd *cobra.Command, args []string) error {
