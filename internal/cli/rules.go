@@ -263,6 +263,18 @@ func RuleLintRender(w io.Writer, l model.RuleLint) {
 	tbl.flush(w)
 }
 
+// acceptedCell says whether a rule version was accepted, or that nothing
+// recorded it (WL-REQ-1909).
+func acceptedCell(v model.RuleVersion) string {
+	switch {
+	case v.Accepted:
+		return "yes"
+	case v.AcceptedUnrecorded:
+		return "not recorded"
+	}
+	return "no"
+}
+
 // RuleVersionsTable lists a rule's versions, newest first: the `lode
 // rule versions` view.
 func RuleVersionsTable(w io.Writer, vs []model.RuleVersion) {
@@ -273,7 +285,7 @@ func RuleVersionsTable(w io.Writer, vs []model.RuleVersion) {
 		column{header: "ACCEPTED"},
 	)
 	for _, v := range vs {
-		tbl.add(strconv.Itoa(v.Version), v.Heading, LocalTime(v.CreatedAt), yesNo(v.Accepted))
+		tbl.add(strconv.Itoa(v.Version), v.Heading, LocalTime(v.CreatedAt), acceptedCell(v))
 	}
 	tbl.flush(w)
 }

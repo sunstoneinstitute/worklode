@@ -77,12 +77,14 @@ func TestRuleRenderOwnerAndTags(t *testing.T) {
 func TestRuleVersionsTable(t *testing.T) {
 	var b strings.Builder
 	RuleVersionsTable(&b, []model.RuleVersion{
-		{Version: 2, Heading: "Sub", CreatedAt: time.Date(2026, 9, 22, 10, 0, 0, 0, time.UTC)},
-		{Version: 1, Heading: "Sub", CreatedAt: time.Date(2026, 9, 21, 10, 0, 0, 0, time.UTC), Accepted: true},
+		{Version: 3, Heading: "Sub", CreatedAt: time.Date(2026, 9, 22, 10, 0, 0, 0, time.UTC)},
+		{Version: 2, Heading: "Sub", CreatedAt: time.Date(2026, 9, 21, 10, 0, 0, 0, time.UTC), Accepted: true},
+		{Version: 1, Heading: "Sub", CreatedAt: time.Date(2026, 9, 20, 10, 0, 0, 0, time.UTC), AcceptedUnrecorded: true},
 	})
 	lines := strings.Split(b.String(), "\n")
-	if len(lines) < 3 || !strings.HasPrefix(lines[0], "VERSION") || !strings.HasSuffix(strings.TrimSpace(lines[0]), "ACCEPTED") ||
-		!strings.Contains(lines[1], "Sub") || !strings.HasSuffix(strings.TrimSpace(lines[1]), "no") || !strings.HasSuffix(strings.TrimSpace(lines[2]), "yes") {
+	if len(lines) < 4 || !strings.HasPrefix(lines[0], "VERSION") || !strings.HasSuffix(strings.TrimSpace(lines[0]), "ACCEPTED") ||
+		!strings.Contains(lines[1], "Sub") || !strings.HasSuffix(strings.TrimSpace(lines[1]), "no") || !strings.HasSuffix(strings.TrimSpace(lines[2]), "yes") ||
+		!strings.HasSuffix(strings.TrimSpace(lines[3]), "not recorded") {
 		t.Errorf("table:\n%s", b.String())
 	}
 }

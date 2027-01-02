@@ -327,8 +327,14 @@ func updateDocBodyPinned(tx *sql.Tx, now time.Time, id int64, body string, ifVer
 		if err := checkPlanTasksMinted(tx, id, parsed.doc); err != nil {
 			return nil, err
 		}
-	} else if err := lockRules(tx, id); err != nil {
-		return nil, err
+	} else {
+		named, err := namedRules(tx, parsed.doc)
+		if err != nil {
+			return nil, err
+		}
+		if err := lockRules(tx, id, named...); err != nil {
+			return nil, err
+		}
 	}
 	// Every body edit is the document's next version (WL-REQ-164):
 	// bumpDocVersion snapshots the text being replaced, so an overwritten

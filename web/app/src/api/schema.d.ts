@@ -15800,6 +15800,7 @@ export interface components {
         };
         RuleVersion: {
             accepted?: boolean;
+            accepted_unrecorded?: boolean;
             authors?: string[];
             /** Format: date-time */
             created_at?: string;
@@ -15808,6 +15809,7 @@ export interface components {
         };
         RuleVersionDetail: {
             accepted?: boolean;
+            accepted_unrecorded?: boolean;
             arranged_in?: components["schemas"]["RuleArrangement"][] | null;
             blocks?: components["schemas"]["EditorBlock"][];
             body?: string;

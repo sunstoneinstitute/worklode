@@ -185,7 +185,7 @@ func TestDocVersionsTableMarksNormalize(t *testing.T) {
 		{Version: 2, Title: "T", Change: "edit", Accepted: true},
 	})
 	lines := strings.Split(b.String(), "\n")
-	if len(lines) < 3 || !strings.HasSuffix(strings.TrimSpace(lines[1]), "no") || !strings.HasSuffix(strings.TrimSpace(lines[2]), "yes") || !strings.Contains(lines[0], "CHANGE") || !strings.Contains(lines[1], "normalize") || strings.Contains(lines[2], "normalize") {
+	if len(lines) < 3 || !strings.HasSuffix(strings.TrimSpace(lines[1]), " -") || !strings.HasSuffix(strings.TrimSpace(lines[2]), "yes") || !strings.Contains(lines[0], "CHANGE") || !strings.Contains(lines[1], "normalize") || strings.Contains(lines[2], "normalize") {
 		t.Errorf("table:\n%s", b.String())
 	}
 }

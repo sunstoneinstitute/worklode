@@ -11,7 +11,7 @@ import type { Ok } from "../typed"
 const LATENCY_MS = import.meta.env.MODE === "test" ? 0 : 150
 
 type Detail = Ok<"/api/v1/rules/{id}", "get">
-type Version = { version: number; heading: string; body: string; created_at: string; accepted: boolean }
+type Version = { version: number; heading: string; body: string; created_at: string; accepted: boolean; accepted_unrecorded?: boolean }
 
 function seed() {
   return {
@@ -51,7 +51,8 @@ function detail(ref: string): Detail | undefined {
   const more = rulePages.details[rule.id ?? 0]
   const older = rulePages.older[rule.id ?? 0] ?? []
   const full: Detail = { version: 1, body: "", owner: "", tags: [], arranged_in: [], covered_by: [], governed_tasks: [], edges: [], ...more, ...rule }
-  full.last_accepted_version = full.status === "draft" ? older.find((v) => v.accepted)?.version : full.version
+  // A rule can be withdrawn or superseded while its newest version is a draft
+  full.last_accepted_version = full.status === "accepted" ? full.version : older.find((v) => v.accepted)?.version
   if (full.status !== "draft") return full
   const draft = { substantive: (full.version ?? 1) > 1, sha256: shaOf([full.heading, full.body]) }
   const accept: Detail["accept"] = !db.me.id
@@ -79,7 +80,7 @@ export const handlers = [
     const rule = detail(String(params.id))
     if (!rule) return notFound()
     const newest = { version: rule.version, heading: rule.heading, created_at: rule.created_at, accepted: isAccepted(rule) }
-    const older = (rulePages.older[rule.id ?? 0] ?? []).map(({ version, heading, created_at, accepted }) => ({ version, heading, created_at, accepted }))
+    const older = (rulePages.older[rule.id ?? 0] ?? []).map(({ body: _, ...version }) => version)
     const body: Ok<"/api/v1/rules/{id}/versions", "get"> = [newest, ...older]
     return HttpResponse.json(body)
   }),

@@ -52,6 +52,15 @@ func syncRules(tx *sql.Tx, docID int64, doc *designdoc.Document, priorTable stri
 	if err != nil {
 		return false, nil, err
 	}
+	// An accept of a rule this starts to arrange waits for it, and then moves the
+	// document too.
+	named, err := namedRules(tx, doc)
+	if err != nil {
+		return false, nil, err
+	}
+	if err := lockRules(tx, docID, named...); err != nil {
+		return false, nil, err
+	}
 	match, err := matchRules(tx, prior, doc)
 	if err != nil {
 		return false, nil, err
@@ -125,11 +134,9 @@ func syncRules(tx *sql.Tx, docID int64, doc *designdoc.Document, priorTable stri
 	// candidate revision opened before `lode rule accept` holds the older
 	// text (WL-REQ-1298).
 	if _, err := tx.Exec(
-		`UPDATE doc_rules dr
-		    SET rule_version = CASE WHEN r.status = 'draft' THEN r.version - 1 ELSE r.version END
+		`UPDATE doc_rules dr SET rule_version = `+acceptedVersionSQL+`
 		   FROM rules r
-		  WHERE dr.doc_id = $1 AND r.id = dr.rule_id
-		    AND dr.rule_version < CASE WHEN r.status = 'draft' THEN r.version - 1 ELSE r.version END`,
+		  WHERE dr.doc_id = $1 AND r.id = dr.rule_id AND dr.rule_version < `+acceptedVersionSQL,
 		docID); err != nil {
 		return false, nil, fmt.Errorf("move doc %d to accepted rule versions: %w", docID, err)
 	}
@@ -285,6 +292,37 @@ func entrySlug(sec *designdoc.Section) any {
 		return sec.Anchor
 	}
 	return nil
+}
+
+// namedRules is the ids of the rules doc's headings name.
+func namedRules(tx *sql.Tx, doc *designdoc.Document) ([]int64, error) {
+	ids := []int64{}
+	for _, sec := range doc.Sections {
+		ref := namedRef(sec)
+		if sec.Anchor == "" || ref == "" {
+			continue
+		}
+		id, err := ruleByRefString(tx, ref)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+// namedRulesIn is namedRules for text not checked yet, so that its rules can be
+// locked first. It names none where the write itself refuses the text.
+func namedRulesIn(tx *sql.Tx, body string) ([]int64, error) {
+	doc, err := designdoc.Parse([]byte(body))
+	if err != nil {
+		return nil, nil
+	}
+	ids, err := namedRules(tx, doc)
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalidInput) {
+		return nil, nil
+	}
+	return ids, err
 }
 
 // namedRule is the rule a rule= heading names: the prior arrangement's row
@@ -554,12 +592,13 @@ func acceptDocRules(tx *sql.Tx, docID int64) ([]int64, map[int64]int, error) {
 	return ids, bumped, err
 }
 
-// markRulesAccepted records that the newest version of each rule was accepted
-// (WL-REQ-1909). It runs with every write that turns a rule's status accepted.
+// markRulesAccepted records that the newest version of each accepted rule was
+// accepted (WL-REQ-1909). It runs with every write that turns a rule's status
+// accepted, and before one that ends it (versionAcceptedSQL says why).
 func markRulesAccepted(tx *sql.Tx, ids []int64) error {
 	if _, err := tx.Exec(
 		`UPDATE rule_versions v SET accepted = true FROM rules r
-		  WHERE r.id = ANY($1) AND v.rule_id = r.id AND v.version = r.version`, ids); err != nil {
+		  WHERE r.id = ANY($1) AND r.status = 'accepted' AND v.rule_id = r.id AND v.version = r.version`, ids); err != nil {
 		return fmt.Errorf("mark versions of rules %v accepted: %w", ids, err)
 	}
 	return nil
@@ -570,7 +609,7 @@ func markRulesAccepted(tx *sql.Tx, ids []int64) error {
 func (s *Store) LastAcceptedRuleVersion(ctx context.Context, id int64) (int, error) {
 	var n int
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT coalesce(max(version), 0) FROM rule_versions WHERE rule_id = $1 AND accepted`, id).Scan(&n); err != nil {
+		`SELECT coalesce(max(`+acceptedVersionSQL+`), 0) FROM rules r WHERE r.id = $1`, id).Scan(&n); err != nil {
 		return 0, fmt.Errorf("last accepted version of rule %d: %w", id, err)
 	}
 	return n, nil
@@ -777,12 +816,12 @@ func (s *Store) ruleArrangements(ctx context.Context, ids []int64) (map[int64][]
 // ListRuleVersions is a rule's version history, newest first.
 func (s *Store) ListRuleVersions(ctx context.Context, projectKey string, number int64) ([]model.RuleVersion, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT cv.version, cv.heading, cv.created_at, cv.accepted, cv.authors
-		   FROM rule_versions cv
-		   JOIN rules c ON c.id = cv.rule_id
-		   JOIN projects p ON p.id = c.project_id
-		  WHERE p.key = $1 AND c.number = $2
-		  ORDER BY cv.version DESC`, projectKey, number)
+		`SELECT v.version, v.heading, v.created_at, `+versionAcceptedSQL+`, v.accepted_unrecorded, v.authors
+		   FROM rule_versions v
+		   JOIN rules r ON r.id = v.rule_id
+		   JOIN projects p ON p.id = r.project_id
+		  WHERE p.key = $1 AND r.number = $2
+		  ORDER BY v.version DESC`, projectKey, number)
 	if err != nil {
 		return nil, fmt.Errorf("list versions of rule %s: %w", designdoc.FormatRuleRef(projectKey, number, ""), err)
 	}
@@ -791,7 +830,7 @@ func (s *Store) ListRuleVersions(ctx context.Context, projectKey string, number 
 	for rows.Next() {
 		var v model.RuleVersion
 		var authors string
-		if err := rows.Scan(&v.Version, &v.Heading, &v.CreatedAt, &v.Accepted, &authors); err != nil {
+		if err := rows.Scan(&v.Version, &v.Heading, &v.CreatedAt, &v.Accepted, &v.AcceptedUnrecorded, &authors); err != nil {
 			return nil, fmt.Errorf("scan version of rule %s: %w", designdoc.FormatRuleRef(projectKey, number, ""), err)
 		}
 		if v.Authors, err = scanTextArray(authors); err != nil {
@@ -821,8 +860,9 @@ func (s *Store) GetRuleVersion(ctx context.Context, projectKey string, number in
 	}
 	c := &model.RuleVersionDetail{Rule: *rule}
 	err = s.db.QueryRowContext(ctx,
-		`SELECT heading, body, change, accepted FROM rule_versions WHERE rule_id = $1 AND version = $2`,
-		c.ID, version).Scan(&c.Heading, &c.Body, &c.Change, &c.Accepted)
+		`SELECT v.heading, v.body, v.change, `+versionAcceptedSQL+`, v.accepted_unrecorded
+		   FROM rule_versions v JOIN rules r ON r.id = v.rule_id WHERE r.id = $1 AND v.version = $2`,
+		c.ID, version).Scan(&c.Heading, &c.Body, &c.Change, &c.Accepted, &c.AcceptedUnrecorded)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("rule %s v%d: %w", c.Ref, version, ErrNotFound)
 	}
@@ -1083,6 +1123,9 @@ func SetRuleStatus(tx *sql.Tx, now time.Time, ruleID int64, status string, event
 	}
 	if old == status {
 		return nil
+	}
+	if err := markRulesAccepted(tx, []int64{ruleID}); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(`UPDATE rules SET status = $2, updated_at = $3 WHERE id = $1`, ruleID, status, now.UTC()); err != nil {
 		return fmt.Errorf("set rule %d status: %w", ruleID, err)

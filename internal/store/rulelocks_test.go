@@ -106,6 +106,27 @@ func TestAcceptsDoNotDeadlock(t *testing.T) {
 				return err
 			}
 		}},
+		// The text of spec b names rule 3, which b does not arrange yet and c does.
+		// c takes rule 3 first and then rule 4, which is b's own.
+		{"a revision that names a rule and a spec that arranges one of its own", revision, `SELECT 1`, func(t *testing.T, s *Store, a, b int64) (first, second act) {
+			c := specArranging(t, s, "c", "P1-REQ-3")
+			revise(t, s, b, "\nB.\n", "\nB.\n\n## 9. Two {#sec-9 rule=P1-REQ-3}\n\nC.\n")
+			return land(b), func(t *testing.T, s *Store) error {
+				_, err := arrangeRule(t, s, c, model.ArrangeRuleInput{Rule: "P1-REQ-4"})
+				return err
+			}
+		}},
+		{"a patch that names a rule and a spec that arranges one of its own", `LOCK TABLE doc_versions IN SHARE MODE`, `SELECT 1`, func(t *testing.T, s *Store, a, b int64) (first, second act) {
+			c := specArranging(t, s, "c", "P1-REQ-3")
+			body := strings.TrimRight(editableBody(t, s, b), "\n") + "\n\n## 4. Two {#sec-4 rule=P1-REQ-3}\n\nC.\n"
+			return func(t *testing.T, s *Store) error {
+					_, _, err := patchDoc(t, s, DocPatchInput{ID: b, Body: body, Note: "Adds a rule.", ActorID: "stig"})
+					return err
+				}, func(t *testing.T, s *Store) error {
+					_, err := arrangeRule(t, s, c, model.ArrangeRuleInput{Rule: "P1-REQ-4"})
+					return err
+				}
+		}},
 		// The revision takes the terms for its own rule, and then the draft it
 		// arranges. The edit of that draft takes them the other way round.
 		{"a revision and the text of a rule it adds", termEdges, `SELECT 1`, func(t *testing.T, s *Store, a, b int64) (first, second act) {

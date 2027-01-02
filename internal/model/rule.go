@@ -69,6 +69,8 @@ type RuleVersionDetail struct {
 	BlocksBody
 	// Accepted is whether this version was accepted (WL-REQ-1909).
 	Accepted bool `json:"accepted"`
+	// AcceptedUnrecorded is RuleVersion's.
+	AcceptedUnrecorded bool `json:"accepted_unrecorded,omitempty"`
 }
 
 // RuleAccept is whether one caller may accept a draft rule (WL-REQ-1296), so
@@ -109,6 +111,10 @@ type RuleVersion struct {
 	CreatedAt time.Time `json:"created_at"`
 	// Accepted is whether the version was accepted (WL-REQ-1909).
 	Accepted bool `json:"accepted"`
+	// AcceptedUnrecorded is set when Accepted is false only because nothing
+	// stored says whether the version was accepted. Only old versions of
+	// withdrawn and superseded rules have it.
+	AcceptedUnrecorded bool `json:"accepted_unrecorded,omitempty"`
 	// Authors are the actors who wrote the version while it was a draft, in the
 	// order they first did (WL-REQ-1924).
 	Authors []string `json:"authors,omitempty"`

@@ -27,14 +27,6 @@ func dash(s string) string {
 	return s
 }
 
-// yesNo renders a flag cell.
-func yesNo(b bool) string {
-	if b {
-		return "yes"
-	}
-	return "no"
-}
-
 // DocNumber renders a document's number, or "-" for a plan, which carries
 // none (WL-REQ-168).
 func DocNumber(n int) string {

@@ -34,9 +34,7 @@ WITH RECURSIVE story AS (
   SELECT r.id, r.number, `+ruleRefSQL("p", "r")+` AS ref, v.heading
     FROM rules r
     JOIN projects p ON p.id = r.project_id
-    JOIN LATERAL (SELECT heading FROM rule_versions
-                   WHERE rule_id = r.id AND accepted
-                   ORDER BY version DESC LIMIT 1) v ON true
+    JOIN rule_versions v ON v.rule_id = r.id AND v.version = `+acceptedVersionSQL+`
    WHERE r.project_id = $1 AND r.kind = '`+designdoc.RuleKindUserStory+`'
      AND r.status IN ('draft', 'accepted')
 ), refiner (story, rule_id) AS (
