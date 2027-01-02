@@ -5,6 +5,7 @@ import { Chip } from "@/components/view/chip"
 import { Section } from "@/components/view/page"
 import { ShortList } from "@/components/view/short-list"
 import { Time } from "@/components/view/time"
+import { shortProjectName } from "@/lib/words"
 
 type WaitingDocument = components["schemas"]["WaitingDocument"]
 
@@ -40,7 +41,7 @@ function Entry({ document, inProject }: { document: WaitingDocument; inProject: 
       </span>
       <span className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-13 text-text-primary/75">
         <span className="capitalize">{document.kind}</span>
-        {inProject ? null : <span className="min-w-0 wrap-anywhere">{document.project_name || document.project}</span>}
+        {inProject ? null : <span className="min-w-0 wrap-anywhere">{shortProjectName(document.project_name) || document.project}</span>}
         <span className="min-w-0 wrap-anywhere">
           {by ? `Submitted by ${by.name || by.id}` : "Asked"} <Time value={document.submitted_at} age />
         </span>

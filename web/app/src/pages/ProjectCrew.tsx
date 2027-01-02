@@ -16,6 +16,7 @@ import { Empty, Page, QueryPart, Section } from "@/components/view/page"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { CREW_ROLES, crewRoleLabel, list } from "@/lib/investigation"
 import { isInvestigation } from "@/lib/signoffs"
+import { shortProjectName } from "@/lib/words"
 
 type Member = components["schemas"]["CrewMember"]
 
@@ -34,7 +35,7 @@ export function ProjectCrew() {
   const roster = useProjectCrew(projectId)
   const closed = useProjectClosed(projectId)
   return (
-    <Page title="Crew" tabTitle={project.data?.name ? `${project.data.name}: Crew` : undefined}>
+    <Page title="Crew" tabTitle={project.data?.name ? `${shortProjectName(project.data.name)}: Crew` : undefined}>
       {closed ? <p className="rounded-card bg-surface p-5">This project is closed. Its Crew stays here to read, and nobody can join or leave any more.</p> : null}
       <QueryPart query={roster} noun="the Crew">
         {(crew) => <Roster projectId={projectId} crew={crew} closed={closed} staged={isInvestigation(project.data)} />}

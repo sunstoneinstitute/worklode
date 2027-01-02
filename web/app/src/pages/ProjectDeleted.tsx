@@ -10,6 +10,7 @@ import { Empty, Fact, Page, QueryPart, Section } from "@/components/view/page"
 import { Row, RowList } from "@/components/view/row-list"
 import { Time } from "@/components/view/time"
 import { TwoStepButton } from "@/components/view/two-step-button"
+import { shortProjectName } from "@/lib/words"
 
 /**
  * A project's deleted tasks and documents (WL-REQ-117): who deleted each one,
@@ -30,7 +31,7 @@ export function ProjectDeleted() {
   }
 
   return (
-    <Page title="Deleted" tabTitle={project.data ? `${project.data.name}: Deleted` : undefined}>
+    <Page title="Deleted" tabTitle={project.data ? `${shortProjectName(project.data.name)}: Deleted` : undefined}>
       <p className="max-w-prose text-text-primary/75">
         A deleted task or document is hidden from every other page but never removed. Restoring it puts it back where it was, with its history and links.
       </p>

@@ -8,6 +8,7 @@ import { OpenReviews } from "@/components/review/OpenReviews"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Page, QueryPart } from "@/components/view/page"
 import { DOCUMENT_TABS, type DocumentTab } from "@/lib/content-types"
+import { shortProjectName } from "@/lib/words"
 
 /**
  * A project's Documents page (WL-REQ-1805): its specs, plans and rules,
@@ -20,7 +21,7 @@ export function ProjectDocuments() {
   const navigate = useNavigate()
 
   return (
-    <Page title="Documents" tabTitle={project.data ? `${project.data.name}: Documents` : undefined}>
+    <Page title="Documents" tabTitle={project.data ? `${shortProjectName(project.data.name)}: Documents` : undefined}>
       <Tabs
         value={tab}
         onValueChange={(value) => void navigate({ to: ".", search: { tab: value as DocumentTab } })}

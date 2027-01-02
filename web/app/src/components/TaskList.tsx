@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { EvidenceChip, evidenceLabel } from "@/components/view/chip"
 import { useSend } from "@/hooks/use-send"
 import { useTableUrlState } from "@/hooks/use-table-url-state"
+import { shortProjectName } from "@/lib/words"
 
 // Worklode's task states. The server decides which a task can move to and
 // refuses the rest (WL-REQ-1803).
@@ -78,7 +79,7 @@ function projectColumn(projects: Project[] | undefined): DataTableColumn<Task> {
     label: "Project",
     type: "select",
     width: "w-45",
-    options: (projects ?? []).map((project) => ({ value: project.id ?? "", label: project.name ?? "" })),
+    options: (projects ?? []).map((project) => ({ value: project.id ?? "", label: shortProjectName(project.name) })),
     // Only once projects have loaded: until then every project is unknown
     unknownLabel: projects ? "Deleted project" : undefined,
   }

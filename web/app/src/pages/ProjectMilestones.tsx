@@ -19,6 +19,7 @@ import { RowList } from "@/components/view/row-list"
 import { Why } from "@/components/view/why"
 import { useHashTarget } from "@/hooks/use-hash-target"
 import { useSend } from "@/hooks/use-send"
+import { shortProjectName } from "@/lib/words"
 
 /**
  * A project's milestones in order, each with the tasks and deliverables its
@@ -33,7 +34,7 @@ export function ProjectMilestones() {
   const target = useHashTarget(milestones.isSuccess)
 
   return (
-    <Page title="Milestones" tabTitle={project.data ? `${project.data.name}: Milestones` : undefined}>
+    <Page title="Milestones" tabTitle={project.data ? `${shortProjectName(project.data.name)}: Milestones` : undefined}>
       <PlanNote projectId={projectId} />
       <QueryPart query={milestones} noun="the milestones">
         {({ milestones: rows, reportStates }) =>

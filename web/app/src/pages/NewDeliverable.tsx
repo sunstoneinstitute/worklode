@@ -8,6 +8,7 @@ import { SchemaForm } from "@/forms/SchemaForm"
 import { deliverableForm } from "@/forms/configs"
 import { fillUrl } from "@/forms/rules"
 import type { FormConfig } from "@/forms/types"
+import { shortProjectName } from "@/lib/words"
 
 /** The form for one project: its own submit route, draft and milestones */
 function formFor(project: string, milestones: Milestone[]): FormConfig {
@@ -37,7 +38,7 @@ export function NewDeliverable() {
   return (
     <QueryPage query={project} noun="the project">
       {({ name }) => (
-        <Page title={`Declare a deliverable in ${name}`} tabTitle={`${name}: New deliverable`}>
+        <Page title={`Declare a deliverable in ${shortProjectName(name)}`} tabTitle={`${shortProjectName(name)}: New deliverable`}>
           <PlanNote projectId={projectId} />
           {locked ? null : (
             <QueryPart query={milestones} noun="the milestones">

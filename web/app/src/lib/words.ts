@@ -28,3 +28,8 @@ export function linkWords(type = ""): [verb: string, tail: string] {
   if (stage) return ["depends on", stageWords(stage)]
   return [type.replaceAll(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`), ""]
 }
+
+/** A project's name where a page only mentions it: "flokk: rule-driven identity reconciliation" reads "flokk" */
+export function shortProjectName(name = "") {
+  return name.split(": ")[0].trim() || name
+}

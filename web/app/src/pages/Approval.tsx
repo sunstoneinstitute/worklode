@@ -17,6 +17,7 @@ import { RowList } from "@/components/view/row-list"
 import { Time } from "@/components/view/time"
 import { useAsRead } from "@/hooks/use-as-read"
 import { roleLabel } from "@/lib/investigation"
+import { shortProjectName } from "@/lib/words"
 
 type Reference = NonNullable<ApprovalDetail["governed"]>[number]
 
@@ -62,7 +63,7 @@ function ApprovalBody({ last, gone, loading }: { last: ApprovalDetail; gone: boo
           </Fact>
           {detail.project ? (
             <Fact label="Project">
-              <AppLink href={`/projects/${detail.project}`}>{detail.project_name || detail.project}</AppLink>
+              <AppLink href={`/projects/${detail.project}`}>{shortProjectName(detail.project_name) || detail.project}</AppLink>
             </Fact>
           ) : null}
           {detail.task ? (

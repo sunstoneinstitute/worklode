@@ -22,6 +22,7 @@ import { AppLink, linkClass } from "@/components/view/app-link"
 import { Empty, Page, QueryPage, Section } from "@/components/view/page"
 import { choiceClass, switchClass } from "@/components/view/switch"
 import { TwoStepButton } from "@/components/view/two-step-button"
+import { shortProjectName } from "@/lib/words"
 import { NotFound } from "@/pages/NotFound"
 
 /** What the page groups its rows by (WL-REQ-1335) */
@@ -86,7 +87,7 @@ function ProgressBody({
   const goToPlan = useGoToPlan(data, open, show)
 
   return (
-    <Page title="Progress" tabTitle={name ? `${name}: Progress` : "Progress"}>
+    <Page title="Progress" tabTitle={name ? `${shortProjectName(name)}: Progress` : "Progress"}>
       <div className="flex flex-col gap-3">
         <Band rally={data.rally} status={status} />
         <Tiles counts={data.counts} />

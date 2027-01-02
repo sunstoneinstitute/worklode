@@ -10,6 +10,7 @@ import { StateChip } from "@/components/view/chip"
 import { FilterSelect, SearchBox } from "@/components/view/filters"
 import { Empty, Page, QueryPart } from "@/components/view/page"
 import { ScrollTable } from "@/components/view/scroll-table"
+import { shortProjectName } from "@/lib/words"
 
 const KINDS = [
   { value: "spec", label: "Specs" },
@@ -132,7 +133,7 @@ function DocumentTable({ docs, names }: { docs: Doc[]; names: Map<string | undef
           </TableCell>
           <TableCell>
             <AppLink href={`/projects/${doc.project}`} title={doc.project} className="block w-max max-w-60 whitespace-normal">
-              {names.get(doc.project) || doc.project}
+              {shortProjectName(names.get(doc.project)) || doc.project}
             </AppLink>
           </TableCell>
           <TableCell>

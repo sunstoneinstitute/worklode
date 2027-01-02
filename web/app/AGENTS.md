@@ -225,6 +225,10 @@ writing markup of your own:
   `RefLink` links a bare ref.
 - `names.tsx`: `People` and `ProjectLink`, for a person or project the server
   names by id only. A page never shows the bare id where it knows the name.
+  A page that only mentions a project writes `shortProjectName`
+  (`src/lib/words.ts`): "flokk: rule-driven identity reconciliation" is "flokk".
+  The Projects list, the Overview's heading and the filters that pick a project
+  give the full name.
 - `chip.tsx`: `StateChip` for any stored state word, `EvidenceChip` for how a
   state is known, `Chip` for other labels.
 - `fact-card.tsx`: `FactCard`, one fact on its own card under a quiet heading.
