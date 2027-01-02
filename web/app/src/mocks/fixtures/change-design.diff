@@ -1,0 +1,20 @@
+diff --git a/src/components/ProjectReviews.tsx b/src/components/ProjectReviews.tsx
+index 8ecc2e3..5dbc912 100644
+--- a/src/components/ProjectReviews.tsx
++++ b/src/components/ProjectReviews.tsx
+@@ -26,6 +26,7 @@ export function ProjectReviews({ projectId }: { projectId: string }) {
+             <TableRow>
+               <TableHead>Subject</TableHead>
+               <TableHead>State</TableHead>
++              <TableHead>May it merge?</TableHead>
+               <TableHead>Reviewers</TableHead>
+               <TableHead>Age</TableHead>
+             </TableRow>
+@@ -39,6 +40,7 @@ export function ProjectReviews({ projectId }: { projectId: string }) {
+                   </Link>
+                 </TableCell>
+                 <TableCell>{r.state}</TableCell>
++                <TableCell>{r.gate?.summary ?? ""}</TableCell>
+                 <TableCell>{(r.reviewers ?? []).join(", ")}</TableCell>
+                 <TableCell>{age(r.opened_at)}</TableCell>
+               </TableRow>

@@ -98,6 +98,7 @@ function seed() {
     }),
     "WL-2": taskPage({ id: "WL-2" }),
     "WL-6": taskPage({ id: "WL-6", title: "Plan the follow-up post", state: "draft", display_state: "draft" }),
+    "WL-61": taskPage({ id: "WL-61", title: "Bind a verdict to the commits it read", kind: "feature", state: "in_progress", review: { id: 3, state: "changes_requested", round: 2 } }),
   }
   const activity: Record<string, ActivityRow[]> = {
     "WL-1": [

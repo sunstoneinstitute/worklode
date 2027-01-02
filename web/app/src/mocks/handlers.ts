@@ -285,7 +285,7 @@ export const handlers = [
   }),
 
   // Threads (WL-REQ-1323). Opening checks the anchor's quote against the stored bytes, as the server does.
-  // Reviews are read-only here: the review, its list and its guide (WL-REQ-1775)
+  // A review, its list and its guide (WL-REQ-1775); pages/changereview.ts has a change's diff and writes
   http.get("/api/v1/reviews", async ({ request }) => {
     await delay(LATENCY_MS)
     const query = new URL(request.url).searchParams

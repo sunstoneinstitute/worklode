@@ -378,15 +378,17 @@ func describeReviews(ctx context.Context, db rowsQueryer, reviews []*model.Revie
 		ids = append(ids, r.ID)
 	}
 	rows, err := db.QueryContext(ctx,
-		`SELECT r.id, coalesce(t.project_id, d.project_id, ru.project_id, ''), coalesce(p.key, ''),
-		        coalesce(t.title, d.title, rv.heading, ''), coalesce(d.kind, ''), coalesce(d.number, 0),
-		        coalesce(ru.kind, ''), coalesce(ru.number, 0), coalesce(o.display_name, '')
+		`SELECT r.id, coalesce(t.project_id, d.project_id, ru.project_id, m.project_id, ''), coalesce(p.key, ''),
+		        coalesce(t.title, d.title, rv.heading, pr.title, ''), coalesce(d.kind, ''), coalesce(d.number, 0),
+		        coalesce(ru.kind, ''), coalesce(ru.number, 0), coalesce(pr.url, ''), coalesce(o.display_name, '')
 		   FROM reviews r
 		   LEFT JOIN tasks t ON t.id = r.task_id
 		   LEFT JOIN docs d ON d.id = r.doc_id
 		   LEFT JOIN rules ru ON ru.id = r.rule_id
 		   LEFT JOIN rule_versions rv ON rv.rule_id = ru.id AND rv.version = ru.version
-		   LEFT JOIN projects p ON p.id = coalesce(t.project_id, d.project_id, ru.project_id)
+		   LEFT JOIN project_repos m ON m.repo = r.pr_repo
+		   LEFT JOIN github_pull_requests pr ON pr.repo = r.pr_repo AND pr.number = r.pr_number
+		   LEFT JOIN projects p ON p.id = coalesce(t.project_id, d.project_id, ru.project_id, m.project_id)
 		   LEFT JOIN actors o ON o.id = r.opened_by
 		  WHERE r.id = ANY($1)`, ids)
 	if err != nil {
@@ -395,9 +397,9 @@ func describeReviews(ctx context.Context, db rowsQueryer, reviews []*model.Revie
 	defer rows.Close()
 	for rows.Next() {
 		var id, ruleNumber int64
-		var project, key, title, docKind, ruleKind, openedBy string
+		var project, key, title, docKind, ruleKind, pullURL, openedBy string
 		var docNumber int
-		if err := rows.Scan(&id, &project, &key, &title, &docKind, &docNumber, &ruleKind, &ruleNumber, &openedBy); err != nil {
+		if err := rows.Scan(&id, &project, &key, &title, &docKind, &docNumber, &ruleKind, &ruleNumber, &pullURL, &openedBy); err != nil {
 			return fmt.Errorf("name review subjects: %w", err)
 		}
 		r := byID[id]
@@ -409,7 +411,7 @@ func describeReviews(ctx context.Context, db rowsQueryer, reviews []*model.Revie
 			d := model.Doc{ID: r.Doc, Project: project, ProjectKey: key, Kind: docKind, Number: docNumber}
 			r.SubjectRef, r.SubjectURL = d.FormatRef(), model.DocCanonicalURL(d)
 		case r.PRNumber != 0:
-			r.SubjectRef = fmt.Sprintf("%s#%d", r.PRRepo, r.PRNumber)
+			r.SubjectRef, r.SubjectURL = fmt.Sprintf("%s#%d", r.PRRepo, r.PRNumber), pullURL
 		case r.Rule != 0:
 			r.SubjectRef = designdoc.FormatRuleRef(key, ruleNumber, ruleKind)
 			r.SubjectURL = "/projects/" + project + "/rule/" + strconv.FormatInt(ruleNumber, 10)
@@ -523,8 +525,9 @@ func reviewThreads(ctx context.Context, db rowsQueryer, reviewID int64) ([]model
 }
 
 // ListReviews lists reviews newest-opened last, without threads or rounds.
-// Project keeps the reviews of that project's own subjects; Reviewer keeps the
-// reviews whose roster names that actor; Open keeps the reviews not yet closed.
+// Project keeps the reviews of that project's own subjects, a pull request with
+// no task by its repository; Reviewer keeps the reviews whose roster names that
+// actor; Open keeps the reviews not yet closed.
 // An open review of a change comes with its pull requests and gate.
 func (s *Store) ListReviews(ctx context.Context, p model.ReviewListParams) ([]model.Review, error) {
 	return s.listReviews(ctx, p, nil)
@@ -549,7 +552,8 @@ func (s *Store) listReviews(ctx context.Context, p model.ReviewListParams, keep 
 	if p.Project != "" {
 		add(`EXISTS (SELECT 1 FROM tasks x WHERE x.id = r.task_id AND x.project_id = $?
 		   UNION ALL SELECT 1 FROM docs x WHERE x.id = r.doc_id AND x.project_id = $?
-		   UNION ALL SELECT 1 FROM rules x WHERE x.id = r.rule_id AND x.project_id = $?)`, p.Project)
+		   UNION ALL SELECT 1 FROM rules x WHERE x.id = r.rule_id AND x.project_id = $?
+		   UNION ALL SELECT 1 FROM project_repos x WHERE x.repo = r.pr_repo AND x.project_id = $?)`, p.Project)
 	}
 	if p.Subject != "" {
 		add(`r.subject = $?`, p.Subject)
