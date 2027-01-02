@@ -222,3 +222,17 @@ func TestTxRollsBackOnPanic(t *testing.T) {
 		t.Errorf("n = %d, want 1: the panicking write was kept", n)
 	}
 }
+
+// TestOpenCompilesNoQuery: a query here spends milliseconds on the rows it reads
+// and seconds on being compiled, so no connection of the store compiles any.
+func TestOpenCompilesNoQuery(t *testing.T) {
+	t.Parallel()
+	s := openTestStore(t)
+	var jit string
+	if err := s.db.QueryRowContext(t.Context(), `SHOW jit`).Scan(&jit); err != nil {
+		t.Fatal(err)
+	}
+	if jit != "off" {
+		t.Errorf("jit = %q, want off", jit)
+	}
+}

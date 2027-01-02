@@ -35,6 +35,17 @@ type TaskRef struct {
 	ID    string
 	Title string
 	State string
+	// Since, on an open blocker, is when it was recorded as one: when the oldest
+	// edge that blocks was added, or when a plan's task was created.
+	Since time.Time
+}
+
+// BlockingPlan is an unfinished plan ordered before a task's plan. The order
+// itself carries no time, so Since is when the plan was created: it held
+// nothing before that.
+type BlockingPlan struct {
+	model.DocRef
+	Since time.Time
 }
 
 // ProjectWorkFact is one task's full read-side state: the task itself, its
@@ -49,7 +60,7 @@ type ProjectWorkFact struct {
 	// BlockingPlans are the unfinished plan documents ordered before this
 	// task's plan (WL-REQ-172). A blocking plan still draft has minted no task,
 	// so it appears here with nothing in OpenBlockers.
-	BlockingPlans []model.DocRef
+	BlockingPlans []BlockingPlan
 	Lease         *Lease
 	StateEvent    *EventFact
 }
@@ -170,13 +181,12 @@ func (s *Store) attachOpenBlockers(ctx context.Context, projectID string, facts 
 // blocker of a dependent in projectID's scope, narrowed to taskIDs unless
 // that is nil. withPlans adds the open tasks of the plans a dependent's plan
 // is blockedBy; without it only dependency edges count. The inner query has a
-// row per edge with its type and source, both empty for a plan's task; the
-// outer one gives each pair once.
+// row per edge and per plan's task; the outer one gives each pair once.
 func (s *Store) eachOpenBlocker(ctx context.Context, projectID string, taskIDs []string, withPlans bool,
 	add func(depID string, ref TaskRef)) error {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT DISTINCT dep_id, id, title, state FROM (
-SELECT e.from_task AS dep_id, b.id, b.title, b.state, e.type, e.source
+SELECT dep_id, id, title, state, min(since) FROM (
+SELECT e.from_task AS dep_id, b.id, b.title, b.state, e.created_at AS since
   FROM task_edges e
   JOIN tasks b ON b.id = e.to_task
   JOIN tasks dep ON dep.id = e.from_task
@@ -185,7 +195,7 @@ SELECT e.from_task AS dep_id, b.id, b.title, b.state, e.type, e.source
    AND ($1 = '' OR dep.project_id = $1)
    AND ($2::text[] IS NULL OR dep.id = ANY($2))
 UNION ALL
-SELECT dep.id, b.id, b.title, b.state, '', ''
+SELECT dep.id, b.id, b.title, b.state, b.created_at
   FROM tasks dep
   JOIN doc_edges de ON de.type = 'blockedBy' AND de.from_doc = dep.plan_doc
   JOIN tasks b ON b.plan_doc = de.to_doc
@@ -195,7 +205,9 @@ SELECT dep.id, b.id, b.title, b.state, '', ''
    AND NOT `+taskClosed("b")+`
    AND dep.deleted_at IS NULL
    AND ($1 = '' OR dep.project_id = $1)
-   AND ($2::text[] IS NULL OR dep.id = ANY($2))) o`, projectID, taskIDs, withPlans)
+   AND ($2::text[] IS NULL OR dep.id = ANY($2))) o
+ GROUP BY dep_id, id, title, state
+ ORDER BY dep_id, id`, projectID, taskIDs, withPlans)
 	if err != nil {
 		return fmt.Errorf("open blockers: %w", err)
 	}
@@ -204,9 +216,10 @@ SELECT dep.id, b.id, b.title, b.state, '', ''
 	for rows.Next() {
 		var depID string
 		var ref TaskRef
-		if err := rows.Scan(&depID, &ref.ID, &ref.Title, &ref.State); err != nil {
+		if err := rows.Scan(&depID, &ref.ID, &ref.Title, &ref.State, &ref.Since); err != nil {
 			return fmt.Errorf("scan open blocker: %w", err)
 		}
+		ref.Since = ref.Since.UTC()
 		add(depID, ref)
 	}
 	if err := rows.Err(); err != nil {
@@ -223,7 +236,7 @@ SELECT dep.id, b.id, b.title, b.state, '', ''
 // Claim then refuses is worse than no badge at all.
 func (s *Store) attachBlockingPlans(ctx context.Context, projectID string, facts map[string]*ProjectWorkFact) error {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT DISTINCT dep.id, bd.id, bd.slug, coalesce(`+docRefSQL("bp", "bd")+`, bd.slug), bd.title, bd.status
+SELECT DISTINCT dep.id, bd.id, bd.slug, coalesce(`+docRefSQL("bp", "bd")+`, bd.slug), bd.title, bd.status, bd.created_at
   FROM tasks dep
   JOIN doc_edges de ON de.type = 'blockedBy' AND de.from_doc = dep.plan_doc
   JOIN docs bd ON bd.id = de.to_doc
@@ -240,11 +253,12 @@ SELECT DISTINCT dep.id, bd.id, bd.slug, coalesce(`+docRefSQL("bp", "bd")+`, bd.s
 
 	for rows.Next() {
 		var depID string
-		var ref model.DocRef
-		if err := rows.Scan(&depID, &ref.ID, &ref.Slug, &ref.Ref, &ref.Title, &ref.Status); err != nil {
+		var ref BlockingPlan
+		if err := rows.Scan(&depID, &ref.ID, &ref.Slug, &ref.Ref, &ref.Title, &ref.Status, &ref.Since); err != nil {
 			return fmt.Errorf("scan blocking plan: %w", err)
 		}
 		if f, ok := facts[depID]; ok {
+			ref.Since = ref.Since.UTC()
 			f.BlockingPlans = append(f.BlockingPlans, ref)
 		}
 	}

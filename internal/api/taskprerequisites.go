@@ -29,6 +29,8 @@ func taskPrerequisites(tree model.BlockerTree) *model.TaskPrerequisites {
 		return nil
 	}
 	root := tree.Root
+	// The target turns up below itself on a loop, and that reference names it
+	rootRef := model.PrerequisiteNode{ID: root, Ref: true, Cycle: true}
 	info := map[string]*model.PrerequisiteNode{}
 	dependsOn := map[string][]string{}
 	seen := map[[2]string]bool{}
@@ -38,6 +40,9 @@ func taskPrerequisites(tree model.BlockerTree) *model.TaskPrerequisites {
 	for _, b := range tree.Blockers {
 		if b.ID != root && info[b.ID] == nil {
 			info[b.ID] = &model.PrerequisiteNode{ID: b.ID, Title: b.Title, State: b.State}
+		}
+		if b.ID == root {
+			rootRef.Title, rootRef.State = b.Title, model.DisplayState(b.State, true)
 		}
 		edge := [2]string{b.Via, b.ID}
 		k := model.DependencyStage(b.Kind)
@@ -129,7 +134,9 @@ func taskPrerequisites(tree model.BlockerTree) *model.TaskPrerequisites {
 			kind := strings.Join(kinds[[2]string{u, c}], ", ")
 			switch {
 			case c == root:
-				out = append(out, model.PrerequisiteNode{ID: root, Kinds: kind, Ref: true, Cycle: true})
+				n := rootRef
+				n.Kinds = kind
+				out = append(out, n)
 			case !drawn[c]:
 				// Past the cap: counted in Hidden, carried by the list.
 			case parent[c] == u:

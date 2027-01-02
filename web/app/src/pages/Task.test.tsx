@@ -101,6 +101,22 @@ describe("the task page (WL-REQ-1755)", () => {
     expect(within(prerequisites).getByText("Full list, nearest first").closest("details")).toHaveTextContent("needed by WL-1 (build), WL-7 (build)")
   })
 
+  it("marks the prerequisites that open onto a level of their own, and only those", async () => {
+    await renderApp("/projects/p1/feature/1")
+    const prerequisites = await open("Prerequisites")
+    const marked = within(prerequisites).getAllByRole("img", { name: "Opens the level below." }).map((mark) => mark.closest("[id^=prerequisite-]")!.id)
+    expect(marked).toEqual(["prerequisite-WL-7"])
+  })
+
+  it("names the task itself where its prerequisites loop back to it", async () => {
+    const loops = taskDb.tasks["WL-1"]!
+    const back = (title?: string) => ({ id: "WL-1", title, ref: true, cycle: true, kinds: "build" })
+    loops.prerequisites = { remaining: 1, direct: 1, cycle: ["WL-7"], tree: [{ id: "WL-7", title: "Agree the tone of voice", state: "blocked", levels: 1, children: [back("Write the launch copy"), back()] }], list: [] }
+    await renderApp("/projects/p1/feature/1")
+    const links = within(await open("Prerequisites")).getAllByText("WL-1", { exact: false, selector: "a[title]" })
+    expect(links.map((link) => link.title)).toEqual(["WL-1: Write the launch copy", "WL-1"])
+  })
+
   it("names every kind of link the task has, and no other", async () => {
     await renderApp("/projects/p1/feature/1")
     const edges = await open("Links to other tasks and rules")

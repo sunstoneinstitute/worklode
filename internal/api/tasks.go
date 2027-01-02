@@ -256,12 +256,7 @@ func (s *server) getTask(w http.ResponseWriter, r *http.Request) {
 		s.mapStoreErr(w, err)
 		return
 	}
-	blocked, err := s.st.BlockedTaskIDs(r.Context())
-	if err != nil {
-		s.mapStoreErr(w, err)
-		return
-	}
-	resp, err := s.taskDetail(r.Context(), subjectFrom(r), t, blocked, p)
+	resp, err := s.taskDetail(r.Context(), subjectFrom(r), t, p)
 	if err != nil {
 		s.mapStoreErr(w, err)
 		return
@@ -270,10 +265,13 @@ func (s *server) getTask(w http.ResponseWriter, r *http.Request) {
 }
 
 // taskDetail assembles t's full detail for sub, with the body in the form p
-// asks for. blocked is store.BlockedTaskIDs. GET /api/v1/tasks/{id} and its
-// page sibling both answer with it.
-func (s *server) taskDetail(ctx context.Context, sub Subject, t *model.Task, blocked map[string]bool, p model.BodyParams) (*model.TaskDetail, error) {
+// asks for. GET /api/v1/tasks/{id} and its page sibling both answer with it.
+func (s *server) taskDetail(ctx context.Context, sub Subject, t *model.Task, p model.BodyParams) (*model.TaskDetail, error) {
 	id := t.ID // not the path's id: GetTask follows a rename
+	blocked, err := s.st.BlockedAmong(ctx, []string{id})
+	if err != nil {
+		return nil, err
+	}
 	resp := &model.TaskDetail{Task: *t, Blocked: blocked[id]}
 	out, in, err := s.st.ListEdges(ctx, id)
 	if err != nil {

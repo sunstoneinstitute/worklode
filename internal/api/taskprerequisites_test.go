@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -140,6 +141,25 @@ func TestPrerequisitesViewKinds(t *testing.T) {
 	}
 	if want := []string{"WL-1", "WL-2 (spec)"}; !slices.Equal(v.List[1].NeededBy, want) {
 		t.Errorf("WL-3 needed by %v, want %v", v.List[1].NeededBy, want)
+	}
+}
+
+// TestPrerequisitesViewNamesTheTargetOnALoop: the reference that leads back to
+// the task itself carries its title and state, as every other reference does,
+// also when the task depends on itself directly.
+func TestPrerequisitesViewNamesTheTargetOnALoop(t *testing.T) {
+	v := taskPrerequisites(model.BlockerTree{Root: "WL-1", Blockers: []model.BlockerNode{
+		{ID: "WL-1", Title: "First", State: "ready", Via: "WL-1", Depth: 1, Cycle: true, Kind: "buildDependsOn"},
+		{ID: "WL-2", Title: "Second", State: "ready", Via: "WL-1", Depth: 1, Kind: "specDependsOn"},
+		{ID: "WL-1", Title: "First", State: "ready", Via: "WL-2", Depth: 2, Cycle: true, Kind: "specDependsOn"},
+	}})
+	back := model.PrerequisiteNode{ID: "WL-1", Title: "First", State: "blocked", Kinds: "build", Ref: true, Cycle: true}
+	if len(v.Tree) != 2 || !reflect.DeepEqual(v.Tree[0], back) {
+		t.Fatalf("tree = %+v, want the task's own reference %+v first", v.Tree, back)
+	}
+	back.Kinds = "spec"
+	if kids := v.Tree[1].Children; len(kids) != 1 || !reflect.DeepEqual(kids[0], back) {
+		t.Errorf("WL-2 children = %+v, want %+v", kids, back)
 	}
 }
 

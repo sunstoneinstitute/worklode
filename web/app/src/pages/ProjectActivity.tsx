@@ -11,9 +11,10 @@ import { Time } from "@/components/view/time"
 
 type Entry = components["schemas"]["ProjectActivityEntry"]
 
-// One request looks through a bounded stretch of the whole log, so a quiet
-// project's page can come back short. The page asks on by itself until it has
-// ENOUGH entries, for at most STRETCH requests, then leaves it to the reader.
+// The server finds a project's events however old they are, but a page can come
+// back short where many of them are not this reader's to see. The page then asks
+// on by itself until it has ENOUGH entries, for at most STRETCH requests, and
+// leaves the rest to the reader.
 const ENOUGH = 20
 const STRETCH = 10
 

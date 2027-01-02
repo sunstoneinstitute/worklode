@@ -297,11 +297,23 @@ func (s *server) getProjectActivity(w http.ResponseWriter, r *http.Request) {
 
 // projectEventPage reads events matching f from f.Before down, newest first,
 // and keeps those attributed to project that sub may read (visibleEvents)
-// until it holds limit of them or has examined budget. next is the id to
-// continue below, 0 once the oldest event was examined.
+// until it holds limit of them. next is the id to continue below, 0 once the
+// oldest event was examined.
+//
+// It examines budget events of the whole log first, which fills the page of a
+// project with recent events, and then budget events that name something of the
+// project (EventFilter.Project), which finds the last ones of a quiet project
+// however old they are. A page is short with a next only when event attribution
+// or visibility turned down that many of those.
 func (s *server) projectEventPage(ctx context.Context, sub Subject, project string, f store.EventFilter, limit, budget int) (out []store.Event, outAttrs []model.EventAttribution, next int64, err error) {
-	for budget > 0 {
-		f.Limit = min(budget, store.MaxEventListLimit)
+	for left := budget; ; {
+		if left <= 0 {
+			if f.Project != "" {
+				return out, outAttrs, next, nil
+			}
+			f.Project, left = project, budget
+		}
+		f.Limit = min(left, store.MaxEventListLimit)
 		page, err := s.st.ListEvents(ctx, f)
 		if err != nil {
 			return nil, nil, 0, err
@@ -332,10 +344,9 @@ func (s *server) projectEventPage(ctx context.Context, sub Subject, project stri
 		if len(out) == limit {
 			return out, outAttrs, next, nil
 		}
-		budget -= len(page)
+		left -= len(page)
 		f.Before = next
 	}
-	return out, outAttrs, next, nil
 }
 
 // activityEntries words attributed events. projects names, event by event, the

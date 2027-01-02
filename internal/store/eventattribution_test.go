@@ -1,11 +1,14 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/sunstoneinstitute/worklode/internal/model"
@@ -124,4 +127,98 @@ func TestAttributeEvents(t *testing.T) {
 	if !reflect.DeepEqual(got[len(cases)], model.EventAttribution{}) {
 		t.Errorf("non-object payload: got %+v, want unattributed", got[len(cases)])
 	}
+
+	// EventFilter.Project lets every event of the project through, whichever
+	// key names it, and none that names nothing of the project.
+	if err := s.CreateProject(ctx, "p2", "P2", "PTWO"); err != nil {
+		t.Fatal(err)
+	}
+	other := createTask(t, s, s.Now(), TaskInput{ProjectID: "p2", Title: "elsewhere", Kind: "feature", Priority: "medium", CreatedBy: "stig"})
+	both := map[string]any{"tasks": []string{other.ID, t2.ID}}
+	oldRef := map[string]any{"rule": "P1-RULE-00" + strconv.FormatInt(rule.Number, 10)}
+	mine, recorded := map[string]bool{"both projects": true, "a rule by its former kind": true}, map[string]string{}
+	record := func(name string, payload any) {
+		t.Helper()
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.RecordEvent(ctx, "cli", nextExt(t), "subject.test", raw, nil); err != nil {
+			t.Fatalf("record %s: %v", name, err)
+		}
+		recorded[string(mustCompact(t, raw))] = name
+	}
+	for i, c := range cases {
+		record(c.name, c.payload)
+		if got[i].Kind != "" && got[i].AttributedTo("p1", "") {
+			mine[c.name] = true
+		}
+	}
+	record("both projects", both)
+	record("a rule by its former kind", oldRef)
+	record("other project", map[string]any{"task": other.ID})
+	// A producer's odd payload is recorded like any other.
+	record("odd values", map[string]any{"task": 7, "tasks": "P1-1", "rules": map[string]any{"a": 1}, "project": []string{"p1"}})
+	record("no object", []string{"task"})
+	record("long id", map[string]any{"task": strings.Repeat("x", 20000)})
+
+	all := pollListEvents(t, ctx, s, EventFilter{Type: "subject.test"}, len(recorded))
+	attrs, err := s.AttributeEvents(ctx, all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, e := range all {
+		name := recorded[string(mustCompact(t, e.Payload))]
+		if is := attrs[i].Kind != "" && attrs[i].AttributedTo("p1", ""); is != mine[name] {
+			t.Errorf("%s is the project's: %v, want %v", name, is, mine[name])
+		}
+	}
+	var let []string
+	for _, latest := range []bool{true, false} {
+		kept, err := s.ListEvents(ctx, EventFilter{Type: "subject.test", Project: "p1", Latest: latest})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.IsSortedFunc(kept, func(a, b Event) int {
+			if latest {
+				a, b = b, a
+			}
+			return cmp.Compare(a.ID, b.ID)
+		}) {
+			t.Errorf("latest %v: events out of order", latest)
+		}
+		names := map[string]bool{}
+		for _, e := range kept {
+			names[recorded[string(mustCompact(t, e.Payload))]] = true
+		}
+		for name := range mine {
+			if !names[name] {
+				t.Errorf("latest %v: the project's event %q is missing", latest, name)
+			}
+		}
+		let = let[:0]
+		for name := range names {
+			if !mine[name] {
+				let = append(let, name)
+			}
+		}
+	}
+	// Named by a later key than the one that decides: attribution's to refuse.
+	if !slices.Equal(let, []string{"missing entity"}) {
+		t.Errorf("events of nothing in the project that came through: %q", let)
+	}
+}
+
+// mustCompact gives a JSON text one spelling, whether Postgres or Go wrote it.
+func mustCompact(t *testing.T, raw []byte) []byte {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }

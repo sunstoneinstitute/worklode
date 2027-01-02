@@ -84,7 +84,6 @@ func (s *server) getInbox(w http.ResponseWriter, r *http.Request) {
 	buckets := assembleInbox(inboxInputs{
 		ActorID: actorID, ActorLogin: actor.GitHubUsername, Groups: actor.Groups, SentBack: sentBack,
 		Reviews: reviews, Changes: changes, Facts: facts, Membership: membership, Led: led, Keys: keys,
-		Now: s.st.Now(),
 	})
 	outcome := inboxRenderRendered
 	if len(buckets) == 0 {
@@ -138,7 +137,6 @@ type inboxInputs struct {
 	Membership map[string]bool      // project id -> member
 	Led        map[string]bool      // project id -> is_lead
 	Keys       map[string]string    // project id -> key, for a task's canonical URL
-	Now        time.Time
 }
 
 // activeTaskStates are the states WL-REQ-347 calls in-progress work. It matches
@@ -203,7 +201,7 @@ func assembleInbox(in inboxInputs) []model.InboxBucket {
 	}
 	assignedReviews, ownedReviews := items(assignedD), items(ownedD)
 
-	pos := concernPositions(in.Facts, in.Membership, in.Now)
+	pos := concernPositions(in.Facts, in.Membership)
 	// An idea that was sent back waits for the role that did so, and not for the
 	// person who adopted it (WL-REQ-1609).
 	sentBack := make(map[string]store.IdeaSentBack, len(in.SentBack))
@@ -254,10 +252,10 @@ func authored(prAuthor, actorLogin string) bool {
 // all-projects fact set, and only then are concerns dropped when nothing they
 // hold sits in a project the actor belongs to. A task held by two roots takes
 // the better position. Tasks no concern holds are absent.
-func concernPositions(facts []store.ProjectWorkFact, membership map[string]bool, now time.Time) map[string]int {
+func concernPositions(facts []store.ProjectWorkFact, membership map[string]bool) map[string]int {
 	out := map[string]int{}
 	rank := 0
-	roots, _ := rankConcernRoots(facts, now)
+	roots, _ := rankConcernRoots(facts)
 	for _, r := range roots {
 		member := false
 		for _, h := range r.root.held {

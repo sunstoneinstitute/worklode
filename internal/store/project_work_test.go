@@ -371,3 +371,46 @@ func TestListProjectWorkFactsBlockedByDraftPlan(t *testing.T) {
 		t.Errorf("Blocked() = false for %s, which Claim refuses (draft plan C holds it)", blocked[0])
 	}
 }
+
+// TestListProjectWorkFactsSaysSinceWhenHeld: a blocker carries the time its
+// oldest blocking edge was added, and a blocking plan the time it was created.
+func TestListProjectWorkFactsSaysSinceWhenHeld(t *testing.T) {
+	t.Parallel()
+	s := openDocStore(t)
+	first := mintReadyPlan(t, s, "plan-a", planTaskBody("", "Plan A"))[0]
+	dependent := mintReadyPlan(t, s, "plan-b", planTaskBody("blockedBy: plan-a\n", "Plan B"))[0]
+	other := mintReadyPlan(t, s, "plan-c", planTaskBody("", "Plan C"))[0]
+	old, older := taskTestNow.Add(-72*time.Hour), taskTestNow.Add(-90*24*time.Hour)
+	for _, e := range []struct {
+		typ string
+		at  time.Time
+	}{{"buildDependsOn", old}, {"specDependsOn", older}} {
+		if err := addEdge(t, s, dependent, other, e.typ); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.DBForTests().Exec(`UPDATE task_edges SET created_at = $1 WHERE from_task = $2 AND type = $3`, e.at, dependent, e.typ); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.DBForTests().Exec(`UPDATE docs SET created_at = $1 WHERE slug = 'plan-a'`, older); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DBForTests().Exec(`UPDATE tasks SET created_at = $1 WHERE id = $2`, old, first); err != nil {
+		t.Fatal(err)
+	}
+	facts, err := s.ListProjectWorkFacts(t.Context(), "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep := factFor(t, facts, dependent)
+	since := map[string]time.Time{}
+	for _, b := range dep.OpenBlockers {
+		since[b.ID] = b.Since
+	}
+	if len(dep.OpenBlockers) != 2 || !since[other].Equal(older) || !since[first].Equal(old) {
+		t.Errorf("OpenBlockers = %+v, want %s since %v and %s since %v", dep.OpenBlockers, other, older, first, old)
+	}
+	if len(dep.BlockingPlans) != 1 || !dep.BlockingPlans[0].Since.Equal(older) {
+		t.Errorf("BlockingPlans = %+v, want plan-a since %v", dep.BlockingPlans, older)
+	}
+}

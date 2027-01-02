@@ -561,6 +561,11 @@ type EventFilter struct {
 	// Activity page.
 	Families []string
 	NotTypes []string
+	// Project keeps the events whose payload names the project or something in
+	// it, by way of an index, so old events cost no more than new ones. It can
+	// let through an event AttributeEvents gives to another project, and it
+	// drops none of this one's: AttributeEvents still decides.
+	Project string
 }
 
 // MaxEventListLimit is both the default and the cap for ListEvents: a
@@ -616,6 +621,22 @@ func listEventsSQL(f EventFilter) (string, []any) {
 		limit = MaxEventListLimit
 	}
 	page := " ORDER BY " + order + " LIMIT " + args.next(limit)
+	if f.Project != "" {
+		if len(f.Families) > 0 {
+			where += " AND split_part(type, '.', 1) = ANY(" + args.next(f.Families) + ")"
+		}
+		// One index probe for each thing in the project. The OFFSET holds the
+		// planner to that, and the other conditions stay outside it, because every
+		// other plan takes minutes for a project of ten thousand tasks: one probe
+		// for them all, each event held against each of them, or a walk of the
+		// ids below Before for each of them.
+		return `SELECT ` + eventColumns + ` FROM events WHERE id IN (
+		    SELECT DISTINCT id FROM (` + projectSubjects(args.next(f.Project)) + `) s(subject)
+		     CROSS JOIN LATERAL (SELECT id, type, txid, received_at FROM events
+		                          WHERE event_subjects(payload) @> ARRAY[left(s.subject, 200)] OFFSET 0) e
+		     WHERE ` + where + skip + page + `)
+		 ORDER BY ` + order, args.vals
+	}
 	if len(f.Families) == 0 {
 		return `SELECT ` + eventColumns + ` FROM events WHERE ` + where + skip + page, args.vals
 	}

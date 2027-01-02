@@ -411,6 +411,55 @@ func TestReviewedThroughNow(t *testing.T) {
 	wantCursor(t, st, "grace", cutoff)
 }
 
+// TestBriefCoversOnlyWhatItSays: a brief that was cut short says until when it
+// reaches, and reviewing it leaves everything after that, what was recorded
+// while the page was open included, for the next one.
+func TestBriefCoversOnlyWhatItSays(t *testing.T) {
+	t.Parallel()
+	st, h, session := briefMember(t)
+	seedBriefTasks(t, st, "grace", 3)
+	lineOf := func(b *model.MorningBrief) []string { return kindTexts(b.Groups[0].Outcomes) }
+
+	briefEvent(t, st, "task.done", "WL-1")
+	// More than one brief reads, a minute apart
+	if _, err := st.DBForTests().Exec(`
+INSERT INTO events (source, external_id, type, payload, received_at)
+SELECT 'system', 'bulk-' || n, 'task.updated', '{"project":"proj1","task":"WL-1"}', '2026-01-01T00:00:00Z'::timestamptz + n * interval '1 minute'
+  FROM generate_series(1, 2100) n`); err != nil {
+		t.Fatal(err)
+	}
+	briefEvent(t, st, "task.done", "WL-2")
+
+	first := pollHome(t, h, session, func(b *model.MorningBrief) bool { return b.Truncated }).Brief
+	var at time.Time
+	if err := st.DBForTests().QueryRow(`SELECT received_at FROM events WHERE id = $1`, first.Cutoff).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	if first.CutoffAt == nil || !first.CutoffAt.Equal(at) || at.Year() != 2026 {
+		t.Fatalf("cutoff_at = %v, want the time of event %d, %v", first.CutoffAt, first.Cutoff, at)
+	}
+	if got := lineOf(first); len(got) != 1 || !strings.Contains(got[0], "WL-1") {
+		t.Errorf("outcomes = %q, want WL-1 alone", got)
+	}
+
+	late := briefEvent(t, st, "task.done", "WL-3")
+	if rr := postReviewed(h, session, cutoffBody(first.Cutoff), nil); rr.Code != http.StatusNoContent {
+		t.Fatalf("reviewed = %d, want 204; body %s", rr.Code, rr.Body)
+	}
+	wantCursor(t, st, "grace", first.Cutoff)
+	rest := pollHome(t, h, session, func(b *model.MorningBrief) bool { return b.Cutoff == late }).Brief
+	if got := lineOf(rest); rest.Truncated || len(got) != 2 || !strings.Contains(got[0], "WL-2") || !strings.Contains(got[1], "WL-3") {
+		t.Errorf("next brief = %+v with outcomes %q, want WL-2 and the late WL-3", rest, got)
+	}
+
+	if rr := postReviewed(h, session, cutoffBody(late), nil); rr.Code != http.StatusNoContent {
+		t.Fatalf("reviewed = %d, want 204; body %s", rr.Code, rr.Body)
+	}
+	if b := getHomeAs(t, h, session).Brief; b != nil {
+		t.Errorf("brief = %+v, want none once everything was reviewed", b)
+	}
+}
+
 // TestReviewedThroughNowRefusals covers what the act refuses: no live session,
 // a bearer token (WL-REQ-1771), a cross-origin post, a cutoff that is not a
 // positive number, and one beyond the event-log horizon — the forged value

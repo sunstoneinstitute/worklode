@@ -38,9 +38,11 @@ type HomeCard struct {
 // MorningBrief is the brief a person reads on Home (WL-REQ-1768), not a
 // task's Brief. Cutoff is the newest event it covers, the value
 // "Reviewed through now" sends back; CanReview is false when that would move
-// nothing.
+// nothing. CutoffAt is when that event was recorded: what came after it is in
+// the next brief. It is absent when CanReview is false.
 type MorningBrief struct {
 	Cutoff    int64               `json:"cutoff"`
+	CutoffAt  *time.Time          `json:"cutoff_at,omitempty"`
 	CanReview bool                `json:"can_review"`
 	Truncated bool                `json:"truncated"` // more events follow Cutoff
 	Shown     int                 `json:"shown"`     // events read, for the truncation line

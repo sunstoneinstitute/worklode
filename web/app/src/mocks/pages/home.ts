@@ -38,6 +38,7 @@ function seed(): Home {
     ],
     brief: {
       cutoff: 412,
+      cutoff_at: "2026-10-05T09:00:00Z",
       can_review: true,
       truncated: false,
       shown: 7,

@@ -24,20 +24,33 @@ const blockerColumns = `blocked, id, title, state, project_id, kind, source`
 //
 // It binds `e`, `b`, `dep` and `de` on top of the aliases taskClosed and
 // deployHolds bind.
-var blockerRelation = `
-	SELECT e.from_task AS blocked, b.id, b.title, b.state, b.project_id, ` + dependencyKind + `, e.source
+var blockerRelation = blockerRelationWhere("true", "true")
+
+// blockersOf is blockerRelation for the one blocked task id names, an SQL
+// expression.
+func blockersOf(id string) string {
+	return blockerRelationWhere("e.from_task = "+id, "dep.id = "+id)
+}
+
+// blockerRelationWhere is blockerRelation narrowed by a condition on the edge `e`
+// for its first half and one on the blocked task `dep` for its second.
+func blockerRelationWhere(ofEdge, ofDep string) string {
+	return `
+	SELECT e.from_task AS blocked, b.id, b.title, b.state, b.project_id, ` + dependencyKind + ` AS kind, e.source
 	  FROM task_edges e
 	  JOIN tasks b ON b.id = e.to_task
-	 WHERE ` + edgeBlocks + ` OR ` + deployHolds + `
+	 WHERE ` + ofEdge + ` AND (` + edgeBlocks + ` OR ` + deployHolds + `)
 	UNION
 	SELECT dep.id AS blocked, b.id, b.title, b.state, b.project_id, '', ''
 	  FROM tasks dep
 	  JOIN doc_edges de ON de.type = 'blockedBy' AND de.from_doc = dep.plan_doc
 	  JOIN tasks b ON b.plan_doc = de.to_doc
-	 WHERE dep.deleted_at IS NULL
+	 WHERE ` + ofDep + `
+	   AND dep.deleted_at IS NULL
 	   AND b.deleted_at IS NULL
 	   AND NOT ` + taskClosed("b") + `
 	   AND ` + planOnlyBlocks
+}
 
 // BlockerTree returns every open task transitively blocking rootID, plus the
 // unfinished plans ordered before rootID's own plan. ErrNotFound when rootID
@@ -55,10 +68,9 @@ var blockerRelation = `
 // written before that check may hold one, so this query must survive one, and
 // a renderer must not expand a node it marks.
 //
-// The blocker relation is computed whole (Postgres materialises a CTE that is
-// referenced twice), not narrowed to the tree. That is the same shape and
-// cost class as AllDependsOnEdges + ClosedTaskIDs, which /frontier pays on every
-// call; narrow it only if the edge set ever grows enough to measure.
+// The blocker relation is followed from rootID, a task at a time, and not
+// computed whole: what the tree costs depends on the tree, not on how many
+// tasks the instance holds.
 func (s *Store) BlockerTree(ctx context.Context, rootID string) (model.BlockerTree, error) {
 	out := model.BlockerTree{
 		Root:     rootID,
@@ -69,7 +81,11 @@ func (s *Store) BlockerTree(ctx context.Context, rootID string) (model.BlockerTr
 	}
 
 	rows, err := s.db.QueryContext(ctx, `
-WITH RECURSIVE blockers(`+blockerColumns+`) AS (`+blockerRelation+`),
+WITH RECURSIVE blockers(`+blockerColumns+`) AS (
+    SELECT * FROM (`+blockersOf("$1")+`) direct
+  UNION
+    SELECT next.* FROM blockers p CROSS JOIN LATERAL (`+blockersOf("p.id")+`) next
+),
 tree(id, title, state, project_id, via, depth) AS (
     SELECT id, title, state, project_id, blocked, 1
       FROM blockers WHERE blocked = $1

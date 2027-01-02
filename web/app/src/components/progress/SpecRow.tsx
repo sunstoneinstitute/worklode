@@ -172,7 +172,7 @@ function useKeptFocus(spec: ProgressSpec) {
 
 function DocLink({ refId, href, title }: { refId: string; href?: string; title?: string }) {
   return (
-    <AppLink href={href || `/${refId}`} title={`${refId} · ${title ?? ""}`} className="font-medium whitespace-nowrap">
+    <AppLink href={href || `/${refId}`} title={[refId, title].filter(Boolean).join(" · ")} className="font-medium whitespace-nowrap">
       {refId}
     </AppLink>
   )

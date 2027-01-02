@@ -6,6 +6,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -15,7 +16,7 @@ import (
 	migratepgx "github.com/golang-migrate/migrate/v4/database/pgx/v5"
 	"github.com/golang-migrate/migrate/v4/source"
 	_ "github.com/golang-migrate/migrate/v4/source/file"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 // Store wraps the Postgres connection pool.
@@ -33,10 +34,11 @@ type Store struct {
 // are responsible for applying migrations (see Migrate) before relying on
 // the schema being present — Open does not do this implicitly.
 func Open(dsn string, opts ...Option) (*Store, error) {
-	db, err := sql.Open("pgx", dsn)
+	connector, err := stdlib.GetDefaultDriver().(driver.DriverContext).OpenConnector(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open postgres: %w", err)
 	}
+	db := sql.OpenDB(withoutJIT{connector})
 	db.SetMaxOpenConns(16)
 	db.SetMaxIdleConns(4)
 	db.SetConnMaxLifetime(30 * time.Minute)
@@ -45,6 +47,24 @@ func Open(dsn string, opts ...Option) (*Store, error) {
 		o(st)
 	}
 	return st, nil
+}
+
+// withoutJIT opens connections on which Postgres compiles no query to machine
+// code. Every query here reads a few rows through long conditions, such as the
+// ones that say what blocks what: compiling one takes seconds, running it takes
+// milliseconds.
+type withoutJIT struct{ driver.Connector }
+
+func (c withoutJIT) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.Connector.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := conn.(driver.ExecerContext).ExecContext(ctx, "SET jit = off", nil); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("turn jit off: %w", err)
+	}
+	return conn, nil
 }
 
 // SetNowFunc overrides the clock used for timestamps written by the store
