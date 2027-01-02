@@ -5,6 +5,7 @@ import { ProjectToolbar } from "@/components/ProjectToolbar"
 import { LoadError } from "@/components/ui/load-state"
 import { AppLink } from "@/components/view/app-link"
 import { Main } from "@/components/view/main"
+import { shortProjectName } from "@/lib/words"
 import { NotFound } from "@/pages/NotFound"
 
 /**
@@ -64,7 +65,7 @@ function Toolbar({ projectId }: { projectId: string }) {
       <nav aria-label="Breadcrumb" className="px-5 pt-5 text-13 wrap-anywhere text-text-primary lg:hidden">
         <AppLink href="/projects">Projects</AppLink>
         {" / "}
-        <AppLink href={`/projects/${encodeURIComponent(projectId)}`}>{name}</AppLink>
+        <AppLink href={`/projects/${encodeURIComponent(projectId)}`}>{shortProjectName(name)}</AppLink>
       </nav>
     </>
   )

@@ -9,6 +9,7 @@ import { FilterSelect } from "@/components/view/filters"
 import { Empty, Page, QueryPart } from "@/components/view/page"
 import { ScrollTable } from "@/components/view/scroll-table"
 import { Time } from "@/components/view/time"
+import { shortProjectName } from "@/lib/words"
 
 type Delivery = components["schemas"]["Delivery"]
 
@@ -87,7 +88,7 @@ function DeliveryRow({ delivery }: { delivery: Delivery }) {
         <p className={DETAIL}>
           {delivery.id} ·{" "}
           <AppLink href={`/projects/${delivery.project}`} title={delivery.project} className="wrap-anywhere">
-            {delivery.project_name || delivery.project}
+            {shortProjectName(delivery.project_name) || delivery.project}
           </AppLink>
         </p>
         {delivery.milestone_title ? <p className={`${DETAIL} wrap-anywhere`}>For {delivery.milestone_title}</p> : null}

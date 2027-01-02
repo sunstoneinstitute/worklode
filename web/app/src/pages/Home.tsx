@@ -10,6 +10,7 @@ import { Empty, Fact, Page, QueryPart, Section } from "@/components/view/page"
 import { Time } from "@/components/view/time"
 import { TwoStepButton } from "@/components/view/two-step-button"
 import { initials } from "@/lib/initials"
+import { shortProjectName } from "@/lib/words"
 
 type Schemas = components["schemas"]
 
@@ -99,7 +100,7 @@ function BriefGroup({ group }: { group: Schemas["MorningBriefGroup"] }) {
     <div className="flex min-w-0 flex-col gap-3 border-b border-divider-line/25 pb-5">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h3 className="text-base font-medium wrap-anywhere">
-          <AppLink href={`/projects/${group.project}`}>{group.name}</AppLink>
+          <AppLink href={`/projects/${group.project}`}>{shortProjectName(group.name)}</AppLink>
         </h3>
         {group.focus_note ? <span className="wrap-anywhere text-text-primary/75">{group.focus_note}</span> : null}
       </div>

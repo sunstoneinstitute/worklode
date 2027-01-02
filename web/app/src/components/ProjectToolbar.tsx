@@ -4,6 +4,7 @@ import { MoreIcon } from "@/components/icons"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { AppLink } from "@/components/view/app-link"
 import { isCurrentItem, projectNavItems } from "@/lib/project-nav"
+import { shortProjectName } from "@/lib/words"
 
 // 20px (Header's own px-5) + 43px (Header's lg icon width, w-10.75) + 10px
 // (Header's icon-to-text gap-2.5) — the exact left edge of "Worklode" in
@@ -64,7 +65,7 @@ export function ProjectToolbar({
             Projects
           </Link>
           {" / "}
-          {projectName}
+          {shortProjectName(projectName)}
         </p>
       </div>
 

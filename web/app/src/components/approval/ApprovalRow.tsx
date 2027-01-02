@@ -5,6 +5,7 @@ import { Chip } from "@/components/view/chip"
 import { Fact } from "@/components/view/page"
 import { Row } from "@/components/view/row-list"
 import { Time } from "@/components/view/time"
+import { shortProjectName } from "@/lib/words"
 import { ApprovalDecision } from "./ApprovalDecision"
 import { Lane } from "./Lane"
 import { SubjectVersion, Version } from "./Version"
@@ -23,7 +24,7 @@ export function ApprovalRow({ approval, inProject = false, loading, onDecided }:
         <span>
           {kindName(approval.entity_kind)} <span className="font-mono">{approval.entity_ref}</span>
         </span>
-        {approval.project && !inProject ? <AppLink href={`/projects/${approval.project}`}>{approval.project_name || approval.project}</AppLink> : null}
+        {approval.project && !inProject ? <AppLink href={`/projects/${approval.project}`}>{shortProjectName(approval.project_name) || approval.project}</AppLink> : null}
         {approval.task ? <AppLink href={`/tasks/${approval.task}`}>{approval.task}</AppLink> : null}
         {/* A pull request's version is a commit, named here as GitHub does; its approval page has it in full. An impact review's is a pair. */}
         {version && (approval.entity_kind !== "pr" || approval.review_kind !== "impact") ? (

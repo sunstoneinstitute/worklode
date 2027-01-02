@@ -5,6 +5,7 @@ import { useProject } from "@/api/queries"
 import { InboxDot } from "@/components/InboxDot"
 import { AppLink } from "@/components/view/app-link"
 import { GLOBAL_NAV_ITEMS, isCurrent, isCurrentItem, projectNavItems } from "@/lib/project-nav"
+import { shortProjectName } from "@/lib/words"
 
 // Matches Figma's Mobile Components > Menu Mobile ("Open"): the global
 // destinations, and the open project's pages under its name.
@@ -69,7 +70,7 @@ function ProjectLinks({ projectId, pathname, onNavigate }: { projectId: string; 
   if (!project.data) return null
   return (
     <div data-mobile-menu-item style={itemDelay(GLOBAL_NAV_ITEMS.length + 1)} className="flex w-full flex-col gap-5 border-t border-text-light/40 pt-8 text-text-light">
-      <h2 className="text-lg font-medium">{project.data.name}</h2>
+      <h2 className="text-lg font-medium">{shortProjectName(project.data.name)}</h2>
       <div className="grid grid-cols-2 gap-x-5 gap-y-4">
         {projectNavItems(project.data.has_specs ?? false).map((item) => (
           <AppLink

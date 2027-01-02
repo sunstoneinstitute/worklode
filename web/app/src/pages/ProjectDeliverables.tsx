@@ -11,6 +11,7 @@ import { Empty, Page, QueryPart, Section } from "@/components/view/page"
 import { RowList } from "@/components/view/row-list"
 import { useHashTarget } from "@/hooks/use-hash-target"
 import { isInvestigation } from "@/lib/signoffs"
+import { shortProjectName } from "@/lib/words"
 
 const UNATTACHED = "No milestone"
 
@@ -39,7 +40,7 @@ export function ProjectDeliverables() {
   return (
     <Page
       title="Deliverables"
-      tabTitle={project.data ? `${project.data.name}: Deliverables` : undefined}
+      tabTitle={project.data ? `${shortProjectName(project.data.name)}: Deliverables` : undefined}
       actions={
         locked ? null : (
           <Button asChild>

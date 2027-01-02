@@ -1,5 +1,5 @@
 import { expect, test } from "vitest"
-import { asWords, linkWords, ruleKindWords } from "./words"
+import { asWords, linkWords, ruleKindWords, shortProjectName } from "./words"
 
 test("a note somebody typed as a keyword reads as words, and any other note as it is", () => {
   expect(asWords("needs-input")).toBe("Needs input")
@@ -20,4 +20,15 @@ test.each([
   ["deployDependsOn", "depends on", "for deployment"],
 ])("a link of type %s reads as words", (type, verb, tail) => {
   expect(linkWords(type)).toEqual([verb, tail])
+})
+
+test.each([
+  ["flokk: rule-driven identity reconciliation", "flokk"],
+  ["Tides: a story: part two", "Tides"],
+  ["Sunstone Data Platform", "Sunstone Data Platform"],
+  ["Ratio 3:1", "Ratio 3:1"],
+  [": untitled", ": untitled"],
+  [undefined, ""],
+])("the project %s is mentioned by its short name", (name, short) => {
+  expect(shortProjectName(name)).toBe(short)
 })
